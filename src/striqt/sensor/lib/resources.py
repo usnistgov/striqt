@@ -28,7 +28,7 @@ if TYPE_CHECKING:
     class Resources(typing_extensions.TypedDict, Generic[SS, SP, SC, PS, PC]):
         """Sensor resources needed to run a sweep"""
 
-        source: controller.Controller[SS, SC, PS, PC]
+        source: controller.Controller[SS, SP, SC, PS, PC]
         sink: SinkBase
         peripherals: Peripherals[SP, SC]
         except_context: typing_extensions.NotRequired[ContextManager]
@@ -43,7 +43,7 @@ if TYPE_CHECKING:
     ):
         """Sensor resources needed to run a sweep"""
 
-        source: controller.Controller[SS, SC, PS, PC]
+        source: controller.Controller[SS, SP, SC, PS, PC]
         sink: SinkBase
         peripherals: Peripherals[SP, SC]
         except_context: typing_extensions.NotRequired[ContextManager]
@@ -134,18 +134,19 @@ def _setup_logging(sink: specs.Sink, formatter):
 
 def _open_devices(
     conn: ConnectionManager,
-    bind: bindings.SensorBinding,
     spec: specs.Sweep,
     skip_peripherals: bool = False,
     format_path: specs.helpers.PathFormatter | None = None,
 ):
     """open source and optionally peripherals"""
 
-    source = util.threadpool.submit(bind.controller.from_sweep_spec, spec, format_path)
+    ctrl_cls = bindings.get_controller_cls(spec)
+    peripherals_cls = bindings.get_binding(spec).peripherals
+    source = util.threadpool.submit(ctrl_cls.from_sweep_spec, spec, format_path)
 
     if not skip_peripherals:
         peripherals = util.threadpool.submit(
-            _timeit('open peripherals')(bind.peripherals), spec
+            _timeit('open peripherals')(peripherals_cls), spec
         )
     else:
         peripherals = None
@@ -199,16 +200,14 @@ def open_resources(
     if spec_path is not None:
         os.chdir(str(Path(spec_path).parent))
 
-    bind = bindings.get_binding(spec)
+    sink = bindings.get_binding(spec).sink
     conn = ConnectionManager(sweep_spec=spec)
 
     exc = util.ExceptionStack('failed to open resources', cancel_on_except=True)
     with util.share_thread_interrupts():
-        devices = util.threadpool.submit(
-            _open_devices, conn, bind, spec, test_only, fmt
-        )
+        devices = util.threadpool.submit(_open_devices, conn, spec, test_only, fmt)
         prep_sweep = util.threadpool.submit(_prepare_sweep, spec, on_source_opened)
-        sink = util.threadpool.submit(_open_sink, spec, bind.sink, fmt)
+        sink = util.threadpool.submit(_open_sink, spec, sink, fmt)
 
         with exc.defer():
             # foreground thread 1: initialize warmup sweeps

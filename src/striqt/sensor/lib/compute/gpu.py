@@ -72,9 +72,9 @@ def build_warmup_sweep(sweep: specs.Sweep[SS, SP, SC], count: int = 1) -> Warmup
             max_rx_ports = n
 
     # then build up the warmup sweep
-    b = mock_binding(sweep._binding, 'warmup', register=False)
+    b = mock_binding(sweep.binding, 'warmup', register=False).binding
 
-    source = warmup.schema.source(
+    source = warmup.binding.schema.source(
         num_rx_ports=max_rx_ports,
         master_clock_rate=sweep.source.master_clock_rate,
         trigger_strobe=None,

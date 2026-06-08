@@ -5,6 +5,7 @@ from pathlib import Path
 
 from .. import specs as specs
 from . import compute, io, peripherals, sinks, util
+from .controller import Controller
 from .typing import Peripherals, TypeVar, SC, SP, SPC, PS, PC
 import striqt.analysis as sa
 
@@ -305,11 +306,16 @@ def _calibration_peripherals_cls(
 
 
 def bind_manual_yfactor_calibration(
-    name: str, sensor: 'bindings.SensorBinding[SS, SP, Any, PS, PC]'
-) -> 'bindings.SensorBinding[SS, SP, Any, PS, PC]':
+    name: str, bound_obj: 'bindings.SensorBinding[SS, SP, Any, PS, PC] | type[Controller[SS, SP, Any, PS, PC]]'
+) -> 'type[Controller[SS, SP, SC, PS, PC]]':
     """extend an existing binding with a y-factor calibration"""
 
     from . import bindings
+
+    if isinstance(bound_obj, type) and issubclass(bound_obj, Controller):
+        sensor = bound_obj.binding
+    else: 
+        sensor = bound_obj
 
     assert sensor.schema is not None
     assert issubclass(sensor.schema.capture, specs.Capture)

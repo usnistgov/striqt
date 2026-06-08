@@ -9,18 +9,20 @@ from typing import (
     Literal,
     Optional,
     Protocol,
-    TYPE_CHECKING,
     Union,
 )
 import dataclasses
-from typing_extensions import ParamSpec
 import inspect
+import sys
+
+from typing_extensions import ParamSpec
 
 from .controller import Controller
 from .peripherals import NoPeripherals, PeripheralsBase
 from . import sinks, util
 from .. import specs
 from .typing import Peripherals, PC, PS, SC, SS, SP, SourceBackend, TypeVar
+import striqt.analysis as sa
 import striqt.waveform as sw
 import msgspec
 
@@ -35,7 +37,7 @@ class BoundSweep(specs.Sweep[SS, SP, SC], frozen=True, kw_only=True):
     mock_sensor: specs.types.MockSensor = None
 
 
-registry: dict[str, 'SensorBinding[Any, Any, Any, Any, Any]'] = {}
+registry: dict[str, 'type[Controller[Any, Any, Any, Any, Any]]'] = {}
 tagged_sweeps: type[specs.Sweep] | None = None
 
 
@@ -82,40 +84,20 @@ def sensor(
 
 @dataclasses.dataclass()
 class SensorBinding(Sensor[SS, SP, SC], Generic[SS, SP, SC, PS, PC]):
-    schema: specs.Schema[SS, SP, SC, PS, PC]
-    sweep_spec: type[BoundSweep[SS, SP, SC]]  # pyright: ignore
+    schema: 'specs.Schema[SS, SP, SC, PS, PC]'
+    sweep_spec: 'type[BoundSweep[SS, SP, SC]]'  # pyright: ignore
 
     def __post_init__(self):
         super().__post_init__()
         assert isinstance(self.schema, specs.Schema)
 
-    @util.cached_property
-    def controller(self) -> type[Controller[SS, SC, PS, PC]]:
-        class C(Controller):
-            _binding = self
-
-        self_cls = type(self)
-        C.__module__ = self_cls.__module__
-        C.__name__ = f'{self_cls.__name__}.controller'
-        C.__qualname__ = f'{self_cls.__qualname__}.controller'
-        source_spec = self.schema.source
-        spec_longname = f'{source_spec.__module__}.{source_spec.__qualname__}'
-        C.__doc__ = '\n\n'.join((
-            Controller.__doc__ or '',
-            self.source.__doc__ or '',
-            f"Parameters:\n   See :class:`{spec_longname}`"
-        ))
-
-        C.__signature__ = inspect.signature(self.schema.source) # ty: ignore
-
-        return C
 
 def bind_sensor(
     key: str,
-    sensor: Sensor[TS2, TP2, TC2],
-    schema: specs.Schema[SS, SP, SC, PS, PC],
+    sensor: 'Sensor[TS2, TP2, TC2]',
+    schema: 'specs.Schema[SS, SP, SC, PS, PC]',
     register: bool = True,
-) -> SensorBinding[SS, SP, SC, PS, PC]:
+) -> 'type[Controller[SS, SP, SC, PS, PC]]':
     """register a binding between specifications and controller classes.
 
     Args:
@@ -129,9 +111,10 @@ def bind_sensor(
         raise TypeError('schema argument must be a Sensor instance')
 
     if register and key in registry:
+        print(registry)
         raise TypeError(f'a sensor binding named {key!r} was already registered')
 
-    binding = SensorBinding(
+    binding_ = SensorBinding(
         source=cast(type[SourceBackend[SS, SC]], sensor.source),
         sweep_spec=sensor.sweep_spec,  # type: ignore
         peripherals=sensor.peripherals,  # pyright: ignore
@@ -139,16 +122,16 @@ def bind_sensor(
         schema=schema,  # pyright: ignore
     )
 
-    class BoundSweep(sensor.sweep_spec, frozen=True, kw_only=True):  # ty: ignore
-        _binding = binding
+    class sweep_cls(sensor.sweep_spec, frozen=True, kw_only=True):  # ty: ignore
+        binding = binding_
 
         mock_source: Optional[str] = None
-        source: _binding.schema.source = msgspec.field(
-            default_factory=_binding.schema.source  # ty: ignore
+        source: binding_.schema.source = msgspec.field(
+            default_factory=binding_.schema.source  # ty: ignore
         )
-        captures: tuple[_binding.schema.capture, ...] = ()
-        peripherals: _binding.schema.peripherals = msgspec.field(
-            default_factory=_binding.schema.peripherals
+        captures: tuple[binding_.schema.capture, ...] = ()
+        peripherals: binding_.schema.peripherals = msgspec.field(
+            default_factory=binding_.schema.peripherals
         )
 
         def __post_init__(self):
@@ -161,11 +144,11 @@ def bind_sensor(
                 )
             super().__post_init__()
 
-    BoundSweep = tagged_subclass(key, BoundSweep, specs.SWEEP_TAG_FIELD)  # type: ignore
-    binding = dataclasses.replace(binding, sweep_spec=BoundSweep)
+    # caller_mod = sys._getframe(1).f_globals.get('__name__')
+    # sweep_cls.__module__ = caller_mod or schema.__module__
+    sweep_cls = tagged_subclass(key, sweep_cls, specs.SWEEP_TAG_FIELD) # ty: ignore
 
-    if register:
-        registry[key] = binding
+    binding = dataclasses.replace(binding_, sweep_spec=sweep_cls)
 
     global tagged_sweeps
     if tagged_sweeps is None:
@@ -173,17 +156,20 @@ def bind_sensor(
     else:
         tagged_sweeps = Union[tagged_sweeps, BoundSweep]  # pyright: ignore
 
-    return binding  # type: ignore
+    controller_cls = _bind_controller_cls(binding)
+    if register:
+        registry[key] = controller_cls
+
+    return controller_cls 
 
 
-def get_registry() -> dict[str, SensorBinding]:
+def get_registry() -> 'dict[str, type[Controller[Any, Any, Any, Any, Any]]]':
     return dict(registry)
 
 
-@sw.util.lru_cache()
 def mock_binding(
     origin: SensorBinding, target: str | SensorBinding, register: bool = True
-) -> SensorBinding:
+) -> 'type[Controller]':
     mock_name = f'mock_{target}_{origin.sweep_spec.__name__}'
 
     if isinstance(target, str):
@@ -191,7 +177,7 @@ def mock_binding(
     else:
         mock_binding = target
 
-    return bind_sensor(
+    cls = bind_sensor(
         mock_name,
         Sensor(
             source=mock_binding.source,
@@ -209,21 +195,32 @@ def mock_binding(
         register=register,
     )
 
+    caller_mod = sys._getframe(1).f_globals.get('__name__')
+    cls.__module__ = caller_mod or origin.__module__
+    return cls
 
-def get_binding(
+
+@sa.util.lru_cache()
+def get_controller_cls(
     key: str | specs.Sweep, mock_source: str | None = None
-) -> SensorBinding:
+) -> 'type[Controller]':
     if isinstance(key, specs.Sweep):
-        binding = registry[type(key).__name__]
+        ctl_cls = registry[type(key).__name__]
     elif isinstance(key, str):
-        binding = registry[key]
+        ctl_cls = registry[key]
     else:
         raise TypeError('key must be a string')
 
     if mock_source is not None:
-        return mock_binding(binding, mock_source)
+        return mock_binding(ctl_cls.binding, mock_source)
     else:
-        return binding
+        return ctl_cls
+
+
+def get_binding(
+    key: str | specs.Sweep, mock_source: str | None = None
+) -> 'SensorBinding':
+    return get_controller_cls(key, mock_source).binding
 
 
 def get_tagged_sweep_type() -> type[specs.Sweep]:
@@ -231,3 +228,28 @@ def get_tagged_sweep_type() -> type[specs.Sweep]:
     if tagged_sweeps is None:
         raise TypeError('no bindings have been defined')
     return tagged_sweeps  # pyright: ignore
+
+
+def _bind_controller_cls(binding_: SensorBinding[SS, SP, SC, PS, PC]) -> 'type[Controller[SS, SP, SC, PS, PC]]':
+    class C(Controller):
+        binding = binding_
+
+    self_cls = type(binding_)
+    C.__name__ = f'{self_cls.__name__}.controller'
+    C.__qualname__ = f'{self_cls.__qualname__}.controller'
+    source_spec = binding_.schema.source
+    spec_longname = f'{source_spec.__module__}.{source_spec.__qualname__}'
+    C.__doc__ = '\n\n'.join((
+        Controller.__doc__ or '',
+        binding_.source.__doc__ or '',
+        f"Parameters:\n   See :class:`{spec_longname}`"
+    ))
+    C.__signature__ = inspect.signature(binding_.schema.source) # ty: ignore
+    C.__module__ = binding_.__module__
+
+    return C
+
+
+def _bind_sweep_cls(key: str, binding_: SensorBinding[SS, SP, SC, PS, PC], sensor: Sensor) -> 'type[specs.Sweep[SS, SP, SC]]':
+
+    return sweep_cls

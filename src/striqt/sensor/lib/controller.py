@@ -11,7 +11,7 @@ import striqt.analysis as sa
 import striqt.waveform as sw
 
 from .sources import base, buffers
-from .typing import SS, SC, S, PC, PS, SourceBackend, TypeVar
+from .typing import SS, SP, SC, S, PC, PS, SourceBackend, TypeVar
 from . import compute, util
 from .. import specs
 
@@ -178,14 +178,14 @@ class ControllerConfig:
     init_rx_ports: tuple[int, ...] | None
 
 
-class Controller(Generic[SS, SC, PS, PC]):
+class Controller(Generic[SS, SP, SC, PS, PC]):
     """Opens a source backend and controls it with the binding's setup
     and capture specifications a binding.
     """
     backend: SourceBackend[SS, SC]
     __setup__: SS
     _capture: SC | None
-    _binding: 'bindings.SensorBinding[SS, Any, SC, PS, PC]'
+    binding: 'bindings.SensorBinding[SS, SP, SC, PS, PC]'
     _buffers: buffers.ReceiveBuffers
     _timeout: float = 10
     _prev_iq: specs.AcquiredIQ | None = None
@@ -195,13 +195,13 @@ class Controller(Generic[SS, SC, PS, PC]):
         'open IQ source', 'sweep', threshold=0.5, logger_level=util.logging.INFO
     )
     def __init__(self, *args: PS.args, **kwargs: PS.kwargs):
-        if not hasattr(self, '_binding'):
+        if not hasattr(self, 'binding'):
             raise TypeError('use this after binding a source controller')
 
         config = ControllerConfig(
             init_rx_ports=None, reuse_iq=False, analysis=None, format_path=None
         )
-        spec = self._binding.schema.source(*args, **kwargs)  # type: ignore
+        spec = self.binding.schema.source(*args, **kwargs)  # type: ignore
         self._setup(spec, config)
 
     def _setup(self, spec: SS, config: ControllerConfig) -> 'Self':
@@ -212,10 +212,10 @@ class Controller(Generic[SS, SC, PS, PC]):
         lookup._register(spec, self)
 
         try:
-            if not hasattr(self, '_binding'):
+            if not hasattr(self, 'binding'):
                 raise TypeError('access controller from a binding')
             self._buffers = buffers.ReceiveBuffers(self)
-            self.backend = self._binding.source(spec)
+            self.backend = self.binding.source(spec)
             lookup._set_id(spec, self.source_id)
         except BaseException as ex:
             lookup._raise(spec, ex)
@@ -238,8 +238,8 @@ class Controller(Generic[SS, SC, PS, PC]):
         cls,
         spec: specs.Sweep[SS, Any, SC],
         format_path: specs.helpers.PathFormatter | None = None,
-    ) -> Controller[SS, SC, PS, PC]:
-        self = cast(Controller[SS, SC, PS, PC], object.__new__(cls))
+    ) -> Controller[SS, SP, SC, PS, PC]:
+        self = cast(Controller[SS, SP, SC, PS, PC], object.__new__(cls))
 
         config = ControllerConfig(
             init_rx_ports=specs.helpers.get_unique_ports(spec.captures, spec.loops),
@@ -256,8 +256,8 @@ class Controller(Generic[SS, SC, PS, PC]):
         reuse_iq: bool = False,
         rx_ports: tuple[int, ...] | None = None,
         format_path: specs.helpers.PathFormatter | None = None,
-    ) -> Controller[SS, SC, PS, PC]:
-        self = cast(Controller[SS, SC, PS, PC], object.__new__(cls))
+    ) -> Controller[SS, SP, SC, PS, PC]:
+        self = cast(Controller[SS, SP, SC, PS, PC], object.__new__(cls))
         config = ControllerConfig(
             init_rx_ports=rx_ports,
             reuse_iq=reuse_iq,
@@ -268,7 +268,7 @@ class Controller(Generic[SS, SC, PS, PC]):
 
     def arm(self, *args: PC.args, **kwargs: PC.kwargs) -> SC | None:
         assert self._buffers is not None
-        spec = self._binding.schema.capture(*args, **kwargs)  # type: ignore
+        spec = self.binding.schema.capture(*args, **kwargs)  # type: ignore
         return self._arm_spec(spec)
 
     @sa.util.stopwatch('arm', 'source', threshold=10e-3)
