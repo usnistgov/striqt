@@ -29,15 +29,121 @@ import xarray as xr
 from fastapi import FastAPI, WebSocket, WebSocketDisconnect
 from fastapi.responses import HTMLResponse
 
+# Reusable msgspec encoder/decoder instances. Instantiating once at module scope
+# avoids per-call setup overhead on the hot broadcast path.
+#
+# Small control messages (state/error, and incoming client messages) use JSON
+# text frames. The large plot_data messages use msgpack BINARY frames: numeric
+# arrays travel as raw bytes (msgpack 'bin') instead of base64 text, which both
+# removes base64's ~33% overhead and lets float16 spectrogram data cross the wire
+# at its native 2 bytes/value (see _numpy_to_bdata / the frontend rehydrator).
+#
+# Note: unlike stdlib json, msgspec follows strict RFC-8259 and will raise on
+# non-finite floats (NaN/Infinity) rather than emitting them. That is fine here:
+# Plotly's to_json() already sanitizes non-finite scalars to null, and the
+# backend sanitizes ranges/values before they reach the encoder. If encode() ever
+# raises on a non-finite value, that is a genuine signal that a value slipped
+# past those sanitizers.
 _json_encoder = msgspec.json.Encoder()
 _json_decoder = msgspec.json.Decoder()
+_msgpack_encoder = msgspec.msgpack.Encoder()
+
+# numpy dtype name -> plotly.js typed-array dtype shorthand. plotly.js decodes
+# these natively EXCEPT 'f2' (float16), which it does not support - the frontend
+# widens f2 to f4 after receiving the raw 2-byte values.
+_DTYPE_MAP = {
+    'float64': 'f8',
+    'float32': 'f4',
+    'float16': 'f2',
+    'int32': 'i4',
+    'int16': 'i2',
+    'int8': 'i1',
+    'uint32': 'u4',
+    'uint16': 'u2',
+    'uint8': 'u1',
+}
+
+
+def _numpy_to_bdata(arr: np.ndarray) -> Dict[str, Any]:
+    """Convert a numeric numpy array to a raw-binary bdata spec for the wire.
+
+    Returns {'dtype': <plotly shorthand>, 'bdata': <raw bytes>, 'shape': <str>?}.
+    'bdata' is raw little-endian bytes (msgpack encodes it as 'bin', no base64).
+    'shape' is a comma-joined string, included only for arrays with ndim > 1
+    (matches Plotly's convention; 1-D arrays don't need it).
+
+    float16 is preserved as 'f2' and widened to float32 on the client. Numeric
+    dtypes plotly.js can't accept (e.g. int64/float128) are cast to the nearest
+    supported type; coordinate/index arrays are small and safely fit int32.
+    """
+    if hasattr(arr, 'get'):  # cupy -> numpy
+        arr = arr.get()
+    arr = np.ascontiguousarray(arr)
+
+    name = arr.dtype.name
+    if name not in _DTYPE_MAP:
+        if np.issubdtype(arr.dtype, np.floating):
+            arr = arr.astype(np.float32)
+            name = 'float32'
+        elif np.issubdtype(arr.dtype, np.integer):
+            arr = arr.astype(np.int32)
+            name = 'int32'
+        else:
+            raise TypeError(f'unsupported array dtype for bdata: {arr.dtype}')
+
+    spec: Dict[str, Any] = {
+        'dtype': _DTYPE_MAP[name],
+        'bdata': arr.tobytes(),  # native byte order; clients are little-endian
+    }
+    if arr.ndim > 1:
+        spec['shape'] = ','.join(str(d) for d in arr.shape)
+    return spec
+
+
+def _as_numpy_array(val: Any) -> Optional[np.ndarray]:
+    """Return val as a numpy array if it is a numpy or cupy array, else None.
+
+    Distinguishes real arrays from dicts: a dict also has a .get() method, so
+    probing for .get() alone is not enough - we also require array attributes
+    (.dtype and .shape) that dicts lack.
+    """
+    if isinstance(val, np.ndarray):
+        return val
+    if hasattr(val, 'get') and hasattr(val, 'dtype') and hasattr(val, 'shape'):
+        return val.get()  # cupy -> numpy
+    return None
+
+
+def _extract_binary_arrays(
+    trace: Dict[str, Any],
+) -> Tuple[Dict[str, Any], Dict[str, Dict[str, Any]]]:
+    """Split a trace dict into (plotly-safe trace, extracted binary arrays).
+
+    Numeric numpy arrays (float/int/uint) are popped out and returned separately
+    as bdata specs, so they never go through Plotly's own JSON/base64 encoding -
+    we own the binary encoding end to end and keep float16 as f2. Non-numeric
+    arrays (datetime64/timedelta64/strings), nested dicts (line/marker/colorbar),
+    and scalars are left in place for Plotly to serialize normally.
+    """
+    cleaned: Dict[str, Any] = {}
+    extracted: Dict[str, Dict[str, Any]] = {}
+    for key, val in trace.items():
+        candidate = _as_numpy_array(val)
+        if candidate is not None and candidate.dtype.kind in ('f', 'i', 'u'):
+            extracted[key] = _numpy_to_bdata(candidate)
+        else:
+            cleaned[key] = val
+    return cleaned, extracted
 
 def _to_numpy(arr: Any) -> np.ndarray:
     """Convert array to numpy, handling cupy arrays transparently."""
     if hasattr(arr, 'get'):
         # cupy array - transfer to CPU
-        return arr.get()
+        return arr.get()  # ty: ignore[return-value]
     return np.asarray(arr)
+
+# Note: StaticFiles not currently used but available if needed
+# from fastapi.staticfiles import StaticFiles
 
 if typing.TYPE_CHECKING:
     import striqt.sensor as ss
@@ -1350,14 +1456,18 @@ def _serialize_plot_message(
     variable_labels: Dict[str, str],
     selected_variable: str,
     spec_filename: str,
-) -> str:
-    """Serialize plot message using Plotly's binary encoding for numpy arrays.
+) -> bytes:
+    """Serialize the plot message as a msgpack binary frame.
 
-    Plotly's fig.to_json() emits numpy arrays as base64 typed-array specs. We let
-    Plotly own that step, decode its output with msgspec, wrap it in the outer
-    message, and re-encode with msgspec. By the time msgspec sees the data it is
-    all plain JSON-native types (dicts, lists, base64 strings), so the strict
-    non-finite-float handling is not a concern here.
+    Numeric arrays (the bulk of the payload - especially the float16 spectrogram
+    z) are popped out of each trace before Plotly serialization and re-encoded as
+    raw-binary bdata specs, so no array is ever base64'd. Plotly still owns the
+    layout and all non-array trace properties. The extracted specs are injected
+    back into the decoded structure at their original trace/field positions, and
+    the whole message is msgpack-encoded (bytes), which carries the raw array
+    bytes natively as 'bin'.
+
+    Returns bytes (send via WebSocket.send_bytes).
     """
     serialized_plots = []
     for plot in plot_data:
@@ -1365,23 +1475,36 @@ def _serialize_plot_message(
         layout = plot.get('layout', {})
 
         go_traces = []
+        extracted_per_trace: List[Dict[str, Dict[str, Any]]] = []
         for trace in traces:
-            trace_type = trace.get('type', 'scatter')
+            # Pop numeric arrays so Plotly never sees (or base64-encodes) them.
+            cleaned, extracted = _extract_binary_arrays(trace)
+            extracted_per_trace.append(extracted)
+
+            trace_type = cleaned.get('type', 'scatter')
             if trace_type == 'heatmap':
-                go_traces.append(go.Heatmap(trace))
+                go_traces.append(go.Heatmap(cleaned))
             elif trace_type == 'scattergl':
-                go_traces.append(go.Scattergl(trace))
+                go_traces.append(go.Scattergl(cleaned))
             elif trace_type == 'scatter':
-                go_traces.append(go.Scatter(trace))
+                go_traces.append(go.Scatter(cleaned))
             else:
-                go_traces.append(trace)
+                go_traces.append(cleaned)
 
+        # Layout is computed by WebPlotBackend (domains/ranges are explicit), so
+        # Plotly does not need the array data to produce correct layout JSON.
         fig = go.Figure(data=go_traces, layout=layout)
-        serialized_plots.append(_json_decoder.decode(fig.to_json()))
+        plot_struct = _json_decoder.decode(fig.to_json())
 
-    # msgspec encodes to bytes; decode to str so callers can send it as a text
-    # WebSocket frame (keeps the browser's JSON.parse(event.data) path unchanged).
-    return _json_encoder.encode({
+        # Inject the raw-binary specs back at their original positions.
+        struct_traces = plot_struct.get('data', [])
+        for i, extracted in enumerate(extracted_per_trace):
+            if i < len(struct_traces):
+                struct_traces[i].update(extracted)
+
+        serialized_plots.append(plot_struct)
+
+    return _msgpack_encoder.encode({
         'type': 'plot_data',
         'data': serialized_plots,
         'coordinates': coordinates,
@@ -1389,7 +1512,7 @@ def _serialize_plot_message(
         'variable_labels': variable_labels,
         'selected_variable': selected_variable,
         'spec_filename': spec_filename,
-    }).decode()
+    })
 
 
 async def _do_broadcast():
@@ -1437,11 +1560,11 @@ async def _do_broadcast():
                 _app_state['spec_filename'],
             )
 
-            # Broadcast to all connected clients
+            # plot_data is a msgpack binary frame (raw array bytes) -> send_bytes.
             disconnected = set()
             for ws in _app_state['websockets']:
                 try:
-                    await ws.send_text(message)
+                    await ws.send_bytes(message)
                 except Exception:
                     disconnected.add(ws)
 
