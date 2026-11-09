@@ -355,8 +355,8 @@ class Controller(Generic[SS, SP, SC, SA, PS, PC]):
     schema: ClassVar[specs.Schema[Any, Any, Any, Any, Any, Any]]
     sensor: ClassVar[bindings.SensorBinding[Any, Any, Any]]
 
-    @sa.util.stopwatch(
-        'open IQ source', 'sweep', threshold=0.5, logger_level=util.logging.INFO
+    @sa.util.stage(
+        'open IQ source', log_level=sa.util.PERFORMANCE_INFO, logger_suffix='sweep'
     )
     def __init__(self, *args: PS.args, **kwargs: PS.kwargs):
         if not hasattr(self, 'sensor'):
@@ -485,7 +485,7 @@ class Controller(Generic[SS, SP, SC, SA, PS, PC]):
         spec = self.schema.capture(*args, **kwargs)
         return self._arm_spec(spec)
 
-    @sa.util.stopwatch('arm', 'source', threshold=10e-3)
+    @sa.util.stage('arm')
     def _arm_spec(self, spec: SC) -> SC | None:
         if not self.is_open():
             raise RuntimeError('open the radio before arming')
@@ -764,7 +764,7 @@ class Controller(Generic[SS, SP, SC, SA, PS, PC]):
 
         return samples, start_ns
 
-    @sa.util.stopwatch('acquire', 'source')
+    @sa.util.stage('acquire')
     def acquire(
         self,
         overlaps: tuple[int, int] | None = None,

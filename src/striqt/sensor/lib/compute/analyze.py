@@ -96,7 +96,7 @@ def analyze(
 ) -> dict[str, Array]: ...
 
 
-@sa.util.stopwatch('', 'analysis')
+@sa.util.stage('analyze')
 def analyze(
     iq: specs.AcquiredIQ,
     options: datasets.EvaluationOptions,
@@ -200,7 +200,9 @@ def prepare_compute(
         `always_yield` set, and nothing when the warmup sweep has no captures
     """
     if spec.source.array_backend == 'cupy':
-        with sa.util.stopwatch('configure cupy', 'sweep', 1):
+        with sa.util.stage(
+            'configure cupy', log_level=sa.util.PERFORMANCE_INFO, logger_suffix='sweep'
+        ):
             sw.arrays.configure_cupy()
 
     warnings.filterwarnings(

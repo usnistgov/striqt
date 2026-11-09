@@ -33,9 +33,6 @@ if TYPE_CHECKING:
         AnalysisSelector,
         AnalyzedCallback,
         CachedCallback,
-        P,
-        PassThroughWrapper,
-        R,
         SourceOpenCallback,
     )
 
@@ -141,9 +138,9 @@ else:
         callbacks: typing_extensions.NotRequired[SweepCallbacks]
 
 
-def _timeit(desc: str = '') -> PassThroughWrapper[P, R]:
-    return sa.util.stopwatch(
-        desc, 'sweep', threshold=0.5, logger_level=util.logging.INFO
+def _timeit(desc: str = '') -> sa.util.stage:
+    return sa.util.stage(
+        desc, log_level=sa.util.PERFORMANCE_INFO, logger_suffix='sweep'
     )
 
 
@@ -151,7 +148,9 @@ def _open_sink(
     runner: ActionRunner[Any, SS, SP, SC, SA, PS, PC],
     format_path: specs.paths.PathFormatter | None = None,
 ) -> SinkBase[SC]:
-    with sa.util.stopwatch('open sink', 'sweep', 0.5, util.logging.INFO):
+    with sa.util.stage(
+        'open sink', log_level=sa.util.PERFORMANCE_INFO, logger_suffix='sweep'
+    ):
         return runner.open_sink(format_path)
 
 
@@ -273,7 +272,7 @@ def _prepare_sweep(spec: specs.Sweep, callbacks: SweepCallbacks) -> None:
         callbacks.on_source_opened(spec, source_id)
 
 
-@sa.util.stopwatch('open resources', 'sweep', 1.0, sa.util.INFO)
+@sa.util.stage('open resources', log_level=sa.util.INFO, logger_suffix='sweep')
 def open_resources(
     spec: specs.ActionSpec[SS, SP, SA],
     spec_path: str | Path | None = None,

@@ -430,8 +430,12 @@ The adapter `extra` dict has the keys `capture_index`, `capture_count`, and
 `capture_progress`, which the screen format prints. `sensor.lib.util.log_capture_context`
 swaps the `extra` dict per capture.
 
-`stopwatch` logs at the custom levels `PERFORMANCE_INFO` (15) and `PERFORMANCE_DETAIL`
-(12). `log_verbosity(-1..3)` maps the CLI `-v` count to those levels.
+`analysis.util.stage` times a block or a function and appends a `StageRecord` to
+`analysis.util.collector` while the collector is enabled; the hot-path stages log nothing.
+A stage constructed with `log_level` (the one-time open and setup stages) also logs one
+record at that level with the elapsed time in its `stage_time` field. The custom levels
+`PERFORMANCE_INFO` (15) and `PERFORMANCE_DETAIL` (12) carry timing; `log_verbosity(-1..3)`
+maps the CLI `-v` count to those levels.
 
 `log_to_file` is wired from `Sink.log_path` and `Sink.log_level` by `open_resources`.
 The records are written as a JSON array, which is also valid YAML.

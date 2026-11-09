@@ -7,7 +7,7 @@ import logging
 import sys
 import threading
 import time
-from collections.abc import Iterable
+from collections.abc import Generator, Iterable
 from pathlib import Path
 from typing import TYPE_CHECKING, Any, ClassVar, cast
 
@@ -321,7 +321,19 @@ def log_verbosity(verbose: int = 0):
 
 
 @contextlib.contextmanager
-def log_capture_context(name_suffix, /, capture_index=0, capture_count=None):
+def log_capture_context(
+    name_suffix: str, /, capture_index: int = 0, capture_count: float | None = None
+) -> Generator[None, None, None]:
+    """tag the log records and `sa.util.stage` records of the block with a capture.
+
+    The `extra` dict of the `name_suffix` logger carries `capture_index`,
+    `capture_count`, and the progress text for the block, and
+    `sa.util.capture_index_var` holds `capture_index` in the calling thread or task.
+    Both are restored on exit.
+
+    Yields:
+        None, once, for the body of the ``with`` block
+    """
     logger = sa.util.get_logger(name_suffix)
 
     if isinstance(logger.extra, dict):
@@ -334,17 +346,17 @@ def log_capture_context(name_suffix, /, capture_index=0, capture_count=None):
     if capture_count is not None:
         extra['capture_count'] = capture_count
 
-    if capture_count is None:
-        capture_count = extra.get('capture_count', 'unknown')
-        extra['capture_count'] = capture_count
-
-    extra['capture_progress'] = f'{capture_index + 1}/{capture_count}'
+    count_text = extra.get('capture_count', 'unknown')
+    extra['capture_count'] = count_text
+    extra['capture_progress'] = f'{capture_index + 1}/{count_text}'
 
     unchanged = logger.extra
     logger.extra = extra
+    token = sa.util.capture_index_var.set(capture_index)
     try:
         yield
     finally:
+        sa.util.capture_index_var.reset(token)
         logger.extra = unchanged
 
 

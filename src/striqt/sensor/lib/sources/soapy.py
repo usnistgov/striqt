@@ -318,7 +318,11 @@ class RxStream:
         self._on_overflow: specs.types.OnOverflow = on_overflow
         self.ports = ports
 
-    @sa.util.stopwatch('stream initialization', 'source')
+    @sa.util.stage(
+        'stream initialization',
+        log_level=sa.util.PERFORMANCE_INFO,
+        logger_suffix='source',
+    )
     def setup(self, device: SoapySDR.Device, ports: specs.types.Port | None = None):
         if self.source_spec.stream_all_rx_ports:
             ports = tuple(range(self.info.num_rx_ports))
@@ -569,7 +573,9 @@ class SoapySource(SourceBackend[SS, specs.SoapyCapture]):
     )
 
     # %% connection
-    @sa.util.stopwatch('open soapy radio', 'source', threshold=1)
+    @sa.util.stage(
+        'open soapy radio', log_level=sa.util.PERFORMANCE_INFO, logger_suffix='source'
+    )
     def __init__(self, spec: SS, **device_kwargs: typing.Any):
         self.spec = spec
 
@@ -598,7 +604,9 @@ class SoapySource(SourceBackend[SS, specs.SoapyCapture]):
         """return ``'FS'`` without a `calibration` file in the spec and ``'mW'`` with one."""
         return 'FS' if self.spec.calibration is None else 'mW'
 
-    @sa.util.stopwatch('setup radio', 'source', threshold=1)
+    @sa.util.stage(
+        'setup radio', log_level=sa.util.PERFORMANCE_INFO, logger_suffix='source'
+    )
     def setup(self, *, rx_ports: tuple[int, ...] | None = None):
         for p in range(self.get_info().num_rx_ports):
             self.device.setGainMode(SoapySDR.SOAPY_SDR_RX, p, False)
@@ -692,7 +700,7 @@ class SoapySource(SourceBackend[SS, specs.SoapyCapture]):
     def disarm(self) -> None:
         self.rx_stream.enable(self.device, False)
 
-    @sa.util.stopwatch('enable stream', 'source')
+    @sa.util.stage('enable stream')
     def trigger(self, overlaps: tuple[int, int] = (0, 0)) -> None:
         assert self.rx_stream is not None, 'soapy device is not open'
         assert self.device is not None, 'soapy device is not open'

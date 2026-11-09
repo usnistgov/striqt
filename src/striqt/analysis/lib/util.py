@@ -1,6 +1,10 @@
 from __future__ import annotations as __
 
+import collections
 import contextlib
+import contextvars
+import dataclasses
+import functools
 import io
 import itertools
 import logging
@@ -8,8 +12,9 @@ import math
 import sys
 import threading
 import time
-from collections.abc import Generator, Iterable
-from typing import TYPE_CHECKING, Any, ClassVar, Literal
+import types
+from collections.abc import Callable, Generator, Iterable
+from typing import TYPE_CHECKING, Any, ClassVar, Literal, cast
 
 import striqt.waveform as sw
 from striqt.waveform.lib.util import (
@@ -23,9 +28,15 @@ from striqt.waveform.lib.util import (
 )
 
 if TYPE_CHECKING:
+    from typing import TypeVar
+
+    from typing_extensions import Self
+
     from striqt.waveform.lib.typing import ArrayLike
 
     from .. import specs
+
+    F = TypeVar('F', bound=Callable[..., Any])
 
     cached_property = property
 else:
@@ -124,49 +135,227 @@ def show_messages(
         logger.logger.addHandler(logger._screen_handler)
 
 
-@contextlib.contextmanager
-def stopwatch(
-    desc: str = '',
-    logger_suffix: str = 'analysis',
-    threshold: float = 0,
-    logger_level: int = PERFORMANCE_INFO,
-) -> Generator[None, None, None]:
-    """Time a block of code using a with statement like this:
+# %% Stage timing
+capture_index_var: contextvars.ContextVar[int | None] = contextvars.ContextVar(
+    'striqt_capture_index', default=None
+)
+"""the index of the capture under acquisition, analysis, or sinking in the current
+thread or task, or None outside a sweep"""
 
-    >>> with stopwatch('sleep statement'):
-    >>>     time.sleep(2)
-    sleep statement time elapsed 1.999s.
 
-    Arguments:
-        desc: text for display that describes the event being timed
-        logger_level: the name of the child logger to use
-        threshold: if the duration is smaller than this, demote logger level
+@dataclasses.dataclass(frozen=True)
+class StageRecord:
+    """the timing of one pass through a `stage` block"""
+
+    name: str
+    """the `stage` name"""
+    start: float
+    """the `time.perf_counter` reading (in s) at entry"""
+    elapsed: float
+    """the duration (in s) of the block"""
+    capture_index: int | None
+    """the value of `capture_index_var` at exit, or None outside a sweep"""
+    thread: str
+    """the name of the thread that ran the block"""
+
+
+class StageCollector:
+    """the process-wide store of the `StageRecord` entries that `stage` blocks
+    append while `enabled`.
+
+    Records accumulate in a bounded deque until a `drain` call. `append` and
+    `drain` may be called from several threads at once.
+    """
+
+    MAXLEN = 100_000
+    """the number of records kept; the oldest is dropped beyond this"""
+
+    def __init__(self) -> None:
+        self.enabled = False
+        """False drops the record of every `stage` exit"""
+        self._records: collections.deque[StageRecord] = collections.deque(
+            maxlen=self.MAXLEN
+        )
+        self._lock = threading.Lock()
+
+    def append(self, record: StageRecord) -> None:
+        """store `record`."""
+        with self._lock:
+            self._records.append(record)
+
+    def drain(self, capture_index: int | None = None, /) -> list[StageRecord]:
+        """remove and return stored records in order of entry.
+
+        Args:
+            capture_index: None selects every record; an index selects the records
+                with that `StageRecord.capture_index` and leaves the rest stored
+        """
+        with self._lock:
+            if capture_index is None:
+                records = list(self._records)
+                self._records.clear()
+                return records
+            keep: list[StageRecord] = []
+            out: list[StageRecord] = []
+            for record in self._records:
+                (out if record.capture_index == capture_index else keep).append(record)
+            self._records.clear()
+            self._records.extend(keep)
+            return out
+
+    @contextlib.contextmanager
+    def collecting(self, enabled: bool = True) -> Generator[None, None, None]:
+        """set `enabled` for the block and restore the prior value on exit.
+
+        Yields:
+            None, once, for the body of the ``with`` block
+        """
+        prior = self.enabled
+        self.enabled = enabled
+        try:
+            yield
+        finally:
+            self.enabled = prior
+
+
+collector = StageCollector()
+"""the collector that every `stage` block appends to"""
+
+
+def summarize(records: Iterable[StageRecord]) -> dict[str, float]:
+    """return the total `elapsed` (in s) of `records` by `name`, in order of first
+    appearance."""
+    totals: dict[str, float] = {}
+    for record in records:
+        totals[record.name] = totals.get(record.name, 0.0) + record.elapsed
+    return totals
+
+
+_nvtx: Any = None
+_tracer: Any = None
+
+
+def enable_nvtx(enabled: bool = True) -> bool:
+    """switch the NVTX range that each `stage` block pushes on entry and pops on exit.
 
     Returns:
-        context manager
+        True when ranges are emitted; False when `enabled` is False or cupy is not
+        importable
     """
-    t0 = time.perf_counter()
-    logger = get_logger(logger_suffix)
-    assert isinstance(logger.extra, dict)
-
+    global _nvtx
+    if not enabled:
+        _nvtx = None
+        return False
     try:
-        yield
-    finally:
-        elapsed = time.perf_counter() - t0
+        import cupy.cuda.nvtx  # ty: ignore[import-not-found]
+    except ImportError:
+        _nvtx = None
+        return False
+    _nvtx = cupy.cuda.nvtx
+    return True
 
-        if elapsed < threshold:
-            logger_level = PERFORMANCE_DETAIL
 
-        msg = str(desc) + ' ' if len(desc) else ''
-        msg += f'⏱ {elapsed:0.3f} s'
+def set_tracer(tracer: Any | None) -> None:
+    """set the tracer with a ``log_event(name)`` context manager that each `stage`
+    block enters, such as a ``viztracer.VizTracer``; None disables tracing."""
+    global _tracer
+    _tracer = tracer
 
-        exc_info = sys.exc_info()
-        if exc_info != (None, None, None):
-            msg += f' before exception {exc_info[1]}'
-            logger_level = logging.ERROR
 
-        extra = {'stopwatch_name': desc, 'stopwatch_time': elapsed}
-        logger.log(logger_level, msg.strip().lstrip(), logger.extra | extra)
+def _rename_code(code: types.CodeType, name: str) -> types.CodeType:
+    fields = {'co_name': name}
+    if hasattr(code, 'co_qualname'):
+        fields['co_qualname'] = name
+    return cast(Any, code).replace(**fields)
+
+
+class stage:
+    """a timing marker for a block of code or a function.
+
+    An instance is a context manager and a decorator. Each pass through the block
+    appends one `StageRecord` to `collector` when `collector.enabled`, is an NVTX
+    range when `enable_nvtx` is active, and is a tracer event when `set_tracer`
+    holds a tracer. Exceptions propagate unchanged. The decorator form wraps each
+    call in a fresh instance. The code name of the wrapper frame is `name`, the name
+    that cProfile and sampling profilers list.
+    """
+
+    __slots__ = ('_event', '_t0', 'log_level', 'logger_suffix', 'name')
+
+    def __init__(
+        self,
+        name: str,
+        *,
+        log_level: int | None = None,
+        logger_suffix: str = 'analysis',
+    ) -> None:
+        """store the marker settings; nothing is timed until entry.
+
+        Args:
+            name: the `StageRecord.name`, the NVTX range name, and the tracer event
+                name
+            log_level: when set, one record at this level on the `logger_suffix`
+                logger after each pass that ends without an exception, with the
+                elapsed time (in s) in its ``stage_time`` field; None logs nothing
+            logger_suffix: the `StriqtLogger` suffix that `log_level` records go to
+        """
+        self.name = name
+        self.log_level = log_level
+        self.logger_suffix = logger_suffix
+        self._t0 = 0.0
+        self._event: Any = None
+
+    def __enter__(self) -> Self:
+        if _nvtx is not None:
+            _nvtx.RangePush(self.name)
+        if _tracer is not None:
+            self._event = _tracer.log_event(self.name)
+            self._event.__enter__()
+        self._t0 = time.perf_counter()
+        return self
+
+    def __exit__(
+        self,
+        exc_type: type[BaseException] | None,
+        exc: BaseException | None,
+        tb: types.TracebackType | None,
+    ) -> None:
+        elapsed = time.perf_counter() - self._t0
+        if self._event is not None:
+            self._event.__exit__(exc_type, exc, tb)
+            self._event = None
+        if _nvtx is not None:
+            _nvtx.RangePop()
+        if collector.enabled:
+            collector.append(
+                StageRecord(
+                    self.name,
+                    self._t0,
+                    elapsed,
+                    capture_index_var.get(),
+                    threading.current_thread().name,
+                )
+            )
+        if self.log_level is None or exc_type is not None:
+            return
+        logger = get_logger(self.logger_suffix)
+        if logger.isEnabledFor(self.log_level):
+            logger.log(
+                self.log_level,
+                f'{self.name} finished in {elapsed:.3f} s',
+                {'stage_name': self.name, 'stage_time': elapsed},
+            )
+
+    def __call__(self, func: F) -> F:
+        def wrapper(*args: Any, **kwargs: Any) -> Any:
+            with stage(
+                self.name, log_level=self.log_level, logger_suffix=self.logger_suffix
+            ):
+                return func(*args, **kwargs)
+
+        wrapper.__code__ = _rename_code(wrapper.__code__, self.name)
+        functools.update_wrapper(wrapper, func)
+        return cast(Any, wrapper)
 
 
 @contextlib.contextmanager

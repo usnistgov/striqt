@@ -105,14 +105,16 @@ class Zipper:
         if not Path(self.temp_dir).exists():
             return
 
-        stopwatch = sa.util.stopwatch(f'zip {self.temp_dir!r}', 'sink')
+        zip_stage = sa.util.stage(
+            'zip store', log_level=sa.util.PERFORMANCE_INFO, logger_suffix='sink'
+        )
 
         stream = open(self.zip_path, 'wb', self.BUFFER_SIZE)  # noqa: SIM115
         zf = zipfile.ZipFile(
             stream, 'w', compression=zipfile.ZIP_STORED, allowZip64=True
         )
 
-        with stopwatch, stream, zf:
+        with zip_stage, stream, zf:
             for root, _, files in os.walk(self.temp_dir):
                 for file in files:
                     file_path = os.path.join(root, file)
@@ -448,7 +450,9 @@ class ZarrCaptureSink(ZarrSinkBase):
 
             numcodecs.blosc.set_nthreads(self._spec.max_threads)
 
-        with sa.util.stopwatch('allocate store', 'sink', threshold=0.25):
+        with sa.util.stage(
+            'allocate store', log_level=sa.util.PERFORMANCE_INFO, logger_suffix='sink'
+        ):
             template, grids, encoding, encoders = compute.datasets.sweep_template(
                 self._sweep,
                 self._source_id,
@@ -721,16 +725,15 @@ class ZarrTimeAppendSink(ZarrSinkBase):
         self.submit(self._flush_thread, data_list)
 
     def _flush_thread(self, data_list):
-        with sa.util.stopwatch('build dataset', 'sink', threshold=0.5):
+        with sa.util.stage('build dataset'):
             by_spectrogram = compute.concat_time_dim(data_list, 'spectrogram_time')
 
-        path = self.get_root_path()
         count = self.acquisitions_elapsed
         logger = sa.util.get_logger('sink')
 
         with (
             util.log_capture_context('sink', capture_index=count - 1),
-            sa.util.stopwatch(f'sync {path}', 'sink', threshold=0.5),
+            sa.util.stage('sync store'),
         ):
             sa.dump(
                 self.store,

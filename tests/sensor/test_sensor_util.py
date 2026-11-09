@@ -368,6 +368,15 @@ class TestLogCaptureContext:
             assert logger.extra['capture_progress'] == '3/5'
         assert logger.extra is before
 
+    def test_sets_and_restores_the_capture_index_var(self):
+        assert sa.util.capture_index_var.get() is None
+        with util.log_capture_context('sink', capture_index=2, capture_count=5):
+            assert sa.util.capture_index_var.get() == 2
+            with util.log_capture_context('sink', capture_index=3):
+                assert sa.util.capture_index_var.get() == 3
+            assert sa.util.capture_index_var.get() == 2
+        assert sa.util.capture_index_var.get() is None
+
     def test_restores_after_exception(self):
         logger = sa.util.get_logger('sink')
         before = logger.extra

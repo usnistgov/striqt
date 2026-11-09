@@ -1,6 +1,5 @@
 from __future__ import annotations as __
 
-import logging
 import types
 import typing
 from math import ceil, isfinite
@@ -202,9 +201,7 @@ def get_read_count(
     return samples_in
 
 
-@sa.util.stopwatch(
-    'allocate buffers', 'source', threshold=5e-3, logger_level=logging.DEBUG
-)
+@sa.util.stage('allocate buffers')
 def _alloc_empty_iq(
     controller: Controller,
     capture: specs.SensorCapture,
