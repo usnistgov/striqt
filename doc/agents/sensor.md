@@ -433,7 +433,9 @@ swaps the `extra` dict per capture.
 `analysis.util.stage` times a block or a function and appends a `StageRecord` to
 `analysis.util.collector` while the collector is enabled; the hot-path stages log nothing.
 A stage constructed with `log_level` (the one-time open and setup stages) also logs one
-record at that level with the elapsed time in its `stage_time` field. The custom levels
+record at that level with the elapsed time in its `stage_time` field. `iterate_captures`
+drains the collector after the sink step of each capture and logs one `PERFORMANCE_INFO`
+record on the `sweep` logger with the stage totals in its `stage_s` field. The custom levels
 `PERFORMANCE_INFO` (15) and `PERFORMANCE_DETAIL` (12) carry timing; `log_verbosity(-1..3)`
 maps the CLI `-v` count to those levels.
 

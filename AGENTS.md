@@ -20,6 +20,8 @@ pixi run -e test315 pyright src                                   # advisory; ac
 pixi run -e test315 pyrefly check                                 # advisory; accepted count in Conventions → Typing
 pixi run -e doc sphinx-build -E -a -b html doc doc/html          # docs (see chores/push-docs.sh to deploy)
 pixi run -e cupy pytest                                          # GPU path, Jetson only
+pixi run benchmark                                               # pytest-benchmark run of tests/profiling; results committed per host
+pixi run -e test315 pytest --benchmark-only --profile cprofile tests/profiling   # with a .prof per benchmark
 STRIQT_CACHE_DIR=$(mktemp -d) pixi run -e cupy python tests/profiling/pipeline_sync.py --buffers 2  # own disk caches
 ```
 
