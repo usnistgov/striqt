@@ -10,6 +10,7 @@ in the previous step, and submits the sink write of the analysis before that to
 from __future__ import annotations as __
 
 import contextlib
+import contextvars
 import itertools
 import threading
 from collections.abc import Generator, Iterable, Mapping, Sized
@@ -138,6 +139,25 @@ def iterate_sweep(
     )
 
 
+def _log_stage_times(capture_index: int, capture_count: float) -> None:
+    """remove the `stage` records of `capture_index` from the collector and log the
+    totals at `PERFORMANCE_INFO` on the ``sweep`` logger; nothing without records."""
+    records = sa.util.collector.drain(capture_index)
+    logger = sa.util.get_logger('sweep')
+    if not records or not logger.isEnabledFor(sa.util.PERFORMANCE_INFO):
+        return
+    totals = sa.util.summarize(records)
+    text = ', '.join(f'{name} {1e3 * s:.1f} ms' for name, s in totals.items())
+    with util.log_capture_context(
+        'sweep', capture_index=capture_index, capture_count=capture_count
+    ):
+        logger.log(
+            sa.util.PERFORMANCE_INFO,
+            f'stage times: {text}',
+            {'capture_index': capture_index, 'stage_s': totals},
+        )
+
+
 def iterate_captures(
     resources: Resources[SS, SP, SC, SA, PS, PC],
     *,
@@ -182,6 +202,11 @@ def iterate_captures(
     `captures` iterable is advanced in the acquisition thread between captures.
     `iterate_captures` joins that thread at exit. An iterable that waits between
     items must return once the run ends.
+
+    After the sink step of each acquisition, one record at `PERFORMANCE_INFO` on the
+    ``sweep`` logger carries the total time (in s) of each `stage` of that
+    acquisition in its ``stage_s`` field. The stages of the acquisition thread are
+    attributed to the first segment of a burst.
 
     The `on_analyzed`, `on_sink_cached`, and `select_analysis` hooks of
     ``resources['callbacks']`` run in the calling thread. An exception from a hook
@@ -296,57 +321,61 @@ def iterate_captures(
     analysis: compute.DelayedDataset | None = None
     ended = False
 
-    worker.start()
-    try:
-        for i in itertools.count():
-            with exc:
-                if analysis is None:
-                    sink_future = None  # first 2 iterations
-                else:
-                    sink_future = util.threadpool.submit(sink_append, analysis, i - 2)
-
-                with exc.defer():
-                    if iq is None:
-                        analysis = None  # first and last iterations
+    with sa.util.collector.collecting():
+        worker.start()
+        try:
+            for i in itertools.count():
+                with exc:
+                    if analysis is None:
+                        sink_future = None  # first 2 iterations
                     else:
-                        # cupy/cuda analysis must run in the foreground thread
-                        with util.log_capture_context(
-                            'analysis', capture_index=i - 1, capture_count=count
-                        ):
-                            analysis = compute.analyze(iq, compute_opts)
-                            assert isinstance(analysis, compute.DelayedDataset)
-                            if on_analyzed is not None:
-                                on_analyzed(analysis)
+                        sink_future = util.threadpool.submit(
+                            sink_append, analysis, i - 2
+                        )
 
-                with exc.defer():
-                    if ended:
-                        iq = None
-                    else:
-                        iq = _take(queue)
+                    with exc.defer():
                         if iq is None:
-                            ended = True
+                            analysis = None  # first and last iterations
                         else:
-                            shifts.apply(iq)
+                            # cupy/cuda analysis must run in the foreground thread
+                            with util.log_capture_context(
+                                'analysis', capture_index=i - 1, capture_count=count
+                            ):
+                                analysis = compute.analyze(iq, compute_opts)
+                                assert isinstance(analysis, compute.DelayedDataset)
+                                if on_analyzed is not None:
+                                    on_analyzed(analysis)
 
-                sink_result = None
-                with exc.defer():
-                    if sink_future is not None:
-                        sink_result = sink_future.result()
+                    with exc.defer():
+                        if ended:
+                            iq = None
+                        else:
+                            iq = _take(queue)
+                            if iq is None:
+                                ended = True
+                            else:
+                                shifts.apply(iq)
 
-            if yield_values:
-                yield sink_result
-            elif always_yield:
-                yield None
+                    sink_result = None
+                    with exc.defer():
+                        if sink_future is not None:
+                            sink_result = sink_future.result()
+                            _log_stage_times(i - 2, count)
 
-            util.propagate_thread_interrupts()
+                if yield_values:
+                    yield sink_result
+                elif always_yield:
+                    yield None
 
-            if ended and iq is None and analysis is None:
-                break
-    finally:
-        stop.set()
-        while worker.is_alive():
-            _drain(queue)
-            worker.join(timeout=0.05)
+                util.propagate_thread_interrupts()
+
+                if ended and iq is None and analysis is None:
+                    break
+        finally:
+            stop.set()
+            while worker.is_alive():
+                _drain(queue)
+                worker.join(timeout=0.05)
 
 
 class _End:
@@ -483,9 +512,14 @@ def _acquire_capture(
 
     with contextlib.ExitStack() as stack:
         stack.enter_context(log_context())
+        # a copied context carries `capture_index_var` into the pool threads
         arm = [
-            util.threadpool.submit(lambda: source._arm_spec(capture)),
-            util.threadpool.submit(peripherals.arm, capture),
+            util.threadpool.submit(
+                contextvars.copy_context().run, lambda: source._arm_spec(capture)
+            ),
+            util.threadpool.submit(
+                contextvars.copy_context().run, peripherals.arm, capture
+            ),
         ]
         util.await_and_ignore(arm, 'arm sensor')
         override = {} if extra_data is None else dict(extra_data)
