@@ -119,7 +119,7 @@ def host_empty(shape: tuple[int, ...], dtype: Any, xp: ModuleType) -> np.ndarray
     """return an uninitialized host array, pinned when `xp` is cupy."""
     if xp is np:
         return np.empty(shape, dtype=dtype)
-    from cupyx import empty_pinned  # ty: ignore[unresolved-import]
+    from cupyx import empty_pinned  # ty: ignore[import-not-found]
 
     return empty_pinned(shape, dtype=dtype)
 

@@ -978,10 +978,8 @@ def pytest_ignore_collect(collection_path: Path, config):
 
 
 def configure_benchmarks(config) -> None:
-    """set the pytest-benchmark storage, autosave, and cProfile options for this host.
-
-    The plugin reads the options in its own `pytest_configure`, which runs last.
-    """
+    """set the pytest-benchmark storage, autosave, and cProfile options for this host."""
+    # the plugin reads these in its own pytest_configure, which is trylast
     import platform
 
     results = PROFILING_DIR / 'results' / platform.node()
