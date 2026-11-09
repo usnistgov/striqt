@@ -52,6 +52,8 @@ coverage.xml
 .pytest_cache/
 cover/
 tests/sensor/sweeps/outputs
+tests/profiling/results/profiles/
+tests/profiling/results/*/profiles/
 doc/html
 uv.lock
 pixi.lock

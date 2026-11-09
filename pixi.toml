@@ -7,6 +7,13 @@ version = "0.1.0"
 
 [tasks]
 warmup = "_warmup_striqt"
+# benchmarks under tests/profiling; results land in tests/profiling/results/<host>/
+benchmark = "pytest --benchmark-only tests/profiling"
+profile-dirs = "python -c \"import pathlib; pathlib.Path('tests/profiling/results/profiles').mkdir(parents=True, exist_ok=True)\""
+# %h and %p are the nsys placeholders for the host name and the pid
+profile-nsys = { cmd = "nsys profile -t cuda,nvtx,osrt --capture-range=cudaProfilerApi --capture-range-end=stop -o tests/profiling/results/profiles/nsys-%h-%p python -m pytest --benchmark-only --profile nsys --profile-backend cupy tests/profiling", depends-on = ["profile-dirs"] }
+# python >= 3.15: the sampling profiler must be the parent of the profiled process
+profile-sampling = { cmd = "python -m profiling.sampling run --gecko -a -o tests/profiling/results/profiles/sampling.json -m pytest --benchmark-only tests/profiling", depends-on = ["profile-dirs"] }
 
 [dependencies]
 
@@ -50,7 +57,7 @@ python = "~=3.15.0"
 nptdms = "*"
 
 [feature.test.pypi-dependencies]
-striqt = {path = ".", editable = true, extras = ["dev", "test"]}
+striqt = {path = ".", editable = true, extras = ["dev", "test", "profile"]}
 
 [feature.doc.pypi-dependencies]
 striqt = {path = ".", editable = true, extras = ["dev", "doc"]}

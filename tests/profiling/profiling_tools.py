@@ -189,6 +189,12 @@ def device_synchronize() -> None:
         cp.cuda.Device().synchronize()
 
 
+def sync_perf_counter() -> float:
+    """return `time.perf_counter` after the device is idle; the benchmark timer on cupy."""
+    device_synchronize()
+    return time.perf_counter()
+
+
 def time_call(func: Callable[[], Any]) -> tuple[float, float, Any]:
     """return the (host, device) duration (in s) of one call and the value it returns.
 

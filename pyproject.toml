@@ -72,6 +72,10 @@ test = [
     "pyright",
     "pyrefly",
 ]
+profile = [
+    "pytest-benchmark",
+    "viztracer; python_version >= \"3.10\"",
+]
 
 [project.scripts]
 check-sweep = "striqt.cli.check_sweep:cli"
