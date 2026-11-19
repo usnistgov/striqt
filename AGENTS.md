@@ -10,7 +10,9 @@ the mkdocstrings and mkdocs-click handlers on Python 3.15;
 `cupy` is defined for `linux-aarch64` (the Jetson), `linux-64`, and `win-64`, not macOS.
 `py315t` and `test315t` run free-threaded CPython 3.15 on macOS and Linux with SoapySDR
 built from `recipes/soapysdr/`; they are experimental and not a gate (`cupy315t` does not
-solve until conda-forge publishes a `cp315t` cupy):
+solve until conda-forge publishes a `cp315t` cupy). `py315-pypi` is GIL 3.15 on the same
+PyPI stack as `py315t`, without SoapySDR, for profiling the two interpreter builds against
+each other:
 
 ```sh
 pixi run -e test39 pytest                                        # full suite, py39
