@@ -72,6 +72,10 @@ c-compiler = "*"
 cxx-compiler = "*"
 soapysdr = { path = "recipes/soapysdr" }
 
+[feature.py315t.activation.env]
+# keep the GIL off even when an extension module without Py_mod_gil asks for it
+PYTHON_GIL = "0"
+
 # nptdms comes from the pyproject.toml test extra: its conda package would pull a conda
 # numpy into the free-threaded environments beside the PyPI one
 [feature.test.pypi-dependencies]
