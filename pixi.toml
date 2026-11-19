@@ -2,8 +2,18 @@
 authors = ["Dan Kuester <daniel.kuester@nist.gov>"]
 channels = ["conda-forge"]
 name = "striqt"
-platforms = ["osx-arm64","linux-aarch64", "linux-64", "win-64"]
+platforms = [
+    "osx-arm64",
+    "linux-aarch64",
+    "linux-64",
+    "win-64",
+    # the py315t feature binds to this entry: netCDF4's cp315t macOS wheel is tagged
+    # macosx_15_0_arm64
+    { name = "osx-arm64-macos15", platform = "osx-arm64", macos = "15.0" },
+]
 version = "0.1.0"
+# source dependencies (recipes/soapysdr in the py315t feature) need pixi-build
+preview = ["pixi-build"]
 
 [dependencies]
 
@@ -11,10 +21,24 @@ version = "0.1.0"
 python = ">=3.9.0"
 pip = "*"
 
-# I/O and validation
-msgspec = "~=0.19"
+# the python packages are in the conda-numerics feature
 
-# numerical
+# plotting
+mscorefonts = "*"
+
+tokei = "*"
+
+[pypi-dependencies]
+striqt = {path = ".", editable = true, extras = ["dev"]}
+
+# conda-forge builds of the python dependencies for the GIL environments. Most compiled
+# ones have no cp315t build yet (the python315t migration started 2026-11-15), the
+# noarch dask and xarray metapackages pull compiled conda packages (pyarrow, tornado,
+# pandas) with them, and pixi's conda-to-PyPI name mapping lags the new cp315t builds
+# of numpy and psutil (uv then installs a second copy from PyPI), so the py315t
+# environments take all of these from PyPI through the pyproject.toml dependencies
+[feature.conda-numerics.dependencies]
+msgspec = "~=0.19"
 array-api-compat = "*"
 dask = "*"
 numcodecs = "*"
@@ -22,20 +46,12 @@ numexpr = ">=2.8"
 numpy = ">=1.23.5"
 netcdf4 = "*"
 pandas = ">=1.5"
+psutil = ">=7.0"
 scipy = ">=1.9"
 xarray = ">=2024.3"
 zarr = ">=2.18.2"
-
-# plotting
-mscorefonts = "*"
 matplotlib-base = ">=3.7"
-
-# hardware 
 soapysdr = ">=0.8.1"
-tokei = "*"
-
-[pypi-dependencies]
-striqt = {path = ".", editable = true, extras = ["dev"]}
 
 [feature.py39.dependencies]
 python = "~=3.9.0"
@@ -43,9 +59,21 @@ python = "~=3.9.0"
 [feature.py315.dependencies]
 python = "~=3.15.0"
 
-[feature.test.dependencies]
-nptdms = "*"
+# free-threaded CPython 3.15 (cp315t). win-64 is excluded until numexpr publishes
+# cp315t wheels, because the sdist build is least reliable there
+[feature.py315t]
+platforms = ["osx-arm64-macos15", "linux-64", "linux-aarch64"]
 
+[feature.py315t.dependencies]
+python = "~=3.15.0"
+python-freethreading = "*"
+# uv builds the sdists that lack cp315t wheels (numexpr, psutil) with these compilers
+c-compiler = "*"
+cxx-compiler = "*"
+soapysdr = { path = "recipes/soapysdr" }
+
+# nptdms comes from the pyproject.toml test extra: its conda package would pull a conda
+# numpy into the free-threaded environments beside the PyPI one
 [feature.test.pypi-dependencies]
 striqt = {path = ".", editable = true, extras = ["dev", "test"]}
 
@@ -54,6 +82,17 @@ platforms = ["linux-aarch64", "linux-64", "win-64"]
 
 [feature.cupy.dependencies]
 cupy = ">=12.2"
+
+# cupy on free-threaded 3.15: no cp315t build exists on conda-forge or PyPI as of
+# 2026-11-19 (conda-forge/cupy-feedstock#356, cupy/cupy#10473). An unsolvable
+# environment blocks the lock of every other one, so the feature stays commented out
+# until a build exists. The cuda-version pin matches the JetPack 6 driver (CUDA 12.6).
+# [feature.cupy315t]
+# platforms = ["linux-64", "linux-aarch64"]
+#
+# [feature.cupy315t.dependencies]
+# cupy = ">=14.1"
+# cuda-version = "12.*"
 
 # zensical requires python >= 3.11; the `doc` environment pairs the feature with py315
 [feature.doc.dependencies]
@@ -68,11 +107,14 @@ docs-deploy = "python docs/deploy.py"
 docs-serve = { cmd = "python docs/gen_api.py && zensical serve", env = { MPLCONFIGDIR = ".cache/matplotlib", MPLBACKEND = "agg", STRIQT_CACHE_DIR = ".cache/striqt" } }
 
 [environments]
-default = ["py39"]
-cupy = ["cupy"]
-test = ["test"]
-py39 = ["py39"]
-py315 = ["py315"]
-test39 = ["test","py39"]
-test315 = ["test","py315"]
-doc = ["doc", "py315"]
+default = ["py39", "conda-numerics"]
+cupy = ["cupy", "conda-numerics"]
+test = ["test", "conda-numerics"]
+py39 = ["py39", "conda-numerics"]
+py315 = ["py315", "conda-numerics"]
+test39 = ["test", "py39", "conda-numerics"]
+test315 = ["test", "py315", "conda-numerics"]
+doc = ["doc", "py315", "conda-numerics"]
+py315t = ["py315t"]
+test315t = ["test", "py315t"]
+# cupy315t = ["cupy315t", "py315t"]
