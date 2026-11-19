@@ -4,17 +4,21 @@ the results of the runs bit for bit.
 
 The sweep is the production path: `open_resources` and `iterate_sweep` over the
 ``single_tone`` function-generator source with the acquisition thread, the analysis in
-the foreground thread, and the sink in the thread pool, through `NoSink`. The captures
-are the ADA 3750 MHz cellular capture (`profiling_tools.CAPTURE`) with the ``cellular``
-analysis (`profiling_tools.ANALYSIS`), with a tone at a distinct frequency in each
-capture, so a result read from a stale or half-copied receive buffer differs from the
-result of the right capture. ``--buffers`` and ``--burst`` exercise the 2-deep pinned
-receive buffer pair and the burst re-read that `cast_iq` synchronizes against.
+the foreground thread, and the sink in the thread pool. The sink is `NoSink` by
+default; ``--sink zarr`` writes each run through the production `ZarrCaptureSink` into
+a directory store under ``--workdir``, which loads the sink thread with the dataset
+assembly, compression, and file writes of a sweep. The captures are the ADA 3750 MHz
+cellular capture (`profiling_tools.CAPTURE`) with the ``cellular`` analysis
+(`profiling_tools.ANALYSIS`), with a tone at a distinct frequency in each capture, so
+a result read from a stale or half-copied receive buffer differs from the result of
+the right capture. ``--buffers`` and ``--burst`` exercise the 2-deep pinned receive
+buffer pair and the burst re-read that `cast_iq` synchronizes against.
 
 Usage:
     pixi run -e cupy python tests/profiling/pipeline_sync.py
     pixi run -e cupy python tests/profiling/pipeline_sync.py --buffers 2 --burst 4 --repeat 20
     pixi run -e cupy python tests/profiling/pipeline_sync.py --no-trigger --captures 8
+    pixi run -e cupy python tests/profiling/pipeline_sync.py --sink zarr --captures 8 --repeat 5
     pixi run -e test39 python tests/profiling/pipeline_sync.py --backend numpy --captures 2 --duration 0.02
     nsys profile -t cuda,nvtx,osrt -o pipeline pixi run -e cupy python tests/profiling/pipeline_sync.py --captures 4 --repeat 1
 
@@ -49,7 +53,9 @@ import gc
 import logging
 import statistics
 import sys
+import tempfile
 import time
+from pathlib import Path
 from typing import Any, Literal, cast
 
 import numpy as np
@@ -136,14 +142,32 @@ class Run:
     """the variables that differ from the reference, with capture index and difference"""
 
 
+def make_sink(sweep: Any, store_path: Path | None) -> Any:
+    """return the sink of one run, not yet entered.
+
+    Args:
+        sweep: the sweep the resources were opened for
+        store_path: the directory store that a `ZarrCaptureSink` writes; None selects
+            `NoSink`
+    """
+    if store_path is None:
+        return ss.sinks.NoSink(sweep)
+    spec = ss.specs.ZarrSink(path=str(store_path), store='directory')
+    # the sink reads the source id from the lookup, so the resources must be open
+    return ss.sinks.ZarrCaptureSink(sweep.replace(sink=spec))
+
+
 def run_sweep(
     sweep: Any,
     collector: StopwatchCollector,
     resources: Any = None,
+    store_path: Path | None = None,
 ) -> tuple[Run, list]:
     """run `sweep` once and return the timing and the datasets.
 
     `resources` are open resources to run on; None opens and closes a set for the run.
+    `store_path` selects the sink as in `make_sink`; the timed region includes the
+    sink's close, which writes the rows still queued.
     """
     collector.times.clear()
     pool_before = pool_total_bytes()
@@ -153,11 +177,12 @@ def run_sweep(
     else:
         opened = contextlib.nullcontext(resources)
     with opened as res:
+        sink = make_sink(sweep, store_path)
         device_synchronize()
         collector.enabled = True
         t0 = time.perf_counter()
-        with nvtx_range('sweep'):
-            results = ss.iterate_sweep(res, sink=ss.sinks.NoSink(sweep))
+        with nvtx_range('sweep'), sink:
+            results = ss.iterate_sweep(res, sink=sink)
             for dd in results:
                 if isinstance(dd, ss.lib.compute.DelayedDataset):
                     datasets.append(ss.lib.compute.from_delayed(dd))
@@ -244,6 +269,18 @@ def main() -> int:
         action='store_true',
         help='open the resources once for every run instead of once per run',
     )
+    parser.add_argument(
+        '--sink',
+        choices=('none', 'zarr'),
+        default='none',
+        help='none: NoSink; zarr: the production ZarrCaptureSink into a directory store',
+    )
+    parser.add_argument(
+        '--workdir',
+        type=Path,
+        default=None,
+        help='directory for the --sink zarr stores (default: a new temporary directory)',
+    )
     args = parser.parse_args()
 
     select_backend(args.backend)
@@ -258,12 +295,20 @@ def main() -> int:
         f'{sample_rate / 1e6:g} MS/s, 2 ports, trigger {trigger}, '
         f'buffers {args.buffers}, burst {args.burst}'
     )
+    workdir: Path | None = None
+    if args.sink == 'zarr':
+        workdir = args.workdir or Path(tempfile.mkdtemp(prefix='pipeline-sync-'))
+        workdir.mkdir(parents=True, exist_ok=True)
+        print(f'sink: ZarrCaptureSink, directory stores under {workdir}')
+
+    def store_path(name: str) -> Path | None:
+        return None if workdir is None else workdir / f'{name}.zarr'
 
     quiet_sweep_loggers()
     collector = attach_stopwatch_collector()
 
     # the warmup run compiles the kernels, designs the windows, and fills the caches
-    run_sweep(sweep, collector)
+    run_sweep(sweep, collector, store_path=store_path('warmup'))
 
     print_header()
     runs: list[Run] = []
@@ -272,7 +317,9 @@ def main() -> int:
     shared: Any = ss.open_resources(sweep, None) if args.keep_open else None
     with shared if shared is not None else contextlib.nullcontext() as resources:
         for index in range(args.repeat):
-            run, datasets = run_sweep(sweep, collector, resources)
+            run, datasets = run_sweep(
+                sweep, collector, resources, store_path(f'run-{index}')
+            )
             if reference is None:
                 reference = datasets
             elif args.keep_open:
