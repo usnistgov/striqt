@@ -482,7 +482,8 @@ in `tests/conftest.py` does this for every test.
 ### Concurrency
 
 `analysis.util.compute_lock(array)` is an `RLock` taken only for cupy arrays, or when
-no array is passed. The lock serializes GPU work across threads.
+no array is passed. No code in `src/` acquires it. GPU work stays on the analysis
+thread by convention.
 
 `sensor/lib/util.py` provides the cooperative cancellation that the pipeline uses:
 

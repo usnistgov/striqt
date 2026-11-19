@@ -180,6 +180,11 @@ grep -rn "mark.xfail" tests --include='*.py' | wc -l   # reconcile with the ledg
 pixi run -e test315 ty check src                        # must stay clean
 ```
 
+`pixi run -e test315t pytest -q -p no:cacheprovider tests -rxX` runs the suite on the
+free-threaded interpreter. The run is optional, and a failure there is triaged against
+the free-threading items in `tests/xfail-audit.md` before it counts as a regression.
+Tests marked `free_threaded` skip on a GIL build.
+
 Account for every count delta: `passed` moves only by the arithmetic of folds, `xfailed`
 only by markers added or retired, and an equal drop in `passed` and `skipped` is the
 fingerprint of an `xp`-parametrized test disappearing. Keep new tests under about 0.3 s by
