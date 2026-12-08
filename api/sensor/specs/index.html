@@ -1077,17 +1077,6 @@
 </li>
         
           <li class="md-nav__item">
-  <a href="#striqt.sensor.specs.CaptureRemap" class="md-nav__link">
-    <span class="md-ellipsis">
-      <span class="md-typeset">
-        <code class="doc-symbol doc-symbol-toc doc-symbol-class"></code>&nbsp;CaptureRemap
-      </span>
-    </span>
-  </a>
-  
-</li>
-        
-          <li class="md-nav__item">
   <a href="#striqt.sensor.specs.CellChannel" class="md-nav__link">
     <span class="md-ellipsis">
       <span class="md-typeset">
@@ -2010,17 +1999,6 @@
     <span class="md-ellipsis">
       <span class="md-typeset">
         <code class="doc-symbol doc-symbol-toc doc-symbol-class"></code>&nbsp;CapturePlan
-      </span>
-    </span>
-  </a>
-  
-</li>
-        
-          <li class="md-nav__item">
-  <a href="#striqt.sensor.specs.CaptureRemap" class="md-nav__link">
-    <span class="md-ellipsis">
-      <span class="md-typeset">
-        <code class="doc-symbol doc-symbol-toc doc-symbol-class"></code>&nbsp;CaptureRemap
       </span>
     </span>
   </a>
@@ -2980,8 +2958,7 @@ blocks until a buffer slot is free and is never dropped.</p>
 
         <p>the spec of an action that runs a sequence of captures expanded from loops.</p>
 <p>The <code>loops</code> are expanded over <code>captures</code> into the sequence of captures run by
-the action, and the <code>adjust_captures</code> values for <code>'defaults'</code> and for the id
-of the open source are applied to each expanded capture. Construction rejects a
+the action. Construction rejects a
 <code>Repeat</code> loop that is not the outermost entry, 2 loops over the same field, and
 a capture loop over a field that the <code>captures</code> entries set to different values.</p>
 
@@ -3003,86 +2980,28 @@ a capture loop over a field that the <code>captures</code> entries set to differ
 
 
 
-<div class="doc doc-object doc-attribute">
 
 
 
-<h4 id="striqt.sensor.specs.CapturePlan.adjust_captures" class="doc doc-heading">
-<code class="doc-symbol doc-symbol-heading doc-symbol-attribute"></code>            <span class="doc doc-object-name doc-attribute-name">adjust_captures</span>
+<div class="doc doc-object doc-function">
 
 
-  <span class="doc doc-labels">
-      <small class="doc doc-label doc-label-class-attribute"><code>class-attribute</code></small>
-      <small class="doc doc-label doc-label-instance-attribute"><code>instance-attribute</code></small>
-  </span>
+<h4 id="striqt.sensor.specs.CapturePlan.capture_adjuster" class="doc doc-heading">
+<code class="doc-symbol doc-symbol-heading doc-symbol-method"></code>            <span class="doc doc-object-name doc-function-name">capture_adjuster</span>
 
-<a href="#striqt.sensor.specs.CapturePlan.adjust_captures" class="headerlink" title="Permanent link">&para;</a></h4>
-<div class="doc-signature highlight"><pre><span></span><code><a id="__codelineno-0-1" name="__codelineno-0-1" href="#__codelineno-0-1"></a><span class="n">adjust_captures</span><span class="p">:</span> <span class="nb">dict</span><span class="p">[</span><span class="nb">str</span> <span class="o">|</span> <span class="n">one</span> <span class="n">of</span> <span class="p">[</span><span class="s1">'defaults'</span><span class="p">],</span> <span class="nb">dict</span><span class="p">[</span><span class="nb">str</span><span class="p">,</span> <span class="n">CaptureRemap</span> <span class="o">|</span> <span class="nb">float</span> <span class="o">|</span> <span class="nb">int</span> <span class="o">|</span> <span class="nb">str</span> <span class="o">|</span> <span class="nb">bool</span> <span class="o">|</span> <span class="kc">None</span><span class="p">]]</span> <span class="o">=</span> <span class="n"><span title="msgspec">msgspec</span></span><span class="o">.</span><span class="n"><span title="msgspec.field">field</span></span><span class="p">(</span><span class="n"><span title="msgspec.field(default_factory)">default_factory</span></span><span class="o">=</span><span class="n"><span title="dict">dict</span></span><span class="p">)</span>
+
+<a href="#striqt.sensor.specs.CapturePlan.capture_adjuster" class="headerlink" title="Permanent link">&para;</a></h4>
+<div class="doc-signature highlight"><pre><span></span><code><a id="__codelineno-0-1" name="__codelineno-0-1" href="#__codelineno-0-1"></a><span class="nf">capture_adjuster</span><span class="p">()</span> <span class="o">-&gt;</span> <span class="n"><span title="typing.Optional">Optional</span></span><span class="p">[</span><span class="n"><span title="striqt.sensor.specs.sequencing.CaptureAdjuster">CaptureAdjuster</span></span><span class="p">]</span>
 </code></pre></div>
 
     <div class="doc doc-contents ">
 
-        <p>Remaps of capture fields by source id (or 'defaults'), keyed by the value of another capture field; lookup keys are converted to the type of the keyed field</p>
+        <p>return the <code>CaptureAdjuster</code> applied to each expanded capture, or None.</p>
+
 
     </div>
 
 </div>
-
-
-
-
-
-
-  </div>
-
-    </div>
-
-</div>
-
-<div class="doc doc-object doc-class">
-
-
-
-<h3 id="striqt.sensor.specs.CaptureRemap" class="doc doc-heading">
-<code class="doc-symbol doc-symbol-heading doc-symbol-class"></code>            <span class="doc doc-object-name doc-class-name">CaptureRemap</span>
-
-
-<a href="#striqt.sensor.specs.CaptureRemap" class="headerlink" title="Permanent link">&para;</a></h3>
-
-
-    <div class="doc doc-contents ">
-            <p class="doc doc-class-bases">
-              Bases: <code><a class="autorefs autorefs-internal" title="            SpecBase (striqt.analysis.specs.SpecBase)" href="../../analysis/specs/#striqt.analysis.specs.SpecBase">SpecBase</a></code></p>
-
-
-
-        <p>an entry of the <code>adjust_captures</code> block: a capture field set by lookup from the value of other capture fields.</p>
-<p>The key names one or more fields of the capture after the loop point is applied,
-and the lookup maps each key value (a tuple, or its JSON array string in YAML,
-for several key fields) to the value of the adjusted field. A key value absent
-from the lookup takes the default when one is set; otherwise the field is left
-unset for an optional remap, and the spec is rejected for a required one.</p>
-
-
-
-
-
-
-
-
-
-
-
-<div class="doc doc-children">
-
-
-
-
-
-
-
-
-
 
 
 
@@ -5063,30 +4982,6 @@ half the step.</p>
 
 
 
-<div class="doc doc-object doc-attribute">
-
-
-
-<h4 id="striqt.sensor.specs.List.values" class="doc doc-heading">
-<code class="doc-symbol doc-symbol-heading doc-symbol-attribute"></code>            <span class="doc doc-object-name doc-attribute-name">values</span>
-
-
-  <span class="doc doc-labels">
-      <small class="doc doc-label doc-label-instance-attribute"><code>instance-attribute</code></small>
-  </span>
-
-<a href="#striqt.sensor.specs.List.values" class="headerlink" title="Permanent link">&para;</a></h4>
-<div class="doc-signature highlight"><pre><span></span><code><a id="__codelineno-0-1" name="__codelineno-0-1" href="#__codelineno-0-1"></a><span class="n">values</span><span class="p">:</span> <span class="nb">tuple</span><span class="p">[</span><span class="nb">dict</span><span class="p">[</span><span class="nb">str</span> <span class="o">|</span> <span class="n">one</span> <span class="n">of</span> <span class="p">[</span><span class="s1">'defaults'</span><span class="p">],</span> <span class="nb">dict</span><span class="p">[</span><span class="nb">str</span><span class="p">,</span> <span class="n">CaptureRemap</span> <span class="o">|</span> <span class="nb">float</span> <span class="o">|</span> <span class="nb">int</span> <span class="o">|</span> <span class="nb">str</span> <span class="o">|</span> <span class="nb">bool</span> <span class="o">|</span> <span class="kc">None</span><span class="p">]]</span> <span class="o">|</span> <span class="nb">str</span> <span class="o">|</span> <span class="nb">float</span> <span class="o">|</span> <span class="nb">int</span> <span class="o">|</span> <span class="nb">bool</span> <span class="o">|</span> <span class="kc">None</span><span class="p">,</span> <span class="o">...</span><span class="p">]</span>
-</code></pre></div>
-
-    <div class="doc doc-contents ">
-
-        <p>Source UUID string</p>
-
-    </div>
-
-</div>
-
 
 
 
@@ -5593,9 +5488,11 @@ reset at the start of the capture.</p>
 <a id="__codelineno-0-4" name="__codelineno-0-4" href="#__codelineno-0-4"></a>    <span class="n">peripherals</span><span class="p">:</span> <span class="n"><span title="type">type</span></span><span class="p">[</span><span class="n"><span title="striqt.sensor.lib.typing.SP">SP</span></span><span class="p">],</span>
 <a id="__codelineno-0-5" name="__codelineno-0-5" href="#__codelineno-0-5"></a>    <span class="n">init_like</span><span class="p">:</span> <span class="n"><span title="typing.Callable">Callable</span></span><span class="p">[</span><span class="n"><span title="striqt.sensor.lib.typing.PS">PS</span></span><span class="p">,</span> <span class="n"><span title="typing.Any">Any</span></span><span class="p">],</span>
 <a id="__codelineno-0-6" name="__codelineno-0-6" href="#__codelineno-0-6"></a>    <span class="n">arm_like</span><span class="p">:</span> <span class="n"><span title="typing.Callable">Callable</span></span><span class="p">[</span><span class="n"><span title="striqt.sensor.lib.typing.PC">PC</span></span><span class="p">,</span> <span class="n"><span title="typing.Any">Any</span></span><span class="p">],</span>
-<a id="__codelineno-0-7" name="__codelineno-0-7" href="#__codelineno-0-7"></a>    <span class="n">action</span><span class="p">:</span> <span class="n"><span title="type">type</span></span><span class="p">[</span><span class="n"><a class="autorefs autorefs-internal" title="            ActionSpec (striqt.sensor.specs.structs.ActionSpec)" href="./#striqt.sensor.specs.ActionSpec">ActionSpec</a></span><span class="p">[</span><span class="n"><span title="striqt.sensor.lib.typing.SS">SS</span></span><span class="p">,</span> <span class="n"><span title="striqt.sensor.lib.typing.SP">SP</span></span><span class="p">,</span> <span class="n"><span title="striqt.sensor.lib.typing.SA">SA</span></span><span class="p">]]</span> <span class="o">=</span> <span class="n"><a class="autorefs autorefs-internal" title="            Sweep (striqt.sensor.specs.structs.Sweep)" href="./#striqt.sensor.specs.Sweep">Sweep</a></span><span class="p">,</span>
-<a id="__codelineno-0-8" name="__codelineno-0-8" href="#__codelineno-0-8"></a>    <span class="n">analysis</span><span class="p">:</span> <span class="n"><span title="type">type</span></span><span class="p">[</span><span class="n"><span title="striqt.sensor.lib.typing.SA">SA</span></span><span class="p">]</span> <span class="o">=</span> <span class="n"><span title="typing.cast">cast</span></span><span class="p">(</span><span class="s1">'type[SA]'</span><span class="p">,</span> <span class="n"><a class="autorefs autorefs-internal" title="            BuiltinAnalyses (striqt.analysis.specs.BuiltinAnalyses)" href="../../analysis/specs/#striqt.analysis.specs.BuiltinAnalyses">BuiltinAnalyses</a></span><span class="p">),</span>
-<a id="__codelineno-0-9" name="__codelineno-0-9" href="#__codelineno-0-9"></a><span class="p">)</span>
+<a id="__codelineno-0-7" name="__codelineno-0-7" href="#__codelineno-0-7"></a>    <span class="n">action</span><span class="p">:</span> <span class="n"><span title="typing.Optional">Optional</span></span><span class="p">[</span>
+<a id="__codelineno-0-8" name="__codelineno-0-8" href="#__codelineno-0-8"></a>        <span class="n"><span title="type">type</span></span><span class="p">[</span><span class="n"><a class="autorefs autorefs-internal" title="            ActionSpec (striqt.sensor.specs.structs.ActionSpec)" href="./#striqt.sensor.specs.ActionSpec">ActionSpec</a></span><span class="p">[</span><span class="n"><span title="striqt.sensor.lib.typing.SS">SS</span></span><span class="p">,</span> <span class="n"><span title="striqt.sensor.lib.typing.SP">SP</span></span><span class="p">,</span> <span class="n"><span title="striqt.sensor.lib.typing.SA">SA</span></span><span class="p">]]</span>
+<a id="__codelineno-0-9" name="__codelineno-0-9" href="#__codelineno-0-9"></a>    <span class="p">]</span> <span class="o">=</span> <span class="kc">None</span><span class="p">,</span>
+<a id="__codelineno-0-10" name="__codelineno-0-10" href="#__codelineno-0-10"></a>    <span class="n">analysis</span><span class="p">:</span> <span class="n"><span title="type">type</span></span><span class="p">[</span><span class="n"><span title="striqt.sensor.lib.typing.SA">SA</span></span><span class="p">]</span> <span class="o">=</span> <span class="n"><span title="typing.cast">cast</span></span><span class="p">(</span><span class="s1">'type[SA]'</span><span class="p">,</span> <span class="n"><a class="autorefs autorefs-internal" title="            BuiltinAnalyses (striqt.analysis.specs.BuiltinAnalyses)" href="../../analysis/specs/#striqt.analysis.specs.BuiltinAnalyses">BuiltinAnalyses</a></span><span class="p">),</span>
+<a id="__codelineno-0-11" name="__codelineno-0-11" href="#__codelineno-0-11"></a><span class="p">)</span>
 </code></pre></div>
 
     <div class="doc doc-contents ">
@@ -5760,12 +5657,13 @@ alone</p>
   </span>
 
 <a href="#striqt.sensor.specs.Schema.action" class="headerlink" title="Permanent link">&para;</a></h4>
-<div class="doc-signature highlight"><pre><span></span><code><a id="__codelineno-0-1" name="__codelineno-0-1" href="#__codelineno-0-1"></a><span class="n">action</span><span class="p">:</span> <span class="n"><span title="type">type</span></span><span class="p">[</span><span class="n"><a class="autorefs autorefs-internal" title="            ActionSpec (striqt.sensor.specs.structs.ActionSpec)" href="./#striqt.sensor.specs.ActionSpec">ActionSpec</a></span><span class="p">[</span><span class="n"><span title="striqt.sensor.lib.typing.SS">SS</span></span><span class="p">,</span> <span class="n"><span title="striqt.sensor.lib.typing.SP">SP</span></span><span class="p">,</span> <span class="n"><span title="striqt.sensor.lib.typing.SA">SA</span></span><span class="p">]]</span> <span class="o">=</span> <span class="n"><span title="striqt.sensor.specs.structs">structs</span></span><span class="o">.</span><span class="n"><a class="autorefs autorefs-internal" title="            Sweep (striqt.sensor.specs.structs.Sweep)" href="./#striqt.sensor.specs.Sweep">Sweep</a></span>
+<div class="doc-signature highlight"><pre><span></span><code><a id="__codelineno-0-1" name="__codelineno-0-1" href="#__codelineno-0-1"></a><span class="n">action</span><span class="p">:</span> <span class="n"><span title="typing.Optional">Optional</span></span><span class="p">[</span><span class="n"><span title="type">type</span></span><span class="p">[</span><span class="n"><a class="autorefs autorefs-internal" title="            ActionSpec (striqt.sensor.specs.structs.ActionSpec)" href="./#striqt.sensor.specs.ActionSpec">ActionSpec</a></span><span class="p">[</span><span class="n"><span title="striqt.sensor.lib.typing.SS">SS</span></span><span class="p">,</span> <span class="n"><span title="striqt.sensor.lib.typing.SP">SP</span></span><span class="p">,</span> <span class="n"><span title="striqt.sensor.lib.typing.SA">SA</span></span><span class="p">]]]</span> <span class="o">=</span> <span class="kc">None</span>
 </code></pre></div>
 
     <div class="doc doc-contents ">
 
-        <p>the action spec type of the binding</p>
+        <p>the action spec type of the binding; None selects <code>LegacySweep</code>, unless
+<code>Sensor.sweep_spec_cls</code> names an action spec type</p>
 
     </div>
 
