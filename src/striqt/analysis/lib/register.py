@@ -297,6 +297,20 @@ def signal_trigger(
     return wrapper
 
 
+def hint_keywords(
+    func: Callable[P, Any],
+) -> Callable[[WrappedAnalysis[..., R]], WrappedAnalysis[P, R]]:
+    """type the keywords of the decorated measurement wrapper as the parameters of `func`.
+
+    The decorator is applied above `measurement` and returns the wrapper unchanged.
+
+    Args:
+        func: the callable with the keyword signature to expose, the spec type of
+            the measurement
+    """
+    return lambda f: f
+
+
 def _select_input(
     iq: Array | AcquiredIQ, *, prefer_filtered: bool, prefer_aligned: bool
 ) -> Array:

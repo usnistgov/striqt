@@ -84,8 +84,8 @@ write that instance: the decorators `measurement`, `coordinates`, and
 `signal_trigger`, and the services `validate_group`, `group_tolerances`,
 `cache_context`, and `check_group_registered`. No function takes a registry argument,
 and the instance is modified in place and never rebound. The public module
-`striqt.analysis.register` re-exports the 3 decorators and `KwArgCache` and defines
-`hint_keywords`; the instance and the services are not public API. Every measurement
+`striqt.analysis.register` re-exports the 3 decorators, `hint_keywords`, and
+`KwArgCache`; the instance and the services are not public API. Every measurement
 module decorates through `from .. import register`. Code that reads the registry
 (`striqt.sensor`, `striqt.figures`, the tests, the docs generator) imports
 `striqt.analysis.lib.register`. A test that registers a measurement takes the

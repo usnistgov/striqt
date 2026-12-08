@@ -1152,7 +1152,7 @@ def test_the_registry_object_is_not_in_the_public_namespace():
     reached through `striqt.analysis.lib.register` only."""
     assert sa.register.__name__ == 'striqt.analysis.register'
     assert not hasattr(sa, 'registry')
-    for name in ('measurement', 'coordinates', 'signal_trigger'):
+    for name in ('measurement', 'coordinates', 'signal_trigger', 'hint_keywords'):
         assert getattr(sa.register, name) is getattr(register, name)
         assert getattr(sa.register, name).__name__ == name
     assert sa.register.KwArgCache is register.KwArgCache
