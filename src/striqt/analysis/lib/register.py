@@ -193,10 +193,8 @@ def coordinates(
         dtype: numpy dtype of the coordinate values
         standard_name: the short noun phrase that names the coordinate, stored
             as the `standard_name` attr
-        units: the units of the values, stored as the `units` attr, or None to
-            omit the attr; a power form (`striqt.waveform.units.DB_POWER`,
-            `POWER`, or `AMPLITUDE`) is resolved into the `power_units` of the
-            acquisition when the output is built
+        units: the `units` attr of the coordinate, a literal unit or a
+            `striqt.waveform.units` power form; None leaves the `units` attr unset
         dims: the dimension names of the coordinate, or a single name; None
             selects one dimension with the name of the coordinate
 
@@ -466,10 +464,8 @@ def measurement(
             stored as the `standard_name` attr
         long_name: the sentence-case title of the measurement for a plot or a
             menu, stored as the `long_name` attr
-        units: the units of the output values, stored as the `units` attr, or
-            None to omit the attr; a power form (`striqt.waveform.units.DB_POWER`,
-            `POWER`, or `AMPLITUDE`) is resolved into the `power_units` of the
-            acquisition when the output is built
+        units: the `units` attr of the output, a literal unit or a
+            `striqt.waveform.units` power form; None leaves the `units` attr unset
         dims: the dimension names of the output axes after ``port``, or a single
             name; None or ``()`` selects the dimensions that `coord_factories`
             declare, in order
