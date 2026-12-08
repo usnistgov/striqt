@@ -77,15 +77,20 @@ as before.
 ## The measurement registry
 
 `analysis/lib/register.py` defines `AnalysisRegistry`, a dict keyed by spec type, and
-the live instance `register.registry`. `measurements/shared.py` re-exports the
-instance, and every measurement module decorates with the instance.
+the single instance `registry`. The instance is not public API. The public module
+`striqt.analysis.register` defines the decorators `measurement`, `coordinates`,
+`signal_trigger`, and `hint_keywords` as functions that write to the instance, and
+re-exports `KwArgCache`. Every measurement module decorates through
+`from .. import register`. Code that reads the registry (`striqt.sensor`,
+`striqt.figures`, the tests, the docs generator) imports the instance from
+`striqt.analysis.lib.register`.
 
 A measurement is declared by decorating a function with
-`@registry.measurement(spec_type=..., dtype=..., coord_factories=[...])`. A
-coordinate factory is declared with `@registry.coordinates(...)`. The decorator
+`@register.measurement(spec_type=..., dtype=..., coord_factories=[...])`. A
+coordinate factory is declared with `@register.coordinates(...)`. The decorator
 wraps the function so that the wrapper accepts the fields of the spec as keyword
 arguments, validates the fields, and returns a `DelayedDataArray`
-(`analysis/lib/dataarrays.py`). The `@hint_keywords(spec_type)` stacked above the
+(`analysis/lib/dataarrays.py`). The `@register.hint_keywords(spec_type)` stacked above the
 registration is an identity at runtime that gives the type checker the fields of the
 spec as keyword parameters. The docstring of the measurement carries three
 placeholders that the decorator fills at registration: `{args}` with the `Meta`
@@ -131,8 +136,8 @@ measurements.
 The `analysis:` block of a sweep YAML validates against the analysis group of the
 binding, `Schema.analysis`, which defaults to `BuiltinAnalyses`. A binding can
 restrict the block to a subset of the registered measurements, or name a measurement
-that an extension registers with `sa.registry.measurement`. `bind_sensor` runs
-`register.check_group_registered` on the group. The check requires:
+that an extension registers with `sa.register.measurement`. `bind_sensor` runs
+`check_group_registered` (`analysis/lib/register.py`) on the group. The check requires:
 
 - every field is an `Optional` registered spec type with default `None`;
 - every field is named by the registered measurement name;
@@ -140,7 +145,7 @@ that an extension registers with `sa.registry.measurement`. `bind_sensor` runs
 
 Adding a built-in measurement means registering the measurement in a module that
 `analysis/measurements/__init__.py` imports, and adding a field for the measurement
-to `BuiltinAnalyses`. `register.check_group_fields` runs at the end of that
+to `BuiltinAnalyses`. `check_group_fields` (`analysis/lib/register.py`) runs at the end of that
 `__init__` and fails the import when the registry and the struct disagree.
 
 `Source.signal_trigger` is a trigger name or a `BuiltinTriggers` with exactly one
@@ -161,7 +166,7 @@ Three registry features matter when reading a measurement module.
   `_cached_spectrogram` in `measurements/spectrum.py`, and the PSS and SSS
   measurements share `ssb_iq_cache`. Caches are scoped by
   `registry.cache_context(capture)`, which the sensor wraps around each capture.
-- **`prefer_filtered=` / `prefer_aligned=`.** `registry.measurement` records the two
+- **`prefer_filtered=` / `prefer_aligned=`.** `register.measurement` records the two
   keywords on `AnalysisInfo`, and the registry wrapper selects the body input `x`
   before the call. An array passes through. An `AcquiredIQ` answers through
   `AcquiredIQ.preprocess`. That cached property returns a `Preprocessor`. The
@@ -174,12 +179,12 @@ Three registry features matter when reading a measurement module.
   SSS sync detectors and correlations register both False, and the cyclic
   autocorrelation registers `prefer_aligned=False`. The power measurements and
   `iq_waveform` take the defaults. A `signal_trigger` measurement must register
-  `prefer_aligned=False`; `registry.signal_trigger` rejects a `prefer_aligned=True`
+  `prefer_aligned=False`; `register.signal_trigger` rejects a `prefer_aligned=True`
   registration at import.
   `KwArgCache` keys each entry on the identity of the selected array as well as the
   capture and kwargs. Measurements that share an intermediate through a cache must
   register the same preferences.
-- **`registry.signal_trigger`** (`AlignmentSourceRegistry`). The decorator registers
+- **`register.signal_trigger`** (`AlignmentSourceRegistry`). The decorator registers
   a measurement as a start-of-waveform detector. `Trigger` runs the measurement
   with `as_xarray=False`. The sensor uses the returned lags to align captures when a
   source spec sets `signal_trigger:` (`cellular_5g_pss_sync`,

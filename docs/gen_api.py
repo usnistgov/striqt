@@ -62,7 +62,7 @@ def _in_submodule(obj: Any, *parts: str) -> bool:
 
 
 def _is_measurement(name: str, obj: Any) -> bool:
-    from striqt.analysis import registry
+    from striqt.analysis.lib.register import registry
 
     return any(info.func is obj for info in registry.values())
 
@@ -128,13 +128,24 @@ PAGES: tuple[Page, ...] = (
             Group(
                 'Evaluation and storage',
                 'Evaluation of measurement specs against IQ captures into xarray '
-                'objects, the measurement registry, and zarr stores.',
+                'objects, and zarr stores.',
             ),
             Group(
                 'Measurements',
                 'The registered measurements, each evaluated from an IQ capture into '
                 'one `xarray.DataArray`.',
                 _is_measurement,
+            ),
+        ),
+    ),
+    Page(
+        'analysis/register.md',
+        'striqt.analysis.register',
+        (
+            Group(
+                None,
+                'Decorators that register measurements, coordinate factories, and '
+                'signal triggers, for the built-in measurements and for extensions.',
             ),
         ),
     ),
