@@ -370,28 +370,24 @@ class AnalysisInfo:
 class Registry:
     """the measurements, coordinate factories, and signal triggers registered in a process.
 
-    The decorators `measurement`, `coordinates`, and `signal_trigger` add entries at
-    import of the module that defines each decorated function. The containers are
-    modified in place for the life of the process.
+    The containers are modified in place, and the module-level instance is never
+    replaced.
     """
 
     measurements: dict[type[specs.Analysis], AnalysisInfo] = dataclasses.field(
         default_factory=dict
     )
-    """the registration of each measurement, keyed by spec type"""
     names: set[str] = dataclasses.field(default_factory=set)
     """the function name of each registered measurement"""
     caches: dict[AnalysisFunc, list[KwArgCache]] = dataclasses.field(
         default_factory=dict
     )
-    """the caches listed by each measurement wrapper registered with ``caches=``"""
+    """the ``caches=`` argument of each measurement, keyed by the measurement wrapper"""
     coordinates: dict[CoordFunc, CoordInfo] = dataclasses.field(default_factory=dict)
-    """the registration of each coordinate factory, keyed by the factory"""
     signal_trigger: dict[str | Callable, SyncInfo] = dataclasses.field(
         default_factory=dict
     )
-    """the registration of each signal trigger, keyed by both the measurement wrapper
-    and its name"""
+    """each trigger is stored under 2 keys, the measurement wrapper and its name"""
     parameter_defaults: dict[str, Any] = dataclasses.field(default_factory=dict)
     """the coordinate default of each spec field name, or None for a field type
     without a coordinate form"""
@@ -729,8 +725,9 @@ def cache_context(
 
     Args:
         capture: the capture under evaluation, passed to `callback`
-        callback: called as ``callback(cache, capture, result, **kws)`` when a cache
-            stores a result, or None for no call
+        callback: called as ``callback(cache=..., capture=..., result=..., **kwargs)``
+            after each call that runs a cached function, with `kwargs` the keywords
+            of that call; None for no call
 
     Yields:
         the `contextlib.ExitStack` that holds the entered caches; the caches are
