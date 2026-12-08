@@ -1,5 +1,6 @@
 from __future__ import annotations as __
 
+import dataclasses
 import typing
 from fractions import Fraction
 from math import ceil
@@ -797,7 +798,8 @@ class SlotBySymbol(typing.TypedDict):
     s: str | None
 
 
-class NormalizedTDDSlotConfig(typing.NamedTuple):
+@dataclasses.dataclass(frozen=True, eq=False)
+class NormalizedTDDSlotConfig:
     frame_slots: str
     special_symbols: str | None
     code_maps: dict[str, dict[str, float]]
@@ -1425,7 +1427,8 @@ def _resource_grid_spectrogram_spec(
     )
 
 
-class ResourceGridSizing(typing.NamedTuple):
+@dataclasses.dataclass(frozen=True)
+class ResourceGridSizing:
     """the frame layout and STFT sizing of one capture under a resource grid spec."""
 
     frame_slots: str

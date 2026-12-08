@@ -9,7 +9,7 @@ import dataclasses
 import functools
 import typing
 from fractions import Fraction
-from typing import TYPE_CHECKING, Any, Callable, Literal, NamedTuple, cast
+from typing import TYPE_CHECKING, Any, Callable, Literal, cast
 
 import msgspec
 
@@ -156,12 +156,13 @@ class KwArgCache:
         self.clear()
 
 
-class CoordInfo(NamedTuple):
+@dataclasses.dataclass(frozen=True, eq=False)
+class CoordInfo:
     name: str
     func: CoordFunc
     dtype: DTypeLike
     dims: tuple[str, ...] = ()
-    attrs: dict = {}  # noqa: RUF012
+    attrs: dict = dataclasses.field(default_factory=dict)
 
 
 def _registered_attrs(standard_name: str, units: str | None) -> dict[str, str]:
@@ -234,7 +235,8 @@ def coordinates(
     return wrapper
 
 
-class SyncInfo(NamedTuple):
+@dataclasses.dataclass(frozen=True, eq=False)
+class SyncInfo:
     name: str
     func: WrappedAnalysis
     lag_coord_func: CoordFunc
@@ -338,7 +340,8 @@ AnalysisValidator = Callable[['specs.AnalysisCapture', Any], Any]
 AnalysisTolerance = Callable[..., 'specs.Tolerance']
 
 
-class AnalysisInfo(NamedTuple):
+@dataclasses.dataclass(frozen=True, eq=False)
+class AnalysisInfo:
     name: str
     func: AnalysisFunc
     coord_factories: tuple[CoordFunc, ...]

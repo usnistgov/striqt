@@ -13,7 +13,7 @@ import itertools
 import math
 from collections import ChainMap, defaultdict
 from collections.abc import Hashable, Iterable, Mapping
-from typing import TYPE_CHECKING, Any, NamedTuple, Optional, cast
+from typing import TYPE_CHECKING, Any, Optional, cast
 
 import msgspec
 
@@ -35,7 +35,8 @@ if TYPE_CHECKING:
 # %% loop expansion
 
 
-class CaptureOrigin(NamedTuple):
+@dataclasses.dataclass(frozen=True)
+class CaptureOrigin:
     """the place in a sweep specification that produced an expanded capture."""
 
     capture_index: int
@@ -419,7 +420,9 @@ def _expand_capture_loops_with_origins(
         origins = [o for _, o in keep]
 
     # the position in the returned tuple is known only after the nyquist filter
-    numbered = tuple(o._replace(capture_index=i) for i, o in enumerate(origins))
+    numbered = tuple(
+        CaptureOrigin(i, o.spec_index, o.loop_points) for i, o in enumerate(origins)
+    )
 
     return expanded, numbered
 

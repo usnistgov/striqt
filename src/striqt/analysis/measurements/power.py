@@ -1,5 +1,6 @@
 from __future__ import annotations as __
 
+import dataclasses
 import typing
 from typing import Any
 
@@ -15,7 +16,8 @@ if typing.TYPE_CHECKING:
 
 
 # %% channel_power_time_series
-class ChannelPowerBinning(typing.NamedTuple):
+@dataclasses.dataclass(frozen=True)
+class ChannelPowerBinning:
     """the detector binning of one capture."""
 
     bin_size: int

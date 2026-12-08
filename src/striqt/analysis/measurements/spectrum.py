@@ -1,8 +1,9 @@
 from __future__ import annotations as __
 
+import dataclasses
 import math
 import typing
-from typing import Any, Literal, NamedTuple, Optional
+from typing import Any, Literal, Optional
 
 import striqt.waveform as sw
 
@@ -18,7 +19,8 @@ if typing.TYPE_CHECKING:
 
 
 # %% STFT sizing and the shared spectrogram cache
-class SpectrogramSizing(NamedTuple):
+@dataclasses.dataclass(frozen=True)
+class SpectrogramSizing:
     """the STFT sizing of one capture under a spectrogram spec."""
 
     nfft: int
