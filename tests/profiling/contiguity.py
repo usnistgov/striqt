@@ -371,7 +371,7 @@ def profile_measurement(
     raw = build_raw(setup, xp)
     name = 'channel_power_time_series'
     spec = getattr(setup.analysis, name)
-    info = analysis_registry[type(spec)]
+    info = analysis_registry.measurements[type(spec)]
     kws = setup.analysis.to_dict()[name]
     capture = setup.capture
 

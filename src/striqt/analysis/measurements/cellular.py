@@ -204,7 +204,7 @@ def get_5g_ssb_spans(
     The band centered at `frequency_offset` (in Hz from the capture center) is
     shifted to 0 Hz and resampled from `capture.sample_rate` to `sample_rate` over
     the first ``corr_size`` samples of each synchronization block. Inside a
-    `registry.cache_context`,
+    `cache_context`,
     `ssb_iq_cache` returns the stored result for the same `iq` object, `capture`,
     `spec`, and `kind`.
 

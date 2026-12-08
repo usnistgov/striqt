@@ -2,7 +2,7 @@
 tolerance walks over an analysis group, and the contract every registered measurement
 follows (dtype, dims, coords, and attrs reach the DataArray).
 
-The hook tests build a private `AnalysisRegistry`.
+The hook tests register toy measurements under `isolated_analysis_registry`.
 """
 
 from __future__ import annotations
@@ -45,15 +45,15 @@ class ToyGroup(sa.specs.AnalysisGroup, frozen=True, kw_only=True, omit_defaults=
 
 
 def build_registry(validate=None, *, spec_type=ToySpec, calls=None, tolerance=None):
-    """return a registry with one measurement of `spec_type`, and the wrapped
-    measurement.
+    """register one measurement of `spec_type`, and return the registry and the
+    wrapped measurement.
 
     When `calls` is a list, each run of the measurement body appends
     ``('body', capture, kwargs)``.
     """
-    registry = register.AnalysisRegistry()
+    registry = register.registry
 
-    @registry.measurement(
+    @register.measurement(
         spec_type,
         dtype='float32',
         standard_name='Toy',
@@ -74,12 +74,12 @@ def build_registry(validate=None, *, spec_type=ToySpec, calls=None, tolerance=No
 
 
 def build_preference_registry(**preferences: bool):
-    """return a registry with one `ToySpec` measurement registered with `preferences`,
+    """register one `ToySpec` measurement with `preferences`, and return the registry,
     the wrapped measurement, and the list of arrays passed to the body."""
-    registry = register.AnalysisRegistry()
+    registry = register.registry
     received = []
 
-    @registry.measurement(
+    @register.measurement(
         ToySpec,
         dtype='complex64',
         standard_name='Toy',
@@ -102,12 +102,14 @@ def build_preference_registry(**preferences: bool):
     ],
     ids=['default', 'explicit'],
 )
+@pytest.mark.usefixtures('isolated_analysis_registry')
 def test_registration_records_the_preferences(preferences, expected):
     registry, _, _ = build_preference_registry(**preferences)
-    info = registry[ToySpec]
+    info = registry.measurements[ToySpec]
     assert (info.prefer_filtered, info.prefer_aligned) == expected
 
 
+@pytest.mark.usefixtures('isolated_analysis_registry')
 def test_the_wrapper_hands_the_body_the_preprocessed_array():
     _, toy, received = build_preference_registry(
         prefer_filtered=False, prefer_aligned=True
@@ -122,6 +124,7 @@ def test_the_wrapper_hands_the_body_the_preprocessed_array():
     assert np.array_equal(body_input, x + 1)
 
 
+@pytest.mark.usefixtures('isolated_analysis_registry')
 def test_the_wrapper_passes_a_bare_array_through():
     _, toy, received = build_preference_registry(prefer_filtered=False)
     x = np.arange(8, dtype='complex64').reshape(1, 8)
@@ -132,6 +135,7 @@ def test_the_wrapper_passes_a_bare_array_through():
     assert body_input is x
 
 
+@pytest.mark.usefixtures('isolated_analysis_registry')
 def test_signal_trigger_rejects_a_measurement_that_prefers_aligned_input():
     registry, toy, _ = build_preference_registry(prefer_aligned=True)
 
@@ -139,23 +143,25 @@ def test_signal_trigger_rejects_a_measurement_that_prefers_aligned_input():
         return np.arange(2)
 
     with pytest.raises(ValueError, match='prefer_aligned=False'):
-        registry.signal_trigger(ToySpec, lag_coord_func=lag)(toy)
-    assert not registry.signal_trigger
+        register.signal_trigger(ToySpec, lag_coord_func=lag)(toy)
+    assert 'toy' not in registry.signal_trigger
 
 
+@pytest.mark.usefixtures('isolated_analysis_registry')
 def test_signal_trigger_accepts_a_measurement_that_prefers_unaligned_input():
     registry, toy, _ = build_preference_registry(prefer_aligned=False)
 
     def lag(capture, spec):
         return np.arange(2)
 
-    registry.signal_trigger(ToySpec, lag_coord_func=lag)(toy)
+    register.signal_trigger(ToySpec, lag_coord_func=lag)(toy)
     assert registry.signal_trigger[toy].meas_spec_type is ToySpec
 
 
 # %% validate= on measurement registration
 
 
+@pytest.mark.usefixtures('isolated_analysis_registry')
 def test_validate_receives_the_projected_capture_and_the_decoded_spec():
     seen = []
 
@@ -171,6 +177,7 @@ def test_validate_receives_the_projected_capture_and_the_decoded_spec():
     assert spec == ToySpec(nfft=16)
 
 
+@pytest.mark.usefixtures('isolated_analysis_registry')
 def test_validate_runs_before_the_measurement_body():
     calls = []
 
@@ -183,6 +190,7 @@ def test_validate_runs_before_the_measurement_body():
     assert [name for name, *_ in calls] == ['validate', 'body']
 
 
+@pytest.mark.usefixtures('isolated_analysis_registry')
 def test_a_validator_failure_skips_the_measurement_body():
     calls = []
 
@@ -205,6 +213,7 @@ def test_a_validator_failure_skips_the_measurement_body():
     ],
     ids=['value_error', 'type_error', 'spec_validation_error'],
 )
+@pytest.mark.usefixtures('isolated_analysis_registry')
 def test_a_validator_failure_is_annotated_with_the_measurement_name(raised):
     def validate(capture, spec):
         raise raised
@@ -218,9 +227,10 @@ def test_a_validator_failure_is_annotated_with_the_measurement_name(raised):
     assert str(excinfo.value).endswith(': nfft too large')
 
 
+@pytest.mark.usefixtures('isolated_analysis_registry')
 def test_validate_defaults_to_none_and_the_measurement_still_runs():
     registry, toy = build_registry()
-    assert registry[ToySpec].validate is None
+    assert registry.measurements[ToySpec].validate is None
 
     data, _ = toy(
         np.zeros((1, 100), dtype='complex64'), CAPTURE, as_xarray=False, nfft=16
@@ -228,17 +238,17 @@ def test_validate_defaults_to_none_and_the_measurement_still_runs():
     assert data.shape == (1, 2)
 
 
-# %% AnalysisRegistry.validate
+# %% validate_group
 
 
 def build_group_registry(*validators, tolerances=(None, None)):
-    """return a registry of 2 measurements, `ToySpec` and `OtherToySpec`, with the
-    validator and tolerance given for each."""
-    registry = register.AnalysisRegistry()
+    """register 2 measurements, `ToySpec` and `OtherToySpec`, with the validator and
+    tolerance given for each, and return the registry."""
+    registry = register.registry
     toy_validate, other_validate = validators
     toy_tolerance, other_tolerance = tolerances
 
-    @registry.measurement(
+    @register.measurement(
         ToySpec,
         dtype='float32',
         standard_name='Toy',
@@ -250,7 +260,7 @@ def build_group_registry(*validators, tolerances=(None, None)):
     def toy(iq, capture, **kwargs):
         return np.zeros((1, 2), dtype='float32')
 
-    @registry.measurement(
+    @register.measurement(
         OtherToySpec,
         dtype='float32',
         standard_name='Other toy',
@@ -273,6 +283,7 @@ def build_group_registry(*validators, tolerances=(None, None)):
     ],
     ids=['toy_not_in_group', 'toy_without_validator'],
 )
+@pytest.mark.usefixtures('isolated_analysis_registry')
 def test_registry_validate_runs_the_validators_of_the_group_on_the_projected_capture(
     toy_has_validator, group
 ):
@@ -281,38 +292,40 @@ def test_registry_validate_runs_the_validators_of_the_group_on_the_projected_cap
     def recorder(name):
         return lambda capture, spec: seen.append((name, capture))
 
-    registry = build_group_registry(
+    build_group_registry(
         recorder('toy') if toy_has_validator else None, recorder('other_toy')
     )
 
-    registry.validate(CAPTURE, group)
+    register.validate_group(CAPTURE, group)
     assert seen == [('other_toy', sa.specs.helpers.to_analysis_capture(CAPTURE))]
 
 
+@pytest.mark.usefixtures('isolated_analysis_registry')
 def test_registry_validate_annotates_the_analysis_field_path():
     def validate(capture, spec):
         raise SpecValidationError('nfft must be even', ('.nfft',))
 
-    registry = build_group_registry(validate, None)
+    build_group_registry(validate, None)
     group = ToyGroup(toy=ToySpec())
 
     with pytest.raises(SpecValidationError) as excinfo:
-        registry.validate(CAPTURE, group)
+        register.validate_group(CAPTURE, group)
 
     assert excinfo.value.path == ('.analysis', '.toy', '.nfft')
     assert str(excinfo.value) == '$.analysis.toy.nfft: nfft must be even'
 
 
+@pytest.mark.usefixtures('isolated_analysis_registry')
 def test_validator_errors_are_msgspec_validation_errors():
     """the sweep decode path reports validator errors as decode failures, so a
     `SpecValidationError` is a `msgspec.ValidationError`."""
-    registry = build_group_registry(
+    build_group_registry(
         lambda capture, spec: (_ for _ in ()).throw(ValueError('nope')), None
     )
     group = ToyGroup(toy=ToySpec())
 
     with pytest.raises(msgspec.ValidationError):
-        registry.validate(CAPTURE, group)
+        register.validate_group(CAPTURE, group)
 
 
 # %% tolerance= on measurement registration
@@ -343,24 +356,24 @@ def recording_tolerance(seen):
     ],
     ids=['none_declared', 'one_declared', 'other_toy_not_in_group'],
 )
+@pytest.mark.usefixtures('isolated_analysis_registry')
 def test_registry_tolerances_maps_the_declared_measurements_of_the_group(
     declared, group, expected
 ):
     tolerances = tuple(recording_tolerance([]) if d else None for d in declared)
-    registry = build_group_registry(None, None, tolerances=tolerances)
+    build_group_registry(None, None, tolerances=tolerances)
 
-    assert registry.tolerances(CAPTURE, group) == expected
+    assert register.group_tolerances(CAPTURE, group) == expected
 
 
+@pytest.mark.usefixtures('isolated_analysis_registry')
 def test_registry_tolerances_pass_the_projected_capture_spec_and_keywords():
     seen = []
-    registry = build_group_registry(
-        None, None, tolerances=(recording_tolerance(seen), None)
-    )
+    build_group_registry(None, None, tolerances=(recording_tolerance(seen), None))
     group = ToyGroup(toy=ToySpec(nfft=4))
 
-    registry.tolerances(CAPTURE, group)
-    registry.tolerances(CAPTURE, group, array_backend='cupy', input_error=1e-4)
+    register.group_tolerances(CAPTURE, group)
+    register.group_tolerances(CAPTURE, group, array_backend='cupy', input_error=1e-4)
 
     projected = sa.specs.helpers.to_analysis_capture(CAPTURE)
     assert [(capture, spec) for capture, spec, _ in seen] == [
@@ -374,7 +387,11 @@ def test_registry_tolerances_pass_the_projected_capture_spec_and_keywords():
 
 # %% a validator that passes means the measurement runs
 
-VALIDATED = [info for info in register.registry.values() if info.validate is not None]
+VALIDATED = [
+    info
+    for info in register.registry.measurements.values()
+    if info.validate is not None
+]
 VALIDATED_IDS = [info.name for info in VALIDATED]
 # the SSS correlators share the PSS validator and search all 1008 cell ids per
 # accepted example, so the PSS measurements alone draw from the shared domain
@@ -398,7 +415,7 @@ def check_accepted_pair_runs(info, data):
     capture, spec = data.draw(VALIDATOR_DOMAINS[info.name], label=info.name)
     group = sa.specs.BuiltinAnalyses(**{info.name: spec})
     try:
-        register.registry.validate(capture, group)
+        register.validate_group(capture, group)
     except SpecValidationError:
         return
 
@@ -427,7 +444,7 @@ SAMPLES = 64
 SPG = {'window': 'boxcar', 'frequency_resolution': FS / NFFT}
 
 # (capture, spec, the spec or capture field the message must name). Every registered
-# validator raises a bare ValueError, so `registry.validate` adds one step,
+# validator raises a bare ValueError, so `validate_group` adds one step,
 # `validation_path` wrapping the error at the measurement key. One row names a
 # capture field and one a spec field. The per-measurement rejection tables are in the
 # test_analysis_measurements_* modules.
@@ -450,11 +467,11 @@ def test_validator_rejects_at_the_analysis_path_naming_the_field(case):
     """a pair the registered validator rejects is reported at the measurement key
     under `$.analysis`, and the message names the spec or capture field at fault."""
     capture, spec, field = REJECTED[case]
-    name = register.registry[type(spec)].name
+    name = register.registry.measurements[type(spec)].name
     group = sa.specs.BuiltinAnalyses(**{name: spec})
 
     with pytest.raises(SpecValidationError) as excinfo:
-        register.registry.validate(capture, group)
+        register.validate_group(capture, group)
 
     assert excinfo.value.path[:2] == ('.analysis', f'.{name}')
     assert str(excinfo.value).startswith(f'$.analysis.{name}')
@@ -506,7 +523,7 @@ SPEC_IDS = [type(spec).__name__ for spec in CONTRACT_SPECS]
 def measure(spec, as_xarray):
     """return the registration and the result of the measurement registered for
     `type(spec)` on a unit tone over `CONTRACT_CAPTURE`, acquired in mW."""
-    info = register.registry[type(spec)]
+    info = register.registry.measurements[type(spec)]
     ports = 2 if isinstance(spec, sa.specs.SpectrogramHistogramRatio) else 1
     x = sa.testing.tone(
         CONTRACT_CAPTURE.duration, CONTRACT_CAPTURE.sample_rate, ports=ports
@@ -651,15 +668,21 @@ def test_every_measurement_has_a_validator():
     """a measurement without a validator skips pre-sweep validation, so every
     registered measurement has `validate=` or is listed in `NO_VALIDATOR`."""
     missing = {
-        info.name for info in register.registry.values() if info.validate is None
+        info.name
+        for info in register.registry.measurements.values()
+        if info.validate is None
     } - NO_VALIDATOR
 
     assert missing == set()
-    assert NO_VALIDATOR <= {info.name for info in register.registry.values()}
+    assert NO_VALIDATOR <= {
+        info.name for info in register.registry.measurements.values()
+    }
 
 
 CONTRACT_TOLERANCE_SPECS = [
-    s for s in CONTRACT_SPECS if register.registry[type(s)].tolerance is not None
+    s
+    for s in CONTRACT_SPECS
+    if register.registry.measurements[type(s)].tolerance is not None
 ]
 CONTRACT_TOLERANCE_IDS = [type(spec).__name__ for spec in CONTRACT_TOLERANCE_SPECS]
 
@@ -713,10 +736,13 @@ def check_fields(group, expected=TOY_FIELDS):
     return register.check_group_fields(group, expected)
 
 
-def check_registered(group, registry=None):
-    if registry is None:
-        registry = build_group_registry(None, None)
-    return register.check_group_registered(group, registry)
+def check_registered(group, *, both=True):
+    """check `group` with `ToySpec` registered, and `OtherToySpec` when `both`."""
+    if both:
+        build_group_registry(None, None)
+    else:
+        build_registry()
+    return register.check_group_registered(group)
 
 
 # (check, the TypeError message a rejection must match, or None when accepted). Only a
@@ -746,7 +772,7 @@ GROUP_CHECKS = {
     'registered_match': (lambda: check_registered(ToyGroup), None),
     'registered_subset': (lambda: check_registered(SubsetGroup), None),
     'registered_unregistered_type': (
-        lambda: check_registered(ToyGroup, build_registry()[0]),
+        lambda: check_registered(ToyGroup, both=False),
         'other_toy: OtherToySpec is not a registered',
     ),
     'registered_renamed_field': (
@@ -762,6 +788,7 @@ GROUP_CHECKS = {
 
 
 @pytest.mark.parametrize('case', list(GROUP_CHECKS), ids=list(GROUP_CHECKS))
+@pytest.mark.usefixtures('isolated_analysis_registry')
 def test_group_checks_accept_matching_groups_and_name_the_rejected_field(case):
     check, match = GROUP_CHECKS[case]
     if match is None:
@@ -775,7 +802,10 @@ def test_registry_and_any_analysis_agree():
     """the import-time guard of `striqt.analysis.measurements`: every registered
     measurement is a `BuiltinAnalyses` field of the same name, and no other field
     exists."""
-    expected = {info.name: spec_type for spec_type, info in register.registry.items()}
+    expected = {
+        info.name: spec_type
+        for spec_type, info in register.registry.measurements.items()
+    }
     register.check_group_fields(sa.specs.BuiltinAnalyses, expected)
     assert set(sa.specs.BuiltinAnalyses.__struct_fields__) == set(expected)
 
@@ -874,24 +904,25 @@ def test_kwargcache_maxsize_evicts_the_oldest_entry():
 
 
 @pytest.mark.parametrize('given', ['standard_name', 'long_name'])
+@pytest.mark.usefixtures('isolated_analysis_registry')
 def test_registration_requires_both_names(given):
-    registry = register.AnalysisRegistry()
     with pytest.raises(TypeError):
-        registry.measurement(ToySpec, dtype='float32', dims=('toy',), **{given: 'Toy'})  # ty: ignore[missing-argument]
+        register.measurement(ToySpec, dtype='float32', dims=('toy',), **{given: 'Toy'})  # ty: ignore[missing-argument]
 
 
+@pytest.mark.usefixtures('isolated_analysis_registry')
 def test_registered_attrs_are_the_names_and_units():
     """the attrs of a registration are `standard_name`, `long_name`, and `units` when
     given, and a `units` of None sets no key."""
-    registry = register.AnalysisRegistry()
+    registry = register.registry
 
-    @registry.measurement(
+    @register.measurement(
         ToySpec, dtype='float32', standard_name='Toy', long_name='Toy', dims=('toy',)
     )
     def toy(iq, capture, **kwargs):
         return np.zeros((1, 2), dtype='float32')
 
-    @registry.measurement(
+    @register.measurement(
         OtherToySpec,
         dtype='float32',
         standard_name='Other toy',
@@ -902,14 +933,17 @@ def test_registered_attrs_are_the_names_and_units():
     def other_toy(iq, capture, **kwargs):
         return np.zeros((1, 2), dtype='float32')
 
-    assert registry[ToySpec].attrs == {'standard_name': 'Toy', 'long_name': 'Toy'}
-    assert registry[OtherToySpec].attrs == {
+    assert registry.measurements[ToySpec].attrs == {
+        'standard_name': 'Toy',
+        'long_name': 'Toy',
+    }
+    assert registry.measurements[OtherToySpec].attrs == {
         'standard_name': 'Other toy',
         'long_name': 'Other toy',
         'units': sa.units.DB_POWER,
     }
-    assert registry[ToySpec].name == 'toy'
-    assert registry[OtherToySpec].name == 'other_toy'
+    assert registry.measurements[ToySpec].name == 'toy'
+    assert registry.measurements[OtherToySpec].name == 'other_toy'
 
 
 class IntScaleSpec(sa.specs.Analysis, frozen=True, kw_only=True):
@@ -930,13 +964,13 @@ class StrScaleSpec(sa.specs.Analysis, frozen=True, kw_only=True):
         'one in parameter_fields'
     ),
 )
+@pytest.mark.usefixtures('isolated_analysis_registry')
 def test_a_repeated_parameter_name_of_another_type_is_rejected():
     """the sweep coordinate of an analysis loop is built from the one
     `parameter_fields` entry of the loop field, so two measurements share a field name
     only with one type. The second registration raises `TypeError`."""
-    registry = register.AnalysisRegistry()
 
-    @registry.measurement(
+    @register.measurement(
         IntScaleSpec,
         dtype='float32',
         standard_name='Toy',
@@ -948,7 +982,7 @@ def test_a_repeated_parameter_name_of_another_type_is_rejected():
 
     with pytest.raises(TypeError, match='different type'):
 
-        @registry.measurement(
+        @register.measurement(
             StrScaleSpec,
             dtype='float32',
             standard_name='Toy',
@@ -959,19 +993,18 @@ def test_a_repeated_parameter_name_of_another_type_is_rejected():
             return np.zeros((1, 2), dtype='float32')
 
 
+@pytest.mark.usefixtures('isolated_analysis_registry')
 def test_coordinate_registration_names_itself_and_keeps_its_units():
-    coords = register.CoordRegistry()
-
-    @coords(dtype='float64', standard_name='Toy lag', units='s')
+    @register.coordinates(dtype='float64', standard_name='Toy lag', units='s')
     def toy_lag(capture, spec):
         return np.arange(2.0)
 
-    info = coords[toy_lag]
+    info = register.registry.coordinates[toy_lag]
     assert info.name == 'toy_lag'
     assert info.dims == ('toy_lag',)
     assert info.attrs == {'standard_name': 'Toy lag', 'units': 's'}
     with pytest.raises(KeyError):
-        coords(dtype='float64', standard_name='Again')(toy_lag)
+        register.coordinates(dtype='float64', standard_name='Again')(toy_lag)
 
 
 # %% generated docstrings
@@ -992,10 +1025,10 @@ MEASUREMENT_DOC_TEMPLATE = """summary.
     """
 
 
+@pytest.mark.usefixtures('isolated_analysis_registry')
 def test_measurement_docstring_fills_dims_and_coords_in_place():
-    registry = register.AnalysisRegistry()
 
-    @registry.coordinates(dtype='float64', standard_name='Toy lag', units='s')
+    @register.coordinates(dtype='float64', standard_name='Toy lag', units='s')
     def toy_lag(capture, spec):
         """time from the start,
         in steps of `period`.
@@ -1005,7 +1038,7 @@ def test_measurement_docstring_fills_dims_and_coords_in_place():
         """
         return np.arange(2.0)
 
-    @registry.coordinates(
+    @register.coordinates(
         dtype='float32', standard_name='Bare axis', units=sa.units.DB_POWER
     )
     def bare(capture, spec):
@@ -1015,7 +1048,7 @@ def test_measurement_docstring_fills_dims_and_coords_in_place():
         return np.zeros((1, 2, 2), dtype='float32')
 
     toy.__doc__ = MEASUREMENT_DOC_TEMPLATE
-    wrapped = registry.measurement(
+    wrapped = register.measurement(
         ToySpec,
         dtype='float32',
         standard_name='Toy',
@@ -1045,8 +1078,8 @@ def test_measurement_docstring_fills_dims_and_coords_in_place():
     assert 'nfft (int)' in doc
 
 
+@pytest.mark.usefixtures('isolated_analysis_registry')
 def test_measurement_docstring_with_explicit_dims_and_no_factories():
-    registry = register.AnalysisRegistry()
 
     def toy(iq, capture, **kwargs):
         return np.zeros((1, 2), dtype='float32')
@@ -1055,7 +1088,7 @@ def test_measurement_docstring_with_explicit_dims_and_no_factories():
         'summary.\n\n    - Dimensions: {dims}\n    - Coordinates: {coords}\n'
         '    - Attributes: {attrs}\n'
     )
-    wrapped = registry.measurement(
+    wrapped = register.measurement(
         ToySpec, dtype='float32', standard_name='Toy', long_name='Toy', dims=('toy',)
     )(toy)
 
@@ -1065,10 +1098,10 @@ def test_measurement_docstring_with_explicit_dims_and_no_factories():
     assert '{attrs}' not in wrapped.__doc__
 
 
+@pytest.mark.usefixtures('isolated_analysis_registry')
 def test_measurement_without_a_docstring_gets_the_args_section():
-    registry = register.AnalysisRegistry()
 
-    @registry.measurement(
+    @register.measurement(
         ToySpec, dtype='float32', standard_name='Toy', long_name='Toy', dims=('toy',)
     )
     def toy(iq, capture, **kwargs):
@@ -1105,18 +1138,21 @@ def test_register_decorators_write_to_the_default_registry(
 
     assert registry is register.registry
     assert registry.coordinates[toy_lag].dims == ('toy_lag',)
-    assert registry[ToySpec].name == 'toy'
+    assert registry.measurements[ToySpec].name == 'toy'
     assert registry.signal_trigger['toy'].func is toy
     assert sa.register.hint_keywords(ToySpec)(toy) is toy
 
     trigger = sa.Trigger('toy', ToySpec())
-    assert trigger.meas_info is registry[ToySpec]
+    assert trigger.meas_info is registry.measurements[ToySpec]
 
 
 def test_the_registry_object_is_not_in_the_public_namespace():
-    """`sa.register` is the decorator module. The registry instance and class are
+    """`sa.register` is the decorator module, with the functions of
+    `striqt.analysis.lib.register` under their own names. The registry instance is
     reached through `striqt.analysis.lib.register` only."""
     assert sa.register.__name__ == 'striqt.analysis.register'
     assert not hasattr(sa, 'registry')
-    assert not hasattr(sa, 'AnalysisRegistry')
+    for name in ('measurement', 'coordinates', 'signal_trigger'):
+        assert getattr(sa.register, name) is getattr(register, name)
+        assert getattr(sa.register, name).__name__ == name
     assert sa.register.KwArgCache is register.KwArgCache

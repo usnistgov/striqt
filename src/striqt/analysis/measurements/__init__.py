@@ -26,7 +26,7 @@ from .waveforms import iq_waveform
 
 _check_group_fields(
     specs.BuiltinAnalyses,
-    {info.name: spec_type for spec_type, info in _registry.items()},
+    {info.name: spec_type for spec_type, info in _registry.measurements.items()},
 )
 _check_group_fields(
     specs.BuiltinTriggers,

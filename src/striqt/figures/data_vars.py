@@ -38,7 +38,7 @@ def _coord_names(spec_type: type[sa.specs.Analysis]) -> tuple[str, ...]:
 
     The order is that of `coord_factories` in the registry entry.
     """
-    factories = _sa_register.registry[spec_type].coord_factories
+    factories = _sa_register.registry.measurements[spec_type].coord_factories
     return tuple(_sa_register.registry.coordinates[f].name for f in factories)
 
 

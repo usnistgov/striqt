@@ -148,7 +148,7 @@ def analyze(
             )
         analysis = selected
 
-    with options.registry.cache_context(capture, options.cache_callback):
+    with sa_register.cache_context(capture, options.cache_callback):
         iq = corrections.attach_corrections(
             iq, signal_trigger=trigger, overwrite_x=overwrite_x
         )

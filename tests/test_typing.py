@@ -85,7 +85,9 @@ def registry_probe() -> str:
     an `AcquiredIQ`, and marks as rejected an unknown keyword and an ``object()`` for
     each spec field.
     """
-    modules = sorted({info.func.__module__ for info in analysis_registry.values()})
+    modules = sorted({
+        info.func.__module__ for info in analysis_registry.measurements.values()
+    })
     lines = [
         'from typing import Any',
         'from typing_extensions import assert_type',
@@ -101,7 +103,7 @@ def registry_probe() -> str:
         '',
         'def probe(iq: np.ndarray, cap: sa.specs.Capture) -> None:',
     ]
-    for spec_type, info in analysis_registry.items():
+    for spec_type, info in analysis_registry.measurements.items():
         # <module>.<name> rather than sa.measurements.<name> because
         # cellular_5g_sss_sync is registered but not exported
         func = f'{info.func.__module__}.{info.name}'

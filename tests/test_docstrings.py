@@ -134,7 +134,7 @@ def test_registered_long_names_are_sentence_case_titles(subtests) -> None:
     has no surrounding whitespace"""
     from striqt.analysis.lib.register import registry
 
-    for info in registry.values():
+    for info in registry.measurements.values():
         with subtests.test(msg=info.name):
             title = info.attrs['long_name']
             assert '_' not in title
@@ -150,7 +150,7 @@ def test_registered_measurement_docstrings_render_the_output_section(subtests) -
     from striqt.analysis.lib import dataarrays
     from striqt.analysis.lib.register import registry
 
-    for info in registry.values():
+    for info in registry.measurements.values():
         with subtests.test(msg=info.name):
             doc = info.func.__doc__
 

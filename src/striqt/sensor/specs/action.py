@@ -262,7 +262,7 @@ def _validate_sweep_analysis(
     )
     for capture, analysis, origin in origins:
         with _located_in_sweep(sweep.loops, capture, origin):
-            sa_register.registry.validate(capture, analysis)
+            sa_register.validate_group(capture, analysis)
 
 
 def _validate_sweep_corrections(

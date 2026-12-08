@@ -113,8 +113,6 @@ def dump(
     # prefer the variable-length string dtype from numpy 2, if available
     string_dtype = getattr(np.dtype, 'StrDType', 'str')
 
-    registry = register.registry
-
     for name in dict(data.coords):
         if data[name].size == 0:
             continue
@@ -150,13 +148,9 @@ def dump(
             raise TypeError(f'invalid chunk_bytes argument {chunk_bytes!r}')
 
         if _zarr_version() >= (3, 0, 0):
-            kws['encoding'] = _build_encodings_zarr_v3(
-                data, registry=registry, compression=compression
-            )
+            kws['encoding'] = _build_encodings_zarr_v3(data, compression=compression)
         else:
-            kws['encoding'] = _build_encodings_zarr_v2(
-                data, registry=registry, compression=compression
-            )
+            kws['encoding'] = _build_encodings_zarr_v2(data, compression=compression)
 
     with warnings.catch_warnings():
         warnings.simplefilter('ignore', xr.SerializationWarning)
@@ -173,7 +167,6 @@ def allocate_store(
     chunks: Mapping[str, tuple[int, ...]],
     encoding: Mapping[str, Mapping[str, typing.Any]] = {},
     compression: bool = True,
-    registry: register.AnalysisRegistry | None = None,
 ) -> dict[str, typing.Any]:
     """create the arrays of `template` in `store` with `rows` along the `capture` dimension.
 
@@ -193,8 +186,6 @@ def allocate_store(
         compression: `True` compresses the measurements registered with
             ``store_compressed`` with Blosc zstd (clevel 1), `False` stores every
             variable uncompressed
-        registry: the measurement registry that selects the compressed variables, or
-            `None` for the live registry
 
     Returns:
         the zarr array of each variable with the `capture` dimension, keyed by name
@@ -206,17 +197,10 @@ def allocate_store(
     if template.sizes.get('capture', None) != 0:
         raise ValueError('template must have length 0 along the capture dimension')
 
-    if registry is None:
-        registry = register.registry
-
     if _zarr_version() >= (3, 0, 0):
-        encodings = _build_encodings_zarr_v3(
-            template, registry=registry, compression=compression
-        )
+        encodings = _build_encodings_zarr_v3(template, compression=compression)
     else:
-        encodings = _build_encodings_zarr_v2(
-            template, registry=registry, compression=compression
-        )
+        encodings = _build_encodings_zarr_v2(template, compression=compression)
 
     for name, shape in chunks.items():
         encodings[name]['chunks'] = tuple(shape)
@@ -882,9 +866,7 @@ def _choose_chunk_sizes(
     return chunks
 
 
-def _build_encodings_zarr_v3(
-    data, registry: register.AnalysisRegistry, compression=True
-):
+def _build_encodings_zarr_v3(data, compression=True):
     # zarr 3 modules, absent from the zarr 2 stubs
     codec_pipeline: typing.Any = importlib.import_module('zarr.core.codec_pipeline')
     if isinstance(compression, codec_pipeline.Codec):
@@ -896,7 +878,7 @@ def _build_encodings_zarr_v3(
         compressors = None
 
     encodings = defaultdict(dict)
-    info_map = {info.name: info for info in registry.values()}
+    info_map = {info.name: info for info in register.registry.measurements.values()}
 
     for name, var in data.variables.items():
         meas_info = info_map.get(name, None)
@@ -912,9 +894,7 @@ def _build_encodings_zarr_v3(
     return encodings
 
 
-def _build_encodings_zarr_v2(
-    data, registry: register.AnalysisRegistry, compression=True
-):
+def _build_encodings_zarr_v2(data, compression=True):
     if isinstance(compression, numcodecs.abc.Codec):  # type: ignore
         compressor = compression
     elif compression:
@@ -923,7 +903,7 @@ def _build_encodings_zarr_v2(
         compressor = None
 
     encodings = defaultdict(dict)
-    info_map = {info.name: info for info in registry.values()}
+    info_map = {info.name: info for info in register.registry.measurements.values()}
 
     for name in data.data_vars:
         meas_info = info_map.get(name, None)

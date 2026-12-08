@@ -467,33 +467,25 @@ def isolated_bindings(monkeypatch):
 def isolated_analysis_registry():
     """restore the measurement registry after a test registers a measurement.
 
-    Teardown restores the dict items and the `names`, `caches`, `coordinates`,
-    `signal_trigger`, `parameter_defaults`, and `parameter_fields` attributes, and
-    clears every `sw.util.lru_cache`.
+    Teardown restores the contents of every container of the registry in place.
+    Every `sw.util.lru_cache` is cleared before the test and at teardown, because
+    the cached validation and tolerance walks are keyed without the registry
+    contents.
     """
+    import dataclasses
+
     import striqt.waveform as sw
     from striqt.analysis.lib.register import registry
 
-    attrs = (
-        'names',
-        'caches',
-        'coordinates',
-        'signal_trigger',
-        'parameter_defaults',
-        'parameter_fields',
-    )
-    items = dict(registry)
-    saved = {name: dict(getattr(registry, name)) for name in attrs if name != 'names'}
-    names = set(registry.names)
+    containers = {
+        f.name: getattr(registry, f.name) for f in dataclasses.fields(registry)
+    }
+    saved = {name: type(value)(value) for name, value in containers.items()}
+    sw.util.clear_caches()
     yield registry
-    registry.clear()
-    registry.update(items)
-    registry.names.clear()
-    registry.names.update(names)
-    for name, value in saved.items():
-        attr = getattr(registry, name)
-        attr.clear()
-        attr.update(value)
+    for name, value in containers.items():
+        value.clear()
+        value.update(saved[name])
     sw.util.clear_caches()
 
 

@@ -159,7 +159,7 @@ def capture_tolerances(
     input_error = correction_error(
         capture, source, analysis, array_backend=array_backend
     )
-    return sa_register.registry.tolerances(
+    return sa_register.group_tolerances(
         capture, analysis, array_backend=array_backend, input_error=input_error
     )
 

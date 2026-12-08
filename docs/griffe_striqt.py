@@ -9,7 +9,6 @@ from __future__ import annotations
 
 import ast
 import inspect
-from collections.abc import Iterator
 from typing import Any
 
 import griffe
@@ -33,7 +32,7 @@ def _measurement_spec_type(func: Any) -> type | None:
     """return the spec type registered for the measurement wrapper `func`, or None."""
     from striqt.analysis.lib.register import registry
 
-    for spec_type, info in registry.items():
+    for spec_type, info in registry.measurements.items():
         if info.func is func:
             return spec_type
     return None
@@ -142,64 +141,13 @@ def _docstring(
     )
 
 
-def _modules(module: griffe.Module) -> Iterator[griffe.Module]:
-    """yield `module` and every module below it."""
-    yield module
-    for member in module.members.values():
-        if isinstance(member, griffe.Module):
-            yield from _modules(member)
-
-
-def _static_method(pkg: griffe.Module, runtime: Any) -> griffe.Function | None:
-    """return the griffe function of the bound method `runtime`, or None.
-
-    None is returned for a method defined outside `pkg`.
-    """
-    path = f'{runtime.__func__.__module__}.{runtime.__func__.__qualname__}'
-    root, _, relative = path.partition('.')
-    if root != pkg.name:
-        return None
-    try:
-        method = pkg[relative]
-    except KeyError:
-        return None
-    return method if isinstance(method, griffe.Function) else None
-
-
-def _unbound_copy(
-    name: str, attr: griffe.Attribute, method: griffe.Function
-) -> griffe.Function:
-    """return a function named `name` at the lines of `attr` that documents `method`.
-
-    The function takes the parameters of `method` after the first, and the return
-    annotation and docstring text of `method`.
-    """
-    func = griffe.Function(
-        name,
-        lineno=attr.lineno,
-        endlineno=attr.endlineno,
-        parameters=griffe.Parameters(*list(method.parameters)[1:]),
-        returns=method.returns,
-    )
-    if method.docstring is not None:
-        func.docstring = griffe.Docstring(
-            method.docstring.value,
-            parent=func,
-            parser=method.docstring.parser,
-            parser_options=method.docstring.parser_options,
-        )
-    return func
-
-
 class StriqtRuntimeDocs(griffe.Extension):
     """substitute the runtime docstrings and signatures of striqt into the static tree.
 
     The hooks set the filled docstring and the `__signature__` of the wrapper on a
     registered measurement, the `Meta` description and the field type on each field
     of a msgspec Struct, and a docstring naming the backend and spec types on a
-    module attribute bound by `bind_sensor`. A public module attribute bound to a
-    method of an instance (``measurement = registry.measurement``) is replaced by a
-    function with the parameters, return annotation, and docstring of the method.
+    module attribute bound by `bind_sensor`.
     """
 
     def on_function_instance(
@@ -271,23 +219,3 @@ class StriqtRuntimeDocs(griffe.Extension):
         doc = _binding_docstring(_runtime_object(attr.path))
         if doc:
             attr.docstring = _docstring(doc, attr, agent)
-
-    def on_package(
-        self, *, pkg: griffe.Module, loader: griffe.GriffeLoader, **kwargs: Any
-    ) -> None:
-        """replace each public module attribute bound to a method by a function."""
-        for module in _modules(pkg):
-            for name, member in list(module.members.items()):
-                if (
-                    name.startswith('_')
-                    or isinstance(member, griffe.Alias)
-                    or not isinstance(member, griffe.Attribute)
-                    or not isinstance(member.value, griffe.ExprAttribute)
-                ):
-                    continue
-                runtime = _runtime_object(member.path)
-                if not inspect.ismethod(runtime):
-                    continue
-                method = _static_method(pkg, runtime)
-                if method is not None:
-                    module.set_member(name, _unbound_copy(name, member, method))

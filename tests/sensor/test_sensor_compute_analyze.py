@@ -30,7 +30,6 @@ from synthetic_sources import (
 import striqt.analysis as sa
 import striqt.sensor as ss
 import striqt.waveform as sw
-from striqt.analysis.lib.register import registry as analysis_registry
 from striqt.sensor.lib import compute
 
 (CAPTURE,) = tone_captures((1e6,))
@@ -43,7 +42,7 @@ PSS_BUNDLE = ss.specs.BuiltinTriggers(cellular_5g_pss_sync=PSS.cellular_5g_pss_s
 
 
 def options(**kws):
-    kws = {'sweep_spec': SWEEP, 'registry': analysis_registry, 'extra_attrs': {}, **kws}
+    kws = {'sweep_spec': SWEEP, 'extra_attrs': {}, **kws}
     return compute.EvaluationOptions(**kws)
 
 

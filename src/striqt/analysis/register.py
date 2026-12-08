@@ -8,15 +8,15 @@ from __future__ import annotations as __
 
 from typing import TYPE_CHECKING, Any, Callable
 
-from .lib import register as _register
-from .lib.register import KwArgCache  # noqa: F401, re-exported for measurement modules
+from .lib.register import (  # noqa: F401, the public names of this module
+    KwArgCache,
+    coordinates,
+    measurement,
+    signal_trigger,
+)
 
 if TYPE_CHECKING:
     from .lib.typing import P, R, WrappedAnalysis
-
-measurement = _register.registry.measurement
-coordinates = _register.registry.coordinates.__call__
-signal_trigger = _register.registry.signal_trigger.__call__
 
 
 def hint_keywords(

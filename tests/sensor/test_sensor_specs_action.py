@@ -21,7 +21,7 @@ from sweep_strategies import (
 )
 
 import striqt.sensor as ss
-from striqt.analysis.lib.register import registry as analysis_registry
+from striqt.analysis.lib import register as sa_register
 from striqt.analysis.specs.helpers import SpecValidationError
 
 Remap = ss.specs.CaptureRemap
@@ -80,7 +80,7 @@ def test_validate_sweep_ignores_loops_over_sensor_only_fields(monkeypatch):
 
     seen = []
     monkeypatch.setattr(
-        analysis_registry, 'validate', lambda capture, analysis: seen.append(capture)
+        sa_register, 'validate_group', lambda capture, analysis: seen.append(capture)
     )
 
     ss.specs.action.validate_sweep(sweep)
@@ -93,7 +93,7 @@ def test_validate_sweep_skips_an_empty_analysis(monkeypatch):
 
     seen = []
     monkeypatch.setattr(
-        analysis_registry, 'validate', lambda capture, analysis: seen.append(capture)
+        sa_register, 'validate_group', lambda capture, analysis: seen.append(capture)
     )
 
     ss.specs.action.validate_sweep(sweep)

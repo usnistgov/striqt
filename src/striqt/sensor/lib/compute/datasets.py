@@ -571,10 +571,10 @@ def measurement_grids(
             # the registry wrapper passes the validated spec to the factories and
             # the attrs, so a Fraction default reads back as a string
             spec = getattr(analysis, name).validate()
-            info = sa_register.registry[type(spec)]
+            info = sa_register.registry.measurements[type(spec)]
             coords = sa.dataarrays.measurement_coords(info, capture, spec, power_units)
             per_pair.append((coords, spec))
-        info = sa_register.registry[type(per_pair[0][1])]
+        info = sa_register.registry.measurements[type(per_pair[0][1])]
         dims = sa.dataarrays.measurement_dims(info)
 
         union: dict[str, np.ndarray] = {}
@@ -632,7 +632,7 @@ def row_index(
     Raises:
         ValueError: if a coordinate value of the capture is not on the union grid
     """
-    info = sa_register.registry[type(spec)]
+    info = sa_register.registry.measurements[type(spec)]
     coords = sa.dataarrays.measurement_coords(info, capture, spec)
     index: list[slice | np.ndarray] = []
     for dim in grid.dims:

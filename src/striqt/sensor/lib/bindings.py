@@ -21,10 +21,7 @@ from typing import (
 
 import msgspec
 
-from striqt.analysis.lib.register import (
-    check_group_registered,
-    registry as _analysis_registry,
-)
+from striqt.analysis.lib.register import check_group_registered
 
 from .. import specs
 from .controller import Controller, bind_controller
@@ -150,7 +147,7 @@ def bind_sensor(
 
     action_type = _resolve_action_type(sensor, schema)
     action_type.check_schema(schema)
-    check_group_registered(schema.analysis, _analysis_registry)
+    check_group_registered(schema.analysis)
 
     binding = SensorBinding(
         source_cls=cast(type[SourceBackend[SS, SC]], sensor.source_cls),
