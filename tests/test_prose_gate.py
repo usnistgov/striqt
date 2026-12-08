@@ -7,6 +7,7 @@ from __future__ import annotations
 import importlib.util
 import json
 import pathlib
+import re
 import subprocess
 import sys
 
@@ -207,6 +208,9 @@ def test_a_passed_review_allows_the_commit_and_is_cached(repo):
     records = list((repo / 'claude-outputs' / 'prose-gate').glob('*.md'))
     assert len(records) == 1
     assert '**pass**' in records[0].read_text()
+    assert re.search(
+        r'2 items, \d+ sentences, reviewed in \d+ s', records[0].read_text()
+    )
 
 
 @pytest.mark.parametrize(

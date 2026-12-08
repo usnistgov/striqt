@@ -349,6 +349,7 @@ def evaluate(items: list, root, common) -> str | None:
     verdicts is not reviewed.
     """
     import hashlib
+    import time
 
     import prose_lint
 
@@ -393,9 +394,11 @@ def evaluate(items: list, root, common) -> str | None:
         n: prose_lint.lint(item, public='lib' not in item.path.split('/'))
         for n, item in enumerate(pending)
     }
+    started = time.monotonic()
     verdicts = review(pending, numbered, pending_findings, str(root))
+    elapsed = time.monotonic() - started
     failures = judge(pending, numbered, verdicts)
-    record(root, pending, numbered, verdicts, failures)
+    record(root, pending, numbered, verdicts, failures, elapsed)
 
     failed = {line.split(' [')[0] for line in failures}
     for n, item in enumerate(pending):
@@ -549,13 +552,20 @@ def record(
     numbered: dict,
     verdicts: list[dict],
     failures: list[str],
+    elapsed: float,
 ) -> None:
     """write the sentences and verdicts of one review under `claude-outputs/prose-gate`."""
     import datetime
 
     by_key = {(v.get('item'), v.get('sentence')): v for v in verdicts}
     stamp = datetime.datetime.now().strftime('%Y%m%d-%H%M%S')
-    lines = [f'# Prose gate review {stamp} ({"denied" if failures else "passed"})', '']
+    count = sum(len(sentences) for sentences in numbered.values())
+    lines = [
+        f'# Prose gate review {stamp} ({"denied" if failures else "passed"})',
+        '',
+        f'{len(items)} items, {count} sentences, reviewed in {elapsed:.0f} s',
+        '',
+    ]
     for n, item in enumerate(items):
         lines.append(f'## {item.path}:{item.start} `{item.qualname}` ({item.kind})')
         for k, sentence in enumerate(numbered[n]):
