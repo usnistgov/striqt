@@ -337,10 +337,18 @@ def decide(command: str, cwd: str) -> str | None:
         )
     if not items:
         return None
-    return evaluate(items, root, common)
+    staged = [
+        f'{item.kind} `{item.qualname}` in {item.path}'
+        for item in items
+        if item.kind != 'message'
+    ]
+    context = 'the commit stages:\n' + git('diff', '--cached', '--stat')
+    if staged:
+        context += '\nwith changed lines in:\n' + '\n'.join(staged)
+    return evaluate(items, root, common, context)
 
 
-def evaluate(items: list, root, common) -> str | None:
+def evaluate(items: list, root, common, context: str = '') -> str | None:
     """return the reason to reject `items`, or None.
 
     `evaluate` caches the verdicts for an item when every sentence of the item has a
@@ -395,7 +403,7 @@ def evaluate(items: list, root, common) -> str | None:
         for n, item in enumerate(pending)
     }
     started = time.monotonic()
-    verdicts = review(pending, numbered, pending_findings, str(root))
+    verdicts = review(pending, numbered, pending_findings, str(root), context)
     elapsed = time.monotonic() - started
     failures = judge(pending, numbered, verdicts)
     record(root, pending, numbered, verdicts, failures, elapsed)
@@ -450,7 +458,9 @@ def check(paths: list[str]) -> int:
     return 1 if reason else 0
 
 
-def prompt_for(batch: list[int], items: list, numbered: dict, findings: dict) -> str:
+def prompt_for(
+    batch: list[int], items: list, numbered: dict, findings: dict, context: str
+) -> str:
     blocks = []
     listing = []
     for n in batch:
@@ -467,6 +477,8 @@ def prompt_for(batch: list[int], items: list, numbered: dict, findings: dict) ->
             *[f'  {k}. {s}' for k, s in enumerate(numbered[n])],
             'flags: ' + ('; '.join(flags) if flags else 'none'),
         ]
+        if item.kind == 'message' and context:
+            lines.append('context (not under review): ' + context)
         blocks.append('\n'.join(lines))
         listing.append({'item': n, 'sentences': len(numbered[n])})
     return (
@@ -479,7 +491,9 @@ def prompt_for(batch: list[int], items: list, numbered: dict, findings: dict) ->
     )
 
 
-def review(items: list, numbered: dict, findings: dict, root: str) -> list[dict]:
+def review(
+    items: list, numbered: dict, findings: dict, root: str, context: str = ''
+) -> list[dict]:
     """return the verdicts of the reviewer for every item.
 
     Raises:
@@ -495,7 +509,7 @@ def review(items: list, numbered: dict, findings: dict, root: str) -> list[dict]
     model = os.environ.get('STRIQT_PROSE_GATE_MODEL', 'opus')
 
     def run(batch: list[int]) -> list[dict]:
-        prompt = prompt_for(batch, items, numbered, findings)
+        prompt = prompt_for(batch, items, numbered, findings, context)
         if custom:
             argv = shlex.split(custom)
         else:
