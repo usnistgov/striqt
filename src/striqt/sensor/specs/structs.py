@@ -186,7 +186,7 @@ class SoapySource(Source, frozen=True, kw_only=True):
     The time and clock sources, the time sync point, and the overload limits are set
     on the device when the source opens, and the IQ is in full-scale units unless a
     calibration path is set. Construction rejects a signal trigger that names no
-    registered trigger or that enables more than one.
+    registered trigger or that does not enable exactly 1 trigger.
     """
 
     calibration: Optional[str] = None

@@ -42,7 +42,6 @@ def get_trigger_from_spec(
     if name is None:
         return None
 
-    # the analysis spec inside a struct-form signal_trigger replaces the sweep analysis
     if isinstance(setup.signal_trigger, specs.AnalysisGroup):
         analysis = setup.signal_trigger
 
@@ -105,26 +104,28 @@ def analyze(
 
     The analysis is ``options.sweep_spec.analysis`` adjusted by
     ``iq.capture.adjust_analysis``. The signal trigger is resolved from that adjusted
-    group. ``options.select_analysis``, when set, receives the capture and the
-    adjusted group and returns the group to evaluate. A measurement that prefers
-    aligned input aligns whether or not the returned group enables the trigger
-    measurement. The resampling stage consumes `iq.x` in place unless
+    group. When set, ``options.select_analysis`` receives the capture and the
+    adjusted group and returns the group to evaluate. The input of a measurement
+    registered with `prefer_aligned` is aligned by the signal trigger whether or not
+    the returned group enables the trigger measurement.
+
+    `iq.x` is overwritten during resampling unless
     ``options.sweep_spec.options.reuse_iq`` is set. cupy arrays in `iq.extra_data`
-    are replaced in place by numpy copies. ``options.cache_callback`` runs each time
-    a measurement fills a cache.
+    are replaced in place by numpy copies. ``options.cache_callback`` is called
+    after each call to a cached function that is not served from the cache.
 
     Returns:
         the result selected by `options.as_xarray`: a dict of `DelayedDataArray`
         by measurement name for False, a `DelayedDataset` for ``'delayed'``, or an
-        `xr.Dataset` for True. The `DelayedDataset` and the `xr.Dataset` carry the
-        capture fields and acquisition info as coordinates and `iq.extra_data` as
-        variables.
+        `xr.Dataset` for True. In the `DelayedDataset` and the `xr.Dataset`, the
+        capture fields and acquisition info are coordinates and the entries of
+        `iq.extra_data` are variables.
 
     Raises:
         TypeError: if `iq.capture` is not a `SensorCapture`, or if `select_analysis`
             returns an object that is not an instance of the adjusted group type
-        ValueError: if ``iq.source_spec.signal_trigger`` names a measurement that
-            the adjusted analysis does not enable
+        ValueError: if ``iq.source_spec.signal_trigger`` names a measurement that is
+            not enabled in the adjusted analysis
     """
 
     if isinstance(iq.capture, specs.SensorCapture):

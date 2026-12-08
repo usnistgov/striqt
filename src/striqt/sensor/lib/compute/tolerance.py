@@ -143,16 +143,16 @@ def capture_tolerances(
 ) -> dict[str, sa.specs.Tolerance]:
     """budget the roundoff error of each measurement in `analysis` for one capture.
 
-    The `correction_error` of the capture is the `input_error` of every measurement's
-    tolerance function.
+    The `correction_error` of the capture is passed as the `input_error` to the
+    tolerance function of each measurement.
 
     Args:
         array_backend: the backend with the roundoff model that applies, or None for
             `source.array_backend`
 
     Returns:
-        a `Tolerance` per measurement, keyed by measurement name, with a measurement
-        without a tolerance function omitted
+        a `Tolerance` keyed by measurement name, for each enabled measurement
+        registered with a tolerance function
     """
     if array_backend is None:
         array_backend = source.array_backend

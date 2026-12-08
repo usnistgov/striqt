@@ -356,12 +356,13 @@ def analysis_labels(analysis: sa.specs.AnalysisGroup) -> dict[str, str]:
     """return a title for each enabled field of `analysis`, keyed by field name.
 
     Args:
-        analysis: the analysis group, with a field equal to None omitted
+        analysis: the analysis group; a field equal to None has no title
 
     Returns:
-        the `long_name` of the registered measurement named by the field, its
-        `standard_name` when the entry has no `long_name`, or the field name in
-        title case with spaces for underscores when no entry has that name
+        for each field, the `long_name` of the measurement registered under the
+        field name, the `standard_name` when that measurement has no `long_name`,
+        or the field name in title case with spaces for underscores when no
+        measurement is registered under the field name
     """
     titles = {
         info.name: str(info.attrs.get('long_name', info.attrs['standard_name']))

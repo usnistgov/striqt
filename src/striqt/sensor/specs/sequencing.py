@@ -37,7 +37,7 @@ if TYPE_CHECKING:
 
 @dataclasses.dataclass(frozen=True)
 class CaptureOrigin:
-    """the place in a sweep specification that produced an expanded capture."""
+    """the `sweep.captures` entry and the loop point of one expanded capture."""
 
     capture_index: int
     """position in the expanded capture tuple"""
@@ -46,7 +46,7 @@ class CaptureOrigin:
     """index into `sweep.captures`, or None when the sweep lists no captures"""
 
     loop_points: frozendict
-    """the loop point that produced the capture, keyed by ``(isin, field)``"""
+    """the loop value of each looped field, keyed by ``(isin, field)``"""
 
 
 def loop_captures(
@@ -331,11 +331,11 @@ def _expand_capture_loops_with_origins(
         cls: the capture class to instantiate; required when `captures` is empty
 
     Returns:
-        ``(captures, origins)`` of equal length, with each `CaptureOrigin.capture_index`
-        the position in the returned tuple after the `loop_only_nyquist` filter
+        ``(captures, origins)`` of equal length, in expansion order after the
+        `loop_only_nyquist` filter
 
     Raises:
-        SpecValidationError: as `loop_captures`
+        msgspec.ValidationError: as `loop_captures`
     """
     if len(captures) == 0 and len(loops) == 0:
         return (), ()
@@ -347,7 +347,7 @@ def _expand_capture_loops_with_origins(
     loop_points = _build_loop_points_dict(loops, cls, only_fields)
 
     if len(captures) == 0 and len(loop_points) == 0:
-        # with no captures and no loop points, no default capture is built
+        # a capture of field defaults is not built without captures or loop points
         return (), ()
 
     loop_starts = {k: v[0] for k, v in loop_points.items() if len(v) > 0}
@@ -374,9 +374,10 @@ def _expand_capture_loops_with_origins(
             new = [_merge_capture_updates(defaults, loop_point)]
 
         if adjust is not None:
-            # adjust_captures keys on the looped capture, so the loop point is
-            # applied before the adjustment and again after, which keeps a looped
-            # field ahead of any adjustment
+            # adjust_captures reads the fields of the looped capture, so the loop
+            # point is applied before the adjustment. The loop point is applied again
+            # after the adjustment, so a field named in both a loop and an adjustment
+            # is set to the loop value
             new = (
                 _merge_capture_updates(
                     c, adjust_captures(c, adjust, source_id), loop_point

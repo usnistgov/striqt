@@ -249,9 +249,8 @@ def _validate_sweep_analysis(
     A sweep with no measurement enabled in `analysis` is not expanded or checked.
 
     Raises:
-        SpecValidationError: for the first capture that a measurement rejects,
-            located by the `sweep.captures` entry and the loop point that produced
-            the capture
+        SpecValidationError: for the first capture rejected by a measurement,
+            located by the `sweep.captures` entry and the loop point of the capture
     """
 
     if len(sweep.analysis.to_dict()) == 0:

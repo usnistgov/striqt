@@ -365,7 +365,12 @@ def _coords_template(
     *,
     port_count: int,
 ) -> xr.Coordinates:
-    """returns a cached xr.Coordinates object to use as a template for data results"""
+    """return `port_count` rows of ``capture`` coordinates filled with defaults.
+
+    The coordinates are the fields of `capture_cls` and `info_cls` and the fields of
+    the analysis loops in `loops`. The returned object is cached and must be copied
+    before modification.
+    """
 
     coord_vars = {}
 
@@ -390,7 +395,6 @@ def _coords_template(
                 continue
             coord_vars[field.name] = make_var(field)
 
-    # templates for analysis loops
     for loop in loops:
         if loop.isin != 'analysis':
             continue
@@ -542,17 +546,18 @@ def measurement_grids(
     """return the output geometry of each enabled measurement over `captures`.
 
     The coordinate factories of each measurement run once per distinct pair of
-    capture and adjusted analysis. A dim with equal coordinate values on every pair
-    keeps those values. Otherwise the coordinate is the sorted union of the values,
-    which is the outer join of `xarray.concat`, and the grid is `mixed`. The attrs
-    of each variable and coordinate are those of
-    `striqt.analysis.dataarrays.measurement_attrs` and `measurement_coords` in
-    `power_units`, less the body attrs of a measurement.
+    capture and adjusted analysis. Where the coordinate values of a dim are equal on
+    every pair, the coordinate of the grid is those values. Otherwise, the
+    coordinate is the sorted union of the values (the outer join of
+    `xarray.concat`) and the grid is `mixed`. The attrs of each variable and
+    coordinate are those of `striqt.analysis.dataarrays.measurement_attrs` and
+    `measurement_coords` in `power_units`, without the attrs returned by the
+    measurement body.
 
     Args:
         sweep: the sweep with the enabled measurements in `analysis`
         captures: the expanded captures of the sweep
-        power_units: the unit of the squared magnitude of the IQ of the source
+        power_units: the unit of the squared magnitude of the source IQ
 
     Returns:
         one `VariableGrid` per enabled measurement, keyed by measurement name
@@ -624,10 +629,12 @@ def measurement_grids(
 def row_index(
     grid: VariableGrid, capture: specs.SensorCapture, spec: sa.specs.Analysis
 ) -> tuple[slice | np.ndarray, ...]:
-    """return the position of the coordinates of one capture on the union grid.
+    """return the index of the coordinate values of `capture` on the union grid.
 
-    Each entry is ``slice(None)`` when the coordinate values of the capture equal the
-    union, and otherwise an integer index array with one position per value.
+    Returns:
+        one entry per dim of `grid`: ``slice(None)`` when the coordinate values of
+        the capture equal the union, and otherwise an integer array with the
+        position of each value in the union
 
     Raises:
         ValueError: if a coordinate value of the capture is not on the union grid

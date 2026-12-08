@@ -105,17 +105,20 @@ def bind_sensor(
 ) -> type[Controller[SS, SP, SC, SA, PS, PC]]:
     """bind the implementation classes of a sensor to spec types under `key`.
 
-    The returned `Controller` subclass has the class attributes `sensor` (a
-    `SensorBinding`) and `schema`. Its `sensor.sweep_spec_cls` is a subclass of the
-    action spec type, tagged with `key` in the ``sensor_binding`` field. In that
-    subclass, `source`, `peripherals`, `captures` (when the action declares the
-    field), and `analysis` (when the action is a `Sweep`) are annotated with the
-    types in `schema`. A sweep file with ``sensor_binding`` equal to `key` decodes to
-    an instance of that subclass. The tagged subclass has the class attributes
-    `sensor`, `schema`, `controller` (the returned class), and `sweep_cls` (the
-    bound `Sweep` class with the same spec types, or the tagged subclass when the
-    action is a `Sweep`). The tagged subclass of an unregistered binding is decoded
-    only by explicit type.
+    The tagged subclass is a subclass of the action spec type, tagged with `key` in
+    the ``sensor_binding`` field. In the tagged subclass, `source`, `peripherals`,
+    `captures` (when the action declares the field), and `analysis` (when the action
+    is a `Sweep`) are annotated with the types in `schema`. A sweep file with
+    ``sensor_binding`` equal to `key` decodes to an instance of the tagged subclass
+    when the binding is registered, and the tagged subclass of an unregistered
+    binding is decoded only by explicit type. The tagged subclass has 4 class
+    attributes:
+
+    - `sensor`: the `SensorBinding` with the tagged subclass as `sweep_spec_cls`
+    - `schema`: the `schema` argument
+    - `controller`: the returned class
+    - `sweep_cls`: the bound `Sweep` class with the same spec types, or the tagged
+      subclass when the action is a `Sweep`
 
     Args:
         key: the ``sensor_binding`` value of sweep files, and the registry key
@@ -124,10 +127,14 @@ def bind_sensor(
         schema: the spec types; `schema.action` selects the action spec type and
             `schema.analysis` the analysis group
         register: if True, the binding is registered under `key` for
-            `get_controller`, and the tagged subclass is added to the union that
-            `get_tagged_sweep_type` returns
-        module: the `__module__` of the returned class; the module of the caller
-            when None
+            `get_controller`, and the tagged subclass is added to the union
+            returned by `get_tagged_sweep_type`
+        module: the `__module__` of the returned class; None selects the module of
+            the caller
+
+    Returns:
+        a `Controller` subclass with the `sensor` and `schema` class attributes of
+        the tagged subclass
 
     Raises:
         TypeError: if `sensor` or `schema` has the wrong type, if `key` is already
