@@ -76,16 +76,20 @@ as before.
 
 ## The measurement registry
 
-`analysis/lib/register.py` defines `AnalysisRegistry`, a dict keyed by spec type, and
-the single instance `registry`. The instance is not public API. The public module
-`striqt.analysis.register` binds the decorators `measurement`, `coordinates`, and
-`signal_trigger` to the methods of the instance, defines `hint_keywords`, and
-re-exports `KwArgCache`. The signature and docstring of each decorator are those of
-the method in `analysis/lib/register.py`, and `docs/griffe_striqt.py` renders each
-alias as a function. Every measurement module decorates through
-`from .. import register`. Code that reads the registry (`striqt.sensor`,
-`striqt.figures`, the tests, the docs generator) imports the instance from
-`striqt.analysis.lib.register`.
+`analysis/lib/register.py` defines the dataclass `Registry`, which holds only state
+(`measurements` keyed by spec type, `coordinates` keyed by factory, `signal_trigger`
+keyed by wrapper and by name, and the parameter and cache tables), and the single
+instance `registry`. The module-level functions of `analysis/lib/register.py` read and
+write that instance: the decorators `measurement`, `coordinates`, and
+`signal_trigger`, and the services `validate_group`, `group_tolerances`,
+`cache_context`, and `check_group_registered`. No function takes a registry argument,
+and the instance is modified in place and never rebound. The public module
+`striqt.analysis.register` re-exports the 3 decorators and `KwArgCache` and defines
+`hint_keywords`; the instance and the services are not public API. Every measurement
+module decorates through `from .. import register`. Code that reads the registry
+(`striqt.sensor`, `striqt.figures`, the tests, the docs generator) imports
+`striqt.analysis.lib.register`. A test that registers a measurement takes the
+`isolated_analysis_registry` fixture.
 
 A measurement is declared by decorating a function with
 `@register.measurement(spec_type=..., dtype=..., coord_factories=[...])`. A
@@ -167,7 +171,8 @@ Three registry features matter when reading a measurement module.
   Every spectrogram-derived measurement reuses `spectrogram_cache` and
   `_cached_spectrogram` in `measurements/spectrum.py`, and the PSS and SSS
   measurements share `ssb_iq_cache`. Caches are scoped by
-  `registry.cache_context(capture)`, which the sensor wraps around each capture.
+  `cache_context(capture)` (`analysis/lib/register.py`), which the sensor wraps
+  around each capture.
 - **`prefer_filtered=` / `prefer_aligned=`.** `register.measurement` records the two
   keywords on `AnalysisInfo`, and the registry wrapper selects the body input `x`
   before the call. An array passes through. An `AcquiredIQ` answers through
@@ -186,7 +191,7 @@ Three registry features matter when reading a measurement module.
   `KwArgCache` keys each entry on the identity of the selected array as well as the
   capture and kwargs. Measurements that share an intermediate through a cache must
   register the same preferences.
-- **`register.signal_trigger`** (`AlignmentSourceRegistry`). The decorator registers
+- **`register.signal_trigger`.** The decorator registers
   a measurement as a start-of-waveform detector. `Trigger` runs the measurement
   with `as_xarray=False`. The sensor uses the returned lags to align captures when a
   source spec sets `signal_trigger:` (`cellular_5g_pss_sync`,
