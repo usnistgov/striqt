@@ -565,7 +565,8 @@ class ZarrCaptureSink(ZarrSinkBase):
         new = {k: v for k, v in extra.items() if k not in self._arrays}
         if not new:
             return
-        # xarray replaces the root attrs on every write, so the template holds them
+        # xarray replaces the root attrs of the store on every write, so the template
+        # is built with `_root_attrs`
         template = xr.Dataset(attrs=self._root_attrs)
         encoding: dict[str, dict[str, Any]] = {}
         for name, var in new.items():

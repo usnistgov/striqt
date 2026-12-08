@@ -173,22 +173,16 @@ def loop_capture_origins(
     only_fields: tuple[str, ...] | None = None,
     limit: int | None = None,
 ) -> frozendict[SC, CaptureOrigin]:
-    """map each capture of `loop_captures` to the origin of the capture in the sweep.
+    """map each capture returned by `loop_captures` to the origin of the capture.
 
     The arguments are those of `loop_captures`.
-
-    Captures that compare equal share the first origin. Equal captures arise when a
-    `List` repeats a value, when two loop points coerce to one value (``'1e6'`` and
-    ``1e6`` are one point), and when an `adjust_captures` fixed value sets the field
-    that distinguished two `sweep.captures` entries.
 
     Returns:
         a `frozendict` from each distinct capture to the `CaptureOrigin` of the first
         occurrence of the capture, keyed in expansion order
 
     Raises:
-        msgspec.ValidationError: as `loop_captures`
-        TypeError: if an analysis loop point is unhashable after freezing
+        msgspec.ValidationError: if `loop_captures` raises for the same arguments
     """
     args, kws = _expansion_args(
         sweep, source_id, only_fields, limit, sweep.options.loop_only_nyquist
@@ -1064,23 +1058,25 @@ def describe_capture_origin(
     capture: structs.SensorCapture | Mapping[str, Any],
     origin: CaptureOrigin,
 ) -> tuple[str, ...]:
-    """locate an expanded capture in the sweep, as sibling paths for an error message.
-
-    The loop point is rendered as one mapping in `loops` declaration order. A
-    `repeat` is rendered as the tag of the loop at pass 0. Capture field values are
-    those of `capture`, after coercion. Two loops that name the same field in
-    different `isin` blocks share one entry.
+    """return the locations of an expanded capture in the sweep spec.
 
     Args:
         loops: the `loops` of the sweep, in declaration order
-        capture: the expanded capture, or the mapping the expansion assembled for a
-            capture that failed to convert to the capture class
-        origin: the origin `loop_capture_origins` recorded for `capture`
+        capture: the expanded capture, or the mapping assembled by the expansion
+            for a capture that failed to convert to the capture class
+        origin: the `CaptureOrigin` at the position of `capture` in the expansion
 
     Returns:
-        up to 2 locations for `SpecValidationError.at`: ``'.loops: {...}'`` when
-        any loop point survives in `origin`, then ``'.captures[i]'`` when the
-        capture came from a `captures:` entry
+        up to 2 location strings, in this order:
+
+        - ``'.loops: {...}'`` with the repr of the loop point dict, when the dict
+          is not empty. The loop point dict has 1 entry per `Repeat` in `loops`,
+          with the loop tag as the key and 0 as the value. The dict has 1 entry
+          per loop with a point in `origin`, with the field name as the key. The
+          value for a capture loop is the value of the field in `capture`, and the
+          value for an analysis loop is the point in `origin`. The entries are in
+          `loops` order.
+        - ``'.captures[i]'``, when `origin.spec_index` is the integer ``i``
     """
     points = {}
 

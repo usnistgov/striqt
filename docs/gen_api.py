@@ -1,12 +1,7 @@
 """generate the API reference pages under ``docs/api`` from the public striqt namespaces.
 
-Each page lists one public module. A member is a public name of that module (a class,
-function, or instance defined under ``striqt``) whose defining module is the page module
-or one of its non-public submodules; a name defined under another page module is listed
-on that page instead. The members of a group are ordered by kind (classes, functions,
-instances) and then by name. Running the module writes the pages under ``docs/api``,
-or under ``--out``; the ``docs`` and ``docs-serve`` pixi tasks run it before the site
-build, so the pages are not tracked.
+Each page lists the classes, functions, and instances of 1 public module. An object
+bound in several public modules is listed on at most 1 page.
 """
 
 from __future__ import annotations

@@ -589,7 +589,15 @@ class Controller(Generic[SS, SP, SC, SA, PS, PC]):
         self.close()
 
     def target_analysis(self, analysis: specs.AnalysisGroup | None):
-        """sets or disables an analysis target to auto-select acquisition overlap"""
+        """set the analysis group read by `acquire` in calls without `overlaps`.
+
+        Args:
+            analysis: the group with the measurement spec of the signal trigger
+                named by the source; None clears the group
+
+        Raises:
+            TypeError: if `analysis` is neither None nor an `AnalysisGroup`
+        """
 
         if analysis is None:
             pass

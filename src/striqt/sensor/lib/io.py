@@ -349,7 +349,8 @@ def _resolve_sweep_cls(
         bound_cls = None
     elif mock_source is not None:
         bound_cls = get_controller(tag, mock_source).sensor.sweep_spec_cls
-        # msgspec rejects a tagged struct whose tag field does not match the class
+        # msgspec decodes `tree` as `bound_cls` only when the tag field of `tree`
+        # equals the class name
         tree[specs.structs.SWEEP_TAG_FIELD] = bound_cls.__name__
         return bound_cls
     else:

@@ -105,27 +105,31 @@ def bind_sensor(
 ) -> type[Controller[SS, SP, SC, SA, PS, PC]]:
     """bind the implementation classes of a sensor to spec types under `key`.
 
-    The tagged subclass is a subclass of the action spec type, tagged with `key` in
-    the ``sensor_binding`` field. In the tagged subclass, `source`, `peripherals`,
-    `captures` (when the action declares the field), and `analysis` (when the action
-    is a `Sweep`) are annotated with the types in `schema`. A sweep file with
-    ``sensor_binding`` equal to `key` decodes to an instance of the tagged subclass
-    when the binding is registered, and the tagged subclass of an unregistered
-    binding is decoded only by explicit type. The tagged subclass has 4 class
-    attributes:
+    The action spec type is `schema.action`, or `sensor.sweep_spec_cls` when
+    `schema.action` is `specs.Sweep` and `sensor` is not a `SensorBinding`. The
+    tagged subclass is a subclass of the action spec type, tagged with `key` in the
+    ``sensor_binding`` field. The `source` and `peripherals` fields of the tagged
+    subclass are annotated with the types in `schema`. The `captures` field is
+    annotated as a tuple of `schema.capture` when the action spec type declares
+    `captures`, and the `analysis` field is annotated with `schema.analysis` when
+    the action spec type is a `Sweep` subclass. A sweep file with ``sensor_binding``
+    equal to `key` decodes to an instance of the tagged subclass when the binding
+    is registered, and the tagged subclass of an unregistered binding is decoded
+    only by explicit type.
+
+    The tagged subclass has 4 class attributes:
 
     - `sensor`: the `SensorBinding` with the tagged subclass as `sweep_spec_cls`
     - `schema`: the `schema` argument
     - `controller`: the returned class
     - `sweep_cls`: the bound `Sweep` class with the same spec types, or the tagged
-      subclass when the action is a `Sweep`
+      subclass when the action spec type is a `Sweep` subclass
 
     Args:
         key: the ``sensor_binding`` value of sweep files, and the registry key
-        sensor: the implementation classes; the `sensor` of a registered controller
-            selects the same hardware for the action in `schema`
-        schema: the spec types; `schema.action` selects the action spec type and
-            `schema.analysis` the analysis group
+        sensor: the source backend class and the peripherals class of the binding
+        schema: the spec types of the source, the peripherals, the captures, and
+            the analysis group
         register: if True, the binding is registered under `key` for
             `get_controller`, and the tagged subclass is added to the union
             returned by `get_tagged_sweep_type`
@@ -137,11 +141,12 @@ def bind_sensor(
         the tagged subclass
 
     Raises:
-        TypeError: if `sensor` or `schema` has the wrong type, if `key` is already
-            registered, if `sensor.sweep_spec_cls` and `schema.action` name
-            different non-default types, if the `check_schema` of the action type
-            rejects `schema`, or if a field of `schema.analysis` is not a
-            registered measurement
+        TypeError: if `sensor` is not a `Sensor` or `schema` is not a `Schema`, if
+            `register` is True and `key` is already registered, if
+            `sensor` is not a `SensorBinding` and `sensor.sweep_spec_cls` and
+            `schema.action` are different types other than `specs.Sweep`, if the
+            `check_schema` of the action spec type rejects `schema`, or if a field
+            of `schema.analysis` is not a registered measurement
     """
     if not isinstance(sensor, Sensor):
         raise TypeError('sensor argument must be a Sensor instance')

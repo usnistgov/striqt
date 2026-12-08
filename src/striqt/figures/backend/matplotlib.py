@@ -138,8 +138,12 @@ class MatplotlibBackend(PlotBackend['xarray.plot.FacetGrid']):
     output_dir: Path | None
     """the directory of the figure files written by `finish`; `None` writes no file"""
     interactive: bool | str | None
-    """True leaves pyplot interactive after `finish`; a `TerminalGraphics` name
-    shows each figure in the terminal; False or `None` does neither"""
+    """the display mode of each figure at `finish`:
+
+    - True: interactive pyplot mode is turned on
+    - a `TerminalGraphics` name: the figure is shown in the terminal and closed
+    - False or `None`: the figure is not displayed
+    """
     lock: RLock | _FakeLock
     """serializes the terminal image writes of `finish` across processes"""
     last_grid: xarray.plot.FacetGrid | None = None
@@ -153,16 +157,20 @@ class MatplotlibBackend(PlotBackend['xarray.plot.FacetGrid']):
         interactive: bool | str | None = None,
         lock: RLock | None = None,
     ) -> None:
-        """store the options and create `output_dir` with its parents.
+        """store the arguments and create the `output_dir` directory with its parents.
 
         Args:
             opts: the facet layout and label formats of every figure
-            output_dir: the directory for the figure files; `None` writes no file
-            interactive: True leaves pyplot interactive after each `finish`; a
-                `TerminalGraphics` name shows each figure in the terminal; False or
-                `None` does neither
-            lock: serializes the terminal image writes across processes; `None`
-                locks nothing
+            output_dir: the directory that receives the figure files written by
+                `finish`; `None` disables the file output
+            interactive: the display of each figure in `finish`:
+
+                - True: interactive pyplot mode is turned on
+                - a `TerminalGraphics` name: the figure is shown in the terminal
+                  and closed
+                - False or `None`: the figure is not displayed
+            lock: the lock held by `finish` during each terminal image write; `None`
+                disables the locking
         """
         self.opts = opts
         self.output_dir = output_dir

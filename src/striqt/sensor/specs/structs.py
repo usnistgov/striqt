@@ -643,13 +643,13 @@ class ActionSpec(SpecBase, Generic[SS, SP, SA], frozen=True, kw_only=True):
 class CapturePlan(
     ActionSpec[SS, SP, SA], Generic[SS, SP, SC, SA], frozen=True, kw_only=True
 ):
-    """an `ActionSpec` with the `captures`, `loops`, and `adjust_captures` blocks.
+    """the spec of an action that runs a sequence of captures expanded from loops.
 
-    The `loops` are expanded over `captures` into the sequence of captures that the
-    action runs, and the `adjust_captures` remaps for the open source are applied to
-    each expanded capture. Construction rejects a `repeat` loop that is not the
-    outermost entry, two loops over one field, and a loop over a field that the
-    listed captures set to different values.
+    The `loops` are expanded over `captures` into the sequence of captures run by
+    the action, and the `adjust_captures` values for ``'defaults'`` and for the id
+    of the open source are applied to each expanded capture. Construction rejects a
+    `Repeat` loop that is not the outermost entry, 2 loops over the same field, and
+    a capture loop over a field that the `captures` entries set to different values.
     """
 
     captures: tuple[SC, ...] = ()
@@ -1023,12 +1023,12 @@ class Cellular5GNRAnalysis(SpecBase, frozen=True, kw_only=True):
 class Cellular5GNRSweep(CapturePlan[SS, SP, SC, SA], frozen=True, kw_only=True):
     """the spec of a sweep over 5G NR channels.
 
-    Each entry of `captures` names a channel by `center_frequency`, and
-    `cell_channels` maps a label to the `CellChannel` at that frequency. The
-    `sample_rate` and `analysis_bandwidth` of a capture are left at the class
-    defaults and set from the matched channel. A loop over `center_frequency` is
-    rejected, two `cell_channels` entries must not share a `center_frequency`, and
-    every channel in use must share one subcarrier spacing.
+    Each entry of `captures` names a channel of `cell_channels` by
+    `center_frequency`, and the entry in the derived `Sweep` has the `sample_rate`
+    and `analysis_bandwidth` computed from the matched channel. Construction rejects a
+    loop over `center_frequency` and 2 `cell_channels` entries with the same
+    `center_frequency`, and construction of an instance of a class from
+    `bind_sensor` rejects matched channels that differ in subcarrier spacing.
     """
 
     sink: ZarrSink = ZarrSink()
@@ -1100,11 +1100,7 @@ class AcquisitionInfo(msgspec.Struct, kw_only=True, frozen=True):
     signal_trigger: Union[Trigger, None] = None
 
     def replace(self, **attrs) -> _Self:
-        """returns a copy of self with changed attributes.
-
-        See also:
-            Python standard library `copy.replace`
-        """
+        """return a copy of `self` with the fields named in `attrs` replaced"""
         return msgspec.structs.replace(self, **attrs)
 
     def to_dict(self) -> dict:
