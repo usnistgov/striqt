@@ -19,6 +19,7 @@ from synthetic_sources import (
 
 import striqt.analysis as sa
 import striqt.sensor as ss
+from striqt.analysis.lib import register as sa_register
 from striqt.sensor.lib.compute import corrections, tolerance
 
 PRESETS = {
@@ -80,7 +81,7 @@ def test_correction_error_uses_the_backend_fft_constant():
 def test_capture_tolerances_feed_the_correction_error_into_each_measurement():
     capture = tone_capture(RESAMPLE_FILTER)
     with_correction = tolerance.capture_tolerances(capture, SOURCE, ANALYSIS)
-    exact_input = sa.registry.tolerances(capture, ANALYSIS)
+    exact_input = sa_register.group_tolerances(capture, ANALYSIS)
 
     assert set(with_correction) == set(exact_input)
     assert set(with_correction) <= set(ANALYSIS.to_dict())

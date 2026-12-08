@@ -1,74 +1,42 @@
-"""the docstring gate: no personal pronoun or "whose", no `.lib` path in a public
-docstring, and the structure of the generated measurement docstrings.
+"""the docstring gate: the whole-tree rules of `prose_lint` over `src/` and
+`docs/*.py`, and the structure of the generated measurement docstrings.
 
-The AST scan imports nothing from `striqt`. The registry tests import
+The scan imports nothing from `striqt`. The registry tests import
 `striqt.analysis` inside each test.
 """
 
-import ast
 import pathlib
 import re
-from collections.abc import Iterator
 
-SRC = pathlib.Path(__file__).parent.parent / 'src' / 'striqt'
+import prose_lint
 
-# "I" and "us" are not scanned: "I/Q" and the microsecond abbreviation
-PRONOUN = re.compile(r'\b(we|our|you|your|they|their|them|whose)\b', re.IGNORECASE)
-LIB_PATH = re.compile(r'\bstriqt\.\w+\.lib\b')
-
-
-def prose_of(doc: str) -> str:
-    """return `doc` without doctest lines and without backticked spans."""
-    lines = [
-        line
-        for line in doc.splitlines()
-        if not line.lstrip().startswith(('>>>', '...'))
-    ]
-    text = '\n'.join(lines)
-    text = re.sub(r'``[^`]*``', '', text)
-    return re.sub(r'`[^`]*`', '', text)
-
-
-def iter_docstrings(path: pathlib.Path) -> Iterator[tuple[str, str]]:
-    """yield ``(qualname, docstring)`` for the module and each class and function in `path`."""
-    tree = ast.parse(path.read_text())
-    module_doc = ast.get_docstring(tree, clean=False)
-    if module_doc is not None:
-        yield '<module>', module_doc
-
-    def visit(node: ast.AST, prefix: str) -> Iterator[tuple[str, str]]:
-        for child in ast.iter_child_nodes(node):
-            if isinstance(child, (ast.ClassDef, ast.FunctionDef, ast.AsyncFunctionDef)):
-                qualname = prefix + child.name
-                doc = ast.get_docstring(child, clean=False)
-                if doc is not None:
-                    yield qualname, doc
-                yield from visit(child, qualname + '.')
-
-    yield from visit(tree, '')
+ROOT = pathlib.Path(__file__).parent.parent
+SRC = ROOT / 'src' / 'striqt'
 
 
 def scan() -> dict[str, str]:
-    """return the entries ``'<relpath>::<qualname>'`` of docstrings that fail a rule, with the rule."""
+    """return the rule ids broken by each item, keyed by ``'<relpath>:<line> <qualname>'``."""
     hits: dict[str, str] = {}
-    for path in sorted(SRC.rglob('*.py')):
-        rel = path.relative_to(SRC.parent.parent).as_posix()
-        public = 'lib' not in path.relative_to(SRC).parts
-        for qualname, doc in iter_docstrings(path):
-            rules = []
-            if PRONOUN.search(prose_of(doc)):
-                rules.append('personal pronoun or "whose"')
-            if public and LIB_PATH.search(doc):
-                rules.append('striqt.<pkg>.lib path in a public docstring')
+    for path in [*sorted(SRC.rglob('*.py')), *sorted((ROOT / 'docs').glob('*.py'))]:
+        rel = path.relative_to(ROOT).as_posix()
+        public = 'lib' not in path.parts
+        for item in prose_lint.iter_items(path.read_text(), rel):
+            rules = {
+                f'{finding.rule} ({finding.text})'
+                for finding in prose_lint.lint(item, public=public)
+                if finding.severity == prose_lint.ERROR
+            }
             if rules:
-                hits[f'{rel}::{qualname}'] = '; '.join(rules)
+                hits[f'{rel}:{item.start} {item.qualname}'] = '; '.join(sorted(rules))
     return hits
 
 
 def test_docstrings_are_clean() -> None:
     hits = scan()
     lines = [f'{k}: {v}' for k, v in sorted(hits.items())]
-    assert not hits, 'docstrings that break a prose rule:\n' + '\n'.join(lines)
+    assert not hits, 'docstrings and comments that break a prose rule:\n' + '\n'.join(
+        lines
+    )
 
 
 # %% spec struct class docstrings
@@ -132,9 +100,9 @@ def test_spec_class_docstrings_name_no_single_field(subtests) -> None:
 def test_registered_long_names_are_sentence_case_titles(subtests) -> None:
     """a title starts with a capital letter or a digit, contains no underscore, and
     has no surrounding whitespace"""
-    import striqt.analysis as sa
+    from striqt.analysis.lib.register import registry
 
-    for info in sa.registry.values():
+    for info in registry.measurements.values():
         with subtests.test(msg=info.name):
             title = info.attrs['long_name']
             assert '_' not in title
@@ -143,14 +111,14 @@ def test_registered_long_names_are_sentence_case_titles(subtests) -> None:
 
 
 def test_registered_measurement_docstrings_render_the_output_section(subtests) -> None:
-    """every registered measurement docstring has an `Output:` section with no
-    placeholder left, with the dtype, every dimension, and every coordinate factory
-    rendered into the section, and with no attr named in the prose above the
-    section"""
-    import striqt.analysis as sa
+    """the docstring of every registered measurement has no unfilled placeholder and
+    has an `Output:` section that lists the dtype, every dimension, and every
+    coordinate factory, and the prose above the section does not contain "attr" or
+    "attrs" as a word"""
     from striqt.analysis.lib import dataarrays
+    from striqt.analysis.lib.register import registry
 
-    for info in sa.registry.values():
+    for info in registry.measurements.values():
         with subtests.test(msg=info.name):
             doc = info.func.__doc__
 
@@ -162,7 +130,7 @@ def test_registered_measurement_docstrings_render_the_output_section(subtests) -
             dims = ('port',) + dataarrays.measurement_dims(info)
             assert '- Dimensions: ' + ', '.join(f'`{dim}`' for dim in dims) in doc
             for factory in info.coord_factories:
-                name = sa.registry.coordinates[factory].name
+                name = registry.coordinates[factory].name
                 assert f'* `{name}` (' in doc
             if not info.coord_factories:
                 assert '- Coordinates:' not in doc
@@ -176,12 +144,12 @@ def test_registered_measurement_docstrings_render_the_output_section(subtests) -
 
 def test_registered_coordinate_factories_have_a_docstring(subtests) -> None:
     """every registered coordinate factory has a docstring, and the first paragraph
-    is a noun phrase, not a `Returns` sentence"""
+    does not start with ``return`` or ``returns``"""
     import inspect
 
-    import striqt.analysis as sa
+    from striqt.analysis.lib.register import registry
 
-    for factory, info in sa.registry.coordinates.items():
+    for factory, info in registry.coordinates.items():
         with subtests.test(msg=info.name):
             doc = inspect.getdoc(factory)
 

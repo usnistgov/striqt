@@ -21,6 +21,7 @@ from analysis_strategies import POWER_BINS, RecordingIQ
 import striqt.analysis as sa
 import striqt.waveform as sw
 from striqt.analysis.lib.dataarrays import DelayedDataArray
+from striqt.analysis.lib.register import registry as analysis_registry
 
 CAPTURE = sa.specs.Capture(duration=1e-3, sample_rate=1e6)
 GROUP = sa.specs.BuiltinAnalyses.from_dict({
@@ -30,7 +31,7 @@ GROUP = sa.specs.BuiltinAnalyses.from_dict({
 
 
 def options(**kws: Any) -> sa.EvaluationOptions:
-    return sa.EvaluationOptions(registry=sa.registry, **kws)
+    return sa.EvaluationOptions(**kws)
 
 
 @pytest.fixture(scope='module')
@@ -42,7 +43,7 @@ def raw_measurement(iq: np.ndarray, name: str) -> np.ndarray:
     """return the array that the measurement registered as `name` returns for `iq`
     with ``as_xarray=False``."""
     spec = getattr(GROUP, name)
-    data, _ = sa.registry[type(spec)].func(
+    data, _ = analysis_registry.measurements[type(spec)].func(
         iq, CAPTURE, as_xarray=False, **spec.to_dict()
     )
     return data
@@ -98,13 +99,13 @@ def test_raw_and_delayed_results_are_the_registered_arrays(iq: np.ndarray) -> No
 
 
 def test_evaluate_by_spec_hands_the_acquisition_to_the_measurement() -> None:
-    """a measurement given an `AcquiredIQ` receives the array that the `preprocess` of
-    the acquisition returns for the preferences registered with the measurement."""
+    """the body of a measurement run on an `AcquiredIQ` receives the array returned by
+    `preprocess` for the preferences registered with the measurement."""
     capture = sa.specs.Capture(duration=16e-6, sample_rate=1e6)
     x = np.arange(32, dtype='complex64').reshape(2, 16)
     iq = RecordingIQ(x=x, capture=capture, power_units='a.u.')
     spec = sa.specs.BuiltinAnalyses(iq_waveform=sa.specs.IQWaveform())
-    options = sa.EvaluationOptions(as_xarray='delayed', registry=sa.registry)
+    options = sa.EvaluationOptions(as_xarray='delayed')
 
     results = sa.analyze_by_spec(iq, spec, capture, options)
 
@@ -218,11 +219,11 @@ def test_a_bare_array_is_in_arbitrary_units(
 def test_power_units_leave_the_registered_and_cached_attrs_in_mW(
     units_by_power_units: dict[str, dict[str, str]],
 ) -> None:
-    """the registered attrs and the cached coordinate factory result keep the form
-    token after the fixture evaluates the group in full scale."""
-    info = sa.registry[sa.specs.ChannelPowerTimeSeries]
+    """the `units` of the registered attrs and of the cached coordinate factory result
+    equal `sa.units.DB_POWER` after the fixture evaluates the group in FS and a.u."""
+    info = analysis_registry.measurements[sa.specs.ChannelPowerTimeSeries]
     assert info.attrs['units'] == sa.units.DB_POWER
-    info = sa.registry[sa.specs.SpectrogramHistogram]
+    info = analysis_registry.measurements[sa.specs.SpectrogramHistogram]
     spec = POWER_UNITS_GROUP.spectrogram_histogram
     assert spec is not None
     coords = sa.dataarrays.measurement_coords(info, POWER_UNITS_CAPTURE, spec)
@@ -262,9 +263,9 @@ def test_compute_keeps_the_power_units(power_units_x: np.ndarray) -> None:
 
 
 def test_measurement_attrs_layers_and_resolves_the_form():
-    """the registered attrs, the spec fields, and the body attrs merge in that order,
-    and a power form in `units` resolves into the family."""
-    info = sa.registry[sa.specs.ChannelPowerTimeSeries]
+    """`measurement_attrs` merges the registered attrs, the spec fields, and the body
+    attrs in that order, and resolves a power form in `units` into `power_units`."""
+    info = analysis_registry.measurements[sa.specs.ChannelPowerTimeSeries]
     spec = sa.specs.ChannelPowerTimeSeries(detector_period=1e-3)
     attrs = sa.dataarrays.measurement_attrs(
         info, spec, {'units': sa.units.AMPLITUDE, 'extra': 1}, 'FS'

@@ -105,7 +105,7 @@ class Airstack1Source(soapy.SoapySource):
         return eth0_mac
 
     def read_peripherals(self) -> dict[str, float]:
-        """returns the transceiver temperature in Celsius"""
+        """return the transceiver temperature (in °C), keyed by ``'transceiver'``"""
         assert self.device is not None
 
         return {'transceiver': self.device.readSensorFloat('xcvr_temp')}

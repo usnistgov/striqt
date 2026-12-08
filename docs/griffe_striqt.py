@@ -30,9 +30,9 @@ def _runtime_object(path: str) -> Any:
 
 def _measurement_spec_type(func: Any) -> type | None:
     """return the spec type registered for the measurement wrapper `func`, or None."""
-    from striqt.analysis import registry
+    from striqt.analysis.lib.register import registry
 
-    for spec_type, info in registry.items():
+    for spec_type, info in registry.measurements.items():
         if info.func is func:
             return spec_type
     return None

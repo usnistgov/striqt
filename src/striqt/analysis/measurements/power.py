@@ -1,28 +1,28 @@
 from __future__ import annotations as __
 
+import dataclasses
 import typing
 from typing import Any
 
 import striqt.waveform as sw
 
-from .. import specs
-from ..lib import dataarrays, register, util
+from .. import register, specs
+from ..lib import dataarrays, util
 from ..lib.util import np
 from . import shared
-from .shared import hint_keywords, registry
 
 if typing.TYPE_CHECKING:
     from ..lib.typing import Array, Measurement
 
 
 # %% channel_power_time_series
-class ChannelPowerBinning(typing.NamedTuple):
+@dataclasses.dataclass(frozen=True)
+class ChannelPowerBinning:
     """the detector binning of one capture."""
 
     bin_size: int
     """samples per detector bin"""
     bin_count: int
-    """detector bins across the capture"""
 
 
 def validated_detector_bin_size(
@@ -106,7 +106,7 @@ def channel_power_tolerance(
     )
 
 
-@registry.coordinates(dtype='float32', standard_name='Time elapsed', units='s')
+@register.coordinates(dtype='float32', standard_name='Time elapsed', units='s')
 @specs.helpers.lru_cache_on_converted(specs.Capture)
 def time_elapsed(
     capture: specs.Capture, spec: specs.ChannelPowerTimeSeries
@@ -116,7 +116,7 @@ def time_elapsed(
     return np.arange(binning.bin_count) * float(spec.detector_period)
 
 
-@registry.coordinates(dtype=object, standard_name='Power detector')
+@register.coordinates(dtype=object, standard_name='Power detector')
 @specs.helpers.lru_cache_on_converted(specs.Capture)
 def power_detector(
     capture: specs.Capture, spec: specs.ChannelPowerTimeSeries
@@ -150,8 +150,8 @@ def evaluate_channel_power_time_series(
     return results
 
 
-@hint_keywords(specs.ChannelPowerTimeSeries)
-@registry.measurement(
+@register.hint_keywords(specs.ChannelPowerTimeSeries)
+@register.measurement(
     coord_factories=[power_detector, time_elapsed],
     dtype='float32',
     spec_type=specs.ChannelPowerTimeSeries,
@@ -259,7 +259,7 @@ def make_power_histogram_bin_edges(power_low, power_high, power_resolution, xp=n
     return xp.concatenate((bin_centers[:-1] - power_resolution, top_edge))
 
 
-@registry.coordinates(
+@register.coordinates(
     dtype='float32',
     standard_name='Channel power',
     units=sw.units.DB_POWER,
@@ -279,8 +279,8 @@ def channel_power_bin(
     return bins, {}
 
 
-@hint_keywords(specs.ChannelPowerHistogram)
-@registry.measurement(
+@register.hint_keywords(specs.ChannelPowerHistogram)
+@register.measurement(
     coord_factories=[power_detector, channel_power_bin],
     depends=[channel_power_time_series],
     spec_type=specs.ChannelPowerHistogram,
@@ -349,7 +349,7 @@ def channel_power_histogram(
 
 
 # %% cyclic_channel_power
-@registry.coordinates(dtype=object, standard_name='Cyclic statistic')
+@register.coordinates(dtype=object, standard_name='Cyclic statistic')
 @specs.helpers.lru_cache_on_converted(specs.Capture)
 def cyclic_statistic(capture: specs.Capture, spec: specs.CyclicChannelPower):
     """statistic of each trace, in the order of `cyclic_statistics`"""
@@ -439,7 +439,7 @@ def cyclic_channel_power_tolerance(
     )
 
 
-@registry.coordinates(dtype='float32', standard_name='Cyclic lag', units='s')
+@register.coordinates(dtype='float32', standard_name='Cyclic lag', units='s')
 @specs.helpers.lru_cache_on_converted(specs.Capture)
 def cyclic_lag(capture: specs.Capture, spec: specs.CyclicChannelPower) -> np.ndarray:
     """time from the start of each cycle, in steps of `detector_period` over one
@@ -449,8 +449,8 @@ def cyclic_lag(capture: specs.Capture, spec: specs.CyclicChannelPower) -> np.nda
     return np.arange(lag_count) * float(spec.detector_period)
 
 
-@hint_keywords(specs.CyclicChannelPower)
-@registry.measurement(
+@register.hint_keywords(specs.CyclicChannelPower)
+@register.measurement(
     coord_factories=[power_detector, cyclic_statistic, cyclic_lag],
     spec_type=specs.CyclicChannelPower,
     dtype='float32',

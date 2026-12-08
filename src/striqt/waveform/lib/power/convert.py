@@ -317,30 +317,37 @@ def powtodB(
 ) -> _ALN:
     """compute ``10*log10(abs(x))``, or ``10*log10(x)`` when `abs` is False.
 
-    The computation is elementwise in a floating-point dtype no narrower than
-    `min_dtype`.
+    The computation is elementwise. The return value is a Python number when `x`
+    is a number, and otherwise has the array, pandas, or xarray type of `x`. A
+    ``units`` attr of an `xarray.DataArray` is replaced by the dB form of
+    the attr value.
+
+    The returned values are real for a numpy array and for a cupy array of 1 or
+    more dimensions. With `bounded`, a zero in `x` converts to ``10*log10(tiny)``,
+    about -379 dB in float32 and -3077 dB in float64.
 
     Args:
-        x: values in linear power units, as a number, array, or pandas/xarray object
-        abs: True to convert ``abs(x)``; a complex `x` is converted by magnitude in
-            either case
-        bounded: True to floor the result at ``10*log10(tiny)``, where ``tiny`` is the
-            smallest normal value of the computation dtype (about -379 dB in float32
-            and -3077 dB in float64), so zeros map to the floor instead of ``-inf``
-        overwrite_x: True to write the result into `x` when the dtype of `x` is at
-            least `min_dtype`; a complex `x` is then returned as the real view of the
-            buffer of `x`
+        x: values in linear power units, as a Python int or float, an array, a
+            pandas object, or an `xarray.DataArray`
+        abs: True selects the conversion of ``abs(x)``; a complex numpy array, or a
+            complex cupy array of 1 or more dimensions, is converted by magnitude
+            for either value
+        bounded: True selects the addition of ``tiny`` to the argument of the
+            logarithm, where ``tiny`` is the smallest normal value of the
+            computation dtype
+        overwrite_x: True selects the array of `x` as the output buffer when the
+            dtype of `x` is at least `min_dtype`, except for a 0-d array or a dask
+            array; a complex numpy or cupy `x` is then returned as the real view
+            of that buffer
         min_dtype: the narrowest floating-point dtype of the computation; a narrower
             `x` is widened to `min_dtype`
 
     Returns:
-        the dB values, real-valued, in the container type of `x`: a Python number
-        for a number, otherwise the array, pandas, or xarray type of `x`. An xarray
-        ``units`` attribute is converted from linear power to dB.
+        the values in dB, in the container type of `x`
 
     Raises:
-        TypeError: if `min_dtype` is None or narrower than float32, or if no array
-            can be associated with the type of `x`
+        TypeError: if `min_dtype` is None or float16, or if `x` is not a Python int
+            or float, an array, a pandas object, or an `xarray.DataArray`
     """
     return _lin_to_dB(
         x,
@@ -357,24 +364,26 @@ def dBtopow(
 ) -> _ALN:
     """compute ``10**(x/10)``.
 
-    The computation is elementwise in a floating-point dtype no narrower than
-    `min_dtype`.
+    The computation is elementwise. The return value is a Python number when `x`
+    is a number, and otherwise has the array, pandas, or xarray type of `x`. A
+    ``units`` attr of an `xarray.DataArray` is replaced by the linear power form of
+    the attr value.
 
     Args:
-        x: values in dB, as a number, array, or pandas/xarray object
-        overwrite_x: True to write the result into `x` when the dtype of `x` is at
-            least `min_dtype`
+        x: values in dB, as a Python int or float, an array, a pandas object,
+            or an `xarray.DataArray`
+        overwrite_x: True selects the array of `x` as the output buffer when the
+            dtype of `x` is at least `min_dtype`, except for a 0-d array or a dask
+            array
         min_dtype: the narrowest floating-point dtype of the computation; a narrower
             `x` is widened to `min_dtype`
 
     Returns:
-        the values in linear power units, in the container type of `x`: a Python
-        number for a number, otherwise the array, pandas, or xarray type of `x`. An
-        xarray ``units`` attribute is converted from dB to linear power.
+        the values in linear power units, in the container type of `x`
 
     Raises:
-        TypeError: if `min_dtype` is None or narrower than float32, or if no array
-            can be associated with the type of `x`
+        TypeError: if `min_dtype` is None or float16, or if `x` is not a Python int
+            or float, an array, a pandas object, or an `xarray.DataArray`
     """
 
     values, out, xp = _arraylike_with_buffer(x, overwrite_x, min_dtype=min_dtype)
@@ -404,26 +413,30 @@ def envtopow(
 ) -> _ALN:
     """compute ``abs(x)**2``.
 
-    The computation is elementwise in a floating-point dtype no narrower than
-    `min_dtype`.
+    The computation is elementwise. The return value is a Python number when `x`
+    is a number, and otherwise has the array, pandas, or xarray type of `x`. A
+    ``units`` attr of an `xarray.DataArray` is replaced by the linear power form of
+    the attr value.
+
+    The returned values are real for a numpy array and for a cupy array of 1 or
+    more dimensions.
 
     Args:
-        x: values in linear amplitude (envelope) units, real or complex, as a
-            number, array, or pandas/xarray object
-        overwrite_x: True to write the result into `x` when the dtype of `x` is at
-            least `min_dtype`; a complex `x` is then returned as the real view of the
-            buffer of `x`
+        x: values in linear amplitude (envelope) units, as a Python int or float,
+            or as a real or complex array, pandas object, or `xarray.DataArray`
+        overwrite_x: True selects the array of `x` as the output buffer when the
+            dtype of `x` is at least `min_dtype`, except for a 0-d array or a dask
+            array; a complex numpy or cupy `x` is then returned as the real view
+            of that buffer
         min_dtype: the narrowest floating-point dtype of the computation; a narrower
             `x` is widened to `min_dtype`
 
     Returns:
-        the power values, real-valued, in the container type of `x`: a Python number
-        for a number, otherwise the array, pandas, or xarray type of `x`. An xarray
-        ``units`` attribute is converted from amplitude to linear power.
+        the values in linear power units, in the container type of `x`
 
     Raises:
-        TypeError: if `min_dtype` is None or narrower than float32, or if no array
-            can be associated with the type of `x`
+        TypeError: if `min_dtype` is None or float16, or if `x` is not a Python int
+            or float, an array, a pandas object, or an `xarray.DataArray`
     """
 
     values, out, xp = _arraylike_with_buffer(x, overwrite_x, min_dtype=min_dtype)
@@ -458,31 +471,36 @@ def envtodB(
 ) -> _ALN:
     """compute ``20*log10(abs(x))``, or ``20*log10(x)`` when `abs` is False.
 
-    The computation is elementwise in a floating-point dtype no narrower than
-    `min_dtype`.
+    The computation is elementwise. The return value is a Python number when `x`
+    is a number, and otherwise has the array, pandas, or xarray type of `x`. A
+    ``units`` attr of an `xarray.DataArray` is replaced by the dB form of
+    the attr value.
+
+    The returned values are real for a numpy array and for a cupy array of 1 or
+    more dimensions. With `bounded`, a zero in `x` converts to ``10*log10(tiny)``.
 
     Args:
-        x: values in linear amplitude (envelope) units, as a number, array, or
-            pandas/xarray object
-        abs: True to convert ``abs(x)``; a complex `x` is converted by magnitude in
-            either case
-        bounded: True to floor the result at ``10*log10(tiny)`` for the smallest
-            normal value ``tiny`` of the computation dtype, the floor of `powtodB`,
-            so zeros map to the floor instead of ``-inf``
-        overwrite_x: True to write the result into `x` when the dtype of `x` is at
-            least `min_dtype`; a complex `x` is then returned as the real view of the
-            buffer of `x`
+        x: values in linear amplitude (envelope) units, as a Python int or float,
+            an array, a pandas object, or an `xarray.DataArray`
+        abs: True selects the conversion of ``abs(x)``; a complex numpy array, or a
+            complex cupy array of 1 or more dimensions, is converted by magnitude
+            for either value
+        bounded: True selects the addition of ``sqrt(tiny)`` to the argument of the
+            logarithm, where ``tiny`` is the smallest normal value of the
+            computation dtype
+        overwrite_x: True selects the array of `x` as the output buffer when the
+            dtype of `x` is at least `min_dtype`, except for a 0-d array or a dask
+            array; a complex numpy or cupy `x` is then returned as the real view
+            of that buffer
         min_dtype: the narrowest floating-point dtype of the computation; a narrower
             `x` is widened to `min_dtype`
 
     Returns:
-        the dB values, real-valued, in the container type of `x`: a Python number
-        for a number, otherwise the array, pandas, or xarray type of `x`. An xarray
-        ``units`` attribute is converted from amplitude to dB.
+        the values in dB, in the container type of `x`
 
     Raises:
-        TypeError: if `min_dtype` is None or narrower than float32, or if no array
-            can be associated with the type of `x`
+        TypeError: if `min_dtype` is None or float16, or if `x` is not a Python int
+            or float, an array, a pandas object, or an `xarray.DataArray`
     """
     return _lin_to_dB(
         x,

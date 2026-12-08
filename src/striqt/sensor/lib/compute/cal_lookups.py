@@ -113,36 +113,42 @@ def lookup_system_noise_power(
     B=1.0,
     xp=None,
 ):
-    """return the system noise power (dBm in `B`) of each port referred to the input.
+    """return the input-referred system noise power (dBm in `B`) at each receiver port.
 
-    The power is ``k * T * B * F``, the noise power that the sensor measures with the
-    input terminated at temperature `T`. `F` is the linear noise figure interpolated
-    in center frequency from the calibration rows at the port, gain, LO shift,
-    backend sample rate, and analysis bandwidth of `capture`.
+    The power is ``10 * log10(k * T * B)`` plus the noise figure (dB), with the
+    Boltzmann constant `k` in mW/K. The noise figure is interpolated in center
+    frequency from the calibration rows at the receiver port, gain, LO shift, backend
+    sample rate, and analysis bandwidth of `capture`.
+
+    The `reference_temperature` attr of the return value is `T`. The `units` attr is
+    ``'dBm/Hz'`` when `B` is 1. For another `B`, the `units` attr is ``'dBm'`` and
+    the `noise_bandwidth` attr is `B`. The return value is None when `cal_data` is
+    None.
 
     Args:
         cal_data: the path of the calibration corrections file, or None for no
             calibration
-        capture: the capture that selects the calibration row, one row per port
+        capture: the capture that selects the calibration row, one row per receiver
+            port
         master_clock_rate: the SDR master clock rate (S/s), which sets the backend
             sample rate of the row
-        format_path: the formatter of the ``{field}`` templates in `cal_data`, or None
+        format_path: the formatter of the ``{field}`` templates in `cal_data`; None
+            selects `cal_data` as written
         T: the temperature (K) of the input termination
         B: the noise bandwidth (Hz), or 1 for a power spectral density
         xp: the array namespace of the result, or None for numpy
 
     Returns:
-        a `DataArray` on the ``capture`` dimension with one value per port. The
-        `units` attr is ``'dBm/Hz'`` when `B` is 1, and ``'dBm'`` with a
-        `noise_bandwidth` attr equal to `B` otherwise. The `reference_temperature`
-        attr is `T`. None when `cal_data` is None or the file has no corrections.
+        a `DataArray` on the ``capture`` dimension with one value (dBm in `B`) per
+        receiver port, or None
 
     Raises:
         TypeError: if `cal_data` is neither a path nor None
-        KeyError: if the port, gain, LO shift, backend sample rate, or analysis
-            bandwidth of a port is not in the calibration grid
-        ValueError: if the center frequency of a port is outside the calibrated
-            range, or no calibrated row remains for the port
+        KeyError: if the calibration grid lacks the receiver port, or lacks the
+            gain, LO shift, backend sample rate, or analysis bandwidth of `capture`
+            at that receiver port
+        ValueError: if the center frequency at a receiver port is outside the
+            calibrated range, or no calibrated row remains for the receiver port
     """
     from scipy.constants import Boltzmann
 

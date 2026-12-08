@@ -5,6 +5,7 @@ noise floor, and the text of the capture, acquisition, and analysis fields"""
 from __future__ import annotations
 
 import math
+from typing import Optional
 
 import numpy as np
 import pytest
@@ -27,6 +28,7 @@ from synthetic_sources import (
 
 import striqt.analysis as sa
 import striqt.sensor as ss
+from striqt.analysis.lib.register import registry as analysis_registry
 from striqt.analysis.specs.helpers import qualname
 from striqt.sensor.lib.compute import summary
 
@@ -341,10 +343,10 @@ def test_acquisition_fields_have_one_value_each():
 
 
 def test_analysis_labels_are_the_registered_long_names():
-    """the registry is keyed by spec type. The expected label of each enabled field
-    is read from the registration of the type of the field value."""
     expected = {
-        name: sa.registry[type(getattr(ANALYSIS, name))].attrs['long_name']
+        name: analysis_registry.measurements[type(getattr(ANALYSIS, name))].attrs[
+            'long_name'
+        ]
         for name in ANALYSIS.__struct_fields__
         if getattr(ANALYSIS, name) is not None
     }
@@ -352,10 +354,14 @@ def test_analysis_labels_are_the_registered_long_names():
     assert summary.analysis_labels(ANALYSIS) == expected
 
 
+class UnregisteredNames(
+    sa.specs.AnalysisGroup, frozen=True, kw_only=True, omit_defaults=True
+):
+    toy_power: Optional[sa.specs.IQWaveform] = None
+    raw_iq: Optional[sa.specs.IQWaveform] = None
+
+
 def test_analysis_labels_fall_back_to_the_title_cased_field_name():
-    labels = summary.analysis_labels(ANALYSIS, sa.register.AnalysisRegistry())
-    assert labels == {
-        'iq_waveform': 'Iq Waveform',
-        'power_spectral_density': 'Power Spectral Density',
-        'channel_power_time_series': 'Channel Power Time Series',
-    }
+    """no measurement is registered under either field name"""
+    group = UnregisteredNames(toy_power=sa.specs.IQWaveform())
+    assert summary.analysis_labels(group) == {'toy_power': 'Toy Power'}

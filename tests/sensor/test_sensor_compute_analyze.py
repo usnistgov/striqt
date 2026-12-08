@@ -42,7 +42,7 @@ PSS_BUNDLE = ss.specs.BuiltinTriggers(cellular_5g_pss_sync=PSS.cellular_5g_pss_s
 
 
 def options(**kws):
-    kws = {'sweep_spec': SWEEP, 'registry': sa.registry, 'extra_attrs': {}, **kws}
+    kws = {'sweep_spec': SWEEP, 'extra_attrs': {}, **kws}
     return compute.EvaluationOptions(**kws)
 
 

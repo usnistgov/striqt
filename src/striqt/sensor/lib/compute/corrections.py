@@ -150,30 +150,42 @@ class Preprocessor(sa.Preprocessor):
     def __call__(
         self, *, prefer_filtered: bool = True, prefer_aligned: bool = True
     ) -> Array:
-        """return `x` of the acquisition conditioned as the preferences allow.
+        """return the waveform conditioned from `x` of the acquisition.
 
-        The stages, in order: resample to `capture.sample_rate`, conjugate the ports
-        in `conjugate`, low-pass to `capture.analysis_bandwidth`, trim to
-        `capture.duration`, and shift by the trigger lags.
+        The waveform is `x` of the acquisition multiplied by `voltage_scale`,
+        resampled to `capture.sample_rate` when `capture.host_resample` is set, and
+        conjugated at the receiver ports in `conjugate`. The resampled waveform is
+        low-passed to a finite `capture.analysis_bandwidth` for either value of
+        `prefer_filtered` when 2 conditions hold: `needs_resample` returns True for
+        the capture, and the environment variable ``STRIQT_USE_OARESAMPLE`` is not 0.
+
+        2 calls that select the same waveform return the same array object.
 
         Args:
-            prefer_filtered: True selects the waveform low-passed to
-                `capture.analysis_bandwidth`, or the unfiltered waveform when
-                `needs_analysis_filter` is false
-            prefer_aligned: True selects the waveform shifted by the trigger lags, or
-                the unaligned waveform when no trigger is set
+            prefer_filtered: True selects the FIR low-pass to
+                `capture.analysis_bandwidth` when `needs_analysis_filter` returns
+                True for the acquisition
+            prefer_aligned: True selects the span that starts at the trigger shift of
+                each receiver port when the acquisition has a trigger; otherwise the
+                span starts at the first IQ sample after the lead overlap
 
         Returns:
-            shape (port, sample) array of ``round(duration * sample_rate)`` samples
-            per port at `capture.sample_rate`, in the namespace of `x`. Repeated calls
-            with the same effective conditioning return the same object.
+            shape (receiver port, IQ sample) array of
+            ``round(capture.duration * capture.sample_rate)`` IQ samples per receiver
+            port, in the units of `x` multiplied by `voltage_scale` and in the
+            namespace of `x`
 
         Raises:
-            TypeError: if `capture` is not a `SensorCapture`
-            RuntimeError: if called with `prefer_aligned` True from inside the trigger
-                measurement, or if the acquisition has been garbage collected
-            ValueError: if the acquisition is shorter than the resampler or the
-                trigger shifts require
+            TypeError: if `capture` of the acquisition is not a `SensorCapture`
+            RuntimeError: if the trigger measurement calls the preprocessor with
+                `prefer_aligned` True during alignment, or if the acquisition has
+                been garbage collected
+            ValueError: if `x` has fewer IQ samples than the STFT resampler requires
+                for the capture and the overlaps, if the whole-record resampler reads
+                a record that does not resample to a whole number of IQ samples or an
+                LO offset that is not a whole number of DFT bins of the record, or if
+                the resampled waveform has fewer IQ samples than the largest trigger
+                shift plus the returned span
         """
         iq = self.iq
         capture = _sensor_capture(iq)

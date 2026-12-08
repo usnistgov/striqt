@@ -571,7 +571,9 @@ def make_delayed(extra_data, *, sweep, capture, extra_coords=None):
     """return a `DelayedDataset` of `capture` in `sweep` with no measurements and
     `extra_data` (the acquisition-side variables such as ``adc_headroom``)."""
     config = ss.lib.compute.EvaluationOptions(
-        sweep_spec=sweep, registry=sa.registry, as_xarray='delayed', extra_attrs={}
+        sweep_spec=sweep,
+        as_xarray='delayed',
+        extra_attrs={},
     )
     if extra_coords is None:
         extra_coords = ss.specs.AcquisitionInfo()

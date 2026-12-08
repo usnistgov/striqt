@@ -15,6 +15,7 @@ from typing import TYPE_CHECKING, Any, Callable
 
 import striqt.analysis as sa
 import striqt.waveform as sw
+from striqt.analysis.lib import register as sa_register
 from striqt.analysis.specs.helpers import SpecValidationError, validation_path
 
 from . import sequencing, structs, types
@@ -248,9 +249,8 @@ def _validate_sweep_analysis(
     A sweep with no measurement enabled in `analysis` is not expanded or checked.
 
     Raises:
-        SpecValidationError: for the first capture that a measurement rejects,
-            located by the `sweep.captures` entry and the loop point that produced
-            the capture
+        SpecValidationError: for the first capture rejected by a measurement,
+            located by the `sweep.captures` entry and the loop point of the capture
     """
 
     if len(sweep.analysis.to_dict()) == 0:
@@ -261,7 +261,7 @@ def _validate_sweep_analysis(
     )
     for capture, analysis, origin in origins:
         with _located_in_sweep(sweep.loops, capture, origin):
-            sa.registry.validate(capture, analysis)
+            sa_register.validate_group(capture, analysis)
 
 
 def _validate_sweep_corrections(

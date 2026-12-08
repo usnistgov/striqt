@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import dataclasses
 import importlib.util
 import os
 import shutil
@@ -10,7 +11,6 @@ import warnings
 from collections import UserDict
 from pathlib import Path
 from threading import Lock
-from typing import NamedTuple
 
 import platformdirs
 
@@ -465,36 +465,26 @@ def isolated_bindings(monkeypatch):
 
 @pytest.fixture
 def isolated_analysis_registry():
-    """restore the live `sa.registry` after a test registers a measurement.
+    """restore `striqt.analysis.lib.register.registry` after the test and return the
+    registry.
 
-    Teardown restores the dict items and the `names`, `caches`, `coordinates`,
-    `signal_trigger`, `parameter_defaults`, and `parameter_fields` attributes, and
-    clears every `sw.util.lru_cache`.
+    Teardown restores the contents of every container field of the registry in place.
+    Every `sw.util.lru_cache` is cleared before the test and at teardown, because
+    the cache keys of the validation and tolerance walks exclude the registry
+    contents.
     """
-    import striqt.analysis as sa
     import striqt.waveform as sw
+    from striqt.analysis.lib.register import registry
 
-    registry = sa.registry
-    attrs = (
-        'names',
-        'caches',
-        'coordinates',
-        'signal_trigger',
-        'parameter_defaults',
-        'parameter_fields',
-    )
-    items = dict(registry)
-    saved = {name: dict(getattr(registry, name)) for name in attrs if name != 'names'}
-    names = set(registry.names)
+    containers = {
+        f.name: getattr(registry, f.name) for f in dataclasses.fields(registry)
+    }
+    saved = {name: type(value)(value) for name, value in containers.items()}
+    sw.util.clear_caches()
     yield registry
-    registry.clear()
-    registry.update(items)
-    registry.names.clear()
-    registry.names.update(names)
-    for name, value in saved.items():
-        attr = getattr(registry, name)
-        attr.clear()
-        attr.update(value)
+    for name, value in containers.items():
+        value.clear()
+        value.update(saved[name])
     sw.util.clear_caches()
 
 
@@ -760,7 +750,8 @@ def calibration_nc(tmp_path, clear_function_caches):
     return save_yfactor_calibration(tmp_path / 'cal.nc', nf_dB=nf)
 
 
-class FakeRun(NamedTuple):
+@dataclasses.dataclass(frozen=True, eq=False)
+class FakeRun:
     """the outcome of one sweep against the fake SoapySDR device"""
 
     path: str

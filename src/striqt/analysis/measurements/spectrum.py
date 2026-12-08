@@ -1,16 +1,16 @@
 from __future__ import annotations as __
 
+import dataclasses
 import math
 import typing
-from typing import Any, Literal, NamedTuple, Optional
+from typing import Any, Literal, Optional
 
 import striqt.waveform as sw
 
-from .. import specs
-from ..lib import dataarrays, register
+from .. import register, specs
+from ..lib import dataarrays
 from ..lib.util import np
 from . import power, shared
-from .shared import hint_keywords, registry
 
 if typing.TYPE_CHECKING:
     from typing_extensions import Unpack
@@ -19,7 +19,8 @@ if typing.TYPE_CHECKING:
 
 
 # %% STFT sizing and the shared spectrogram cache
-class SpectrogramSizing(NamedTuple):
+@dataclasses.dataclass(frozen=True)
+class SpectrogramSizing:
     """the STFT sizing of one capture under a spectrogram spec."""
 
     nfft: int
@@ -293,7 +294,7 @@ def spectrogram_freqs(capture: specs.Capture, spec: specs.Spectrogram) -> np.nda
     return freqs.astype('float64').round(16)
 
 
-@registry.coordinates(dtype='float64', standard_name='Baseband frequency', units='Hz')
+@register.coordinates(dtype='float64', standard_name='Baseband frequency', units='Hz')
 def spectrogram_baseband_frequency(
     capture: specs.Capture, spec: specs.Spectrogram
 ) -> np.ndarray:
@@ -369,7 +370,7 @@ def spectrogram_level_tolerance(
 
 
 # %% spectrogram
-@registry.coordinates(dtype='float32', standard_name='Time elapsed', units='s')
+@register.coordinates(dtype='float32', standard_name='Time elapsed', units='s')
 @specs.helpers.lru_cache_on_converted(specs.Capture)
 def spectrogram_time(capture: specs.Capture, spec: specs.Spectrogram) -> np.ndarray:
     """start time of each STFT window from the start of the capture, in steps of the
@@ -396,8 +397,8 @@ def spectrogram_tolerance(
     )
 
 
-@hint_keywords(specs.Spectrogram)
-@registry.measurement(
+@register.hint_keywords(specs.Spectrogram)
+@register.measurement(
     coord_factories=[spectrogram_time, spectrogram_baseband_frequency],
     spec_type=specs.Spectrogram,
     dtype='float16',
@@ -442,7 +443,7 @@ def spectrogram(x: Array, capture: specs.Capture, **kwargs: Any) -> Measurement:
 
 
 # %% power_spectral_density
-@registry.coordinates(dtype='str', standard_name='Time statistic')
+@register.coordinates(dtype='str', standard_name='Time statistic')
 @specs.helpers.lru_cache_on_converted(specs.Capture)
 def time_statistic(
     capture: specs.Capture, spec: specs.PowerSpectralDensity
@@ -452,7 +453,7 @@ def time_statistic(
     return np.asarray(time_statistic, dtype=object)
 
 
-@registry.coordinates(dtype='float64', standard_name='Baseband frequency', units='Hz')
+@register.coordinates(dtype='float64', standard_name='Baseband frequency', units='Hz')
 @specs.helpers.lru_cache_on_converted(specs.Capture, specs.Spectrogram)
 def baseband_frequency(capture: specs.Capture, spec: specs.Spectrogram) -> np.ndarray:
     """baseband frequency of each bin, in steps of `frequency_resolution` about DC
@@ -491,8 +492,8 @@ def power_spectral_density_tolerance(
     )
 
 
-@hint_keywords(specs.PowerSpectralDensity)
-@registry.measurement(
+@register.hint_keywords(specs.PowerSpectralDensity)
+@register.measurement(
     depends=spectrogram,
     coord_factories=[time_statistic, baseband_frequency],
     spec_type=specs.PowerSpectralDensity,
@@ -585,7 +586,7 @@ def power_spectral_density(
 
 
 # %% spectrogram_histogram
-@registry.coordinates(
+@register.coordinates(
     dtype='float32',
     standard_name='Spectrogram bin power',
     units=sw.units.DB_POWER,
@@ -617,8 +618,8 @@ def spectrogram_power_bin(
     return bins, attrs
 
 
-@hint_keywords(specs.SpectrogramHistogram)
-@registry.measurement(
+@register.hint_keywords(specs.SpectrogramHistogram)
+@register.measurement(
     depends=spectrogram,
     coord_factories=[spectrogram_power_bin],
     spec_type=specs.SpectrogramHistogram,
@@ -686,7 +687,7 @@ def spectrogram_histogram(
 
 
 # %% spectrogram_ratio_histogram
-@registry.coordinates(
+@register.coordinates(
     dtype='float32',
     standard_name='Spectrogram cross-channel power ratio',
     units='dB',
@@ -707,8 +708,8 @@ def spectrogram_ratio_power_bin(
     return bins, {'units': 'dB'}
 
 
-@hint_keywords(specs.SpectrogramHistogramRatio)
-@registry.measurement(
+@register.hint_keywords(specs.SpectrogramHistogramRatio)
+@register.measurement(
     depends=spectrogram,
     coord_factories=[spectrogram_ratio_power_bin],
     spec_type=specs.SpectrogramHistogramRatio,

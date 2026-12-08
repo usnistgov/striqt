@@ -13,7 +13,7 @@ import itertools
 import math
 from collections import ChainMap, defaultdict
 from collections.abc import Hashable, Iterable, Mapping
-from typing import TYPE_CHECKING, Any, NamedTuple, Optional, cast
+from typing import TYPE_CHECKING, Any, Optional, cast
 
 import msgspec
 
@@ -35,8 +35,9 @@ if TYPE_CHECKING:
 # %% loop expansion
 
 
-class CaptureOrigin(NamedTuple):
-    """the place in a sweep specification that produced an expanded capture."""
+@dataclasses.dataclass(frozen=True)
+class CaptureOrigin:
+    """the `sweep.captures` entry and the loop point of one expanded capture."""
 
     capture_index: int
     """position in the expanded capture tuple"""
@@ -45,7 +46,7 @@ class CaptureOrigin(NamedTuple):
     """index into `sweep.captures`, or None when the sweep lists no captures"""
 
     loop_points: frozendict
-    """the loop point that produced the capture, keyed by ``(isin, field)``"""
+    """the loop value of each looped field, keyed by ``(isin, field)``"""
 
 
 def loop_captures(
@@ -55,52 +56,64 @@ def loop_captures(
     only_fields: tuple[str, ...] | None = None,
     limit: int | None = None,
 ) -> tuple[SC, ...]:
-    """expand `sweep.loops` into the flat tuple of captures that the sweep runs.
+    """expand `sweep.loops` over `sweep.captures` into a flat tuple of captures.
 
     The loops are nested in declaration order, outermost first, with `sweep.captures`
-    innermost: 2 captures under a 3-point loop give 6 captures ordered
+    innermost. For example, 2 captures under a 3-point loop give 6 captures ordered
     ``(point0, capture0), (point0, capture1), (point1, capture0), ...``. A leading
-    `Repeat` is not expanded. When `sweep.captures` is empty, a new capture is built
-    from each loop point alone, and the loops must supply every required field of
-    the capture class. The capture class is that of `sweep.captures[0]`, or
-    `schema.capture` of the sensor binding when no captures are listed.
+    `Repeat` is not expanded. The points of a capture loop are coerced to the type
+    of the capture field. The capture class is that of `sweep.captures[0]`, or
+    `schema.capture` of the sensor binding when `sweep.captures` is empty.
 
-    Each capture is assembled in 3 passes, the later ones winning:
+    Each capture is assembled in 3 passes. A field set in several passes is set to
+    the value from the last of those passes:
 
     1. the entry from `sweep.captures`, with the loop point applied;
-    2. `adjust_captures` for `source_id`, evaluated against the result of pass 1. A
+    2. `adjust_captures` for `source_id`, evaluated against the output of pass 1. A
        `CaptureRemap` may key on a looped field;
-    3. the loop point again. A looped field overrides an adjustment.
+    3. the loop point again. A field named in both a loop and an adjustment is set
+       to the loop value.
 
-    Loops with ``isin='analysis'`` name a measurement parameter rather than a capture
-    field. The points of such loops are merged into the `adjust_analysis` mapping of
-    the capture. Capture loop points are coerced to the type of the capture field.
+    When `sweep.captures` is empty, pass 1 starts from the loop point in place of an
+    entry. The loops and the adjustments must then set every required field of the
+    capture class.
 
-    Repeated calls with equal `sweep.captures`, `sweep.loops`,
-    `sweep.adjust_captures`, and keyword arguments return the identical tuple.
+    A loop with ``isin='analysis'`` names a measurement parameter. The points of the
+    analysis loops are merged into the `adjust_analysis` mapping of the capture, and
+    the analysis loops are kept for every value of `only_fields`.
+
+    The tuple is a function of 8 inputs: `sweep.captures`, `sweep.loops`,
+    `sweep.adjust_captures`, ``sweep.options.loop_only_nyquist``, the capture class,
+    `source_id`, `only_fields`, and `limit`. A repeated call with equal inputs
+    returns the identical tuple while the earlier expansion is among the 128 most
+    recently used expansions.
+
+    The tuple is empty when the sweep has neither captures nor loop points. The
+    tuple is also empty when `loop_only_nyquist` is set and every expanded capture
+    has a finite `analysis_bandwidth` above the `sample_rate` of that capture.
 
     Args:
-        sweep: the sweep to expand
-        source_id: hex id of the open source, selecting the `adjust_captures` block
-            applied on top of ``'defaults'``; `None` applies ``'defaults'`` alone
-        only_fields: the capture loops to keep, by field name; `None` keeps every
-            loop, and analysis loops are kept in either case
-        limit: the maximum number of expanded captures; the `loop_only_nyquist`
-            filter applies after the limit and may remove more
+        sweep: the sweep with the `captures`, `loops`, `adjust_captures`, and
+            ``options.loop_only_nyquist`` to expand
+        source_id: the hex id that selects the `adjust_captures` block applied on
+            top of ``'defaults'``; None selects the ``'defaults'`` block only
+        only_fields: the field names of the capture loops to keep; None selects
+            every capture loop
+        limit: the maximum number of expanded captures before the
+            `loop_only_nyquist` filter; None selects every expanded capture
 
     Returns:
-        the expanded captures, as instances of the capture class of the sweep. Empty
-        when the sweep has neither captures nor loops, or when `loop_only_nyquist` is
-        set and every point has a finite `analysis_bandwidth` above the `sample_rate`
-        of the point.
+        the expanded captures in expansion order, as instances of the capture class
+        of the sweep
 
     Raises:
-        msgspec.ValidationError: if a loop names a field the capture class does not
-            declare; if the sweep has neither explicit captures nor a sensor
-            binding; if a loop point does not convert to the type of the capture
-            field; if an expanded capture violates a `Meta` bound or a
-            `Capture.__post_init__` rule that no single input violates alone; or if
-            the loops left a required capture field unset
+        msgspec.ValidationError: if a capture loop names a field that the capture
+            class does not declare, if the sweep has neither captures nor a sensor
+            binding, if a loop point does not convert to the type of the capture
+            field, if a required `CaptureRemap` has no lookup entry for the key of a
+            capture, or if an expanded capture does not convert to the capture class
+            (a `Meta` bound, a `Capture.__post_init__` rule, or a required field
+            left unset)
     """
 
     args, kws = _expansion_args(
@@ -172,22 +185,16 @@ def loop_capture_origins(
     only_fields: tuple[str, ...] | None = None,
     limit: int | None = None,
 ) -> frozendict[SC, CaptureOrigin]:
-    """map each capture of `loop_captures` to the origin of the capture in the sweep.
+    """map each capture returned by `loop_captures` to the origin of the capture.
 
     The arguments are those of `loop_captures`.
-
-    Captures that compare equal share the first origin. Equal captures arise when a
-    `List` repeats a value, when two loop points coerce to one value (``'1e6'`` and
-    ``1e6`` are one point), and when an `adjust_captures` fixed value sets the field
-    that distinguished two `sweep.captures` entries.
 
     Returns:
         a `frozendict` from each distinct capture to the `CaptureOrigin` of the first
         occurrence of the capture, keyed in expansion order
 
     Raises:
-        msgspec.ValidationError: as `loop_captures`
-        TypeError: if an analysis loop point is unhashable after freezing
+        msgspec.ValidationError: if `loop_captures` raises for the same arguments
     """
     args, kws = _expansion_args(
         sweep, source_id, only_fields, limit, sweep.options.loop_only_nyquist
@@ -330,11 +337,11 @@ def _expand_capture_loops_with_origins(
         cls: the capture class to instantiate; required when `captures` is empty
 
     Returns:
-        ``(captures, origins)`` of equal length, with each `CaptureOrigin.capture_index`
-        the position in the returned tuple after the `loop_only_nyquist` filter
+        ``(captures, origins)`` of equal length, in expansion order after the
+        `loop_only_nyquist` filter
 
     Raises:
-        SpecValidationError: as `loop_captures`
+        msgspec.ValidationError: as `loop_captures`
     """
     if len(captures) == 0 and len(loops) == 0:
         return (), ()
@@ -346,7 +353,7 @@ def _expand_capture_loops_with_origins(
     loop_points = _build_loop_points_dict(loops, cls, only_fields)
 
     if len(captures) == 0 and len(loop_points) == 0:
-        # with no captures and no loop points, no default capture is built
+        # a capture of field defaults is not built without captures or loop points
         return (), ()
 
     loop_starts = {k: v[0] for k, v in loop_points.items() if len(v) > 0}
@@ -373,9 +380,10 @@ def _expand_capture_loops_with_origins(
             new = [_merge_capture_updates(defaults, loop_point)]
 
         if adjust is not None:
-            # adjust_captures keys on the looped capture, so the loop point is
-            # applied before the adjustment and again after, which keeps a looped
-            # field ahead of any adjustment
+            # adjust_captures reads the fields of the looped capture, so the loop
+            # point is applied before the adjustment. The loop point is applied again
+            # after the adjustment, so a field named in both a loop and an adjustment
+            # is set to the loop value
             new = (
                 _merge_capture_updates(
                     c, adjust_captures(c, adjust, source_id), loop_point
@@ -419,7 +427,9 @@ def _expand_capture_loops_with_origins(
         origins = [o for _, o in keep]
 
     # the position in the returned tuple is known only after the nyquist filter
-    numbered = tuple(o._replace(capture_index=i) for i, o in enumerate(origins))
+    numbered = tuple(
+        CaptureOrigin(i, o.spec_index, o.loop_points) for i, o in enumerate(origins)
+    )
 
     return expanded, numbered
 
@@ -700,18 +710,22 @@ def list_capture_adjustments(
 ) -> dict[str, tuple[Any, ...]]:
     """list the unique values of each adjusted capture field across the sweep.
 
-    The values are those of the expanded captures. A field named in both a loop and
-    the adjustment takes the loop values, in loop order. No value is listed for a
-    capture left without the field by a `CaptureRemap` miss.
+    The values of a field named in both a loop and the `sweep.adjust_captures`
+    mapping are the loop values, in loop order. A capture does not contribute a
+    value for a field left unadjusted in that capture by a `CaptureRemap` miss. The
+    return value is empty when the ``'defaults'`` block and the block of `source_id`
+    in `sweep.adjust_captures` are both empty.
 
     Args:
-        sweep: the sweep with the `adjust_captures` block to list
-        source_id: hex id of the source; the block of that source applies on top of
-            ``'defaults'``
+        sweep: the sweep expanded by `loop_captures` into the captures with the
+            listed values
+        source_id: the hex id that selects a block of `sweep.adjust_captures`; a
+            field in both that block and the ``'defaults'`` block is set to the value
+            from the block of `source_id`
 
     Returns:
-        the unique values of each adjusted field in first-seen order, keyed by
-        field name. Empty when `adjust_captures` touches no fields.
+        a dict keyed by field name, with the unique values in first-seen order as a
+        tuple per field
     """
     adjust = sweep.adjust_captures
     adjusted_fields = tuple(_get_capture_adjust_fields(adjust, source_id))
@@ -1060,23 +1074,28 @@ def describe_capture_origin(
     capture: structs.SensorCapture | Mapping[str, Any],
     origin: CaptureOrigin,
 ) -> tuple[str, ...]:
-    """locate an expanded capture in the sweep, as sibling paths for an error message.
+    """return the locations of an expanded capture in the sweep spec.
 
-    The loop point is rendered as one mapping in `loops` declaration order. A
-    `repeat` is rendered as the tag of the loop at pass 0. Capture field values are
-    those of `capture`, after coercion. Two loops that name the same field in
-    different `isin` blocks share one entry.
+    The return value has up to 2 location strings, in this order:
+
+    - ``'.loops: {...}'`` with the repr of the loop point dict, when the dict is not
+      empty;
+    - ``'.captures[i]'``, when `origin.spec_index` is the integer ``i``.
+
+    When `loops` holds a `Repeat`, the loop point dict has 1 entry with the loop tag
+    as the key and 0 as the value. The dict has 1 entry per loop with a point in
+    `origin`, with the field name as the key. The value for a capture loop is the
+    value of the field in `capture`, and the value for an analysis loop is the point
+    in `origin`. The entries are in `loops` order.
 
     Args:
         loops: the `loops` of the sweep, in declaration order
-        capture: the expanded capture, or the mapping the expansion assembled for a
-            capture that failed to convert to the capture class
-        origin: the origin `loop_capture_origins` recorded for `capture`
+        capture: the expanded capture, or the mapping assembled by the expansion
+            for a capture that failed to convert to the capture class
+        origin: the `CaptureOrigin` at the position of `capture` in the expansion
 
     Returns:
-        up to 2 locations for `SpecValidationError.at`: ``'.loops: {...}'`` when
-        any loop point survives in `origin`, then ``'.captures[i]'`` when the
-        capture came from a `captures:` entry
+        a tuple of 0, 1, or 2 location strings
     """
     points = {}
 

@@ -527,7 +527,7 @@ added 2026-09-16, formerly passing tests that pinned the depth-0 result:
   `window=None` once item 92 lets `oaresample` accept it. Small, once the
   intended default window is decided.
 
-### 94. The repeated-parameter type check of `AnalysisRegistry.measurement` never runs
+### 94. The repeated-parameter type check of `register.measurement` never runs
 
 `tests/analysis/test_analysis_register.py::test_a_repeated_parameter_name_of_another_type_is_rejected`
 (added 2026-11-07 by the defect verification after the prose pass)

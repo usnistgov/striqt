@@ -5,10 +5,11 @@ into xarray DataArray objects with labeled dimensions and coordinates.
 from __future__ import annotations as __
 
 import contextlib
+import dataclasses
 import functools
 import typing
 from fractions import Fraction
-from typing import TYPE_CHECKING, Any, Callable, Literal, NamedTuple, cast
+from typing import TYPE_CHECKING, Any, Callable, Literal, cast
 
 import msgspec
 
@@ -17,6 +18,7 @@ from . import util
 
 if TYPE_CHECKING:
     import inspect
+    from collections.abc import Generator
 
     from striqt.waveform.lib.typing import ArrayBackend, DTypeLike
 
@@ -154,12 +156,14 @@ class KwArgCache:
         self.clear()
 
 
-class CoordInfo(NamedTuple):
+@dataclasses.dataclass(frozen=True, eq=False)
+class CoordInfo:
     name: str
     func: CoordFunc
     dtype: DTypeLike
     dims: tuple[str, ...] = ()
-    attrs: dict = {}  # noqa: RUF012
+    attrs: dict = dataclasses.field(default_factory=dict)
+    """keyed ``'standard_name'``, and ``'units'`` when registered with units"""
 
 
 def _registered_attrs(standard_name: str, units: str | None) -> dict[str, str]:
@@ -170,140 +174,146 @@ def _registered_attrs(standard_name: str, units: str | None) -> dict[str, str]:
     return attrs
 
 
-class CoordRegistry(dict['CoordFunc', 'CoordInfo']):
-    def __call__(
-        self,
-        dtype: DTypeLike,
-        *,
-        standard_name: str,
-        units: str | None = None,
-        dims: tuple[str, ...] | str | None = None,
-    ) -> CoordFuncWrapper[TC, TM, R]:
-        """register the decorated function as a coordinate factory.
+def coordinates(
+    dtype: DTypeLike,
+    *,
+    standard_name: str,
+    units: str | None = None,
+    dims: tuple[str, ...] | str | None = None,
+) -> CoordFuncWrapper[TC, TM, R]:
+    """register the decorated function as a coordinate factory.
 
-        The coordinate is named by the `__name__` of the factory. The factory is
-        called as ``func(capture, spec)`` and returns the coordinate values along
-        `dims`, or None for a dimension without coordinate values. A `units` in a
-        power form (`striqt.waveform.units.DB_POWER`, `POWER`, or `AMPLITUDE`) is
-        resolved into the `power_units` of the acquisition when the output is built.
-        A literal unit is stored as written.
+    The coordinate is named to match the factory. The factory is
+    called as ``func(capture, spec)`` and returns the coordinate values along
+    `dims`, or a ``(values, attrs)`` tuple. The attrs in the tuple are added to
+    the registered attrs, and where both set the same key, the value from the
+    tuple is kept.
 
-        Args:
-            dtype: numpy dtype of the coordinate values
-            standard_name: the short noun phrase that names the coordinate, stored
-                as the `standard_name` attr
-            units: the units of the values, stored as the `units` attr, or None for a
-                dimensionless coordinate
-            dims: the dimension names of the coordinate, a single name, or None
-                for the coordinate name alone
+    Args:
+        dtype: numpy dtype of the coordinate values
+        standard_name: the short noun phrase that names the coordinate, stored
+            as the `standard_name` attr
+        units: the `units` attr of the coordinate, a literal unit or a
+            `striqt.waveform.units` power form; None leaves the `units` attr unset
+        dims: the dimension names of the coordinate, or a single name; None
+            selects one dimension with the name of the coordinate
 
-        Returns:
-            a decorator that registers the factory and returns it unchanged
+    Returns:
+        a decorator that registers the factory and returns it unchanged
 
-        Raises:
-            TypeError: from the returned decorator, when the factory has no
-                `__name__`
-            KeyError: from the returned decorator, when the name is already registered
-        """
-        attrs = _registered_attrs(standard_name, units)
+    Raises:
+        TypeError: from the returned decorator, when the factory has no `__name__`
+        KeyError: from the returned decorator, when the name is already registered
+    """
+    attrs = _registered_attrs(standard_name, units)
 
-        def wrapper(func: CoordFunc[TC, TM, R]) -> CoordFunc[TC, TM, R]:
-            try:
-                name = func.__name__
-            except AttributeError as ex:
-                raise TypeError('a coordinate factory must have a __name__') from ex
+    def wrapper(func: CoordFunc[TC, TM, R]) -> CoordFunc[TC, TM, R]:
+        try:
+            name = func.__name__
+        except AttributeError as ex:
+            raise TypeError('a coordinate factory must have a __name__') from ex
 
-            if any(info.name == name for info in self.values()):
-                raise KeyError(
-                    f'a coordinate has already been registered for coordinate {name!r}'
-                )
-
-            if dims is None:
-                coord_dims: tuple[str, ...] = (name,)
-            elif isinstance(dims, str):
-                coord_dims = (dims,)
-            else:
-                coord_dims = dims
-
-            self[func] = CoordInfo(
-                name=name, func=func, dims=coord_dims, dtype=dtype, attrs=attrs
+        if any(info.name == name for info in registry.coordinates.values()):
+            raise KeyError(
+                f'a coordinate has already been registered for coordinate {name!r}'
             )
 
-            return func
+        if dims is None:
+            coord_dims: tuple[str, ...] = (name,)
+        elif isinstance(dims, str):
+            coord_dims = (dims,)
+        else:
+            coord_dims = dims
 
-        return wrapper
+        registry.coordinates[func] = CoordInfo(
+            name=name, func=func, dims=coord_dims, dtype=dtype, attrs=attrs
+        )
 
-    def __hash__(self) -> int:
-        return hash(frozenset(self.items()))
+        return func
+
+    return wrapper
 
 
-class SyncInfo(NamedTuple):
+@dataclasses.dataclass(frozen=True, eq=False)
+class SyncInfo:
     name: str
     func: WrappedAnalysis
     lag_coord_func: CoordFunc
     meas_spec_type: type[specs.Analysis]
 
 
-class AlignmentSourceRegistry(dict['str | Callable', 'SyncInfo']):
-    def __init__(self, registry: AnalysisRegistry) -> None:
-        super().__init__()
-        self._registry = registry
+def signal_trigger(
+    meas_spec_type: type[specs.Analysis],
+    *,
+    lag_coord_func: CoordFunc,
+) -> Callable[[WrappedAnalysis[P, RM]], WrappedAnalysis[P, RM]]:
+    """register the decorated measurement as a signal trigger.
 
-    def __call__(
-        self,
-        meas_spec_type: type[specs.Analysis],
-        *,
-        lag_coord_func: CoordFunc,
-    ) -> Callable[[WrappedAnalysis[P, RM]], WrappedAnalysis[P, RM]]:
-        """register the decorated measurement as a signal trigger.
+    The trigger is named to match the measurement. The decorator is
+    applied above `measurement`, to the wrapper returned by the `measurement`
+    decorator.
 
-        The entry is keyed by both the `__name__` of the measurement and the
-        measurement wrapper.
+    Args:
+        meas_spec_type: the spec type of a measurement already registered with
+            ``prefer_aligned=False``
+        lag_coord_func: the coordinate factory for the lag axis of the
+            measurement, which returns 2 or more evenly spaced lags (in s)
 
-        Args:
-            meas_spec_type: the spec type of a measurement already registered with
-                ``prefer_aligned=False``
-            lag_coord_func: the coordinate factory of the lag axis of the measurement
+    Returns:
+        a decorator that registers the measurement wrapper and returns it
+        unchanged
 
-        Returns:
-            a decorator that registers the measurement wrapper and returns it
-            unchanged
+    Raises:
+        KeyError: from the returned decorator, when `meas_spec_type` is not registered
+        ValueError: from the returned decorator, when the measurement was
+            registered with ``prefer_aligned=True``
+        TypeError: from the returned decorator, when the name is already registered
+    """
 
-        Raises:
-            KeyError: from the returned decorator, when `meas_spec_type` is not
-                registered
-            ValueError: from the returned decorator, when the measurement was
-                registered with ``prefer_aligned=True``
-            TypeError: from the returned decorator, when the name is already
-                registered
-        """
+    def wrapper(
+        func: WrappedAnalysis[P, RM],
+    ) -> WrappedAnalysis[P, RM]:
+        sync_name = func.__name__
 
-        def wrapper(
-            func: WrappedAnalysis[P, RM],
-        ) -> WrappedAnalysis[P, RM]:
-            sync_name = func.__name__
-
-            if self._registry[meas_spec_type].prefer_aligned:
-                raise ValueError(
-                    f'the signal_trigger measurement {func.__name__!r} must be '
-                    'registered with prefer_aligned=False'
-                )
-
-            if sync_name in self:
-                raise TypeError(
-                    f'a signal_trigger named {sync_name} was already registered'
-                )
-
-            self[func] = self[sync_name] = SyncInfo(
-                name=sync_name,
-                func=func,
-                lag_coord_func=lag_coord_func,
-                meas_spec_type=meas_spec_type,
+        if registry.measurements[meas_spec_type].prefer_aligned:
+            raise ValueError(
+                f'the signal_trigger measurement {func.__name__!r} must be '
+                'registered with prefer_aligned=False'
             )
 
-            return func
+        if sync_name in registry.signal_trigger:
+            raise TypeError(
+                f'a signal_trigger named {sync_name} was already registered'
+            )
 
-        return wrapper
+        registry.signal_trigger[func] = registry.signal_trigger[sync_name] = SyncInfo(
+            name=sync_name,
+            func=func,
+            lag_coord_func=lag_coord_func,
+            meas_spec_type=meas_spec_type,
+        )
+
+        return func
+
+    return wrapper
+
+
+def hint_keywords(
+    func: Callable[P, Any],
+) -> Callable[[WrappedAnalysis[..., R]], WrappedAnalysis[P, R]]:
+    """annotate the keywords of the decorated measurement with the parameters of `func`.
+
+    The decorator is applied above `measurement`.
+
+    Args:
+        func: the spec type of the measurement, or another callable with the
+            keyword signature to expose
+
+    Returns:
+        a decorator that returns the measurement wrapper unchanged, with the
+        static type of the keywords replaced
+    """
+    return lambda f: f
 
 
 def _select_input(
@@ -333,13 +343,18 @@ AnalysisValidator = Callable[['specs.AnalysisCapture', Any], Any]
 AnalysisTolerance = Callable[..., 'specs.Tolerance']
 
 
-class AnalysisInfo(NamedTuple):
+@dataclasses.dataclass(frozen=True, eq=False)
+class AnalysisInfo:
     name: str
+    """the `__name__` of the decorated function"""
     func: AnalysisFunc
+    """the wrapper returned by the `measurement` decorator"""
     coord_factories: tuple[CoordFunc, ...]
     cache: KwArgCache | None
     dtype: str
     attrs: dict
+    """keyed ``'standard_name'`` and ``'long_name'``, and ``'units'`` when
+    registered with units"""
     depends: Iterable[AnalysisFunc]
     store_compressed: bool
     prefer_filtered: bool
@@ -349,321 +364,331 @@ class AnalysisInfo(NamedTuple):
     tolerance: AnalysisTolerance | None = None
 
 
-class AnalysisRegistry(dict[type[specs.Analysis], AnalysisInfo]):
-    """a registry of keyword-only arguments for decorated functions"""
+@dataclasses.dataclass
+class Registry:
+    """the measurements, coordinate factories, and signal triggers registered in a process.
 
-    # a registry is mutated only at import time, so identity is a stable key. The
-    # `__eq__` of `dict` would otherwise leave the subclass unhashable.
-    __hash__ = object.__hash__
+    The containers are modified in place, and the module-level instance is never
+    replaced.
+    """
 
-    caches: dict[AnalysisFunc, list[KwArgCache]]
-    parameter_fields: dict[str, msgspec.structs.FieldInfo | None]
-    parameter_defaults: dict[str, Any]
+    measurements: dict[type[specs.Analysis], AnalysisInfo] = dataclasses.field(
+        default_factory=dict
+    )
+    names: set[str] = dataclasses.field(default_factory=set)
+    """the function name of each registered measurement"""
+    caches: dict[AnalysisFunc, list[KwArgCache]] = dataclasses.field(
+        default_factory=dict
+    )
+    """the ``caches=`` argument of each measurement, keyed by the measurement wrapper"""
+    coordinates: dict[CoordFunc, CoordInfo] = dataclasses.field(default_factory=dict)
+    signal_trigger: dict[str | Callable, SyncInfo] = dataclasses.field(
+        default_factory=dict
+    )
+    """one `SyncInfo` per trigger under 2 keys: the measurement wrapper and `wrapper.__name__`"""
+    parameter_defaults: dict[str, Any] = dataclasses.field(default_factory=dict)
+    """the coordinate default for each spec field, keyed by field name; None for a
+    field type without a coordinate form"""
+    parameter_fields: dict[str, msgspec.structs.FieldInfo | None] = dataclasses.field(
+        default_factory=dict
+    )
+    """the `msgspec` field info of each spec field, keyed by field name; None for a
+    field type without a coordinate form"""
 
-    def __init__(self):
-        super().__init__()
-        self.names: set[str] = set()
-        self.caches = {}
-        self.coordinates = CoordRegistry()
-        self.signal_trigger = AlignmentSourceRegistry(self)
-        self.parameter_defaults = {}
-        self.parameter_fields = {}
 
-    def measurement(
-        self,
-        spec_type: type[specs.Analysis],
-        *,
-        dtype: str,
-        standard_name: str,
-        long_name: str,
-        units: str | None = None,
-        dims: tuple[str, ...] | str | None = None,
-        coord_factories: Iterable[CoordFunc] | CoordFunc | None = None,
-        depends: Iterable[Callable] | Callable = (),
-        caches: Iterable[KwArgCache] | KwArgCache | None = None,
-        store_compressed: bool = True,
-        prefer_filtered: bool = True,
-        prefer_aligned: bool = True,
-        validate: AnalysisValidator | None = None,
-        tolerance: AnalysisTolerance | None = None,
-    ) -> AnalysisFuncWrapper[P]:
-        """register the decorated function as the measurement configured by `spec_type`.
+registry = Registry()
 
-        The returned decorator adds an entry to this registry. The decorated function
-        is called as ``func(x, capture, **spec.to_dict())`` with `x` an array of
-        shape (port, sample). The function returns an array with a leading port axis
-        followed by `dims`, or an ``(array, attrs)`` tuple. The returned wrapper is
-        called as ``wrapper(iq, capture, as_xarray=True, **kwargs)`` with the fields
-        of `spec_type` as keywords. The `__signature__` of the wrapper is filled from
-        `spec_type`. The docstring placeholders are filled at registration:
-        ``{args}`` from the fields of `spec_type`, ``{dtype}`` from `dtype`,
-        ``{dims}`` with the dimension names of the output (``port`` first),
-        ``{coords}`` with one bullet per `coord_factories` entry, and ``{attrs}``
-        with one bullet per registered attr other than `standard_name` and
-        `long_name`.
 
-        An array `iq` is passed to the function as `x`. From an `AcquiredIQ`, `x` is
-        the waveform that `AcquiredIQ.preprocess` selects for `prefer_filtered` and
-        `prefer_aligned`. `validate` runs before the IQ is read and raises
-        `specs.helpers.SpecValidationError` on a rejected combination. A `units` in
-        a power form (`striqt.waveform.units.DB_POWER`, `POWER`, or `AMPLITUDE`) is
-        resolved into the `power_units` of the acquisition when the output is built.
-        A literal unit such as the ratio ``'dB'`` is stored as written. The fields of
-        the spec and the attrs returned by the function are added to the registered
-        attrs, and a key set in both takes the value from the function.
+def measurement(
+    spec_type: type[specs.Analysis],
+    *,
+    dtype: str,
+    standard_name: str,
+    long_name: str,
+    units: str | None = None,
+    dims: tuple[str, ...] | str | None = None,
+    coord_factories: Iterable[CoordFunc] | CoordFunc | None = None,
+    depends: Iterable[Callable] | Callable = (),
+    caches: Iterable[KwArgCache] | KwArgCache | None = None,
+    store_compressed: bool = True,
+    prefer_filtered: bool = True,
+    prefer_aligned: bool = True,
+    validate: AnalysisValidator | None = None,
+    tolerance: AnalysisTolerance | None = None,
+) -> AnalysisFuncWrapper[P]:
+    """register the decorated function as the measurement configured by `spec_type`.
 
-        The wrapper returns, by `as_xarray`:
+    The decorated function is called as ``func(x, capture, **spec.to_dict())``
+    with `x` an array of shape (port, sample). The function returns an array
+    with a leading port axis followed by `dims`, or an ``(array, attrs)`` tuple.
 
-        - ``True``: an `xarray.DataArray` with a leading ``port`` dimension
-        - ``'delayed'``: a `DelayedDataArray`
-        - ``False``: the ``(array, attrs)`` pair
+    The returned wrapper is called as
+    ``wrapper(iq, capture, as_xarray=True, **kwargs)`` with the fields of
+    `spec_type` as keywords, and the wrapper signature is filled
+    from `spec_type`. An array `iq` is passed to the function as `x`. From an
+    `AcquiredIQ`, `x` is the waveform that `AcquiredIQ.preprocess` selects for
+    `prefer_filtered` and `prefer_aligned`. The wrapper raises
+    `specs.helpers.SpecValidationError` when `validate` rejects the combination
+    of capture and spec. The wrapper returns, by `as_xarray`:
 
-        Args:
-            spec_type: the `specs.Analysis` subclass with the keyword arguments of
-                the measurement as fields, registered once
-            dtype: numpy dtype name of the output array
-            standard_name: the short noun phrase that names the output on an axis,
-                stored as the `standard_name` attr
-            long_name: the sentence-case title of the measurement for a plot or a
-                menu, stored as the `long_name` attr
-            units: the units of the output values, stored as the `units` attr, or
-                None for a dimensionless output
-            dims: the dimension names of the output axes after ``port``, or None for
-                the dimensions that `coord_factories` declare, in order
-            coord_factories: functions registered with `coordinates` that produce the
-                coordinate values along `dims` from ``(capture, spec)``
-            depends: measurements with an intermediate that this measurement reuses,
-                recorded on the `AnalysisInfo` entry and not otherwise read
-            caches: the `KwArgCache` instances that `cache_context` enables for one
-                capture, shared with the other measurements that list the same cache
-            store_compressed: False to store the output uncompressed in zarr
-            prefer_filtered: False to measure the waveform before the
-                `analysis_bandwidth` low-pass, where one is applied
-            prefer_aligned: False to measure the waveform before the signal-trigger
-                shift, where one is applied. A `signal_trigger` measurement must set
-                False
-            validate: a function of ``(capture, spec)`` that raises on a rejected
-                combination without reading IQ, called with the
-                `specs.AnalysisCapture` projection of the capture
-            tolerance: a function of ``(capture, spec, *, array_backend,
-                input_error)`` that returns the `specs.Tolerance` of the output
-                without reading IQ
+    - ``True``: an `xarray.DataArray` with a leading ``port`` dimension
+    - ``'delayed'``: a `DelayedDataArray`
+    - ``False``: the ``(array, attrs)`` pair
 
-        Returns:
-            a decorator that registers the decorated function and returns the wrapper
+    The attrs of the `xarray.DataArray` are merged from the registered attrs, the
+    fields of the spec, and then the attrs returned by the function.
 
-        Raises:
-            ValueError: when `spec_type` is already registered
-            TypeError: when a `coord_factories` entry is not callable; from the
-                returned decorator, when the function name is already registered or
-                when `caches` contains something other than `KwArgCache` instances
-        """
+    The docstring of the wrapper is the docstring of the decorated function with
+    5 placeholders filled at registration:
 
-        if isinstance(dims, str):
-            dims = (dims,)
+    - ``{args}``: one entry for each of `iq`, `capture`, and `as_xarray`, and one
+      for each field of `spec_type`
+    - ``{dtype}``: the name of `dtype`
+    - ``{dims}``: the dimension names of the output, ``port`` first
+    - ``{coords}``: one bullet per `coord_factories` entry, or ``none``
+    - ``{attrs}``: one bullet for the `units` attr, when registered
 
-        info_kws: dict[str, Any] = {
-            'name': None,
-            'cache': caches,
-            'dtype': dtype,
-            'attrs': {
-                **_registered_attrs(standard_name, units),
-                'long_name': long_name,
-            },
-            'store_compressed': store_compressed,
-            'prefer_filtered': prefer_filtered,
-            'prefer_aligned': prefer_aligned,
-            'dims': dims,
-            'validate': validate,
-            'tolerance': tolerance,
-        }
+    For a decorated function without a docstring, the docstring of the wrapper is
+    the ``{args}`` text under an ``Args:`` header.
 
-        if coord_factories is None:
-            info_kws['coord_factories'] = ()
-        elif callable(coord_factories):
-            info_kws['coord_factories'] = (coord_factories,)
-        else:
-            for entry in coord_factories:
-                if not callable(entry):
-                    raise TypeError('coord_factories items must be callable')
-            info_kws['coord_factories'] = tuple(coord_factories)
+    Args:
+        spec_type: the `specs.Analysis` subclass with the keyword arguments of
+            the measurement as fields, registered once
+        dtype: numpy dtype name of the output array
+        standard_name: the short noun phrase that names the output on an axis,
+            stored as the `standard_name` attr
+        long_name: the sentence-case title of the measurement for a plot or a
+            menu, stored as the `long_name` attr
+        units: the `units` attr of the output, a literal unit or a
+            `striqt.waveform.units` power form; None leaves the `units` attr unset
+        dims: the dimension names of the output axes after ``port``, or a single
+            name; None or ``()`` selects the dimensions that `coord_factories`
+            declare, in order
+        coord_factories: functions registered with `coordinates` that produce the
+            coordinate values along `dims` from ``(capture, spec)``
+        depends: measurements with an intermediate that this measurement reuses,
+            recorded with the registration and not otherwise read
+        caches: one `KwArgCache`, or a list or tuple, enabled during the
+            evaluation of each capture; a cache listed by several measurements is
+            enabled once
+        store_compressed: False to store the output uncompressed in zarr
+        prefer_filtered: False to measure the waveform before the
+            `analysis_bandwidth` low-pass, where one is applied
+        prefer_aligned: False to measure the waveform before the signal-trigger
+            shift, where one is applied; a `signal_trigger` measurement requires
+            False
+        validate: a function of ``(capture, spec)`` that raises `ValueError` or
+            `TypeError` on a rejected combination, called with the
+            `specs.AnalysisCapture` projection of the capture before `iq` is read
+        tolerance: a function of ``(capture, spec, *, array_backend,
+            input_error)`` that returns the `specs.Tolerance` of the output
+            without reading IQ
 
-        if callable(depends):
-            info_kws['depends'] = (depends,)
-        else:
-            info_kws['depends'] = depends
+    Returns:
+        a decorator that registers the decorated function and returns the wrapper
 
-        if spec_type in self:
-            name = spec_type.__qualname__
-            raise ValueError(f'another measurement registered the spec {name!r}')
+    Raises:
+        ValueError: when `spec_type` is already registered
+        TypeError: when a `coord_factories` entry is not callable; from the
+            returned decorator, when the function name is already registered or
+            when `caches` is not a `KwArgCache` or a list or tuple of `KwArgCache`
+    """
 
-        def wrapper(
-            func: AnalysisFunc[P, Measurement],
-        ) -> WrappedAnalysis[P, Measurement]:
-            @functools.wraps(func)
-            def wrapped(
-                iq: Array | AcquiredIQ,
-                capture: specs.Capture,
-                as_xarray: bool | Literal['delayed'] = True,
-                *args: P.args,
-                **kwargs: P.kwargs,
-            ) -> Measurement:
-                from .dataarrays import DelayedDataArray
+    if isinstance(dims, str):
+        dims = (dims,)
 
-                if as_xarray not in ('delayed', True, False):
-                    raise ValueError(
-                        'xarray argument must be one of (True, False, "delayed")'
-                    )
+    info_kws: dict[str, Any] = {
+        'name': None,
+        'cache': caches,
+        'dtype': dtype,
+        'attrs': {
+            **_registered_attrs(standard_name, units),
+            'long_name': long_name,
+        },
+        'store_compressed': store_compressed,
+        'prefer_filtered': prefer_filtered,
+        'prefer_aligned': prefer_aligned,
+        'dims': dims,
+        'validate': validate,
+        'tolerance': tolerance,
+    }
 
-                spec = spec_type.from_dict(kwargs)
+    if coord_factories is None:
+        info_kws['coord_factories'] = ()
+    elif callable(coord_factories):
+        info_kws['coord_factories'] = (coord_factories,)
+    else:
+        for entry in coord_factories:
+            if not callable(entry):
+                raise TypeError('coord_factories items must be callable')
+        info_kws['coord_factories'] = tuple(coord_factories)
 
-                if validate is not None:
-                    with specs.helpers.validation_path(f'.{info_kws["name"]}'):
-                        validate(specs.helpers.to_analysis_capture(capture), spec)
+    if callable(depends):
+        info_kws['depends'] = (depends,)
+    else:
+        info_kws['depends'] = depends
 
-                x = _select_input(
-                    iq, prefer_filtered=prefer_filtered, prefer_aligned=prefer_aligned
-                )
-                ret = func(x, capture, *args, **spec.to_dict())
+    if spec_type in registry.measurements:
+        name = spec_type.__qualname__
+        raise ValueError(f'another measurement registered the spec {name!r}')
 
-                data, more_attrs = normalize_factory_return(ret, name=func.__name__)
+    def wrapper(
+        func: AnalysisFunc[P, Measurement],
+    ) -> WrappedAnalysis[P, Measurement]:
+        @functools.wraps(func)
+        def wrapped(
+            iq: Array | AcquiredIQ,
+            capture: specs.Capture,
+            as_xarray: bool | Literal['delayed'] = True,
+            *args: P.args,
+            **kwargs: P.kwargs,
+        ) -> Measurement:
+            from .dataarrays import DelayedDataArray
 
-                if not as_xarray:
-                    return data, more_attrs
-
-                data = DelayedDataArray(
-                    result=data,
-                    capture=capture,
-                    spec=spec,
-                    attrs=more_attrs,
-                    info=self[spec_type],
-                    power_units=getattr(iq, 'power_units', 'a.u.'),
+            if as_xarray not in ('delayed', True, False):
+                raise ValueError(
+                    'xarray argument must be one of (True, False, "delayed")'
                 )
 
-                if as_xarray == 'delayed':
-                    return data
-                else:
-                    return data.to_xarray(expand_dims=('port',))
+            spec = spec_type.from_dict(kwargs)
 
-            name = info_kws['name'] = func.__name__
-            if name in self.names:
-                raise TypeError(f'a measurement named {name!r} was already registered')
-            self.names.add(name)
+            if validate is not None:
+                with specs.helpers.validation_path(f'.{info_kws["name"]}'):
+                    validate(specs.helpers.to_analysis_capture(capture), spec)
 
-            for field in msgspec.structs.fields(spec_type):
-                if field.name is None:
-                    continue
-                try:
-                    _, coord_default = specs.helpers.infer_coord_info(
-                        field.type, allow_timestamps=False
-                    )
-                except TypeError:
-                    self.parameter_fields[field.name] = None
-                    self.parameter_defaults[field.name] = None
-                    continue
-                else:
-                    if coord_default in self.parameter_defaults:
-                        if type(coord_default) != type(self.parameter_defaults):
-                            raise TypeError(
-                                f'another measurement already has parameter {field.name} with a different type'
-                            )
-                    else:
-                        self.parameter_fields[field.name] = field
-                        self.parameter_defaults[field.name] = coord_default
+            x = _select_input(
+                iq, prefer_filtered=prefer_filtered, prefer_aligned=prefer_aligned
+            )
+            ret = func(x, capture, *args, **spec.to_dict())
 
-            if caches is None:
-                pass
-            elif isinstance(caches, KwArgCache):
-                self.caches[wrapped] = [caches]
-            elif isinstance(caches, (tuple, list)) and isinstance(
-                caches[0], KwArgCache
-            ):
-                self.caches[wrapped] = list(caches)
-            else:
-                raise TypeError(
-                    'cache argument must be an tuple or list of KeywordArgumentCache'
-                )
+            data, more_attrs = normalize_factory_return(ret, name=func.__name__)
 
-            self[spec_type] = AnalysisInfo(func=wrapped, **info_kws)
+            if not as_xarray:
+                return data, more_attrs
 
-            # ty rejects assignment to `__signature__` on the wrapper type
-            setattr(wrapped, '__signature__', _make_measurement_signature(spec_type))  # noqa: B010
-            wrapped.__doc__ = _fill_measurement_docstring(
-                func.__doc__,
-                args=_make_measurement_docstring(spec_type),
-                dtype=_dtype_name(dtype),
-                dims=_dims_docstring(('port',) + _output_dims(self, self[spec_type])),
-                coords=_coords_docstring(self, info_kws['coord_factories']),
-                attrs=_attrs_docstring(self[spec_type]),
+            data = DelayedDataArray(
+                result=data,
+                capture=capture,
+                spec=spec,
+                attrs=more_attrs,
+                info=registry.measurements[spec_type],
+                power_units=getattr(iq, 'power_units', 'a.u.'),
             )
 
-            # one runtime def with `as_xarray: bool | Literal['delayed']` cannot
-            # satisfy the 3-overload WrappedAnalysis Protocol, so name the type
-            return cast('WrappedAnalysis[P, Measurement]', wrapped)
+            if as_xarray == 'delayed':
+                return data
+            else:
+                return data.to_xarray(expand_dims=('port',))
 
-        return wrapper
+        name = info_kws['name'] = func.__name__
+        if name in registry.names:
+            raise TypeError(f'a measurement named {name!r} was already registered')
+        registry.names.add(name)
 
-    __call__ = measurement
+        for field in msgspec.structs.fields(spec_type):
+            if field.name is None:
+                continue
+            try:
+                _, coord_default = specs.helpers.infer_coord_info(
+                    field.type, allow_timestamps=False
+                )
+            except TypeError:
+                registry.parameter_fields[field.name] = None
+                registry.parameter_defaults[field.name] = None
+                continue
+            else:
+                if coord_default in registry.parameter_defaults:
+                    if type(coord_default) != type(registry.parameter_defaults):
+                        raise TypeError(
+                            f'another measurement already has parameter {field.name} with a different type'
+                        )
+                else:
+                    registry.parameter_fields[field.name] = field
+                    registry.parameter_defaults[field.name] = coord_default
 
-    def cache_context(
-        self, capture: specs.Capture, callback: Callable | None = None
-    ) -> contextlib.AbstractContextManager[contextlib.ExitStack]:
-        return cached_registry_context(self, capture, callback)
+        if caches is None:
+            pass
+        elif isinstance(caches, KwArgCache):
+            registry.caches[wrapped] = [caches]
+        elif isinstance(caches, (tuple, list)) and isinstance(caches[0], KwArgCache):
+            registry.caches[wrapped] = list(caches)
+        else:
+            raise TypeError(
+                'cache argument must be an tuple or list of KeywordArgumentCache'
+            )
 
-    def validate(self, capture: specs.Capture, analysis: specs.AnalysisGroup) -> None:
-        """check each measurement in `analysis` against `capture` without IQ.
+        registry.measurements[spec_type] = AnalysisInfo(func=wrapped, **info_kws)
 
-        Measurements left unset in `analysis`, those with a spec type that has no
-        fields, and those registered without a `validate=` function are skipped.
-        Results are cached on the `specs.AnalysisCapture` projection of `capture`.
-        Captures equal in that projection share one entry.
-
-        Raises:
-            specs.helpers.SpecValidationError: on the first invalid combination,
-                with a field path rooted at ``$.analysis``
-        """
-        _validate_analysis_group(capture, analysis, self)
-
-    def tolerances(
-        self,
-        capture: specs.Capture,
-        analysis: specs.AnalysisGroup,
-        *,
-        array_backend: ArrayBackend = 'numpy',
-        input_error: float = 0.0,
-    ) -> dict[str, specs.Tolerance]:
-        """return the roundoff error budget of each measurement in `analysis`.
-
-        Results are cached on the `specs.AnalysisCapture` projection of `capture`.
-
-        Args:
-            array_backend: the array namespace of the measurement evaluation, which
-                selects the roundoff model
-            input_error: relative rms amplitude error already present in the IQ
-                handed to the measurements, as a ratio
-
-        Returns:
-            a dict of `specs.Tolerance` keyed by measurement name, omitting the
-            measurements left unset in `analysis`, those with a spec type that has
-            no fields, and those registered without a `tolerance=` function
-        """
-        return _analysis_group_tolerances(
-            capture, analysis, self, array_backend, input_error
+        # ty rejects assignment to `__signature__` on the wrapper type
+        setattr(wrapped, '__signature__', _make_measurement_signature(spec_type))  # noqa: B010
+        wrapped.__doc__ = _fill_measurement_docstring(
+            func.__doc__,
+            args=_make_measurement_docstring(spec_type),
+            dtype=_dtype_name(dtype),
+            dims=_dims_docstring(
+                ('port',) + _output_dims(registry.measurements[spec_type])
+            ),
+            coords=_coords_docstring(info_kws['coord_factories']),
+            attrs=_attrs_docstring(registry.measurements[spec_type]),
         )
+
+        # one runtime def with `as_xarray: bool | Literal['delayed']` cannot
+        # satisfy the 3-overload WrappedAnalysis Protocol, so name the type
+        return cast('WrappedAnalysis[P, Measurement]', wrapped)
+
+    return wrapper
+
+
+def validate_group(capture: specs.Capture, analysis: specs.AnalysisGroup) -> None:
+    """check each measurement in `analysis` against `capture` without IQ.
+
+    Measurements left unset in `analysis`, those with a spec type that has no
+    fields, and those registered without a `validate=` function are skipped.
+    Results are cached on the `specs.AnalysisCapture` projection of `capture`.
+
+    Raises:
+        specs.helpers.SpecValidationError: on the first invalid combination,
+            with a field path rooted at ``$.analysis``
+    """
+    _validate_analysis_group(capture, analysis)
+
+
+def group_tolerances(
+    capture: specs.Capture,
+    analysis: specs.AnalysisGroup,
+    *,
+    array_backend: ArrayBackend = 'numpy',
+    input_error: float = 0.0,
+) -> dict[str, specs.Tolerance]:
+    """return the roundoff error budget of each measurement in `analysis`.
+
+    Results are cached on the `specs.AnalysisCapture` projection of `capture`.
+
+    Args:
+        array_backend: the array namespace of the measurement evaluation, which
+            selects the roundoff model
+        input_error: relative rms amplitude error already present in the IQ
+            handed to the measurements, as a ratio
+
+    Returns:
+        a dict of `specs.Tolerance` keyed by measurement name, omitting the
+        measurements left unset in `analysis`, those with a spec type that has
+        no fields, and those registered without a `tolerance=` function
+    """
+    return _analysis_group_tolerances(capture, analysis, array_backend, input_error)
 
 
 @specs.helpers.lru_cache_on_converted(specs.AnalysisCapture, maxsize=1024)
 def _validate_analysis_group(
     capture: specs.AnalysisCapture,
     analysis: specs.AnalysisGroup,
-    registry: AnalysisRegistry,
 ) -> None:
     for name, kwargs in analysis.to_dict().items():
         if not kwargs:
-            # mirror the skip in dataarrays.evaluate_by_spec: a measurement with no
-            # parameters set does not run
+            # `dataarrays.evaluate_by_spec` does not run a measurement with no
+            # parameters set
             continue
-        info = registry[type(getattr(analysis, name))]
+        info = registry.measurements[type(getattr(analysis, name))]
         if info.validate is None:
             continue
         with specs.helpers.validation_path('.analysis', f'.{name}'):
@@ -674,17 +699,16 @@ def _validate_analysis_group(
 def _analysis_group_tolerances(
     capture: specs.AnalysisCapture,
     analysis: specs.AnalysisGroup,
-    registry: AnalysisRegistry,
     array_backend: ArrayBackend,
     input_error: float,
 ) -> dict[str, specs.Tolerance]:
     result: dict[str, specs.Tolerance] = {}
     for name, kwargs in analysis.to_dict().items():
         if not kwargs:
-            # mirror the skip in dataarrays.evaluate_by_spec: a measurement with no
-            # parameters set does not run
+            # `dataarrays.evaluate_by_spec` does not run a measurement with no
+            # parameters set
             continue
-        info = registry[type(getattr(analysis, name))]
+        info = registry.measurements[type(getattr(analysis, name))]
         if info.tolerance is None:
             continue
         result[info.name] = info.tolerance(
@@ -697,11 +721,21 @@ def _analysis_group_tolerances(
 
 
 @contextlib.contextmanager
-def cached_registry_context(
-    registry: AnalysisRegistry,
-    capture: specs.Capture,
-    callback: Callable | None = None,
-):
+def cache_context(
+    capture: specs.Capture, callback: Callable | None = None
+) -> Generator[contextlib.ExitStack, None, None]:
+    """enable the `KwArgCache` instances of the registered measurements.
+
+    Args:
+        capture: the capture under evaluation, passed to `callback`
+        callback: called as ``callback(cache=..., capture=..., result=..., **kwargs)``
+            after each call to a cached function that is not answered from the
+            cache, with `kwargs` the keywords of that call
+
+    Yields:
+        the `contextlib.ExitStack` that holds the entered caches; the caches are
+        cleared and disabled on exit
+    """
     caches: list[KwArgCache] = []
     for deps in registry.caches.values():
         caches.extend(deps)
@@ -775,27 +809,19 @@ def check_group_fields(
         )
 
 
-def check_group_registered(
-    group_type: type[specs.AnalysisGroup], registry: AnalysisRegistry
-) -> None:
-    """raise unless every field of `group_type` names a measurement of `registry`.
+def check_group_registered(group_type: type[specs.AnalysisGroup]) -> None:
+    """raise unless every field of `group_type` names a registered measurement.
 
-    Each field must be ``Optional[spec] = None`` with `spec` a key of `registry`, and
-    the field name must equal the registered name of that measurement. Any subset of
-    the registered measurements is accepted.
-
-    Args:
-        group_type: the struct to check
-        registry: the registry that must contain every spec type of `group_type`
+    Any subset of the registered measurements is accepted.
 
     Raises:
         TypeError: when a field of `group_type` is not an optional spec with default
             None, when `group_type` is defined without ``omit_defaults=True``, when a
             spec type is not registered, or when a field name differs from the
-            registered name
+            registered name of the measurement
     """
     for name, spec_type in _optional_spec_fields(group_type).items():
-        info = registry.get(spec_type)
+        info = registry.measurements.get(spec_type)
         if info is None:
             raise TypeError(
                 f'{group_type.__qualname__}.{name}: {spec_type.__qualname__} is not a '
@@ -811,20 +837,18 @@ def check_group_registered(
 class Trigger:
     """a signal trigger bound to the measurement spec that locates the trigger event.
 
-    Construction requires the name or function of a trigger registered in `registry`
-    and an instance of the measurement spec type registered with it; `from_spec`
-    takes the spec from the matching field of an `AnalysisGroup`. An instance
-    evaluates the measurement and returns the sample index of the trigger event.
+    Construction requires the name or function of a registered trigger and an
+    instance of the measurement spec type registered with that trigger. A call
+    evaluates the measurement on the IQ of one capture and returns the output array.
     """
 
     def __init__(
         self,
         name_or_func: str | Callable,
         spec: specs.Analysis,
-        registry: AnalysisRegistry,
     ):
         self.info: SyncInfo = registry.signal_trigger[name_or_func]
-        self.meas_info = registry[self.info.meas_spec_type]
+        self.meas_info = registry.measurements[self.info.meas_spec_type]
 
         if isinstance(spec, self.info.meas_spec_type):
             self.meas_spec = spec
@@ -833,11 +857,9 @@ class Trigger:
             raise TypeError(f'spec must be an instance of {expect_type}')
 
     @classmethod
-    def from_spec(
-        cls, name: str, analysis: specs.AnalysisGroup, registry: AnalysisRegistry
-    ) -> Self:
+    def from_spec(cls, name: str, analysis: specs.AnalysisGroup) -> Self:
         info: SyncInfo = registry.signal_trigger[name]
-        meas_info = registry[info.meas_spec_type]
+        meas_info = registry.measurements[info.meas_spec_type]
 
         meas_attr = getattr(analysis, meas_info.name, None)
         meas_spec = cast(specs.Analysis, meas_attr)
@@ -846,7 +868,7 @@ class Trigger:
                 f'signal_trigger {name!r} requires an analysis specification for {meas_info.name!r}'
             )
 
-        return cls(name, meas_spec, registry)
+        return cls(name, meas_spec)
 
     def __call__(self, iq: Array | AcquiredIQ, capture: specs.Capture) -> Array:
         meas_kws = self.meas_spec.to_dict()
@@ -859,9 +881,9 @@ class Trigger:
         return step * len(lags)
 
 
-def get_signal_trigger_measurement_name(name: str, registry: AnalysisRegistry) -> str:
+def get_signal_trigger_measurement_name(name: str) -> str:
     info: SyncInfo = registry.signal_trigger[name]
-    meas_info = registry[info.meas_spec_type]
+    meas_info = registry.measurements[info.meas_spec_type]
     return meas_info.name
 
 
@@ -888,9 +910,6 @@ def normalize_factory_return(ret, name: str) -> tuple[Array, dict[str, Any]]:
         }
 
     return arr, attrs
-
-
-registry: AnalysisRegistry = AnalysisRegistry()
 
 
 @util.lru_cache()
@@ -927,13 +946,11 @@ def _make_measurement_signature(spec_cls: type[specs.Analysis]) -> inspect.Signa
     return inspect.Signature(parameters + field_parameters + [as_xarray])
 
 
-def coordinate_dims(
-    registry: AnalysisRegistry, coord_factories: Iterable[CoordFunc]
-) -> tuple[str, ...]:
+def coordinate_dims(coord_factories: Iterable[CoordFunc]) -> tuple[str, ...]:
     """return the dimension names that `coord_factories` declare, in order.
 
-    A dimension is placed at the first factory that declares the dimension, in the
-    order of the dims of that factory.
+    A dimension declared by several factories is listed once, at the position of the
+    first declaration.
     """
     dims: dict[str, None] = {}
     for func in coord_factories:
@@ -941,9 +958,9 @@ def coordinate_dims(
     return tuple(dims)
 
 
-def _output_dims(registry: AnalysisRegistry, info: AnalysisInfo) -> tuple[str, ...]:
+def _output_dims(info: AnalysisInfo) -> tuple[str, ...]:
     if info.dims is None or info.dims == ():
-        return coordinate_dims(registry, info.coord_factories)
+        return coordinate_dims(info.coord_factories)
     return info.dims
 
 
@@ -1024,16 +1041,12 @@ def _nested_list_docstring(entries: list[str]) -> str:
     return '\n\n' + '\n'.join(f'  * {entry}' for entry in entries)
 
 
-def _coords_docstring(
-    registry: AnalysisRegistry, coord_factories: tuple[CoordFunc, ...]
-) -> str:
+def _coords_docstring(coord_factories: tuple[CoordFunc, ...]) -> str:
     """return a nested list with one item per coordinate factory.
 
-    An item is ``* `name` (dtype, units): description``. The description is the first
-    paragraph of the docstring of the factory, with whitespace collapsed, or the
-    registered `standard_name` for a factory without a docstring. The dims of a
-    coordinate with dims other than the coordinate name are appended. The text is
-    ``none`` when `coord_factories` is empty.
+    An item is ``* `name` (dtype, units): description``, followed by the dims of a
+    coordinate with dims other than the coordinate name. The text is ``none`` when
+    `coord_factories` is empty.
     """
     entries = []
     for func in coord_factories:

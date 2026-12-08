@@ -307,9 +307,9 @@ class ProvenanceTree:
     """every file read, keyed by absolute path, in first-read order"""
 
     origin: dict[str, tuple[Path, str]]
-    """JSON pointer in `tree` to the file that holds the value and the JSON
-    pointer within that file's document; a key set by several files of a merged
-    include maps to the last of them"""
+    """the file that holds the value and the JSON pointer within the document of
+    that file, keyed by JSON pointer in `tree`; a key set in several files of a
+    merged include maps to the last file in merge order"""
 
     regions: dict[str, tuple[Path, ...]]
     """JSON pointer of each node that an ``!include`` tag produced to the files
@@ -568,8 +568,11 @@ def _convert_include(
 
 
 def _adopt_subtree(load: _FileLoad, sub: _FileLoad, old: str, new: str) -> None:
-    """move the origins and regions of `sub` under `old` into `load` under `new`,
-    replacing the entries of an earlier file below `new`"""
+    """copy the `origin` and `regions` entries of `sub` at or below `old` into `load`.
+
+    Each copied key has the prefix `old` replaced by `new`. The entries of `load`
+    below `new` are deleted before the copy.
+    """
     for entries in (load.origin, load.regions):
         for key in [k for k in entries if k.startswith(new + '/')]:
             del entries[key]

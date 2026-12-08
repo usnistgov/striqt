@@ -167,7 +167,6 @@ def test_from_delayed_leaves_the_signal_trigger_out_of_the_coordinates():
     trigger = sa.Trigger(
         'cellular_5g_pss_sync',
         sa.specs.Cellular5GNPSSSync(subcarrier_spacing=30e3),
-        sa.registry,
     )
     info = ss.specs.AcquisitionInfo(signal_trigger=trigger, sweep_index=3)
     ds = compute.from_delayed(dataclasses.replace(two_port_run()[0], extra_coords=info))
@@ -215,7 +214,7 @@ def test_build_capture_coords_adds_an_analysis_loop_coordinate():
 @pytest.mark.xfail(
     strict=True,
     raises=AttributeError,
-    reason='AnalysisRegistry stores parameter_fields[name] = None when '
+    reason='the registration stores parameter_fields[name] = None when '
     'infer_coord_info rejects the field type (analysis/lib/register.py:401), and '
     '_coords_template then calls make_var(None) for an analysis loop over it '
     '(datasets.py:327)',

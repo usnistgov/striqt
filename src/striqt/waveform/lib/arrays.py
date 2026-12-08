@@ -77,17 +77,16 @@ def dtype_change_float(
 
 
 def float_dtype_like(x: Array, min_dtype: Any | None = None):
-    """returns a floating-point dtype corresponding to x.
-
-    `x` may be complex, in which case the returned data type corresponds to
-    that of the `x.real` or `x.imag`.
+    """return the real floating-point dtype at the precision of `x`.
 
     Args:
-        min_dtype: dtype with the minimum acceptable float size, or None for no minimum
+        x: an array or a Python number
+        min_dtype: a float dtype returned in place of a dtype with a smaller item
+            size; None selects the dtype derived only from `x`
 
     Returns:
-    * If x.dtype is float16/float32/float64: x.dtype.
-    * If x.dtype is complex64/complex128: float32/float64
+        a numpy dtype: the dtype of a float `x`, the dtype of the real component of a
+        complex `x`, and float32 for an `x` with any other dtype
     """
 
     if isinstance(x, (int, float)):
@@ -137,16 +136,18 @@ def unit_roundoff(dtype: DTypeLike) -> float:
 def accum_rms(dtype: DTypeLike, n: int, n_impl: int = 1) -> float:
     """return the relative rms roundoff of a sum or mean over `n` terms of `dtype`.
 
-    The model holds for a reduction along a contiguous axis. `accum_rtol` bounds a
-    reduction along a strided axis. The result grows with the square root of `n`
-    from a floor of ``3 * sqrt(n_impl)`` unit roundoffs of `dtype`, with the
-    roundoff of each implementation added in quadrature.
+    The roundoff is ``3 * sqrt(n_impl * (1 + n / 50000))`` unit roundoffs of `dtype`
+    for a reduction along a contiguous axis.
 
     Args:
         dtype: the accumulation dtype; a complex dtype selects the real component
         n: the number of terms summed
-        n_impl: the number of independent implementations compared, 1 against an
-            exact reference or 2 between two backends
+        n_impl: the number of independent implementations compared: 1 for a comparison
+            against an exact reference, and 2 for a comparison between 2
+            implementations
+
+    Returns:
+        the rms roundoff error, as a fraction of the exact sum or mean
     """
     # A reduction over a contiguous axis is not summed in order. numpy sums it pairwise
     # (numpy/_core/src/umath/loops_utils.h.src; before numpy 2.3 per 8192-element
@@ -169,14 +170,18 @@ def accum_rms(dtype: DTypeLike, n: int, n_impl: int = 1) -> float:
 def accum_rtol(dtype: DTypeLike, n: int, n_impl: int = 1) -> float:
     """bound the relative roundoff of a sum or mean over `n` terms of `dtype`.
 
-    The model holds for a reduction along a strided axis. The bound grows linearly
-    with `n` and `n_impl` in unit roundoffs of `dtype`.
+    The bound is ``ROUNDOFF_SAFETY * n_impl * n`` unit roundoffs of `dtype` for a
+    reduction along a strided axis.
 
     Args:
         dtype: the accumulation dtype; a complex dtype selects the real component
         n: the number of terms summed
-        n_impl: the number of independent implementations compared, 1 against an
-            exact reference or 2 between two implementations
+        n_impl: the number of independent implementations compared: 1 for a comparison
+            against an exact reference, and 2 for a comparison between 2
+            implementations
+
+    Returns:
+        the bound on the roundoff error, as a fraction of the exact sum or mean
     """
     # a strided axis is summed in order. Measured at n = 1e6 in float32: 1600 u rms
     # and 2000 u max, against the 2e6 u of this bound
@@ -203,22 +208,23 @@ def binned_mean(
     reject_extrema=False,
     fft=True,
 ) -> Array:
-    """return the mean of `x` over bins of `count` samples along `axis`.
+    """return the mean of `x` over consecutive blocks of `count` elements along `axis`.
+
+    With `truncate` False, `fft` has no effect and the first block starts at index 0.
 
     Args:
-        x: the array to bin; NaN samples are excluded from each mean
-        count: the number of samples per bin
-        axis: the axis to bin, shortened by a factor of `count` in the result
-        truncate: True drops the samples at the edges of `axis` that do not fill a
-            bin; False raises `ValueError` for a length that is not a multiple of
-            `count`
-        reject_extrema: True excludes the minimum and maximum sample of each bin
-        fft: True centers a bin on index ``x.shape[axis] // 2``, the DC bin of an
-            `fftfreq` axis, and drops edge samples symmetrically; False starts the
-            first bin at index 0; ignored when `truncate` is False
+        x: the array to average; NaN elements are excluded from each mean
+        count: the number of elements per block
+        axis: the axis of `x` to average
+        truncate: True drops the elements at the ends of `axis` that fall outside the
+            blocks; False requires ``x.shape[axis]`` to be a multiple of `count`
+        reject_extrema: True excludes the smallest and the largest element in each
+            block from the mean, with NaN sorted as the largest
+        fft: True places index ``x.shape[axis] // 2`` at offset ``count // 2`` in a
+            block; False starts the first block at index 0
 
     Returns:
-        the binned means, in the array namespace of `x`
+        the means, with one mean per block along `axis`, in the array namespace of `x`
 
     Raises:
         ValueError: if `truncate` is False and ``x.shape[axis]`` is not a multiple of
@@ -361,20 +367,25 @@ def sliding_window_view(x, window_shape, axis=None, *, subok=False, writeable=Fa
 
 
 def axis_to_blocks(y: Array, size: int, truncate=False, axis=0) -> Array:
-    """Returns a view on y reshaped into blocks along axis `axis`.
+    """return a view of `y` with `axis` split into blocks of `size` elements.
 
     Args:
-        y: an input array of size (N[0], ... N[K-1])
-
-    Raises:
-        TypeError: if not isinstance(size, int)
-
-        IndexError: if y.size == 0
-
-        ValueError: if truncate == False and y.shape[axis] % size != 0
+        y: the array to split
+        size: the number of elements per block
+        truncate: True drops the trailing elements along `axis` that do not fill a
+            block; False requires ``y.shape[axis]`` to be a multiple of `size`
+        axis: the axis of `y` to split
 
     Returns:
-        view on `y` with shape (..., N[axis]//size, size, ..., N[K-1]])
+        an array with the shape of `y`, except that `axis` of length ``n`` is
+        replaced by 2 axes: the block axis of length ``n // size``, then the axis of
+        length `size` for the elements within a block
+
+    Raises:
+        TypeError: if `size` is not an int
+        IndexError: if `y` has no elements
+        ValueError: if `truncate` is False and ``y.shape[axis]`` is not a multiple of
+            `size`
     """
 
     if not isinstance(size, int):
@@ -406,17 +417,23 @@ def axis_to_blocks(y: Array, size: int, truncate=False, axis=0) -> Array:
 def histogram_last_axis(
     x: Array, bins: int | Array, range: tuple | None = None
 ) -> Array:
-    """computes a histogram along the last axis of an input array.
+    """count the values of `x` in each histogram interval along the last axis.
 
-    For reference see https://stackoverflow.com/questions/44152436/calculate-histograms-along-axis
+    A value ``v`` is counted in interval ``i`` when ``edges[i] <= v < edges[i + 1]``.
+    A value equal to the last edge is counted in the last interval, and a value
+    outside the edges is not counted.
 
     Args:
-        x: input data of shape (M[0], ..., M[K-1], N)
-        bins: Number of bins in the histogram, or a vector of bin edges
-        range: Bounds on the histogram bins [lower bound, upper bound] inclusive
+        x: the values, with one histogram for each index on the leading axes
+        bins: the number of equal-width histogram intervals as an int, or a 1-D array
+            of ascending interval edges
+        range: the ``(low, high)`` pair of the first and last edge for an int `bins`;
+            None selects the minimum and maximum of `x`
 
     Returns:
-        np.ndarray of shape (M[0], ..., M[K-1], n_bins)
+        ``(counts, edges)``: the integer counts with shape ``x.shape[:-1] + (n,)``
+        for ``n`` histogram intervals, and the ``n + 1`` interval edges, in the array
+        namespace of `x`
     """
 
     xp = array_namespace(x)
@@ -456,29 +473,42 @@ def histogram_last_axis(
 
 # %% slicing and indexing
 def axis_index(a, index, axis=-1):
-    """Return a boolean-indexed selection on axis `axis' from `a'.
+    """return the elements of `a` selected by `index` along `axis`.
 
-    Arguments:
-    a: numpy.ndarray
-        The array to be sliced.
-    mask: boolean index array of size a.shape[axis]
-    axis : int, optional
-        The axis of `a` to be sliced.
+    Args:
+        a: the array to index
+        index: an int, a slice, or a boolean or integer array, applied to `axis`
+        axis: the axis of `a` indexed by `index`
+
+    Returns:
+        the selected elements, in the array namespace of `a`; `axis` is absent for an
+        int `index`
+
+    Raises:
+        TypeError: if `axis` is not an int
+        ValueError: if `axis` is below ``-a.ndim``
     """
     before, after = _pad_slices_to_dim(a.ndim, axis)
     return a[before + (index,) + after]
 
 
 def axis_slice(a, start, stop=None, step=None, axis=-1):
-    """Return a slice on the array `a` on the axis index `axis`.
+    """return the view ``start:stop:step`` of `a` along `axis`.
 
-    Arguments:
-    a: numpy.ndarray
-        The array to be sliced.
-    start, stop=None, step:
-        The arguments to `slice` on that axis.
-    axis : int, optional
-        The axis of `a` to be sliced.
+    Args:
+        a: the array to slice
+        start: the first index of the slice
+        stop: the index at which the slice ends, exclusive; None extends the slice
+            to the last index in the direction of `step`
+        step: the index increment; None selects 1
+        axis: the axis of `a` to slice
+
+    Returns:
+        a view of `a`, restricted along `axis` to the indexes of the slice
+
+    Raises:
+        TypeError: if `axis` is not an int
+        ValueError: if `axis` is below ``-a.ndim``
     """
 
     before, after = _pad_slices_to_dim(a.ndim, axis)

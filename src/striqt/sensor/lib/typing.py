@@ -26,7 +26,6 @@ if TYPE_CHECKING:
     from .actions.core import ActionRunner
 
 
-# these are evaluated at runtime, so they need to be here
 P = ParamSpec('P')
 PS = ParamSpec('PS')
 PC = ParamSpec('PC')

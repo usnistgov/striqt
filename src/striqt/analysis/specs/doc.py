@@ -61,10 +61,16 @@ def clean_type_string(type_str):
 def parse_type_and_meta(hint):
     """split a type hint into the un-annotated hint and its `msgspec.Meta` objects.
 
+    The `Annotated` wrapper of the hint and of each type argument is removed,
+    recursively, and the hint is rebuilt from the type arguments. A `Literal`
+    hint is returned unchanged with an empty list. A type argument is kept unchanged
+    when the argument is not a type hint, e.g., the parameter list of a
+    `Callable`. A hint that cannot be rebuilt from the type arguments is returned
+    unchanged, with the `msgspec.Meta` objects of the type arguments in the list.
+
     Returns:
-        a ``(hint, metas)`` tuple: `hint` with every `Annotated` wrapper removed,
-        recursively through the type arguments, and the list of the `msgspec.Meta`
-        objects found. A `Literal` hint is returned unchanged with an empty list.
+        a ``(hint, metas)`` tuple that holds the hint after the removal and the
+        list of `msgspec.Meta` objects from the `Annotated` wrappers
     """
 
     origin = typing.get_origin(hint)

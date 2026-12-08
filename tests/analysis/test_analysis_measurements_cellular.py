@@ -37,6 +37,7 @@ from numpy.testing import assert_array_equal
 import striqt.analysis as sa
 import striqt.waveform as sw
 from striqt.analysis import testing
+from striqt.analysis.lib.register import registry as analysis_registry
 from striqt.analysis.measurements import cellular
 
 DURATION = 2 * CELL_FRAME / CELL_FS
@@ -51,9 +52,9 @@ def capture(
 
 
 def measure(spec, cap: sa.specs.Capture):
-    """return the result of the measurement registered for `spec` on unit-power white
-    noise over `cap`, with ``as_xarray=False``."""
-    info = sa.registry[type(spec)]
+    """return the ``(data, attrs)`` that the measurement registered for `type(spec)`
+    returns for unit-power white noise over `cap`, with ``as_xarray=False``."""
+    info = analysis_registry.measurements[type(spec)]
     iq = testing.circular_awgn(cap.duration, cap.sample_rate, power=1.0)
     return info.func(iq, cap, as_xarray=False, **spec.to_dict())
 

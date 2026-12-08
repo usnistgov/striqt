@@ -360,7 +360,7 @@ def cache_info() -> dict[str, Any]:
 
 # %% numbers
 def ceildiv(a: int, b: int) -> int:
-    """Returns ceil(a/b)."""
+    """return the ceiling of ``a / b`` by integer arithmetic"""
     return -(-a // b)
 
 

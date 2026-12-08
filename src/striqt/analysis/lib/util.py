@@ -82,14 +82,17 @@ def show_messages(
     colors: bool | None = None,
     logger_names: tuple[str, ...] | Literal['all'] = 'all',
 ):
-    """filters logging messages displayed to the console by importance
+    """set the level of each striqt logger and write its records to `sys.stderr`.
 
-    Arguments:
-        minimum_level: logging level threshold for display (or None to disable)
-        colors: whether to colorize the message output, or None to select automatically
+    Each call removes the stream handler that an earlier call attached to the logger.
 
-    Returns:
-        None
+    Args:
+        level: the lowest `logging` level written to the stream; None selects a
+            logger level of `logging.CRITICAL` without a stream handler
+        colors: True selects ANSI color codes in the output; None selects color codes
+            when `sys.stderr` is a terminal
+        logger_names: the name of each logger after the ``striqt.`` prefix; ``'all'``
+            selects every `StriqtLogger` instance
     """
 
     if logger_names == 'all':
@@ -131,19 +134,15 @@ def stopwatch(
     threshold: float = 0,
     logger_level: int = PERFORMANCE_INFO,
 ) -> Generator[None, None, None]:
-    """Time a block of code using a with statement like this:
+    """log the elapsed time (in s) of a ``with`` block at the exit of the block.
 
-    >>> with stopwatch('sleep statement'):
-    >>>     time.sleep(2)
-    sleep statement time elapsed 1.999s.
-
-    Arguments:
-        desc: text for display that describes the event being timed
-        logger_level: the name of the child logger to use
-        threshold: if the duration is smaller than this, demote logger level
-
-    Returns:
-        context manager
+    Args:
+        desc: the text that precedes the elapsed time in the log message
+        logger_suffix: the name of the logger after the ``striqt.`` prefix
+        threshold: the elapsed time (in s) below which the level is
+            `PERFORMANCE_DETAIL`
+        logger_level: the `logging` level of the record; the level is `logging.ERROR`
+            when the block raises
     """
     t0 = time.perf_counter()
     logger = get_logger(logger_suffix)

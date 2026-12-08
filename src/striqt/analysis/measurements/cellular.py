@@ -1,5 +1,6 @@
 from __future__ import annotations as __
 
+import dataclasses
 import typing
 from fractions import Fraction
 from math import ceil
@@ -7,12 +8,11 @@ from typing import Any, Literal
 
 import striqt.waveform as sw
 
-from .. import specs
-from ..lib import register, util
+from .. import register, specs
+from ..lib import util
 from ..lib.dataarrays import CAPTURE_DIM
 from ..lib.util import np, pd
 from . import power, shared, spectrum
-from .shared import hint_keywords, registry
 
 if typing.TYPE_CHECKING:
     from typing_extensions import Unpack
@@ -74,7 +74,7 @@ def ssb_block_count(
     return max(count, 1)
 
 
-@registry.coordinates(
+@register.coordinates(
     dtype='uint16', standard_name=r'Cell sector ID ($N_{ID}^\text{(2)}$)'
 )
 @specs.helpers.lru_cache_on_converted(specs.Capture)
@@ -84,7 +84,7 @@ def cellular_cell_id2(capture: specs.Capture, spec: Any):
     return values
 
 
-@registry.coordinates(dtype='uint16', standard_name='SSB beam index')
+@register.coordinates(dtype='uint16', standard_name='SSB beam index')
 @specs.helpers.lru_cache_on_converted(specs.AnalysisCapture)
 def cellular_ssb_beam_index(
     capture: specs.AnalysisCapture, spec: _Cellular5GNRSSBSync
@@ -97,7 +97,7 @@ def cellular_ssb_beam_index(
     return list(range(len(params.symbol_indexes)))
 
 
-@registry.coordinates(dtype='float32', standard_name='Time elapsed', units='s')
+@register.coordinates(dtype='float32', standard_name='Time elapsed', units='s')
 @specs.helpers.lru_cache_on_converted(specs.Capture)
 def cellular_ssb_start_time(
     capture: specs.Capture,
@@ -113,7 +113,7 @@ def cellular_ssb_start_time(
     return np.arange(count).astype('float32') * spec.discovery_periodicity
 
 
-@registry.coordinates(dtype='float32', standard_name='Lag', units='s')
+@register.coordinates(dtype='float32', standard_name='Lag', units='s')
 @specs.helpers.lru_cache_on_converted(specs.AnalysisCapture)
 def cellular_ssb_lag(
     capture: specs.AnalysisCapture, spec: _Cellular5GNRSSBCorrelator
@@ -200,22 +200,22 @@ def get_5g_ssb_spans(
     spec: _Cellular5GNRSSBCorrelator,
     kind: Literal['pss', 'sss'],
 ) -> Array:
-    """return the correlated span of each sync block, at baseband and `spec.sample_rate`.
+    """return the baseband span of each synchronization block of `iq`.
 
-    The band centered at `frequency_offset` (in Hz from the capture center) is
-    shifted to 0 Hz and resampled from `capture.sample_rate` to `sample_rate` over
-    the first ``corr_size`` samples of each synchronization block. Inside a
-    `registry.cache_context`,
-    `ssb_iq_cache` returns the stored result for the same `iq` object, `capture`,
-    `spec`, and `kind`.
+    A span is the first ``corr_size`` samples of a block, in the band centered at
+    `frequency_offset` (in Hz from the capture center), shifted to 0 Hz and
+    resampled from `capture.sample_rate` to `sample_rate`.
+
+    Inside a `cache_context`, `ssb_iq_cache` returns the stored array to a call with
+    the same `iq` object, `capture`, `spec`, and `kind`.
 
     Args:
         iq: shape (port, sample), at `capture.sample_rate`
         kind: the sync signal, ``'pss'`` or ``'sss'``, which sets the span
 
     Returns:
-        shape (port, sync block, corr_size) at `sample_rate`, in the array namespace
-        of `iq`
+        shape (port, synchronization block, corr_size) at `sample_rate`, in the
+        array namespace of `iq`
     """
 
     return sw.comms_5gnr.get_5g_ssb_spans(
@@ -296,9 +296,9 @@ def choose_pss_sync_offsets(
     )
 
 
-@hint_keywords(specs.Cellular5GNPSSSync)
-@registry.signal_trigger(specs.Cellular5GNPSSSync, lag_coord_func=cellular_ssb_lag)
-@registry.measurement(
+@register.hint_keywords(specs.Cellular5GNPSSSync)
+@register.signal_trigger(specs.Cellular5GNPSSSync, lag_coord_func=cellular_ssb_lag)
+@register.measurement(
     specs.Cellular5GNPSSSync,
     coord_factories=[],
     dtype='float32',
@@ -337,8 +337,8 @@ def cellular_5g_pss_sync(
     return delay + offs / spec.sample_rate
 
 
-@hint_keywords(specs.Cellular5GNRPSSCorrelator)
-@registry.measurement(
+@register.hint_keywords(specs.Cellular5GNRPSSCorrelator)
+@register.measurement(
     specs.Cellular5GNRPSSCorrelator,
     coord_factories=_SSB_CORRELATION_COORDS,
     dtype='complex64',
@@ -439,9 +439,9 @@ def choose_sss_sync_offsets(
     )
 
 
-@hint_keywords(specs.Cellular5GNSSSSync)
-@registry.signal_trigger(specs.Cellular5GNSSSSync, lag_coord_func=cellular_ssb_lag)
-@registry.measurement(
+@register.hint_keywords(specs.Cellular5GNSSSSync)
+@register.signal_trigger(specs.Cellular5GNSSSSync, lag_coord_func=cellular_ssb_lag)
+@register.measurement(
     specs.Cellular5GNSSSSync,
     coord_factories=[],
     dtype='float32',
@@ -480,8 +480,8 @@ def cellular_5g_sss_sync(
     return delay + offs / spec.sample_rate
 
 
-@hint_keywords(specs.Cellular5GNRSSSCorrelator)
-@registry.measurement(
+@register.hint_keywords(specs.Cellular5GNRSSSCorrelator)
+@register.measurement(
     specs.Cellular5GNRSSSCorrelator,
     coord_factories=_SSB_CORRELATION_COORDS,
     dtype='complex64',
@@ -538,7 +538,7 @@ def cellular_5g_sss_correlation(
 
 
 # %% cellular_5g_ssb_spectrogram
-@registry.coordinates(dtype='uint16', standard_name='Symbols elapsed')
+@register.coordinates(dtype='uint16', standard_name='Symbols elapsed')
 @specs.helpers.lru_cache_on_converted(specs.Capture)
 def cellular_ssb_symbol_index(
     capture: specs.Capture, spec: specs.Cellular5GNRSSBSpectrogram
@@ -549,7 +549,7 @@ def cellular_ssb_symbol_index(
     return np.arange(symbol_count, dtype='uint16')
 
 
-@registry.coordinates(
+@register.coordinates(
     dtype='float64', standard_name='SSB baseband frequency', units='Hz'
 )
 @specs.helpers.lru_cache_on_converted(specs.Capture)
@@ -573,7 +573,7 @@ def cellular_ssb_baseband_frequency(
     return bb_freqs - spec.frequency_offset
 
 
-@registry.coordinates(dtype='uint16', standard_name='Capture SSB index')
+@register.coordinates(dtype='uint16', standard_name='Capture SSB index')
 @specs.helpers.lru_cache_on_converted(specs.Capture)
 def cellular_ssb_index(
     capture: specs.Capture, spec: specs.Cellular5GNRSSBSpectrogram
@@ -707,8 +707,8 @@ def ssb_spectrogram_tolerance(
     )
 
 
-@hint_keywords(specs.Cellular5GNRSSBSpectrogram)
-@registry.measurement(
+@register.hint_keywords(specs.Cellular5GNRSSBSpectrogram)
+@register.measurement(
     specs.Cellular5GNRSSBSpectrogram,
     coord_factories=_SSB_SPECTROGRAM_COORDS,
     dtype='float16',
@@ -798,14 +798,24 @@ class SlotBySymbol(typing.TypedDict):
     s: str | None
 
 
-class NormalizedTDDSlotConfig(typing.NamedTuple):
+@dataclasses.dataclass(frozen=True, eq=False)
+class NormalizedTDDSlotConfig:
+    """the TDD slot layout of one 10 ms frame, in lowercase slot and symbol codes."""
+
     frame_slots: str
+    """one of ``'d'``, ``'u'``, or ``'s'`` per slot of the frame"""
     special_symbols: str | None
+    """one of ``'d'``, ``'u'``, or ``'f'`` per symbol of an ``'s'`` slot"""
     code_maps: dict[str, dict[str, float]]
+    """the weight of each symbol code, keyed by ``'downlink'`` or ``'uplink'`` and
+    then by code: 1 for a symbol of that link direction, `nan` otherwise"""
     slot_by_symbol: SlotBySymbol
+    """the symbol codes of one slot, keyed by slot type"""
     downlink_slot_indexes: tuple[int, ...]
     uplink_slot_indexes: tuple[int, ...]
     frame_by_symbol: str
+    """one symbol code per symbol of the frame; one ``'d'`` per slot when the
+    frame has an ``'s'`` slot and `special_symbols` is None"""
 
 
 @util.lru_cache()
@@ -820,26 +830,24 @@ def tdd_config_from_str(
     """return the normalized TDD slot layout of one 10 ms frame.
 
     Args:
-        subcarrier_spacing: in Hz; sets the slot count of the frame
-        frame_slots: the slot types of the frame as a string of ``'d'``, ``'u'``, and
-            ``'s'`` characters, one per slot; a single character for every slot; or
-            None for all downlink
-        special_symbols: the symbol types of each ``'s'`` slot as a string of ``'d'``,
-            ``'u'``, and ``'f'`` characters; with an ``'s'`` slot and None, the
-            per-symbol string is all downlink
-        normal_cp: 14 symbols per slot when True, 12 when False
-        flex_as: ``'d'`` or ``'u'``, the link direction that claims flexible
-            symbols; None masks flexible symbols from both
-
-    Returns:
-        the `NormalizedTDDSlotConfig` with lowercase slot and symbol strings, the
-        per-symbol code maps of each link direction, and the slot indexes of each
-        link direction
+        subcarrier_spacing: the subcarrier spacing (in Hz) that sets the slot count of
+            the frame, 10 slots at 15 kHz
+        frame_slots: one ``'d'``, ``'u'``, or ``'s'`` character per slot of the frame,
+            in either case, or 1 lowercase character that sets every slot; None
+            selects all downlink slots
+        special_symbols: one ``'d'``, ``'u'``, or ``'f'`` character per symbol of an
+            ``'s'`` slot, in either case; None selects a `frame_by_symbol` of one
+            ``'d'`` per slot when `frame_slots` has an ``'s'`` slot
+        normal_cp: True selects 14 symbols per ``'d'`` or ``'u'`` slot, False 12
+        flex_as: the link direction, ``'d'`` or ``'u'``, with weight 1 at ``'f'``
+            symbols; None selects a `nan` weight at ``'f'`` symbols in both directions
 
     Raises:
         ValueError: if `frame_slots` has a length other than 1 or the slot count of
-            the frame, or if either string contains a character outside the alphabet
-            of that string
+            the frame, if a 1-character `frame_slots` is not a lowercase ``'d'``,
+            ``'u'``, or ``'s'``, if a longer `frame_slots` has a character other than
+            those 3 letters in either case, or if `special_symbols` has a character
+            other than ``'d'``, ``'u'``, or ``'f'`` in either case
     """
 
     expect_slot_count = round(10 * subcarrier_spacing / 15e3)
@@ -922,7 +930,7 @@ def tdd_config_from_str(
     )
 
 
-@registry.coordinates(dtype='float32', standard_name='Cyclic sample lag', units='s')
+@register.coordinates(dtype='float32', standard_name='Cyclic sample lag', units='s')
 @specs.helpers.lru_cache_on_converted(specs.Capture)
 def cyclic_sample_lag(
     capture: specs.Capture, spec: specs.CellularCyclicAutocorrelator
@@ -935,7 +943,7 @@ def cyclic_sample_lag(
     return pd.RangeIndex(0, max_len, name=name) / capture.sample_rate
 
 
-@registry.coordinates(dtype='float32', standard_name='Subcarrier spacing', units='Hz')
+@register.coordinates(dtype='float32', standard_name='Subcarrier spacing', units='Hz')
 @specs.helpers.lru_cache_on_converted(specs.Capture)
 def subcarrier_spacing(
     capture: specs.Capture, spec: specs.CellularCyclicAutocorrelator
@@ -947,7 +955,7 @@ def subcarrier_spacing(
         return [spec.subcarrier_spacings]
 
 
-@registry.coordinates(dtype='str', standard_name='Link direction')
+@register.coordinates(dtype='str', standard_name='Link direction')
 @specs.helpers.lru_cache_on_converted(specs.Capture)
 def link_direction(capture: specs.Capture, spec: specs.CellularCyclicAutocorrelator):
     """TDD link direction of the summed slots, ``'downlink'`` then ``'uplink'``"""
@@ -1122,8 +1130,8 @@ def _max_cp_index(
     return int(cp_inds.max())
 
 
-@hint_keywords(specs.CellularCyclicAutocorrelator)
-@registry.measurement(
+@register.hint_keywords(specs.CellularCyclicAutocorrelator)
+@register.measurement(
     coord_factories=[link_direction, subcarrier_spacing, cyclic_sample_lag],
     dtype='float32',
     spec_type=specs.CellularCyclicAutocorrelator,
@@ -1220,7 +1228,7 @@ def cellular_cyclic_autocorrelation(
 
 
 # %% cellular_resource_power_histogram
-@registry.coordinates(
+@register.coordinates(
     dtype='float32',
     standard_name='Cellular resource grid bin power',
     units=sw.units.DB_POWER,
@@ -1426,21 +1434,22 @@ def _resource_grid_spectrogram_spec(
     )
 
 
-class ResourceGridSizing(typing.NamedTuple):
+@dataclasses.dataclass(frozen=True)
+class ResourceGridSizing:
     """the frame layout and STFT sizing of one capture under a resource grid spec."""
 
     frame_slots: str
     """normalized slot string of one frame"""
     spectrogram: specs.Spectrogram
-    """the STFT spec that hops once per OFDM symbol"""
+    """the STFT spec with one hop per OFDM symbol"""
     time_bin_averaging: typing.Optional[int]
     """STFT hops in one slot, or None when `average_slots` is False"""
     noise_bandwidth: float
-    """noise bandwidth (in Hz) of one histogram bin, as for
-    `spectrum.SpectrogramSizing`"""
+    """the `noise_bandwidth` (in Hz) of the `spectrum.SpectrogramSizing` computed
+    from `spectrogram`"""
     resolution_bandwidth: float
-    """equivalent noise bandwidth (in Hz) of the analysis window, as for
-    `spectrum.SpectrogramSizing`"""
+    """the `resolution_bandwidth` (in Hz) of the `spectrum.SpectrogramSizing`
+    computed from `spectrogram`"""
 
 
 def validated_resource_grid_sizing(
@@ -1506,8 +1515,8 @@ def validated_resource_grid_sizing(
     )
 
 
-@hint_keywords(specs.CellularResourcePowerHistogram)
-@registry.measurement(
+@register.hint_keywords(specs.CellularResourcePowerHistogram)
+@register.measurement(
     coord_factories=[link_direction, cellular_resource_power_bin],
     dtype='float32',
     depends=spectrum.spectrogram,

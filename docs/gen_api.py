@@ -1,12 +1,7 @@
 """generate the API reference pages under ``docs/api`` from the public striqt namespaces.
 
-Each page lists one public module. A member is a public name of that module (a class,
-function, or instance defined under ``striqt``) whose defining module is the page module
-or one of its non-public submodules; a name defined under another page module is listed
-on that page instead. The members of a group are ordered by kind (classes, functions,
-instances) and then by name. Running the module writes the pages under ``docs/api``,
-or under ``--out``; the ``docs`` and ``docs-serve`` pixi tasks run it before the site
-build, so the pages are not tracked.
+Each page lists the classes, functions, and instances of 1 public module. An object
+bound in several public modules is listed on at most 1 page.
 """
 
 from __future__ import annotations
@@ -62,9 +57,9 @@ def _in_submodule(obj: Any, *parts: str) -> bool:
 
 
 def _is_measurement(name: str, obj: Any) -> bool:
-    from striqt.analysis import registry
+    from striqt.analysis.lib.register import registry
 
-    return any(info.func is obj for info in registry.values())
+    return any(info.func is obj for info in registry.measurements.values())
 
 
 def _is_acquisition_spec(name: str, obj: Any) -> bool:
@@ -128,13 +123,24 @@ PAGES: tuple[Page, ...] = (
             Group(
                 'Evaluation and storage',
                 'Evaluation of measurement specs against IQ captures into xarray '
-                'objects, the measurement registry, and zarr stores.',
+                'objects, and zarr stores.',
             ),
             Group(
                 'Measurements',
                 'The registered measurements, each evaluated from an IQ capture into '
                 'one `xarray.DataArray`.',
                 _is_measurement,
+            ),
+        ),
+    ),
+    Page(
+        'analysis/register.md',
+        'striqt.analysis.register',
+        (
+            Group(
+                None,
+                'Decorators that register measurements, coordinate factories, and '
+                'signal triggers, for the built-in measurements and for extensions.',
             ),
         ),
     ),

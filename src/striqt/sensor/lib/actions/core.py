@@ -17,7 +17,6 @@ from pathlib import Path
 from queue import Empty
 from typing import TYPE_CHECKING, Any, Optional, Protocol
 
-import striqt.analysis as sa
 from striqt.analysis.lib.util import pd, xr
 
 from ... import specs
@@ -218,12 +217,12 @@ def iterate_captures(
     indexer: AcquisitionIndexer | None = None,
     **replace: Unpack[AnyResources[SS, SP, SC, SA, PS, PC]],
 ) -> Generator[xr.Dataset | compute.DelayedDataset | None]:
-    """run the captures of ``resources['sweep_spec']`` through the capture pipeline.
+    """acquire, analyze, and store the captures of ``resources['sweep_spec']``.
 
     An acquisition thread arms each capture and acquires the `burst` segments of the
-    capture into a queue of ``source.bursts.buffers`` acquisitions. The calling
-    thread takes one acquisition per step, and the N delivered acquisitions take
-    N + 2 steps. Each step ends with one yield:
+    capture into a queue with ``source.bursts.buffers`` slots. The calling thread
+    takes one acquisition per step, and the N delivered acquisitions take N + 2
+    steps. Each step ends at one yield:
 
     ```
     0. `(Take 0)` ➔ yield `None`
@@ -234,41 +233,42 @@ def iterate_captures(
     N+1. `(Sink N-1)` ➔ yield `(Result N-1)`
     ```
 
-    `Result i` is the return value of ``sink.append`` for acquisition `i`. With
-    `yield_values` False and `always_yield` True, every step yields None. With both
-    False, the generator yields nothing. The attrs of each result are the fields of
+    `Result i` is the return value of ``sink.append`` for acquisition `i`. The attrs
+    of the dataset analyzed from each acquisition are the fields of
     ``resources['action_spec']``.
 
-    A burst segment acquired while the queue is full is dropped under
-    ``source.bursts.on_gap='skip'``. Under ``'except'``, `AcquisitionOverrunError` is
-    raised instead. Under ``bursts.trigger_on='first'``, the signal trigger runs on the
-    first delivered segment of each burst and the shifts apply to the rest.
+    A segment of a capture with `burst` above 1 is dropped under
+    ``source.bursts.on_gap='skip'`` when the queue is full. Under
+    ``source.bursts.trigger_on='first'``, the signal trigger runs on the first
+    delivered segment of each burst, and the alignment shifts from that segment are
+    set on every segment of the burst.
 
     The captures are the loop expansion of the sweep for the open source. With a
-    `Repeat` first in `loops`, the expanded captures run `count` times. One `indexer`
-    shared by several calls numbers the captures of all of those calls consecutively.
-    A `captures` iterable is advanced in the acquisition thread between captures. The
-    generator joins that thread at exit. An iterable that waits between items must
-    return once the run ends.
+    `Repeat` first in `loops`, the expanded captures run `count` times. A `captures`
+    iterable is advanced in the acquisition thread between captures. The generator
+    joins that thread when closed or exhausted, so an iterable that waits between
+    items must return once the run ends.
 
     The `on_analyzed`, `on_sink_cached`, and `select_analysis` hooks of
     ``resources['callbacks']`` run in the calling thread. An exception from a hook
-    ends the run. The `extra_data` of the dataset given to `on_analyzed` has the
-    source and runner entries. The peripheral entries join when a sink resolves
-    `pending_extra_data`.
+    ends the run. The dataset given to `on_analyzed` has the `extra_data` entries
+    from the source and from the `extra_data` argument. The peripheral entries are
+    added when the sink resolves `pending_extra_data`.
 
     Args:
-        resources: the open resources of `open_resources`
+        resources: the resources opened by `open_resources`
         always_yield: with `yield_values` False, True yields None at every step and
             False yields nothing
         yield_values: True yields the sink result of every step
-        loop: True cycles through the captures from the first after the last
+        loop: True restarts from the first capture after the last, without end
         captures: the captures to acquire in place of the loop expansion of the
             sweep, finite or endless; None acquires the expansion
-        extra_data: entries merged into the `extra_data` of every acquisition, over
-            the source and peripheral entries with the same key
+        extra_data: entries merged into the `extra_data` of every acquisition, in
+            place of the source and peripheral entries with the same key
         indexer: the counter that stamps `capture_index` and `sweep_index` on each
-            acquisition, or None for a counter over the captures of this sweep
+            acquisition, numbering the captures of every call that receives the
+            same counter consecutively; None starts a counter over the captures of
+            this sweep
         **replace: entries that replace those of `resources` for this run
 
     Yields:
@@ -279,8 +279,8 @@ def iterate_captures(
 
     Raises:
         ValueError: if `captures` is given with `loop` True
-        AcquisitionOverrunError: if a burst segment finds the queue full under
-            ``source.bursts.on_gap='except'``
+        AcquisitionOverrunError: if the queue is full when a segment of a capture
+            with `burst` above 1 is acquired under ``source.bursts.on_gap='except'``
     """
 
     if loop and captures is not None:
@@ -306,7 +306,6 @@ def iterate_captures(
 
     compute_opts = compute.EvaluationOptions(
         sweep_spec=spec,
-        registry=sa.registry,
         extra_attrs=resources['action_spec'].to_dict(True, allow_tuple_keys=False),
         cache_callback=cache_callback,
         select_analysis=select_analysis,

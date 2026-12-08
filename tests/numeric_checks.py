@@ -1,9 +1,9 @@
 """comparison assertions, float64 oracles, and the test-only tolerance policy shared
 by the suite.
 
-The roundoff models are defined in the library beside the functions the models
-describe, and the per-measurement budgets are registered with
-`striqt.analysis.registry`. The assertions here take pass criteria from those models.
+The roundoff models are defined in the library beside the modeled functions, and the
+tolerance of each measurement is registered with the measurement. The assertions
+take pass criteria from the roundoff models.
 """
 
 from __future__ import annotations

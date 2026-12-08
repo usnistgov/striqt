@@ -9,6 +9,7 @@ import msgspec
 
 import striqt.analysis as sa
 import striqt.waveform as sw
+from striqt.analysis.lib import register as sa_register
 from striqt.analysis.lib.util import xr
 
 from ... import specs
@@ -41,19 +42,18 @@ def get_trigger_from_spec(
     if name is None:
         return None
 
-    # the analysis spec inside a struct-form signal_trigger replaces the sweep analysis
     if isinstance(setup.signal_trigger, specs.AnalysisGroup):
         analysis = setup.signal_trigger
 
     if analysis is None:
-        meas_name = sa.register.get_signal_trigger_measurement_name(name, sa.registry)
+        meas_name = sa_register.get_signal_trigger_measurement_name(name)
         raise ValueError(
             f'signal_trigger {meas_name!r} requires an analysis specification for {setup.signal_trigger!r}'
         )
     elif isinstance(analysis, specs.AnalysisGroup):
-        return sa.Trigger.from_spec(name, analysis, registry=sa.registry)
+        return sa.Trigger.from_spec(name, analysis)
     elif isinstance(analysis, sa.specs.Analysis):
-        return sa.Trigger(setup.signal_trigger, analysis, registry=sa.registry)
+        return sa.Trigger(setup.signal_trigger, analysis)
 
 
 @sa.util.lru_cache()
@@ -102,28 +102,41 @@ def analyze(
 ) -> dict[str, sa.dataarrays.DelayedDataArray] | xr.Dataset | datasets.DelayedDataset:
     """run the analysis of ``options.sweep_spec`` on `iq`.
 
-    The analysis is ``options.sweep_spec.analysis`` adjusted by
-    ``iq.capture.adjust_analysis``. The signal trigger is resolved from that adjusted
-    group. ``options.select_analysis``, when set, receives the capture and the
-    adjusted group and returns the group to evaluate. A measurement that prefers
-    aligned input aligns whether or not the returned group enables the trigger
-    measurement. The resampling stage consumes `iq.x` in place unless
+    The adjusted analysis is ``options.sweep_spec.analysis`` adjusted by
+    ``iq.capture.adjust_analysis``. ``iq.source_spec.signal_trigger`` selects the
+    signal trigger. A measurement name in `signal_trigger` selects the spec of that
+    measurement in the adjusted analysis, and an analysis group in `signal_trigger`
+    selects the 1 measurement spec in that group. When set,
+    ``options.select_analysis`` receives the capture and the adjusted analysis and
+    returns the analysis to evaluate. The input of a measurement registered with
+    `prefer_aligned` is aligned by the signal trigger whether or not the returned
+    analysis enables the trigger measurement.
+
+    `iq.x` is overwritten during resampling unless
     ``options.sweep_spec.options.reuse_iq`` is set. cupy arrays in `iq.extra_data`
-    are replaced in place by numpy copies. ``options.cache_callback`` runs each time
-    a measurement fills a cache.
+    are replaced in place by numpy copies. ``options.cache_callback`` is called
+    after each call to a cached function that is not served from the cache.
+
+    The type of the return value is selected by ``options.as_xarray``:
+
+    - False selects a dict of `DelayedDataArray` keyed by measurement name;
+    - ``'delayed'`` selects a `DelayedDataset`;
+    - True selects an `xr.Dataset`.
+
+    In the `DelayedDataset` and the `xr.Dataset`, the capture fields and acquisition
+    info are coordinates and the entries of `iq.extra_data` are variables.
 
     Returns:
-        the result selected by `options.as_xarray`: a dict of `DelayedDataArray`
-        by measurement name for False, a `DelayedDataset` for ``'delayed'``, or an
-        `xr.Dataset` for True. The `DelayedDataset` and the `xr.Dataset` carry the
-        capture fields and acquisition info as coordinates and `iq.extra_data` as
-        variables.
+        a dict of `DelayedDataArray` keyed by measurement name, a `DelayedDataset`,
+        or an `xr.Dataset`
 
     Raises:
         TypeError: if `iq.capture` is not a `SensorCapture`, or if `select_analysis`
-            returns an object that is not an instance of the adjusted group type
-        ValueError: if ``iq.source_spec.signal_trigger`` names a measurement that
-            the adjusted analysis does not enable
+            returns an object that is not an instance of the type of the adjusted
+            analysis
+        ValueError: if ``iq.source_spec.signal_trigger`` names a measurement that is
+            not enabled in the adjusted analysis, or is an analysis group that does
+            not hold exactly 1 measurement spec
     """
 
     if isinstance(iq.capture, specs.SensorCapture):
@@ -147,7 +160,7 @@ def analyze(
             )
         analysis = selected
 
-    with options.registry.cache_context(capture, options.cache_callback):
+    with sa_register.cache_context(capture, options.cache_callback):
         iq = corrections.attach_corrections(
             iq, signal_trigger=trigger, overwrite_x=overwrite_x
         )

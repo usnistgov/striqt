@@ -253,19 +253,22 @@ def measurement_coords(
 ) -> dict[str, tuple[np.ndarray, dict[str, typing.Any]]]:
     """return the coordinate values and attrs of the measurement `info` for one capture.
 
+    The values of each coordinate take the registered coordinate dtype when that
+    dtype is a bool, integer, float, or complex dtype, and the `object` dtype
+    otherwise. The attrs of each coordinate are the registered attrs of the
+    coordinate, updated by the attrs returned by the coordinate factory.
+
     Args:
-        info: the registration of the measurement
+        info: the registration of the measurement, with one returned coordinate
+            per entry of `coord_factories`
         capture: the acquisition parameters that set the coordinate values
         spec: the measurement parameters that set the coordinate values
-        power_units: the power unit that resolves a `units` attr in a power form, or
-            None to leave the form fields in place
+        power_units: the power unit into which a power-form `units` attr is
+            resolved; with None, a power-form `units` attr is not resolved
 
     Returns:
-        ``(values, attrs)`` keyed by coordinate name, in the order of
-        `info.coord_factories`. `values` is a numpy array with the registered
-        coordinate dtype when that is a bool, integer, float, or complex dtype, and
-        an `object` array otherwise. `attrs` is the registered attrs of the
-        coordinate updated by the attrs that the factory returns.
+        a dict of ``(values, attrs)`` tuples of a numpy array and a dict, keyed by
+        coordinate name in the order of `info.coord_factories`
 
     Raises:
         TypeError: when a factory returns a tuple that is not ``(values, attrs)``
@@ -410,7 +413,7 @@ def build_dataarray(
 
 @util.lru_cache()
 def _infer_coord_dims(coord_factories: tuple[CoordFunc, ...]) -> tuple[str, ...]:
-    return register.coordinate_dims(register.registry, coord_factories)
+    return register.coordinate_dims(coord_factories)
 
 
 def _validate_delayed_ndim(delayed: DelayedDataArray) -> None:
@@ -489,7 +492,7 @@ class DelayedDataArray(collections.UserDict):
 
 
 class EvaluationOptions(msgspec.Struct, typing.Generic[TAR]):
-    """the result type and registry for one evaluation of an analysis group.
+    """the result type and copy policy for one evaluation of an analysis group.
 
     Raises:
         TypeError: when `as_xarray` is not ``True``, ``False``, or ``'delayed'``
@@ -499,20 +502,16 @@ class EvaluationOptions(msgspec.Struct, typing.Generic[TAR]):
     """the result type of `analyze_by_spec`: ``True`` for an `xarray.Dataset`,
     ``'delayed'`` for `DelayedDataArray` results, or ``False`` for the bare arrays
     in the array namespace of the input"""
-    registry: register.AnalysisRegistry
-    """the registry that supplies the measurement function of each spec type"""
     block_each: bool = True
-    """True copies each result to numpy as the measurement returns, False after
-    the last measurement. The field is read when `as_xarray` is ``True`` or
-    ``'delayed'``."""
+    """when each result is copied to numpy: True as each measurement returns, False
+    after the last measurement; not read when `as_xarray` is ``False``"""
     expand_dims: typing.Sequence[str] = (PORT_DIM,)
-    """the name of the leading dimension of each `xarray.DataArray` when
-    `as_xarray` is ``True``. That dimension indexes the port axis of the input."""
+    """the names of the leading dimensions of each `xarray.DataArray`, which index
+    the leading axes of the input; read only when `as_xarray` is ``True``"""
 
     def __post_init__(self):
         if self.as_xarray not in (True, False, 'delayed'):
             raise TypeError('as_xarray must be True, False, or "delayed"')
-        assert self.registry is not None
 
 
 def _raw_array(iq: Array | AcquiredIQ) -> Array:
@@ -532,28 +531,27 @@ def evaluate_by_spec(
 
     A measurement with a spec type that has no fields is skipped.
 
+    With `options.as_xarray` ``True`` or ``'delayed'``, the value of each
+    measurement is a `DelayedDataArray` with `result` copied to numpy. With
+    `options.as_xarray` ``False``, the value is the bare array of the measurement
+    in the array namespace of `iq`, without attrs.
+
     Args:
         iq: the waveform with shape (port, sample), or an `AcquiredIQ` from which
             each measurement selects the conditioned waveform
         spec: an `AnalysisGroup` such as `specs.BuiltinAnalyses`, with the ``None``
             fields skipped
-        capture: the acquisition parameters of `iq`
-        options: the result type and the registry of the measurement functions
+        capture: the acquisition parameters of `iq`, validated with the spec of
+            each measurement
+        options: the result type and the copy policy
 
     Returns:
-        a dict keyed by measurement name, in the field order of `spec`, by
-        `options.as_xarray`:
-
-        - ``True`` or ``'delayed'``: a `DelayedDataArray` per measurement with
-          `result` copied to numpy, each as the measurement returns when
-          `options.block_each` is True, otherwise after the last measurement
-        - ``False``: the bare array of each measurement in the array namespace of
-          `iq`, without attrs
+        a dict of `DelayedDataArray` objects or of bare arrays, keyed by
+        measurement name in the field order of `spec`
 
     Raises:
         TypeError: when `spec` is not an `AnalysisGroup`
-        KeyError: when the spec type of an enabled field is not in
-            `options.registry`
+        KeyError: when the spec type of an enabled field is not registered
         specs.helpers.SpecValidationError: when a measurement validator rejects
             the ``(capture, spec)`` combination
     """
@@ -574,7 +572,7 @@ def evaluate_by_spec(
         sw.arrays.configure_cupy()
 
     for name in spec_dict:
-        meas = options.registry[type(getattr(spec, name))]
+        meas = register.registry.measurements[type(getattr(spec, name))]
 
         with util.stopwatch(name, 'analysis'):
             func_kws = spec_dict[name]
@@ -657,34 +655,36 @@ def analyze_by_spec(
 
     A measurement with a spec type that has no fields is skipped.
 
+    `options.as_xarray` selects one of 3 result types:
+
+    - ``True``: an `xarray.Dataset` of the measurements, with the `capture`
+      fields as attrs and `options.expand_dims` as the leading dimensions
+    - ``'delayed'``: a dict of `DelayedDataArray` keyed by measurement name
+    - ``False``: a dict of bare arrays keyed by measurement name, in the array
+      namespace of `iq`
+
     Args:
-        iq: the waveform with shape (port, sample), or an `AcquiredIQ` from which
-            each measurement selects the conditioned waveform
-        spec: an `AnalysisGroup` such as `specs.BuiltinAnalyses`, with the ``None``
-            fields skipped
-        capture: the acquisition parameters of `iq`
-        options: the result type and the registry, or ``None`` for the default
-            registry with `as_xarray` ``True``
+        iq: an array of IQ samples with shape (port, sample), or an `AcquiredIQ`
+            from which each measurement selects the conditioned waveform
+        spec: the `AnalysisGroup` of measurement specs, e.g.,
+            `specs.BuiltinAnalyses`; a field set to ``None`` is not evaluated
+        capture: the acquisition parameters of the waveform in `iq`
+        options: the result type and the copy policy, or ``None`` for
+            `as_xarray` ``True``
 
     Returns:
-        by `options.as_xarray`:
-
-        - ``True``: an `xarray.Dataset` of the measurements, with the `capture`
-            fields as attrs and `options.expand_dims` as the leading dimension
-        - ``'delayed'``: a dict of `DelayedDataArray` keyed by measurement name
-        - ``False``: a dict of bare arrays keyed by measurement name, in the array
-            namespace of `iq`
+        an `xarray.Dataset` with one data variable per measurement, or a dict
+        keyed by measurement name
 
     Raises:
         TypeError: when `spec` is not an `AnalysisGroup`
-        KeyError: when the spec type of an enabled field is not in
-            `options.registry`
+        KeyError: when the spec type of an enabled field is not registered
         specs.helpers.SpecValidationError: when a measurement validator rejects
             the ``(capture, spec)`` combination
     """
 
     if options is None:
-        options = EvaluationOptions(as_xarray=True, registry=register.registry)
+        options = EvaluationOptions(as_xarray=True)
 
     results = evaluate_by_spec(iq, spec, capture, options)
 

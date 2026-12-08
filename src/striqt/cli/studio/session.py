@@ -155,7 +155,8 @@ class StudioSession:
     apply_error: Optional[str] = None
     """the traceback text of the last `Apply` that failed to open, or None"""
     edited_spec: Optional[ss.specs.ActionSpec] = None
-    """the latest valid spec decoded from the files, or None when they fail to decode"""
+    """the spec decoded from the edited files, or None when a file fails to load or
+    decode"""
     validation_errors: list[dict[str, Any]] = dataclasses.field(default_factory=list)
     """``{'path': <JSON pointer>, 'locations': [<pointer>, ...], 'message': ...}`` for
     each decode error of the files"""

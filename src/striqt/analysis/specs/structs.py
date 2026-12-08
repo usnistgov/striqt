@@ -40,10 +40,17 @@ class SpecBase(
     """
 
     def replace(self, **attrs) -> Self:
-        """returns a copy of self with changed attributes.
+        """return a copy of `self` with the field values in `attrs`.
 
-        See also:
-            Python standard library `copy.replace`
+        Args:
+            **attrs: field values, keyed by field name
+
+        Returns:
+            `self` when `attrs` is empty; otherwise a copy rebuilt through `validate`
+
+        Raises:
+            msgspec.ValidationError: when a value does not satisfy the annotated type
+                or constraints of the field
         """
         if len(attrs) == 0:
             return self
@@ -138,10 +145,7 @@ class Capture(SpecBase, kw_only=True, frozen=True):
 
 
 class AnalysisCapture(Capture, kw_only=True, frozen=True):
-    """the projection of a capture onto the fields that a measurement may read.
-
-    Two captures with equal values in these fields project to equal instances.
-    """
+    """the acquisition parameters and the RF center frequency of one IQ capture"""
 
     center_frequency: Union[types.CenterFrequency, None] = None
 
@@ -250,12 +254,12 @@ class FrequencyAnalysisSpecBase(
 
 
 class Cellular5GNRSSBSpectrogram(Analysis, kw_only=True, frozen=True):
-    """
-    sample_rate (float): output sample rate for the resampled synchronization waveform (samples/s)
-    discovery_periodicity (float): time period between synchronization blocks (s)
-    frequency_offset (float or dict[float, float]):
-        center frequency offset (see notes)
-    max_block_count: number of synchronization blocks to evaluate
+    """the keyword block of `cellular_5g_ssb_spectrogram`.
+
+    The spectrogram is evaluated for one burst set per `discovery_periodicity` (in
+    s) in the capture, across the band of width `sample_rate` (in Hz) centered at
+    `frequency_offset` (in Hz from the capture center). `frequency_offset` must be a
+    multiple of `subcarrier_spacing`.
     """
 
     subcarrier_spacing: types.CellularSubcarrierSpacing
@@ -273,14 +277,14 @@ class Cellular5GNRSSBSpectrogram(Analysis, kw_only=True, frozen=True):
 
 # %% Cellular 5G NR synchronizatino
 class _Cellular5GNRSSBCorrelator(Analysis, kw_only=True, frozen=True):
-    """
-    sample_rate (float): output sample rate for the resampled synchronization waveform (samples/s)
-    discovery_periodicity (float): time period between synchronization blocks (s)
-    frequency_offset (float or dict[float, float]):
-        center frequency offset (see notes)
-    shared_spectrum:
-        whether to follow the 3GPP "shared spectrum" synchronizatio block layout
-    delay: minimum time delay (in s) to start of SSB set
+    """the fields shared by the 5G NR PSS and SSS correlation and sync keyword blocks.
+
+    The band at `frequency_offset` (in Hz from the capture center) is shifted to
+    baseband and resampled to `sample_rate` (in S/s). The correlation covers one
+    block per `discovery_periodicity` (in s) of the capture, and the lags of each
+    block start at `delay` (in s), a whole number of samples at `sample_rate`. With
+    `symbol_indexes` set to ``'auto'``, `shared_spectrum` True selects the
+    shared-spectrum candidate blocks of SSB case A or C (3GPP TS 38.213 §4.1).
     """
 
     subcarrier_spacing: types.CellularSubcarrierSpacing
@@ -364,10 +368,13 @@ class Cellular5GNSSSSync(_Cellular5GNRSSBSync, kw_only=True, frozen=True):
 
 
 class Spectrogram(FrequencyAnalysisSpecBase, kw_only=True, frozen=True):
-    """
-    time_aperture (float):
-        if specified, binned RMS averaging is applied along time axis in the
-        spectrogram to yield this coarser resolution (s)
+    """the keyword block of `spectrogram`.
+
+    The time step is the hop period set by `fractional_overlap` and
+    `frequency_resolution` when `time_aperture` is None. Otherwise, `time_aperture`
+    (in s) is the time step and must be a whole multiple of the hop period set by
+    `fractional_overlap` and `frequency_resolution`, and each value is the average
+    power of the STFT windows in one time step.
     """
 
     time_aperture: typing.Optional[float] = None
