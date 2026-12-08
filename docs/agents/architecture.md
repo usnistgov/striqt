@@ -78,9 +78,11 @@ as before.
 
 `analysis/lib/register.py` defines `AnalysisRegistry`, a dict keyed by spec type, and
 the single instance `registry`. The instance is not public API. The public module
-`striqt.analysis.register` defines the decorators `measurement`, `coordinates`,
-`signal_trigger`, and `hint_keywords` as functions that write to the instance, and
-re-exports `KwArgCache`. Every measurement module decorates through
+`striqt.analysis.register` binds the decorators `measurement`, `coordinates`, and
+`signal_trigger` to the methods of the instance, defines `hint_keywords`, and
+re-exports `KwArgCache`. The signature and docstring of each decorator are those of
+the method in `analysis/lib/register.py`, and `docs/griffe_striqt.py` renders each
+alias as a function. Every measurement module decorates through
 `from .. import register`. Code that reads the registry (`striqt.sensor`,
 `striqt.figures`, the tests, the docs generator) imports the instance from
 `striqt.analysis.lib.register`.
