@@ -105,17 +105,9 @@ def bind_sensor(
 ) -> type[Controller[SS, SP, SC, SA, PS, PC]]:
     """bind the implementation classes of a sensor to spec types under `key`.
 
-    The action spec type is `schema.action`, or `sensor.sweep_spec_cls` when
-    `schema.action` is `specs.Sweep` and `sensor` is not a `SensorBinding`. The
-    tagged subclass is a subclass of the action spec type, tagged with `key` in the
-    ``sensor_binding`` field. The `source` and `peripherals` fields of the tagged
-    subclass are annotated with the types in `schema`. The `captures` field is
-    annotated as a tuple of `schema.capture` when the action spec type declares
-    `captures`, and the `analysis` field is annotated with `schema.analysis` when
-    the action spec type is a `Sweep` subclass. A sweep file with ``sensor_binding``
-    equal to `key` decodes to an instance of the tagged subclass when the binding
-    is registered, and the tagged subclass of an unregistered binding is decoded
-    only by explicit type.
+    A sweep file with ``sensor_binding`` equal to `key` decodes to an instance of the
+    tagged subclass when the binding is registered, and the tagged subclass of an
+    unregistered binding is decoded only by explicit type.
 
     The tagged subclass has 4 class attributes:
 

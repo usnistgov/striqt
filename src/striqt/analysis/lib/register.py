@@ -183,7 +183,7 @@ def coordinates(
 ) -> CoordFuncWrapper[TC, TM, R]:
     """register the decorated function as a coordinate factory.
 
-    The coordinate is named by the `__name__` of the factory. The factory is
+    The coordinate is named to match the factory. The factory is
     called as ``func(capture, spec)`` and returns the coordinate values along
     `dims`, or a ``(values, attrs)`` tuple. The attrs in the tuple are added to
     the registered attrs, and where both set the same key, the value from the
@@ -202,8 +202,7 @@ def coordinates(
         a decorator that registers the factory and returns it unchanged
 
     Raises:
-        TypeError: from the returned decorator, when the factory has no
-            `__name__`
+        TypeError: from the returned decorator, when the factory has no `__name__`
         KeyError: from the returned decorator, when the name is already registered
     """
     attrs = _registered_attrs(standard_name, units)
@@ -250,7 +249,7 @@ def signal_trigger(
 ) -> Callable[[WrappedAnalysis[P, RM]], WrappedAnalysis[P, RM]]:
     """register the decorated measurement as a signal trigger.
 
-    The trigger is named by the `__name__` of the measurement. The decorator is
+    The trigger is named to match the measurement. The decorator is
     applied above `measurement`, to the wrapper returned by the `measurement`
     decorator.
 
@@ -265,12 +264,10 @@ def signal_trigger(
         unchanged
 
     Raises:
-        KeyError: from the returned decorator, when `meas_spec_type` is not
-            registered
+        KeyError: from the returned decorator, when `meas_spec_type` is not registered
         ValueError: from the returned decorator, when the measurement was
             registered with ``prefer_aligned=True``
-        TypeError: from the returned decorator, when the name is already
-            registered
+        TypeError: from the returned decorator, when the name is already registered
     """
 
     def wrapper(
@@ -388,8 +385,7 @@ class Registry:
     signal_trigger: dict[str | Callable, SyncInfo] = dataclasses.field(
         default_factory=dict
     )
-    """one `SyncInfo` per trigger under 2 keys: the measurement wrapper and the
-    `__name__` of that wrapper"""
+    """one `SyncInfo` per trigger under 2 keys: the measurement wrapper and `wrapper.__name__`"""
     parameter_defaults: dict[str, Any] = dataclasses.field(default_factory=dict)
     """the coordinate default for each spec field, keyed by field name; None for a
     field type without a coordinate form"""
@@ -428,7 +424,7 @@ def measurement(
 
     The returned wrapper is called as
     ``wrapper(iq, capture, as_xarray=True, **kwargs)`` with the fields of
-    `spec_type` as keywords, and the `__signature__` of the wrapper is filled
+    `spec_type` as keywords, and the wrapper signature is filled
     from `spec_type`. An array `iq` is passed to the function as `x`. From an
     `AcquiredIQ`, `x` is the waveform that `AcquiredIQ.preprocess` selects for
     `prefer_filtered` and `prefer_aligned`. The wrapper raises
@@ -439,9 +435,8 @@ def measurement(
     - ``'delayed'``: a `DelayedDataArray`
     - ``False``: the ``(array, attrs)`` pair
 
-    The attrs of the `xarray.DataArray` are the registered attrs, the fields of
-    the spec, and the attrs returned by the function. Where several of the 3
-    set the same key, the value from the last in that order is kept.
+    The attrs of the `xarray.DataArray` are merged from the registered attrs, the
+    fields of the spec, and then the attrs returned by the function.
 
     The docstring of the wrapper is the docstring of the decorated function with
     5 placeholders filled at registration:

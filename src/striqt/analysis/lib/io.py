@@ -170,12 +170,8 @@ def allocate_store(
 ) -> dict[str, typing.Any]:
     """create the arrays of `template` in `store` with `rows` along the `capture` dimension.
 
-    `store` is modified in 3 ways:
-
-    - a variable with the `capture` dimension is created without a chunk
-    - a variable without that dimension is written in full
-    - a variable already in `store` is replaced, and the other variables of the
-      group are kept
+    Default compression, when enabled, is to apply Blosc zstd at clevel 1 to
+    variables output by measurements registered with ``store_compressed``.
 
     Args:
         store: the open store of the group
@@ -185,14 +181,10 @@ def allocate_store(
         chunks: the chunk shape of each variable, keyed by name, in dimension order
         encoding: xarray encoding entries per variable, applied over the compression
             and chunk entries
-        compression: True to compress, with Blosc zstd at clevel 1, the variables of
-            the measurements registered with ``store_compressed``; False to store
-            every variable uncompressed
+        compression: True to apply light default compression
 
     Returns:
-        the zarr array of each variable with the `capture` dimension, keyed by name;
-        each array writes a chunk equal to the fill value instead of deleting the
-        chunk
+        the zarr array of each variable with the `capture` dimension, keyed by name
 
     Raises:
         ValueError: when `template` has no `capture` dimension or a nonzero length
