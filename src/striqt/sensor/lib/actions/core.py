@@ -17,7 +17,6 @@ from pathlib import Path
 from queue import Empty
 from typing import TYPE_CHECKING, Any, Optional, Protocol
 
-import striqt.analysis as sa
 from striqt.analysis.lib.util import pd, xr
 
 from ... import specs
@@ -306,7 +305,6 @@ def iterate_captures(
 
     compute_opts = compute.EvaluationOptions(
         sweep_spec=spec,
-        registry=sa.registry,
         extra_attrs=resources['action_spec'].to_dict(True, allow_tuple_keys=False),
         cache_callback=cache_callback,
         select_analysis=select_analysis,

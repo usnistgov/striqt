@@ -27,6 +27,7 @@ from synthetic_sources import (
 
 import striqt.analysis as sa
 import striqt.sensor as ss
+from striqt.analysis.lib.register import AnalysisRegistry, registry as analysis_registry
 from striqt.analysis.specs.helpers import qualname
 from striqt.sensor.lib.compute import summary
 
@@ -344,7 +345,7 @@ def test_analysis_labels_are_the_registered_long_names():
     """the registry is keyed by spec type. The expected label of each enabled field
     is read from the registration of the type of the field value."""
     expected = {
-        name: sa.registry[type(getattr(ANALYSIS, name))].attrs['long_name']
+        name: analysis_registry[type(getattr(ANALYSIS, name))].attrs['long_name']
         for name in ANALYSIS.__struct_fields__
         if getattr(ANALYSIS, name) is not None
     }
@@ -353,7 +354,7 @@ def test_analysis_labels_are_the_registered_long_names():
 
 
 def test_analysis_labels_fall_back_to_the_title_cased_field_name():
-    labels = summary.analysis_labels(ANALYSIS, sa.register.AnalysisRegistry())
+    labels = summary.analysis_labels(ANALYSIS, AnalysisRegistry())
     assert labels == {
         'iq_waveform': 'Iq Waveform',
         'power_spectral_density': 'Power Spectral Density',

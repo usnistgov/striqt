@@ -7,12 +7,11 @@ from typing import Any, Literal
 
 import striqt.waveform as sw
 
-from .. import specs
-from ..lib import register, util
+from .. import register, specs
+from ..lib import util
 from ..lib.dataarrays import CAPTURE_DIM
 from ..lib.util import np, pd
 from . import power, shared, spectrum
-from .shared import hint_keywords, registry
 
 if typing.TYPE_CHECKING:
     from typing_extensions import Unpack
@@ -74,7 +73,7 @@ def ssb_block_count(
     return max(count, 1)
 
 
-@registry.coordinates(
+@register.coordinates(
     dtype='uint16', standard_name=r'Cell sector ID ($N_{ID}^\text{(2)}$)'
 )
 @specs.helpers.lru_cache_on_converted(specs.Capture)
@@ -84,7 +83,7 @@ def cellular_cell_id2(capture: specs.Capture, spec: Any):
     return values
 
 
-@registry.coordinates(dtype='uint16', standard_name='SSB beam index')
+@register.coordinates(dtype='uint16', standard_name='SSB beam index')
 @specs.helpers.lru_cache_on_converted(specs.AnalysisCapture)
 def cellular_ssb_beam_index(
     capture: specs.AnalysisCapture, spec: _Cellular5GNRSSBSync
@@ -97,7 +96,7 @@ def cellular_ssb_beam_index(
     return list(range(len(params.symbol_indexes)))
 
 
-@registry.coordinates(dtype='float32', standard_name='Time elapsed', units='s')
+@register.coordinates(dtype='float32', standard_name='Time elapsed', units='s')
 @specs.helpers.lru_cache_on_converted(specs.Capture)
 def cellular_ssb_start_time(
     capture: specs.Capture,
@@ -113,7 +112,7 @@ def cellular_ssb_start_time(
     return np.arange(count).astype('float32') * spec.discovery_periodicity
 
 
-@registry.coordinates(dtype='float32', standard_name='Lag', units='s')
+@register.coordinates(dtype='float32', standard_name='Lag', units='s')
 @specs.helpers.lru_cache_on_converted(specs.AnalysisCapture)
 def cellular_ssb_lag(
     capture: specs.AnalysisCapture, spec: _Cellular5GNRSSBCorrelator
@@ -296,9 +295,9 @@ def choose_pss_sync_offsets(
     )
 
 
-@hint_keywords(specs.Cellular5GNPSSSync)
-@registry.signal_trigger(specs.Cellular5GNPSSSync, lag_coord_func=cellular_ssb_lag)
-@registry.measurement(
+@register.hint_keywords(specs.Cellular5GNPSSSync)
+@register.signal_trigger(specs.Cellular5GNPSSSync, lag_coord_func=cellular_ssb_lag)
+@register.measurement(
     specs.Cellular5GNPSSSync,
     coord_factories=[],
     dtype='float32',
@@ -337,8 +336,8 @@ def cellular_5g_pss_sync(
     return delay + offs / spec.sample_rate
 
 
-@hint_keywords(specs.Cellular5GNRPSSCorrelator)
-@registry.measurement(
+@register.hint_keywords(specs.Cellular5GNRPSSCorrelator)
+@register.measurement(
     specs.Cellular5GNRPSSCorrelator,
     coord_factories=_SSB_CORRELATION_COORDS,
     dtype='complex64',
@@ -439,9 +438,9 @@ def choose_sss_sync_offsets(
     )
 
 
-@hint_keywords(specs.Cellular5GNSSSSync)
-@registry.signal_trigger(specs.Cellular5GNSSSSync, lag_coord_func=cellular_ssb_lag)
-@registry.measurement(
+@register.hint_keywords(specs.Cellular5GNSSSSync)
+@register.signal_trigger(specs.Cellular5GNSSSSync, lag_coord_func=cellular_ssb_lag)
+@register.measurement(
     specs.Cellular5GNSSSSync,
     coord_factories=[],
     dtype='float32',
@@ -480,8 +479,8 @@ def cellular_5g_sss_sync(
     return delay + offs / spec.sample_rate
 
 
-@hint_keywords(specs.Cellular5GNRSSSCorrelator)
-@registry.measurement(
+@register.hint_keywords(specs.Cellular5GNRSSSCorrelator)
+@register.measurement(
     specs.Cellular5GNRSSSCorrelator,
     coord_factories=_SSB_CORRELATION_COORDS,
     dtype='complex64',
@@ -538,7 +537,7 @@ def cellular_5g_sss_correlation(
 
 
 # %% cellular_5g_ssb_spectrogram
-@registry.coordinates(dtype='uint16', standard_name='Symbols elapsed')
+@register.coordinates(dtype='uint16', standard_name='Symbols elapsed')
 @specs.helpers.lru_cache_on_converted(specs.Capture)
 def cellular_ssb_symbol_index(
     capture: specs.Capture, spec: specs.Cellular5GNRSSBSpectrogram
@@ -549,7 +548,7 @@ def cellular_ssb_symbol_index(
     return np.arange(symbol_count, dtype='uint16')
 
 
-@registry.coordinates(
+@register.coordinates(
     dtype='float64', standard_name='SSB baseband frequency', units='Hz'
 )
 @specs.helpers.lru_cache_on_converted(specs.Capture)
@@ -573,7 +572,7 @@ def cellular_ssb_baseband_frequency(
     return bb_freqs - spec.frequency_offset
 
 
-@registry.coordinates(dtype='uint16', standard_name='Capture SSB index')
+@register.coordinates(dtype='uint16', standard_name='Capture SSB index')
 @specs.helpers.lru_cache_on_converted(specs.Capture)
 def cellular_ssb_index(
     capture: specs.Capture, spec: specs.Cellular5GNRSSBSpectrogram
@@ -707,8 +706,8 @@ def ssb_spectrogram_tolerance(
     )
 
 
-@hint_keywords(specs.Cellular5GNRSSBSpectrogram)
-@registry.measurement(
+@register.hint_keywords(specs.Cellular5GNRSSBSpectrogram)
+@register.measurement(
     specs.Cellular5GNRSSBSpectrogram,
     coord_factories=_SSB_SPECTROGRAM_COORDS,
     dtype='float16',
@@ -922,7 +921,7 @@ def tdd_config_from_str(
     )
 
 
-@registry.coordinates(dtype='float32', standard_name='Cyclic sample lag', units='s')
+@register.coordinates(dtype='float32', standard_name='Cyclic sample lag', units='s')
 @specs.helpers.lru_cache_on_converted(specs.Capture)
 def cyclic_sample_lag(
     capture: specs.Capture, spec: specs.CellularCyclicAutocorrelator
@@ -935,7 +934,7 @@ def cyclic_sample_lag(
     return pd.RangeIndex(0, max_len, name=name) / capture.sample_rate
 
 
-@registry.coordinates(dtype='float32', standard_name='Subcarrier spacing', units='Hz')
+@register.coordinates(dtype='float32', standard_name='Subcarrier spacing', units='Hz')
 @specs.helpers.lru_cache_on_converted(specs.Capture)
 def subcarrier_spacing(
     capture: specs.Capture, spec: specs.CellularCyclicAutocorrelator
@@ -947,7 +946,7 @@ def subcarrier_spacing(
         return [spec.subcarrier_spacings]
 
 
-@registry.coordinates(dtype='str', standard_name='Link direction')
+@register.coordinates(dtype='str', standard_name='Link direction')
 @specs.helpers.lru_cache_on_converted(specs.Capture)
 def link_direction(capture: specs.Capture, spec: specs.CellularCyclicAutocorrelator):
     """TDD link direction of the summed slots, ``'downlink'`` then ``'uplink'``"""
@@ -1122,8 +1121,8 @@ def _max_cp_index(
     return int(cp_inds.max())
 
 
-@hint_keywords(specs.CellularCyclicAutocorrelator)
-@registry.measurement(
+@register.hint_keywords(specs.CellularCyclicAutocorrelator)
+@register.measurement(
     coord_factories=[link_direction, subcarrier_spacing, cyclic_sample_lag],
     dtype='float32',
     spec_type=specs.CellularCyclicAutocorrelator,
@@ -1220,7 +1219,7 @@ def cellular_cyclic_autocorrelation(
 
 
 # %% cellular_resource_power_histogram
-@registry.coordinates(
+@register.coordinates(
     dtype='float32',
     standard_name='Cellular resource grid bin power',
     units=sw.units.DB_POWER,
@@ -1506,8 +1505,8 @@ def validated_resource_grid_sizing(
     )
 
 
-@hint_keywords(specs.CellularResourcePowerHistogram)
-@registry.measurement(
+@register.hint_keywords(specs.CellularResourcePowerHistogram)
+@register.measurement(
     coord_factories=[link_direction, cellular_resource_power_bin],
     dtype='float32',
     depends=spectrum.spectrogram,

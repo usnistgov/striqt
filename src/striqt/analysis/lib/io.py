@@ -113,7 +113,7 @@ def dump(
     # prefer the variable-length string dtype from numpy 2, if available
     string_dtype = getattr(np.dtype, 'StrDType', 'str')
 
-    from .register import registry
+    registry = register.registry
 
     for name in dict(data.coords):
         if data[name].size == 0:

@@ -13,6 +13,7 @@ from hypothesis import strategies as st
 from numeric_checks import elementwise_rtol
 
 import striqt.analysis as sa
+from striqt.analysis.lib.register import registry as analysis_registry
 from striqt.analysis.specs.helpers import frozendict
 
 # %% registered tolerances
@@ -20,9 +21,9 @@ from striqt.analysis.specs.helpers import frozendict
 
 def registered_tolerance(capture, spec, **kwargs) -> sa.specs.Tolerance:
     """return the tolerance registered for the measurement that `spec` selects."""
-    name = sa.registry[type(spec)].name
+    name = analysis_registry[type(spec)].name
     group = sa.specs.BuiltinAnalyses(**{name: spec})
-    return sa.registry.tolerances(capture, group, **kwargs)[name]
+    return analysis_registry.tolerances(capture, group, **kwargs)[name]
 
 
 # %% the capture of the channel power and IQ measurement tests

@@ -821,8 +821,9 @@ class Trigger:
         self,
         name_or_func: str | Callable,
         spec: specs.Analysis,
-        registry: AnalysisRegistry,
+        registry: AnalysisRegistry | None = None,
     ):
+        registry = _or_default(registry)
         self.info: SyncInfo = registry.signal_trigger[name_or_func]
         self.meas_info = registry[self.info.meas_spec_type]
 
@@ -834,8 +835,12 @@ class Trigger:
 
     @classmethod
     def from_spec(
-        cls, name: str, analysis: specs.AnalysisGroup, registry: AnalysisRegistry
+        cls,
+        name: str,
+        analysis: specs.AnalysisGroup,
+        registry: AnalysisRegistry | None = None,
     ) -> Self:
+        registry = _or_default(registry)
         info: SyncInfo = registry.signal_trigger[name]
         meas_info = registry[info.meas_spec_type]
 
@@ -859,7 +864,10 @@ class Trigger:
         return step * len(lags)
 
 
-def get_signal_trigger_measurement_name(name: str, registry: AnalysisRegistry) -> str:
+def get_signal_trigger_measurement_name(
+    name: str, registry: AnalysisRegistry | None = None
+) -> str:
+    registry = _or_default(registry)
     info: SyncInfo = registry.signal_trigger[name]
     meas_info = registry[info.meas_spec_type]
     return meas_info.name
@@ -891,6 +899,10 @@ def normalize_factory_return(ret, name: str) -> tuple[Array, dict[str, Any]]:
 
 
 registry: AnalysisRegistry = AnalysisRegistry()
+
+
+def _or_default(selected: AnalysisRegistry | None) -> AnalysisRegistry:
+    return registry if selected is None else selected
 
 
 @util.lru_cache()

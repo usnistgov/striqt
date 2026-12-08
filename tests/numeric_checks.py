@@ -3,7 +3,7 @@ by the suite.
 
 The roundoff models are defined in the library beside the functions the models
 describe, and the per-measurement budgets are registered with
-`striqt.analysis.registry`. The assertions here take pass criteria from those models.
+the measurement registry. The assertions here take pass criteria from those models.
 """
 
 from __future__ import annotations

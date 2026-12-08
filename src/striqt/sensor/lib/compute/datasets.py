@@ -12,6 +12,7 @@ import msgspec
 
 import striqt.analysis as sa
 import striqt.waveform as sw
+from striqt.analysis.lib import register as sa_register
 from striqt.analysis.lib.dataarrays import CAPTURE_DIM
 from striqt.analysis.lib.util import np, pd, xr
 
@@ -393,12 +394,14 @@ def _coords_template(
     for loop in loops:
         if loop.isin != 'analysis':
             continue
-        if loop.field not in sa.registry.parameter_fields:
+        if loop.field not in sa_register.registry.parameter_fields:
             raise KeyError(f'loop field {loop.field!r} is not supported')
         if loop.field in coord_vars:
             msg = f'analysis loop on {loop.field!r} would override capture/acquisition'
             raise KeyError(msg)
-        coord_vars[loop.field] = make_var(sa.registry.parameter_fields[loop.field])
+        coord_vars[loop.field] = make_var(
+            sa_register.registry.parameter_fields[loop.field]
+        )
 
     return xr.Coordinates(coord_vars)
 
@@ -568,10 +571,10 @@ def measurement_grids(
             # the registry wrapper passes the validated spec to the factories and
             # the attrs, so a Fraction default reads back as a string
             spec = getattr(analysis, name).validate()
-            info = sa.registry[type(spec)]
+            info = sa_register.registry[type(spec)]
             coords = sa.dataarrays.measurement_coords(info, capture, spec, power_units)
             per_pair.append((coords, spec))
-        info = sa.registry[type(per_pair[0][1])]
+        info = sa_register.registry[type(per_pair[0][1])]
         dims = sa.dataarrays.measurement_dims(info)
 
         union: dict[str, np.ndarray] = {}
@@ -629,7 +632,7 @@ def row_index(
     Raises:
         ValueError: if a coordinate value of the capture is not on the union grid
     """
-    info = sa.registry[type(spec)]
+    info = sa_register.registry[type(spec)]
     coords = sa.dataarrays.measurement_coords(info, capture, spec)
     index: list[slice | np.ndarray] = []
     for dim in grid.dims:

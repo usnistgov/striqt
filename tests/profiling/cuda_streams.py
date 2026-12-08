@@ -52,6 +52,7 @@ from profiling_tools import (
 
 import striqt.analysis as sa
 import striqt.sensor as ss
+from striqt.analysis.lib.register import registry as analysis_registry
 
 
 def evaluate(raw: ss.specs.AcquiredIQ, setup: Setup) -> dict[str, Any]:
@@ -66,9 +67,9 @@ def evaluate(raw: ss.specs.AcquiredIQ, setup: Setup) -> dict[str, Any]:
         raw, signal_trigger=setup.trigger, overwrite_x=True
     )
     options = sa.EvaluationOptions(
-        as_xarray='delayed', registry=sa.registry, block_each=True
+        as_xarray='delayed', registry=analysis_registry, block_each=True
     )
-    with sa.registry.cache_context(setup.capture, None), nvtx_range('analysis'):
+    with analysis_registry.cache_context(setup.capture, None), nvtx_range('analysis'):
         results = sa.analyze_by_spec(iq, setup.analysis, setup.capture, options)
     device_synchronize()
     return dict(results)

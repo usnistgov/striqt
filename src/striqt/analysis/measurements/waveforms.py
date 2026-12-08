@@ -5,10 +5,9 @@ from typing import Any, Literal
 
 import striqt.waveform as sw
 
-from .. import specs
+from .. import register, specs
 from ..lib.util import pd
 from . import shared
-from .shared import hint_keywords, registry
 
 if typing.TYPE_CHECKING:
     from striqt.waveform.lib.typing import ArrayBackend
@@ -86,7 +85,7 @@ def iq_waveform_tolerance(
     )
 
 
-@registry.coordinates(dtype='uint64', standard_name='Sample index')
+@register.coordinates(dtype='uint64', standard_name='Sample index')
 @specs.helpers.lru_cache_on_converted(specs.Capture)
 def iq_index(capture: specs.Capture, spec: specs.IQWaveform) -> typing.Iterable[int]:
     """index of each sample in the capture, from `start_time_sec` to `stop_time_sec`
@@ -95,8 +94,8 @@ def iq_index(capture: specs.Capture, spec: specs.IQWaveform) -> typing.Iterable[
     return pd.RangeIndex(start, stop, name=iq_index.__name__)
 
 
-@hint_keywords(specs.IQWaveform)
-@registry.measurement(
+@register.hint_keywords(specs.IQWaveform)
+@register.measurement(
     coord_factories=[iq_index],
     spec_type=specs.IQWaveform,
     dtype='complex64',

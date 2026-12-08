@@ -9,6 +9,7 @@ import msgspec
 
 import striqt.analysis as sa
 import striqt.waveform as sw
+from striqt.analysis.lib import register as sa_register
 from striqt.analysis.lib.util import xr
 
 from ... import specs
@@ -46,14 +47,14 @@ def get_trigger_from_spec(
         analysis = setup.signal_trigger
 
     if analysis is None:
-        meas_name = sa.register.get_signal_trigger_measurement_name(name, sa.registry)
+        meas_name = sa_register.get_signal_trigger_measurement_name(name)
         raise ValueError(
             f'signal_trigger {meas_name!r} requires an analysis specification for {setup.signal_trigger!r}'
         )
     elif isinstance(analysis, specs.AnalysisGroup):
-        return sa.Trigger.from_spec(name, analysis, registry=sa.registry)
+        return sa.Trigger.from_spec(name, analysis)
     elif isinstance(analysis, sa.specs.Analysis):
-        return sa.Trigger(setup.signal_trigger, analysis, registry=sa.registry)
+        return sa.Trigger(setup.signal_trigger, analysis)
 
 
 @sa.util.lru_cache()

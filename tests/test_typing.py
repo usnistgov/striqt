@@ -3,7 +3,7 @@
 Each probe under `tests/ty_probes/` is typed code that must check clean under ty: an
 accepted call asserts the result with `assert_type`, and a rejected call carries
 ``# ty: ignore[<rule>]``, which ty reports as unused once the rejection stops. The
-probe over the registered measurements is generated from `sa.registry`.
+probe over the registered measurements is generated from the measurement registry.
 """
 
 from __future__ import annotations
@@ -15,7 +15,7 @@ import sys
 import msgspec
 import pytest
 
-import striqt.analysis as sa
+from striqt.analysis.lib.register import registry as analysis_registry
 
 REPO_ROOT = pathlib.Path(__file__).resolve().parents[1]
 PROBE_DIR = pathlib.Path(__file__).with_name('ty_probes')
@@ -85,7 +85,7 @@ def registry_probe() -> str:
     an `AcquiredIQ`, and marks as rejected an unknown keyword and an ``object()`` for
     each spec field.
     """
-    modules = sorted({info.func.__module__ for info in sa.registry.values()})
+    modules = sorted({info.func.__module__ for info in analysis_registry.values()})
     lines = [
         'from typing import Any',
         'from typing_extensions import assert_type',
@@ -101,7 +101,7 @@ def registry_probe() -> str:
         '',
         'def probe(iq: np.ndarray, cap: sa.specs.Capture) -> None:',
     ]
-    for spec_type, info in sa.registry.items():
+    for spec_type, info in analysis_registry.items():
         # <module>.<name> rather than sa.measurements.<name> because
         # cellular_5g_sss_sync is registered but not exported
         func = f'{info.func.__module__}.{info.name}'

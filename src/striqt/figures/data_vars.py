@@ -5,6 +5,7 @@ import typing as _typing
 
 import striqt.analysis as sa
 import striqt.waveform as _sw
+from striqt.analysis.lib import register as _sa_register
 
 from . import util
 
@@ -37,8 +38,8 @@ def _coord_names(spec_type: type[sa.specs.Analysis]) -> tuple[str, ...]:
 
     The order is that of `coord_factories` in the registry entry.
     """
-    factories = sa.registry[spec_type].coord_factories
-    return tuple(sa.registry.coordinates[f].name for f in factories)
+    factories = _sa_register.registry[spec_type].coord_factories
+    return tuple(_sa_register.registry.coordinates[f].name for f in factories)
 
 
 def _register_data_var_plot(func: _TVP) -> _TVP:

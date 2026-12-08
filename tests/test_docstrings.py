@@ -132,9 +132,9 @@ def test_spec_class_docstrings_name_no_single_field(subtests) -> None:
 def test_registered_long_names_are_sentence_case_titles(subtests) -> None:
     """a title starts with a capital letter or a digit, contains no underscore, and
     has no surrounding whitespace"""
-    import striqt.analysis as sa
+    from striqt.analysis.lib.register import registry
 
-    for info in sa.registry.values():
+    for info in registry.values():
         with subtests.test(msg=info.name):
             title = info.attrs['long_name']
             assert '_' not in title
@@ -147,10 +147,10 @@ def test_registered_measurement_docstrings_render_the_output_section(subtests) -
     placeholder left, with the dtype, every dimension, and every coordinate factory
     rendered into the section, and with no attr named in the prose above the
     section"""
-    import striqt.analysis as sa
     from striqt.analysis.lib import dataarrays
+    from striqt.analysis.lib.register import registry
 
-    for info in sa.registry.values():
+    for info in registry.values():
         with subtests.test(msg=info.name):
             doc = info.func.__doc__
 
@@ -162,7 +162,7 @@ def test_registered_measurement_docstrings_render_the_output_section(subtests) -
             dims = ('port',) + dataarrays.measurement_dims(info)
             assert '- Dimensions: ' + ', '.join(f'`{dim}`' for dim in dims) in doc
             for factory in info.coord_factories:
-                name = sa.registry.coordinates[factory].name
+                name = registry.coordinates[factory].name
                 assert f'* `{name}` (' in doc
             if not info.coord_factories:
                 assert '- Coordinates:' not in doc
@@ -179,9 +179,9 @@ def test_registered_coordinate_factories_have_a_docstring(subtests) -> None:
     is a noun phrase, not a `Returns` sentence"""
     import inspect
 
-    import striqt.analysis as sa
+    from striqt.analysis.lib.register import registry
 
-    for factory, info in sa.registry.coordinates.items():
+    for factory, info in registry.coordinates.items():
         with subtests.test(msg=info.name):
             doc = inspect.getdoc(factory)
 

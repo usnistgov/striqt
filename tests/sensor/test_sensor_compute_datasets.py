@@ -26,6 +26,7 @@ from synthetic_sources import (
 
 import striqt.analysis as sa
 import striqt.sensor as ss
+from striqt.analysis.lib.register import registry as analysis_registry
 from striqt.sensor.lib import compute
 from striqt.sensor.lib.compute import datasets
 
@@ -167,7 +168,7 @@ def test_from_delayed_leaves_the_signal_trigger_out_of_the_coordinates():
     trigger = sa.Trigger(
         'cellular_5g_pss_sync',
         sa.specs.Cellular5GNPSSSync(subcarrier_spacing=30e3),
-        sa.registry,
+        analysis_registry,
     )
     info = ss.specs.AcquisitionInfo(signal_trigger=trigger, sweep_index=3)
     ds = compute.from_delayed(dataclasses.replace(two_port_run()[0], extra_coords=info))

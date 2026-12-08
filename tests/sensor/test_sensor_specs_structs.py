@@ -31,6 +31,7 @@ from sweep_strategies import (
 
 import striqt.analysis as sa
 import striqt.sensor as ss
+from striqt.analysis.lib.register import registry as analysis_registry
 from striqt.analysis.specs.helpers import frozendict
 from striqt.sensor.specs.types import PerPort
 
@@ -274,7 +275,7 @@ class TestSignalTrigger:
 
     def test_unregistered_name_rejected(self):
         name = 'cellular_5g_nope'
-        assert name not in sa.registry.signal_trigger
+        assert name not in analysis_registry.signal_trigger
         raises_on_both_paths(
             SoapySource, ValueError, TRIGGER_MSG, signal_trigger=name, **MCR
         )

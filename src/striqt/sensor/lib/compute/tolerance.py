@@ -13,6 +13,7 @@ from math import isfinite
 from typing import TYPE_CHECKING
 
 import striqt.analysis as sa
+from striqt.analysis.lib import register as sa_register
 
 from ... import specs
 from .. import util
@@ -158,7 +159,7 @@ def capture_tolerances(
     input_error = correction_error(
         capture, source, analysis, array_backend=array_backend
     )
-    return sa.registry.tolerances(
+    return sa_register.registry.tolerances(
         capture, analysis, array_backend=array_backend, input_error=input_error
     )
 

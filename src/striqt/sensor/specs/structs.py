@@ -202,7 +202,7 @@ class SoapySource(Source, frozen=True, kw_only=True):
     rx_enable_delay = 0.0
 
     def __post_init__(self):
-        from striqt.analysis import registry
+        from striqt.analysis.lib.register import registry
 
         super().__post_init__()
 

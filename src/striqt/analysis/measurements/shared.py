@@ -1,27 +1,17 @@
 from __future__ import annotations as __
 
 import math
-from typing import TYPE_CHECKING, Any, Callable
+from typing import TYPE_CHECKING, Any
 
 import striqt.waveform as sw
 
 from .. import specs
-from ..lib.register import registry  # noqa: F401
 from ..lib.util import np
 
 if TYPE_CHECKING:
     from collections.abc import Sequence
 
     from striqt.waveform.lib.typing import DTypeLike
-
-    from ..lib.typing import P, R, WrappedAnalysis
-
-
-def hint_keywords(
-    func: Callable[P, Any],
-) -> Callable[[WrappedAnalysis[..., R]], WrappedAnalysis[P, R]]:
-    """fill in type hints for the analysis parameters"""
-    return lambda f: f
 
 
 def capture_sample_count(capture: specs.Capture) -> int:

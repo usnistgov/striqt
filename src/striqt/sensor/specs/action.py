@@ -15,6 +15,7 @@ from typing import TYPE_CHECKING, Any, Callable
 
 import striqt.analysis as sa
 import striqt.waveform as sw
+from striqt.analysis.lib import register as sa_register
 from striqt.analysis.specs.helpers import SpecValidationError, validation_path
 
 from . import sequencing, structs, types
@@ -261,7 +262,7 @@ def _validate_sweep_analysis(
     )
     for capture, analysis, origin in origins:
         with _located_in_sweep(sweep.loops, capture, origin):
-            sa.registry.validate(capture, analysis)
+            sa_register.registry.validate(capture, analysis)
 
 
 def _validate_sweep_corrections(

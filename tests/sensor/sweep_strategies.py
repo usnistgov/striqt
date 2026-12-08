@@ -14,6 +14,7 @@ from soapy_factories import MCR, soapy_capture
 
 import striqt.analysis as sa
 import striqt.sensor as ss
+from striqt.analysis.lib.register import registry as analysis_registry
 
 SOURCE = ss.specs.FunctionSource(master_clock_rate=MCR, num_rx_ports=2)
 CaptureCls = ss.bindings.single_tone.schema.capture
@@ -571,7 +572,10 @@ def make_delayed(extra_data, *, sweep, capture, extra_coords=None):
     """return a `DelayedDataset` of `capture` in `sweep` with no measurements and
     `extra_data` (the acquisition-side variables such as ``adc_headroom``)."""
     config = ss.lib.compute.EvaluationOptions(
-        sweep_spec=sweep, registry=sa.registry, as_xarray='delayed', extra_attrs={}
+        sweep_spec=sweep,
+        registry=analysis_registry,
+        as_xarray='delayed',
+        extra_attrs={},
     )
     if extra_coords is None:
         extra_coords = ss.specs.AcquisitionInfo()

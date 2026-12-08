@@ -374,7 +374,7 @@ def test_registry_tolerances_pass_the_projected_capture_spec_and_keywords():
 
 # %% a validator that passes means the measurement runs
 
-VALIDATED = [info for info in sa.registry.values() if info.validate is not None]
+VALIDATED = [info for info in register.registry.values() if info.validate is not None]
 VALIDATED_IDS = [info.name for info in VALIDATED]
 # the SSS correlators share the PSS validator and search all 1008 cell ids per
 # accepted example, so the PSS measurements alone draw from the shared domain
@@ -398,7 +398,7 @@ def check_accepted_pair_runs(info, data):
     capture, spec = data.draw(VALIDATOR_DOMAINS[info.name], label=info.name)
     group = sa.specs.BuiltinAnalyses(**{info.name: spec})
     try:
-        sa.registry.validate(capture, group)
+        register.registry.validate(capture, group)
     except SpecValidationError:
         return
 
@@ -450,11 +450,11 @@ def test_validator_rejects_at_the_analysis_path_naming_the_field(case):
     """a pair the registered validator rejects is reported at the measurement key
     under `$.analysis`, and the message names the spec or capture field at fault."""
     capture, spec, field = REJECTED[case]
-    name = sa.registry[type(spec)].name
+    name = register.registry[type(spec)].name
     group = sa.specs.BuiltinAnalyses(**{name: spec})
 
     with pytest.raises(SpecValidationError) as excinfo:
-        sa.registry.validate(capture, group)
+        register.registry.validate(capture, group)
 
     assert excinfo.value.path[:2] == ('.analysis', f'.{name}')
     assert str(excinfo.value).startswith(f'$.analysis.{name}')
@@ -506,7 +506,7 @@ SPEC_IDS = [type(spec).__name__ for spec in CONTRACT_SPECS]
 def measure(spec, as_xarray):
     """return the registration and the result of the measurement registered for
     `type(spec)` on a unit tone over `CONTRACT_CAPTURE`, acquired in mW."""
-    info = sa.registry[type(spec)]
+    info = register.registry[type(spec)]
     ports = 2 if isinstance(spec, sa.specs.SpectrogramHistogramRatio) else 1
     x = sa.testing.tone(
         CONTRACT_CAPTURE.duration, CONTRACT_CAPTURE.sample_rate, ports=ports
@@ -518,7 +518,7 @@ def measure(spec, as_xarray):
 def registered_dims(info):
     dims = ['port']
     for factory in info.coord_factories:
-        for dim in sa.registry.coordinates[factory].dims:
+        for dim in register.registry.coordinates[factory].dims:
             if dim not in dims:
                 dims.append(dim)
     return tuple(dims)
@@ -566,7 +566,7 @@ def test_registered_power_units_are_form_tokens(spec):
         if sw.units.power_family(resolved) is not None:
             assert sw.units.has_power_form(units), what
     for factory in info.coord_factories:
-        coord_info = sa.registry.coordinates[factory]
+        coord_info = register.registry.coordinates[factory]
         units = coord_info.attrs.get('units')
         if isinstance(units, str) and sw.units.power_family(units) is not None:
             raise AssertionError(f'{coord_info.name} declares the literal {units!r}')
@@ -651,15 +651,15 @@ def test_every_measurement_has_a_validator():
     """a measurement without a validator skips pre-sweep validation, so every
     registered measurement has `validate=` or is listed in `NO_VALIDATOR`."""
     missing = {
-        info.name for info in sa.registry.values() if info.validate is None
+        info.name for info in register.registry.values() if info.validate is None
     } - NO_VALIDATOR
 
     assert missing == set()
-    assert NO_VALIDATOR <= {info.name for info in sa.registry.values()}
+    assert NO_VALIDATOR <= {info.name for info in register.registry.values()}
 
 
 CONTRACT_TOLERANCE_SPECS = [
-    s for s in CONTRACT_SPECS if sa.registry[type(s)].tolerance is not None
+    s for s in CONTRACT_SPECS if register.registry[type(s)].tolerance is not None
 ]
 CONTRACT_TOLERANCE_IDS = [type(spec).__name__ for spec in CONTRACT_TOLERANCE_SPECS]
 
@@ -775,7 +775,7 @@ def test_registry_and_any_analysis_agree():
     """the import-time guard of `striqt.analysis.measurements`: every registered
     measurement is a `BuiltinAnalyses` field of the same name, and no other field
     exists."""
-    expected = {info.name: spec_type for spec_type, info in sa.registry.items()}
+    expected = {info.name: spec_type for spec_type, info in register.registry.items()}
     register.check_group_fields(sa.specs.BuiltinAnalyses, expected)
     assert set(sa.specs.BuiltinAnalyses.__struct_fields__) == set(expected)
 
@@ -783,7 +783,7 @@ def test_registry_and_any_analysis_agree():
 def test_trigger_registry_and_any_signal_trigger_agree():
     expected = {
         info.name: info.meas_spec_type
-        for key, info in sa.registry.signal_trigger.items()
+        for key, info in register.registry.signal_trigger.items()
         if isinstance(key, str)
     }
     register.check_group_fields(sa.specs.BuiltinTriggers, expected)
@@ -1077,3 +1077,46 @@ def test_measurement_without_a_docstring_gets_the_args_section():
     assert toy.__doc__.startswith('Args:')
     assert 'iq (Array or AcquiredIQ)' in toy.__doc__
     assert 'nfft (int)' in toy.__doc__
+
+
+# %% striqt.analysis.register decorators
+def test_register_decorators_write_to_the_default_registry(
+    isolated_analysis_registry,
+):
+    """each `sa.register` decorator adds one entry to the registry read by the
+    evaluation, and `hint_keywords` returns the wrapper unchanged"""
+    registry = isolated_analysis_registry
+
+    @sa.register.coordinates(dtype='float32', standard_name='Toy lag', units='s')
+    def toy_lag(capture, spec):
+        return np.arange(2, dtype='float32')
+
+    @sa.register.signal_trigger(ToySpec, lag_coord_func=toy_lag)
+    @sa.register.measurement(
+        ToySpec,
+        dtype='float32',
+        standard_name='Toy',
+        long_name='Toy',
+        coord_factories=[toy_lag],
+        prefer_aligned=False,
+    )
+    def toy(iq, capture, **kwargs):
+        return np.zeros((1, 2), dtype='float32')
+
+    assert registry is register.registry
+    assert registry.coordinates[toy_lag].dims == ('toy_lag',)
+    assert registry[ToySpec].name == 'toy'
+    assert registry.signal_trigger['toy'].func is toy
+    assert sa.register.hint_keywords(ToySpec)(toy) is toy
+
+    trigger = sa.Trigger('toy', ToySpec())
+    assert trigger.meas_info is registry[ToySpec]
+
+
+def test_the_registry_object_is_not_in_the_public_namespace():
+    """`sa.register` is the decorator module. The registry instance and class are
+    reached through `striqt.analysis.lib.register` only."""
+    assert sa.register.__name__ == 'striqt.analysis.register'
+    assert not hasattr(sa, 'registry')
+    assert not hasattr(sa, 'AnalysisRegistry')
+    assert sa.register.KwArgCache is register.KwArgCache

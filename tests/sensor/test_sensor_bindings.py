@@ -382,7 +382,7 @@ def test_an_extension_measurement_runs_from_the_analysis_block(
     ``analysis:`` block of a binding with a group that names the measurement. The
     value of the spec field in the block reaches the output variable."""
 
-    @sa.registry.measurement(
+    @sa.register.measurement(
         ToyPower,
         dtype='float32',
         standard_name='Toy power',

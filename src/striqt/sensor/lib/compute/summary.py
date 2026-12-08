@@ -14,6 +14,7 @@ from typing import Any, cast
 
 import striqt.analysis as sa
 import striqt.waveform as sw
+from striqt.analysis.lib import register as sa_register
 from striqt.analysis.lib.util import np
 
 from ... import specs
@@ -353,19 +354,22 @@ def acquisition_fields(dd: datasets.DelayedDataset) -> tuple[FieldGroup, ...]:
 
 def analysis_labels(
     analysis: sa.specs.AnalysisGroup,
-    registry: sa.register.AnalysisRegistry = sa.registry,
+    registry: sa_register.AnalysisRegistry | None = None,
 ) -> dict[str, str]:
     """return a title for each enabled field of `analysis`, keyed by field name.
 
     Args:
         analysis: the analysis group, with a field equal to None omitted
-        registry: the registry that names the measurements
+        registry: the registry that names the measurements, or None for the
+            registry of the built-in and extension measurements
 
     Returns:
         the `long_name` of the `registry` entry named by the field, its
         `standard_name` when the entry has no `long_name`, or the field name in
         title case with spaces for underscores when no entry has that name
     """
+    if registry is None:
+        registry = sa_register.registry
     titles = {
         info.name: str(info.attrs.get('long_name', info.attrs['standard_name']))
         for info in registry.values()

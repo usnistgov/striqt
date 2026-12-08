@@ -465,16 +465,15 @@ def isolated_bindings(monkeypatch):
 
 @pytest.fixture
 def isolated_analysis_registry():
-    """restore the live `sa.registry` after a test registers a measurement.
+    """restore the measurement registry after a test registers a measurement.
 
     Teardown restores the dict items and the `names`, `caches`, `coordinates`,
     `signal_trigger`, `parameter_defaults`, and `parameter_fields` attributes, and
     clears every `sw.util.lru_cache`.
     """
-    import striqt.analysis as sa
     import striqt.waveform as sw
+    from striqt.analysis.lib.register import registry
 
-    registry = sa.registry
     attrs = (
         'names',
         'caches',

@@ -88,9 +88,9 @@ from profiling_tools import (
     time_call,
 )
 
-import striqt.analysis as sa
 import striqt.sensor as ss
 import striqt.waveform as sw
+from striqt.analysis.lib.register import registry as analysis_registry
 from striqt.analysis.measurements import power
 from striqt.sensor.lib.sources import buffers
 
@@ -371,7 +371,7 @@ def profile_measurement(
     raw = build_raw(setup, xp)
     name = 'channel_power_time_series'
     spec = getattr(setup.analysis, name)
-    info = sa.registry[type(spec)]
+    info = analysis_registry[type(spec)]
     kws = setup.analysis.to_dict()[name]
     capture = setup.capture
 

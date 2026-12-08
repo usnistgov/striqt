@@ -499,7 +499,9 @@ class EvaluationOptions(msgspec.Struct, typing.Generic[TAR]):
     """the result type of `analyze_by_spec`: ``True`` for an `xarray.Dataset`,
     ``'delayed'`` for `DelayedDataArray` results, or ``False`` for the bare arrays
     in the array namespace of the input"""
-    registry: register.AnalysisRegistry
+    registry: register.AnalysisRegistry = msgspec.field(
+        default_factory=lambda: register.registry
+    )
     """the registry that supplies the measurement function of each spec type"""
     block_each: bool = True
     """True copies each result to numpy as the measurement returns, False after
@@ -684,7 +686,7 @@ def analyze_by_spec(
     """
 
     if options is None:
-        options = EvaluationOptions(as_xarray=True, registry=register.registry)
+        options = EvaluationOptions(as_xarray=True)
 
     results = evaluate_by_spec(iq, spec, capture, options)
 
