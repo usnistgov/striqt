@@ -289,6 +289,20 @@ def sentences(prose: str) -> list[str]:
     return out
 
 
+def returns_entry(text: str) -> str | None:
+    """return the body of the ``Returns:`` section of `text`.
+
+    The body ends at the next section header or at the end of `text`. The return
+    value is None when `text` has no ``Returns:`` section.
+    """
+    match = re.search(r'^\s*Returns:\s*$', text, flags=re.MULTILINE)
+    if match is None:
+        return None
+    body = text[match.end() :]
+    stop = _SECTION.search(body)
+    return body[: stop.start()] if stop is not None else body
+
+
 def args_entries(text: str) -> list[tuple[str, str]]:
     """return ``(name, entry text)`` for each entry of the ``Args:`` section of `text`."""
     match = re.search(r'^(\s*)Args:\s*$', text, flags=re.MULTILINE)
@@ -460,6 +474,12 @@ def lint(item: Item, *, public: bool = True) -> list[Finding]:
                 add('entry-clauses', FLAG, f'{name}: {entry}')
             elif len(entry) > 200:
                 add('entry-length', FLAG, f'{name}: {entry}')
+        returned = returns_entry(prose)
+        if returned is not None and (
+            len(sentences(returned)) > 1
+            or re.search(r'^\s+[-*]\s', returned, re.MULTILINE)
+        ):
+            add('returns-sentences', ERROR, 'Returns: ' + returned)
         found += _summary_findings(item)
 
     if item.kind == 'attribute':

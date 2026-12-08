@@ -37,6 +37,9 @@ REJECTED = {
         'return x.\n\n    Args:\n        x: the array; None for zeros; inf for ones\n'
     ),
     'summary-period': 'return the gain\n\n    The gain is in dB.\n',
+    'returns-sentences': (
+        'return x.\n\n    Returns:\n        the gain in dB. The array namespace follows `x`.\n'
+    ),
     'summary-imperative': 'returns the gain (in dB) of `x`.',
 }
 ACCEPTED = (
