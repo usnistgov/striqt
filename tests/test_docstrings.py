@@ -13,32 +13,18 @@ import prose_lint
 ROOT = pathlib.Path(__file__).parent.parent
 SRC = ROOT / 'src' / 'striqt'
 
-# the rules of `prose_lint` with severity `ERROR` that hold for every docstring and
-# comment under `src/` and `docs/*.py`
-WHOLE_TREE_RULES = frozenset({
-    'not-written',
-    'abbreviation-comma',
-    'american-spelling',
-    'lib-path',
-    'restates-field',
-})
-# the kinds scanned for a personal pronoun or "whose"
-PRONOUN_KINDS = frozenset({'module', 'class', 'function', 'coordinate', 'property'})
-
 
 def scan() -> dict[str, str]:
     """return the rule ids broken by each item, keyed by ``'<relpath>:<line> <qualname>'``."""
     hits: dict[str, str] = {}
     for path in [*sorted(SRC.rglob('*.py')), *sorted((ROOT / 'docs').glob('*.py'))]:
         rel = path.relative_to(ROOT).as_posix()
-        in_src = SRC in path.parents
         public = 'lib' not in path.parts
         for item in prose_lint.iter_items(path.read_text(), rel):
             rules = {
                 f'{finding.rule} ({finding.text})'
                 for finding in prose_lint.lint(item, public=public)
-                if finding.rule in WHOLE_TREE_RULES
-                or (finding.rule == 'pronoun' and in_src and item.kind in PRONOUN_KINDS)
+                if finding.severity == prose_lint.ERROR
             }
             if rules:
                 hits[f'{rel}:{item.start} {item.qualname}'] = '; '.join(sorted(rules))
