@@ -337,19 +337,41 @@ def _directive(page: Page, names: list[str], *, module_docstring: bool) -> str:
     return '\n'.join(lines) + '\n'
 
 
+def _submodule_links(page: Page) -> str:
+    """return a Markdown list that links the page of each submodule of `page.module`.
+
+    Returns:
+        one item per page with a module under `page.module`, in `PAGES` order, or
+        ``''`` when `page.module` has no submodule page
+    """
+    here = Path(page.path).parent
+    items = []
+    for other in PAGES:
+        if not other.module.startswith(page.module + '.'):
+            continue
+        link = Path(other.path).relative_to(here).as_posix()
+        items.append(f'- [`{other.module}`]({link}): {other.groups[0].desc}')
+    return '\n'.join(items) + '\n' if items else ''
+
+
 def render(page: Page, listed: dict[int, str]) -> str:
     """return the Markdown of `page`, adding its objects to `listed`."""
     groups = _grouped(page, listed)
     parts = [f'# {page.module}\n']
+    submodules = _submodule_links(page)
     if len(groups) == 1:
         group, names = groups[0]
         parts.extend((
             f'{group.desc}\n',
             _directive(page, names, module_docstring=True),
         ))
+        if submodules:
+            parts.extend(('## Modules\n', submodules))
         return '\n'.join(parts)
 
     parts.append(f'::: {page.module}\n    options:\n      members: false\n')
+    if submodules:
+        parts.extend(('## Modules\n', submodules))
     for group, names in groups:
         parts.extend((
             f'## {group.heading}\n',

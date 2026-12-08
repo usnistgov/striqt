@@ -61,3 +61,6 @@ def test_generator_writes_every_api_page_of_the_nav(tmp_path) -> None:
     assert expected <= written, expected - written
     for page in written:
         assert ':::' in (tmp_path / page).read_text()
+
+    index = (tmp_path / 'analysis' / 'index.md').read_text()
+    assert '[`striqt.analysis.register`](register.md)' in index
