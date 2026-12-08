@@ -11,7 +11,6 @@ from __future__ import annotations
 
 import dataclasses
 import time
-from typing import NamedTuple
 
 import numpy as np
 from soapy_factories import MCR
@@ -53,7 +52,8 @@ SAMPLE_RATE_RANGE = (3.9e6, 125e6)
 INT16_FULL_SCALE = 32767
 
 
-class StreamResult(NamedTuple):
+@dataclasses.dataclass(eq=False)
+class StreamResult:
     ret: int
     flags: int = 0
     timeNs: int = 0

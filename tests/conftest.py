@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import dataclasses
 import importlib.util
 import os
 import shutil
@@ -10,7 +11,6 @@ import warnings
 from collections import UserDict
 from pathlib import Path
 from threading import Lock
-from typing import NamedTuple
 
 import platformdirs
 
@@ -472,8 +472,6 @@ def isolated_analysis_registry():
     the cached validation and tolerance walks are keyed without the registry
     contents.
     """
-    import dataclasses
-
     import striqt.waveform as sw
     from striqt.analysis.lib.register import registry
 
@@ -751,7 +749,8 @@ def calibration_nc(tmp_path, clear_function_caches):
     return save_yfactor_calibration(tmp_path / 'cal.nc', nf_dB=nf)
 
 
-class FakeRun(NamedTuple):
+@dataclasses.dataclass(frozen=True, eq=False)
+class FakeRun:
     """the outcome of one sweep against the fake SoapySDR device"""
 
     path: str
