@@ -87,28 +87,25 @@ DESCRIBED_TEXT = {
 
 @pytest.mark.parametrize('field', list(DESCRIBED_TEXT), ids=list(DESCRIBED_TEXT))
 def test_describe_capture_renders_the_value_in_the_units_of_the_field(field):
-    text = S.describe_capture(DESCRIBED, (field,), source_id=None)
+    text = S.describe_capture(DESCRIBED, (field,))
     assert text == DESCRIBED_TEXT[field]
 
 
 def test_describe_capture_joins_the_fields_in_order():
     fields = ('sample_rate', 'duration')
-    text = S.describe_capture(DESCRIBED, fields, source_id=None, join=' | ')
+    text = S.describe_capture(DESCRIBED, fields, join=' | ')
     assert text == 'sample_rate: 15.36 MS/s | duration: 2.5 ms'
 
 
-def test_describe_capture_names_the_field_driven_by_a_key():
+def test_remap_key_fields_name_the_field_driven_by_a_key():
     remap = Remap(key='frequency_offset', lookup={100.0: 1.0}, default=-1.0)
     sweep = make_sweep(
         captures=(make_capture(frequency_offset=100.0),),
         adjust_captures={'defaults': {'snr': remap}},
     )
-    (capture,) = S.loop_captures(sweep)
-    fields = ('frequency_offset',)
-    kws = {'adjust_spec': sweep.adjust_captures, 'source_id': None}
-    assert S.describe_capture(capture, fields, **kws) == 'snr: 1 dB'
-    other = S.describe_capture(capture, fields, **{**kws, 'source_id': 'ab12'})
-    assert other == 'snr: 1 dB'
+    for source_id in (None, 'ab12'):
+        deps = S._get_capture_adjust_dependencies(sweep.adjust_captures, source_id)
+        assert deps == {'frequency_offset': 'snr'}
 
 
 # %% max_by_frequency

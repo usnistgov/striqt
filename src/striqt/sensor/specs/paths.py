@@ -9,7 +9,7 @@ from typing import Callable
 
 import striqt.analysis as sa
 
-from . import sequencing, structs
+from . import structs
 
 
 @sa.util.lru_cache()
@@ -76,8 +76,9 @@ def get_path_fields(
     fields['source_id'] = id_
 
     if isinstance(sweep, structs.CapturePlan):
-        labels = sequencing._get_source_capture_adjustments(sweep.adjust_captures, id_)
-        fields.update(labels)
+        adjuster = sweep.capture_adjuster()
+        if adjuster is not None:
+            fields.update(adjuster.path_fields(id_))
 
     return fields
 

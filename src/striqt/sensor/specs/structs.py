@@ -41,6 +41,8 @@ from ..lib.typing import SA, SC, SP, SS, TypeVar
 from . import types
 
 if TYPE_CHECKING:
+    from . import sequencing
+
     _T = TypeVar('_T')
     from typing_extensions import Self as _Self
 
@@ -673,6 +675,17 @@ class CapturePlan(
         super().__post_init__()
         action._validate_loops(self.loops)
         action._validate_loop_capture_collisions(self.loops, self.captures)
+
+    def capture_adjuster(self) -> Optional[sequencing.CaptureAdjuster]:
+        """return the `CaptureAdjuster` for `adjust_captures`, or None.
+
+        None is returned when `adjust_captures` is empty.
+        """
+        from . import sequencing
+
+        if len(self.adjust_captures) == 0:
+            return None
+        return sequencing._RemapAdjuster(self.adjust_captures)
 
 
 class Sweep(CapturePlan[SS, SP, SC, SA], frozen=True, kw_only=True):

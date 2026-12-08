@@ -9,7 +9,7 @@ from __future__ import annotations as __
 import dataclasses
 import math
 import numbers
-from collections.abc import Sequence
+from collections.abc import Mapping, Sequence
 from typing import Any, cast
 
 import striqt.analysis as sa
@@ -202,27 +202,25 @@ def spectrogram_snr(
 def describe_spectrogram_snr(
     entry: SpectrogramSNR,
     *,
-    source_id: specs.types.SourceID | None,
-    adjust_spec: specs.structs.AdjustCapturesType | None = None,
+    rename: Mapping[str, str] | None = None,
 ) -> str:
     """return the one-line description of `entry`.
 
-    A field set by an adjustment in `adjust_spec` is described by the field that
-    selects the adjustment.
-
     Args:
-        source_id: the source id that selects the entries of `adjust_spec`
-        adjust_spec: the `adjust_captures` of the sweep
+        rename: a mapping from the name of a described capture field to the name of
+            the capture field read in place of that field; None selects an empty
+            mapping
     """
     if isinstance(entry.capture, specs.SoapyCapture):
         fields = ('center_frequency', 'port', 'gain')
     else:
         fields = ('port',)
 
+    if rename is not None:
+        fields = tuple(rename.get(name, name) for name in fields)
+
     snr_desc = f'{round(entry.snr_dB)} dB max SNR'
-    capture_desc = specs.sequencing.describe_capture(
-        entry.capture, fields=fields, source_id=source_id, adjust_spec=adjust_spec
-    )
+    capture_desc = specs.sequencing.describe_capture(entry.capture, fields=fields)
     return f'spectrogram ▮ {snr_desc:<14} ▮ {capture_desc}'
 
 

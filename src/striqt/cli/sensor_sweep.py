@@ -96,6 +96,7 @@ def log_spectrogram_snr(
         **kwargs: the measurement keywords, unused
     """
     import striqt.analysis as sa
+    import striqt.sensor as ss
     from striqt.sensor.lib.compute import summary
 
     if 'spectrogram' not in cache.name:
@@ -106,14 +107,11 @@ def log_spectrogram_snr(
         sweep, capture, result, format_path=resources['format_path']
     )
     logger = sa.util.get_logger('analysis')
+    rename = ss.specs.sequencing._get_capture_adjust_dependencies(
+        sweep.adjust_captures, resources['source'].source_id
+    )
     for entry in entries or ():
-        logger.info(
-            summary.describe_spectrogram_snr(
-                entry,
-                source_id=resources['source'].source_id,
-                adjust_spec=sweep.adjust_captures,
-            )
-        )
+        logger.info(summary.describe_spectrogram_snr(entry, rename=rename))
 
 
 def logging_callbacks(

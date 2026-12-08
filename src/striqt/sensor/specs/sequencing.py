@@ -13,7 +13,7 @@ import itertools
 import math
 from collections import ChainMap, defaultdict
 from collections.abc import Hashable, Iterable, Mapping
-from typing import TYPE_CHECKING, Any, Optional, cast
+from typing import TYPE_CHECKING, Any, Optional, Protocol, cast
 
 import msgspec
 
@@ -33,6 +33,31 @@ if TYPE_CHECKING:
 
 
 # %% loop expansion
+
+
+class CaptureAdjuster(Protocol):
+    """a hashable object that computes field values to set on a capture."""
+
+    def __hash__(self) -> int: ...
+
+    def updates(
+        self, capture: Mapping[str, Any], source_id: types.SourceID | None
+    ) -> dict[str, Any]:
+        """return the field values to set on `capture`.
+
+        Args:
+            capture: the field values of one capture, keyed by field name
+            source_id: the hex id of the source for which the values are computed;
+                None selects the values common to every source
+
+        Returns:
+            a dict of the values to set, keyed by capture field name
+        """
+        ...
+
+    def path_fields(self, source_id: types.SourceID | None) -> dict[str, str]:
+        """return the string values set on every capture, keyed by field name."""
+        ...
 
 
 @dataclasses.dataclass(frozen=True)
@@ -304,7 +329,7 @@ def _expansion_args(
         keys of `kws` in one fixed order
     """
 
-    args = (plan.captures, plan.loops, plan.adjust_captures)
+    args = (plan.captures, plan.loops, plan.capture_adjuster())
     # lru_cache keys on keyword insertion order, so one fixed order maps equal plans
     # to one cache entry and the expanded captures are identical, not just equal
     kws = {
@@ -321,7 +346,7 @@ def _expansion_args(
 def _expand_capture_loops_with_origins(
     captures: tuple[SC, ...],
     loops: tuple[structs.LoopSpec, ...],
-    adjust: structs.AdjustCapturesType | None = None,
+    adjust: CaptureAdjuster | None = None,
     *,
     source_id: types.SourceID | None = None,
     cls: type[SC] | None = None,
@@ -380,14 +405,12 @@ def _expand_capture_loops_with_origins(
             new = [_merge_capture_updates(defaults, loop_point)]
 
         if adjust is not None:
-            # adjust_captures reads the fields of the looped capture, so the loop
-            # point is applied before the adjustment. The loop point is applied again
-            # after the adjustment, so a field named in both a loop and an adjustment
-            # is set to the loop value
+            # `adjust.updates` reads the fields of the looped capture, so the loop
+            # point is applied before the updates. The loop point is applied again
+            # after the updates, so a field named in both a loop and an update is
+            # set to the loop value
             new = (
-                _merge_capture_updates(
-                    c, adjust_captures(c, adjust, source_id), loop_point
-                )
+                _merge_capture_updates(c, adjust.updates(c, source_id), loop_point)
                 for c in new
             )
 
@@ -607,6 +630,19 @@ def _to_builtins(obj: Any) -> Any:
 
 
 # %% adjust_captures
+
+
+@dataclasses.dataclass(frozen=True)
+class _RemapAdjuster:
+    adjust: structs.AdjustCapturesType
+
+    def updates(
+        self, capture: Mapping[str, Any], source_id: types.SourceID | None
+    ) -> dict[str, Any]:
+        return adjust_captures(capture, self.adjust, source_id)
+
+    def path_fields(self, source_id: types.SourceID | None) -> dict[str, str]:
+        return _get_source_capture_adjustments(self.adjust, source_id)
 
 
 def adjust_captures(
@@ -919,24 +955,12 @@ def describe_capture(
     capture: structs.Capture,
     fields: tuple[str, ...],
     *,
-    adjust_spec: structs.AdjustCapturesType | None = None,
-    source_id: structs.types.SourceID | None,
     join: str = ', ',
 ) -> str:
-    """return the `fields` of `capture` as ``name: value`` text joined by `join`.
-
-    With `adjust_spec`, a field that keys a `CaptureRemap` is described through the
-    remapped field.
-    """
+    """return the `fields` of `capture` as ``name: value`` text joined by `join`."""
     diffs = []
 
-    if adjust_spec is not None:
-        deps = _get_capture_adjust_dependencies(adjust_spec, source_id)
-        use_fields = [deps.get(name, name) for name in fields]
-    else:
-        use_fields = fields
-
-    for name in use_fields:
+    for name in fields:
         desc = sa.labels.describe_field(capture, name, sep=': ')
         diffs.append(desc)
 
