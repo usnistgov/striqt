@@ -76,20 +76,25 @@ as before.
 
 ## The measurement registry
 
-`analysis/lib/register.py` defines the dataclass `Registry`, which holds only state
-(`measurements` keyed by spec type, `coordinates` keyed by factory, `signal_trigger`
-keyed by wrapper and by name, and the parameter and cache tables), and the single
-instance `registry`. The module-level functions of `analysis/lib/register.py` read and
-write that instance: the decorators `measurement`, `coordinates`, and
-`signal_trigger`, and the services `validate_group`, `group_tolerances`,
-`cache_context`, and `check_group_registered`. No function takes a registry argument,
-and the instance is modified in place and never rebound. The public module
-`striqt.analysis.register` re-exports the 3 decorators, `hint_keywords`, and
-`KwArgCache`; the instance and the services are not public API. Every measurement
-module decorates through `from .. import register`. Code that reads the registry
-(`striqt.sensor`, `striqt.figures`, the tests, the docs generator) imports
-`striqt.analysis.lib.register`. A test that registers a measurement takes the
-`isolated_analysis_registry` fixture.
+`analysis/lib/register.py` defines the state of the registry and the functions that
+read and write that state. `Registry` is a dataclass with 7 containers and no methods,
+and `registry` is the only instance. `measurements` is keyed by spec type,
+`coordinates` by coordinate factory, and `signal_trigger` by both the measurement
+wrapper and the measurement name. The functions modify the containers of `registry` in
+place, do not take a registry argument, and do not rebind `registry`. A test that
+registers a measurement requests the `isolated_analysis_registry` fixture, which
+restores the containers at teardown.
+
+The decorators are `measurement`, `coordinates`, `signal_trigger`, and `hint_keywords`.
+`cache_context`, `validate_group`, `group_tolerances`, and `check_group_registered`
+read the registrations to evaluate a capture or to check an analysis group.
+
+Code reaches the registry through 2 modules. The public module
+`striqt.analysis.register` re-exports the 4 decorators and `KwArgCache`, and every
+measurement module and extension decorates through that module. Code that reads
+`registry` or calls one of the other 4 functions (`striqt.sensor`, `striqt.figures`,
+the tests, the docs generator) imports `striqt.analysis.lib.register`, which is not
+public API.
 
 A measurement is declared by decorating a function with
 `@register.measurement(spec_type=..., dtype=..., coord_factories=[...])`. A
