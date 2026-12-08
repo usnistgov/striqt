@@ -845,7 +845,12 @@ def convert_spec(other: Any, type: type[_T]) -> _T:
 
 
 def _inspect_container_depth(type_: msgspec.inspect.Type) -> int:
-    """returns the maximum depth needed to freeze the given msgspec type"""
+    """return the greatest depth of nested container types in `type_`.
+
+    Returns:
+        the count of nested dict, list, and fixed-length tuple levels, 0 for a type
+        that is none of the 3
+    """
     from msgspec import inspect as mi
 
     if not isinstance(type_, mi.Type):
@@ -867,7 +872,12 @@ def _inspect_container_depth(type_: msgspec.inspect.Type) -> int:
 
 @functools.cache
 def inspect_freeze_depths(spec_cls: type[msgspec.Struct]) -> dict[str, int]:
-    """returns the maximum depth to freeze the given msgspec Struct"""
+    """return the container nesting depth of each container field of `spec_cls`.
+
+    Returns:
+        the depth of nested dict, list, and fixed-length tuple types in the field
+        annotation, keyed by field name; a field with depth 0 has no key
+    """
 
     fields = msgspec.structs.fields(spec_cls)
     depths = {}
@@ -882,7 +892,27 @@ def inspect_freeze_depths(spec_cls: type[msgspec.Struct]) -> dict[str, int]:
 def infer_coord_info(
     type_: msgspec.inspect.Type, allow_timestamps=True
 ) -> tuple[dict, Any]:
-    """returns an (attrs, default_value) pair for the given msgspec field type"""
+    """return the `Meta` attrs and a default coordinate value for a msgspec field type.
+
+    Args:
+        type_: the field type, as an annotation or as the `msgspec.inspect.Type` of
+            the annotation
+        allow_timestamps: True selects ``pandas.Timestamp(0)`` as the value for a
+            custom type; False selects an instance of the custom type, constructed
+            without arguments
+
+    Returns:
+        an ``(attrs, value)`` pair. `attrs` is the ``extra`` dict of the outermost
+        `Meta` wrapper of the type, or an empty dict. `value` is 0.0, False, 0,
+        ``''``, or ``{}`` for a float, bool, int, str, or dict type, and the Python
+        type of the first value for a `Literal` type.
+
+    Raises:
+        TypeError: if the type is a union with a member count other than 1 after None
+            and variable-length tuples are removed, if `allow_timestamps` is False
+            and the custom type cannot be constructed without arguments, or if the
+            type is not a float, bool, int, str, dict, `Literal`, or custom type
+    """
     if allow_timestamps or TYPE_CHECKING:
         # don't force pandas imports, for lazy import support
         from pandas import Timestamp

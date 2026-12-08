@@ -830,26 +830,24 @@ def tdd_config_from_str(
     """return the normalized TDD slot layout of one 10 ms frame.
 
     Args:
-        subcarrier_spacing: in Hz; sets the slot count of the frame
-        frame_slots: the slot types of the frame as a string of ``'d'``, ``'u'``, and
-            ``'s'`` characters, one per slot; a single character for every slot; or
-            None for all downlink
-        special_symbols: the symbol types of each ``'s'`` slot as a string of ``'d'``,
-            ``'u'``, and ``'f'`` characters; with an ``'s'`` slot and None, the
-            per-symbol string is all downlink
-        normal_cp: 14 symbols per slot when True, 12 when False
-        flex_as: ``'d'`` or ``'u'``, the link direction that claims flexible
-            symbols; None masks flexible symbols from both
-
-    Returns:
-        the `NormalizedTDDSlotConfig` with lowercase slot and symbol strings, the
-        per-symbol code maps of each link direction, and the slot indexes of each
-        link direction
+        subcarrier_spacing: the subcarrier spacing (in Hz) that sets the slot count of
+            the frame, 10 slots at 15 kHz
+        frame_slots: one ``'d'``, ``'u'``, or ``'s'`` character per slot of the frame,
+            in either case, or 1 lowercase character that sets every slot; None
+            selects all downlink slots
+        special_symbols: one ``'d'``, ``'u'``, or ``'f'`` character per symbol of an
+            ``'s'`` slot, in either case; None selects a `frame_by_symbol` of one
+            ``'d'`` per slot when `frame_slots` has an ``'s'`` slot
+        normal_cp: True selects 14 symbols per ``'d'`` or ``'u'`` slot, False 12
+        flex_as: the link direction, ``'d'`` or ``'u'``, with weight 1 at ``'f'``
+            symbols; None selects a `nan` weight at ``'f'`` symbols in both directions
 
     Raises:
         ValueError: if `frame_slots` has a length other than 1 or the slot count of
-            the frame, or if either string contains a character outside the alphabet
-            of that string
+            the frame, if a 1-character `frame_slots` is not a lowercase ``'d'``,
+            ``'u'``, or ``'s'``, if a longer `frame_slots` has a character other than
+            those 3 letters in either case, or if `special_symbols` has a character
+            other than ``'d'``, ``'u'``, or ``'f'`` in either case
     """
 
     expect_slot_count = round(10 * subcarrier_spacing / 15e3)
