@@ -1,15 +1,12 @@
-"""Deny a `git commit` made through Claude Code until the staged prose passes AGENTS.md.
+"""Deny a `git commit` from Claude Code when staged prose breaks a rule of AGENTS.md.
 
-The script is a `PreToolUse` hook for the Bash tool. A commit with staged changes to
-docstrings, comments, or the guidance files is allowed after `tests/prose_lint.py`
-reports no finding of severity `error` and a headless reviewer passes every sentence.
-A failure inside the script denies the commit.
+The script is a `PreToolUse` hook for the Bash tool, and reads 3 environment
+variables:
 
-Environment:
-    STRIQT_PROSE_GATE: ``off`` allows every commit
-    STRIQT_PROSE_GATE_MODEL: the model of the reviewer, by default ``opus``
-    STRIQT_PROSE_GATE_REVIEWER: a command that replaces the reviewer; the command
-        reads the prompt on stdin and writes the verdict object as JSON on stdout
+- `STRIQT_PROSE_GATE`: the script does not check a commit when the value is ``off``
+- `STRIQT_PROSE_GATE_MODEL`: the model of the reviewer, ``opus`` by default
+- `STRIQT_PROSE_GATE_REVIEWER`: a command run in place of the reviewer, with the
+  prompt on stdin and the verdict object as JSON on stdout
 """
 
 from __future__ import annotations
@@ -292,7 +289,6 @@ def parse_commit(command: str, cwd: str) -> dict | None:
 
 def decide(command: str, cwd: str) -> str | None:
     """return the reason to deny `command`, or None to allow the command."""
-    import hashlib
     import pathlib
     import subprocess
 
@@ -341,9 +337,20 @@ def decide(command: str, cwd: str) -> str | None:
         )
     if not items:
         return None
-    # a commit message is reviewed with the prose of the commit; a commit without
-    # staged prose has its message checked by the lint only
-    message_only = all(item.kind == 'message' for item in items)
+    return evaluate(items, root, common)
+
+
+def evaluate(items: list, root, common) -> str | None:
+    """return the reason to reject `items`, or None.
+
+    `evaluate` caches the verdicts for an item when every sentence of the item has a
+    ``pass`` verdict. The cache key is computed from `GATE_VERSION`, the content of
+    AGENTS.md, and the path, name, kind, and text of the item. An item with cached
+    verdicts is not reviewed.
+    """
+    import hashlib
+
+    import prose_lint
 
     findings = {
         n: prose_lint.lint(item, public='lib' not in item.path.split('/'))
@@ -357,43 +364,87 @@ def decide(command: str, cwd: str) -> str | None:
     ]
     if errors:
         return (
-            'prose gate: the staged prose breaks rules of AGENTS.md that need no '
-            'judgement. Correct each and stage again:\n' + '\n'.join(errors)
+            'prose gate: the prose breaks rules of AGENTS.md that need no judgement. '
+            'Correct each:\n' + '\n'.join(errors)
         )
-
-    if message_only:
+    # a commit message is reviewed with the prose of the commit; a commit without
+    # staged prose has its message checked by the lint only
+    if all(item.kind == 'message' for item in items):
         return None
 
-    numbered = {
-        n: prose_lint.sentences(item.text) or [item.text.strip()]
-        for n, item in enumerate(items)
-    }
     agents_md = (
         (root / 'AGENTS.md').read_bytes() if (root / 'AGENTS.md').exists() else b''
     )
-    key = hashlib.sha256(
-        json.dumps(
-            [GATE_VERSION, hashlib.sha256(agents_md).hexdigest()]
-            + [[i.path, i.qualname, i.kind, i.text] for i in items]
-        ).encode()
-    ).hexdigest()[:16]
-    cache = common / 'prose-gate' / f'{key}.json'
-    if cache.exists():
-        return None
+    salt = [GATE_VERSION, hashlib.sha256(agents_md).hexdigest()]
 
-    verdicts = review(items, numbered, findings, str(root))
-    failures = judge(items, numbered, verdicts)
-    record(root, key, items, numbered, verdicts, failures)
+    def cache_of(item):
+        fields = [*salt, item.path, item.qualname, item.kind, item.text]
+        key = hashlib.sha256(json.dumps(fields).encode()).hexdigest()[:20]
+        return common / 'prose-gate' / f'{key}.json'
+
+    pending = [item for item in items if not cache_of(item).exists()]
+    if not pending:
+        return None
+    numbered = {
+        n: prose_lint.sentences(item.text) or [item.text.strip()]
+        for n, item in enumerate(pending)
+    }
+    pending_findings = {
+        n: prose_lint.lint(item, public='lib' not in item.path.split('/'))
+        for n, item in enumerate(pending)
+    }
+    verdicts = review(pending, numbered, pending_findings, str(root))
+    failures = judge(pending, numbered, verdicts)
+    record(root, pending, numbered, verdicts, failures)
+
+    failed = {line.split(' [')[0] for line in failures}
+    for n, item in enumerate(pending):
+        if f'- {item.path}:{item.start} {item.qualname}' not in failed:
+            cache = cache_of(item)
+            cache.parent.mkdir(parents=True, exist_ok=True)
+            cache.write_text(json.dumps([v for v in verdicts if v.get('item') == n]))
     if failures:
         return (
-            'prose gate: the independent reviewer rejected staged prose against '
-            'AGENTS.md. Each sentence below needs to be deleted or rewritten (run '
-            'Check on the rewrite), staged, and committed again. The record is in '
-            'claude-outputs/prose-gate/.\n' + '\n'.join(failures)
+            'prose gate: the independent reviewer rejected prose against AGENTS.md. '
+            'Delete or rewrite each sentence below, then run Check on the rewrite. '
+            'The record is in claude-outputs/prose-gate/.\n' + '\n'.join(failures)
         )
-    cache.parent.mkdir(parents=True, exist_ok=True)
-    cache.write_text(json.dumps(verdicts))
     return None
+
+
+def check(paths: list[str]) -> int:
+    """run the lint and the reviewer on the prose changed on disk since ``HEAD``.
+
+    `check` prints the reason for a rejection, or the count of changed items when
+    every item is accepted.
+
+    Args:
+        paths: the files to check, relative to the root of the repository; an empty
+            list selects every changed file
+
+    Returns:
+        1 when the lint or the reviewer rejects a changed item, otherwise 0
+    """
+    import pathlib
+    import subprocess
+
+    here = pathlib.Path(__file__).resolve().parent.parent
+    sys.path.insert(0, str(here / 'tests'))
+    import prose_lint
+
+    def git(*args: str) -> str:
+        return subprocess.run(
+            ['git', *args], check=True, capture_output=True, text=True
+        ).stdout.strip()
+
+    root = pathlib.Path(git('rev-parse', '--show-toplevel'))
+    common = pathlib.Path(git('rev-parse', '--git-common-dir')).resolve()
+    items = prose_lint.changed_items(cwd=str(root), worktree=True)
+    if paths:
+        items = [item for item in items if item.path in paths]
+    reason = evaluate(items, root, common) if items else None
+    print(reason or f'prose gate: {len(items)} changed items pass')
+    return 1 if reason else 0
 
 
 def prompt_for(batch: list[int], items: list, numbered: dict, findings: dict) -> str:
@@ -494,7 +545,6 @@ def judge(items: list, numbered: dict, verdicts: list[dict]) -> list[str]:
 
 def record(
     root,
-    key: str,
     items: list,
     numbered: dict,
     verdicts: list[dict],
@@ -517,8 +567,10 @@ def record(
         lines.append('')
     out = root / 'claude-outputs' / 'prose-gate'
     out.mkdir(parents=True, exist_ok=True)
-    (out / f'{stamp}-{key}.md').write_text('\n'.join(lines))
+    (out / f'{stamp}-{len(items)}-items.md').write_text('\n'.join(lines))
 
 
 if __name__ == '__main__':
+    if sys.argv[1:2] == ['--check']:
+        sys.exit(check(sys.argv[2:]))
     sys.exit(main())

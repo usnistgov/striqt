@@ -9,6 +9,7 @@ from __future__ import annotations
 import ast
 import dataclasses
 import io
+import pathlib
 import re
 import subprocess
 import tokenize
@@ -192,19 +193,28 @@ def _git(*args: str, cwd: str | None = None) -> str:
     ).stdout
 
 
-def changed_items(base: str | None = None, cwd: str | None = None) -> list[Item]:
-    """return the items with an added or changed line in the index, or since `base`.
+def changed_items(
+    base: str | None = None, cwd: str | None = None, *, worktree: bool = False
+) -> list[Item]:
+    """return the items with an added or changed line relative to a revision.
 
     Args:
-        base: a revision to compare the working tree files of ``HEAD`` against; None
-            compares the index against ``HEAD``
-        cwd: a directory inside the repository
+        base: a revision, for a comparison of ``HEAD`` against the merge base of
+            `base` and ``HEAD``; None selects the comparison of ``HEAD`` against the
+            index
+        cwd: the root directory of the repository; None selects the current
+            directory of the process
+        worktree: True selects the comparison of ``HEAD`` against the files on
+            disk, and `base` is not read
 
     Raises:
         SyntaxError: when the new version of a changed Python file does not parse
         subprocess.CalledProcessError: when a git command fails
     """
-    scope = ['--cached'] if base is None else [f'{base}...HEAD']
+    if worktree:
+        scope = ['HEAD']
+    else:
+        scope = ['--cached'] if base is None else [f'{base}...HEAD']
     show = ':' if base is None else 'HEAD:'
     # one diff of the whole tree: a pathspec limited to the new path of a renamed
     # file disables the rename detection of `-M`
@@ -220,7 +230,10 @@ def changed_items(base: str | None = None, cwd: str | None = None) -> list[Item]
         lines = changed_lines(section)
         if not lines or not (is_python or PROSE_FILES.match(path)):
             continue
-        source = _git('show', show + path, cwd=cwd)
+        if worktree:
+            source = pathlib.Path(cwd or '.', path).read_text()
+        else:
+            source = _git('show', show + path, cwd=cwd)
         found = iter_items(source, path) if is_python else iter_paragraphs(source, path)
         items += [
             item for item in found if lines & set(range(item.start, item.end + 1))
@@ -261,6 +274,7 @@ _SECTION = re.compile(
 _ENTRY = re.compile(r'^\s+(\*{0,2}[\w.]+|§)( \([^)]*\))?:\s', re.MULTILINE)
 
 
+_HEADER_ONLY = re.compile(r'(Args|Returns|Yields|Raises|Examples|References|Output):')
 _ITEM_START = r'\s+(?:[-*]|\*{0,2}[\w.]+:|§:)\s'
 
 
@@ -270,7 +284,8 @@ def sentences(prose: str) -> list[str]:
     for block in re.split(r'\n\s*\n', prose):
         for part in re.split(r'\n(?=' + _ITEM_START + ')', block):
             flat = ' '.join(part.split())
-            out += [s for s in re.split(r'(?<=[.!?])\s+(?=[A-Z§`])', flat) if s]
+            parts = re.split(r'(?<=[.!?])\s+(?=[A-Z§`])', flat)
+            out += [s for s in parts if s and not _HEADER_ONLY.fullmatch(s)]
     return out
 
 

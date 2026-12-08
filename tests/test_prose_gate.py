@@ -37,7 +37,7 @@ for entry in listing:
             'rule': 'noun' if mode == 'fail' else 'none',
             'evidence': '' if mode == 'empty' else 'the gain is `x.gain`, m.py:3',
         })
-open(os.environ['STUB_LOG'], 'a').write('run\\n')
+open(os.environ['STUB_LOG'], 'a').write(f'run {len(listing)}\\n')
 print(json.dumps({'verdicts': verdicts}))
 """
 
@@ -242,3 +242,29 @@ def test_a_commit_in_another_repository_is_allowed(repo, tmp_path):
     git(other, 'init', '-q')
     git(other, 'add', '-A')
     assert hook(repo, f'git -C {other} commit -q -m "Add f"') is None
+
+
+# %% --check
+
+
+def test_check_reviews_the_prose_changed_on_disk(repo, monkeypatch):
+    (repo / 'm.py').write_text('def f():\n    """return 1."""\n    return 1\n')
+    argv = [sys.executable, str(repo / 'chores' / 'prose_gate.py'), '--check']
+
+    monkeypatch.setenv('STUB_MODE', 'fail')
+    done = subprocess.run(argv, cwd=repo, capture_output=True, text=True, check=False)
+    assert done.returncode == 1
+    assert 'm.py:2 f [0]' in done.stdout
+
+    monkeypatch.setenv('STUB_MODE', 'pass')
+    done = subprocess.run(argv, cwd=repo, capture_output=True, text=True, check=False)
+    assert (done.returncode, done.stdout.strip()) == (
+        0,
+        'prose gate: 1 changed items pass',
+    )
+
+    # the docstring has cached verdicts from `--check`, so the stub receives only
+    # the commit message at the commit
+    git(repo, 'add', 'm.py')
+    assert hook(repo) is None
+    assert (repo.parent / 'stub.log').read_text().splitlines()[-1] == 'run 1'
