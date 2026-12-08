@@ -23,7 +23,7 @@ spec.loader.exec_module(prose_gate)
 # reads the prompt of the gate on stdin and answers every sentence as MODE selects
 STUB = """
 import json, os, sys
-listing = json.loads(sys.stdin.read().rsplit('ITEMS_JSON: ', 1)[1])
+listing = json.loads(sys.stdin.read().split('ITEMS_JSON: ', 1)[1].split('\\n', 1)[0])
 mode = os.environ['STUB_MODE']
 if mode == 'crash':
     sys.exit(3)
@@ -204,7 +204,8 @@ def test_a_passed_review_allows_the_commit_and_is_cached(repo):
     stage(repo, 'return 1.')
     assert hook(repo) is None
     assert hook(repo) is None
-    assert reviews(repo) == 1
+    # the stub runs 2 times: once for the docstring and once for the commit message
+    assert reviews(repo) == 2
     records = list((repo / 'claude-outputs' / 'prose-gate').glob('*.md'))
     assert len(records) == 1
     assert '**pass**' in records[0].read_text()
@@ -271,4 +272,35 @@ def test_check_reviews_the_prose_changed_on_disk(repo, monkeypatch):
     # the commit message at the commit
     git(repo, 'add', 'm.py')
     assert hook(repo) is None
-    assert (repo.parent / 'stub.log').read_text().splitlines()[-1] == 'run 1'
+    assert reviews(repo) == 3
+
+
+# %% the reviewer prompt
+
+
+def test_excerpt_is_the_innermost_object_with_file_line_numbers():
+    source = 'x = 1\n\n\nclass C:\n    def f(self):\n        """return 1."""\n        return 1\n'
+    item = prose_gate_item('m.py', 6)
+    assert prose_gate.excerpt(source, item).splitlines() == [
+        '    5      def f(self):',
+        '    6          """return 1."""',
+        '    7          return 1',
+    ]
+
+
+def test_excerpt_of_a_module_level_item_is_the_surrounding_lines():
+    source = '\n'.join(f'# line {n}' for n in range(1, 101)) + '\n'
+    lines = prose_gate.excerpt(source, prose_gate_item('m.py', 50)).splitlines()
+    assert (lines[0], lines[-1]) == ('   20  # line 20', '   80  # line 80')
+
+
+def test_prose_rules_are_the_conventions_from_prose_in_code_to_testing():
+    text = '# A\n\n- **Lint.** x\n- **Prose in code** y\n- **Docstrings** z\n\n## Testing\n\nw\n'
+    assert prose_gate.prose_rules(text) == '- **Prose in code** y\n- **Docstrings** z\n'
+
+
+def prose_gate_item(path: str, line: int):
+    sys.path.insert(0, str(ROOT / 'tests'))
+    import prose_lint
+
+    return prose_lint.Item(path, 'f', 'function', line, line, '')

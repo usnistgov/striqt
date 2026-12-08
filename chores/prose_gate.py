@@ -15,7 +15,8 @@ import json
 import sys
 
 GATE_VERSION = '1'
-BATCH_SIZE = 20
+MAX_REVIEWERS = 8
+EXCERPT_LINES = 220
 REVIEW_TIMEOUT_S = 780
 
 INDEX_COMMANDS = frozenset([
@@ -89,12 +90,14 @@ guidance paragraphs, and commit message listed below comply with AGENTS.md. You 
 not write the text and you have no context from the author.
 
 Procedure:
-1. Read `AGENTS.md` in the working directory in full: Conventions -> "Prose in code"
-   (Rules, Recipes, Mechanics, Not written, Paragraph rules, Reader memory, Check,
-   Commit messages), "Comments", and "Docstrings". Apply the file as written.
-2. For each item, read the code the text describes (the path and lines are given;
-   use Read and Grep). A sentence that states something the code does not do fails
-   with rule `fact`.
+1. The prose rules of `AGENTS.md` are reproduced under "Rules" at the end of this
+   prompt: "Prose in code" (Rules, Recipes, Mechanics, Not written, Paragraph rules,
+   Reader memory, Check, Commit messages), "Comments", and "Docstrings". Apply the
+   rules as written.
+2. The source of the object that each item describes is given with the item, with
+   the line numbers of the file. Check each claim against that source. Use Read or
+   Grep only for a claim about code outside the excerpt. A sentence that states
+   something the code does not do fails with rule `fact`.
 3. Give one verdict for every numbered sentence of every item. Run the Docstrings
    rules for the kind of object, then the test of each sentence rule in the order
    AGENTS.md lists them (`noun`, `agent`, `verb-first`, `attach`, `join`, `verdict`,
@@ -345,10 +348,12 @@ def decide(command: str, cwd: str) -> str | None:
     context = 'the commit stages:\n' + git('diff', '--cached', '--stat')
     if staged:
         context += '\nwith changed lines in:\n' + '\n'.join(staged)
-    return evaluate(items, root, common, context)
+    return evaluate(items, root, common, context, lambda path: git('show', ':' + path))
 
 
-def evaluate(items: list, root, common, context: str = '') -> str | None:
+def evaluate(
+    items: list, root, common, context: str = '', source_of=None
+) -> str | None:
     """return the reason to reject `items`, or None.
 
     `evaluate` caches the verdicts for an item when every sentence of the item has a
@@ -403,7 +408,16 @@ def evaluate(items: list, root, common, context: str = '') -> str | None:
         for n, item in enumerate(pending)
     }
     started = time.monotonic()
-    verdicts = review(pending, numbered, pending_findings, str(root), context)
+    rules = prose_rules(agents_md.decode())
+    excerpts = {
+        n: excerpt(source_of(item.path), item)
+        if source_of and item.path[:1] != '<'
+        else ''
+        for n, item in enumerate(pending)
+    }
+    verdicts = review(
+        pending, numbered, pending_findings, str(root), context, rules, excerpts
+    )
     elapsed = time.monotonic() - started
     failures = judge(pending, numbered, verdicts)
     record(root, pending, numbered, verdicts, failures, elapsed)
@@ -453,13 +467,59 @@ def check(paths: list[str]) -> int:
     items = prose_lint.changed_items(cwd=str(root), worktree=True)
     if paths:
         items = [item for item in items if item.path in paths]
-    reason = evaluate(items, root, common) if items else None
+
+    def on_disk(path: str) -> str:
+        return (root / path).read_text()
+
+    reason = evaluate(items, root, common, '', on_disk) if items else None
     print(reason or f'prose gate: {len(items)} changed items pass')
     return 1 if reason else 0
 
 
+def prose_rules(agents_md: str) -> str:
+    """return the lines of `agents_md` from the "Prose in code" bullet to "## Testing"."""
+    start = agents_md.find('- **Prose in code')
+    stop = agents_md.find('\n## Testing')
+    if start < 0:
+        return agents_md
+    return agents_md[start : stop if stop > start else None]
+
+
+def excerpt(source: str, item) -> str:
+    """return the numbered source lines of the object described by `item`.
+
+    The excerpt is the innermost function or class that contains the first line of
+    `item`. The excerpt is the lines of `item` and the 30 lines on each side when
+    the file is not Python or a function or class does not contain that line. At
+    most `EXCERPT_LINES` lines are returned.
+    """
+    import ast
+
+    lines = source.splitlines()
+    first, last = max(1, item.start - 30), min(len(lines), item.end + 30)
+    if item.path.endswith('.py'):
+        best = None
+        for node in ast.walk(ast.parse(source)):
+            if isinstance(node, (ast.FunctionDef, ast.AsyncFunctionDef, ast.ClassDef)):
+                top = min([node.lineno, *(d.lineno for d in node.decorator_list)])
+                end = node.end_lineno or node.lineno
+                inside = top <= item.start <= end
+                if inside and (best is None or top >= best[0]):
+                    best = (top, end)
+        if best is not None:
+            first, last = best
+    last = min(last, first + EXCERPT_LINES - 1)
+    return '\n'.join(f'{n:5d}  {lines[n - 1]}' for n in range(first, last + 1))
+
+
 def prompt_for(
-    batch: list[int], items: list, numbered: dict, findings: dict, context: str
+    batch: list[int],
+    items: list,
+    numbered: dict,
+    findings: dict,
+    context: str,
+    rules: str = '',
+    excerpts: dict | None = None,
 ) -> str:
     blocks = []
     listing = []
@@ -479,6 +539,8 @@ def prompt_for(
         ]
         if item.kind == 'message' and context:
             lines.append('context (not under review): ' + context)
+        if excerpts and excerpts.get(n):
+            lines += ['source (not under review):', excerpts[n]]
         blocks.append('\n'.join(lines))
         listing.append({'item': n, 'sentences': len(numbered[n])})
     return (
@@ -487,18 +549,28 @@ def prompt_for(
         + '\n\n'.join(blocks)
         + '\n\nITEMS_JSON: '
         + json.dumps(listing)
+        + '\n\n## Rules\n\n'
+        + rules
         + '\n'
     )
 
 
 def review(
-    items: list, numbered: dict, findings: dict, root: str, context: str = ''
+    items: list,
+    numbered: dict,
+    findings: dict,
+    root: str,
+    context: str = '',
+    rules: str = '',
+    excerpts: dict | None = None,
 ) -> list[dict]:
-    """return the verdicts of the reviewer for every item.
+    """return the verdict list for every item, from one reviewer run per item.
 
     Raises:
-        RuntimeError: when a reviewer run fails or returns no structured verdicts
-        subprocess.TimeoutExpired: when a reviewer run exceeds `REVIEW_TIMEOUT_S`
+        RuntimeError: when a reviewer run exits with a nonzero code, or when the
+            `claude` run reports an error or returns no structured output
+        subprocess.TimeoutExpired: when the duration of a reviewer run exceeds
+            `REVIEW_TIMEOUT_S`
     """
     import os
     import shlex
@@ -509,7 +581,7 @@ def review(
     model = os.environ.get('STRIQT_PROSE_GATE_MODEL', 'opus')
 
     def run(batch: list[int]) -> list[dict]:
-        prompt = prompt_for(batch, items, numbered, findings, context)
+        prompt = prompt_for(batch, items, numbered, findings, context, rules, excerpts)
         if custom:
             argv = shlex.split(custom)
         else:
@@ -533,9 +605,8 @@ def review(
             out = out['structured_output']
         return list(out['verdicts'])
 
-    order = list(range(len(items)))
-    batches = [order[i : i + BATCH_SIZE] for i in range(0, len(order), BATCH_SIZE)]
-    with ThreadPoolExecutor(max_workers=3) as pool:
+    batches = [[n] for n in range(len(items))]
+    with ThreadPoolExecutor(max_workers=MAX_REVIEWERS) as pool:
         return [v for part in pool.map(run, batches) for v in part]
 
 
