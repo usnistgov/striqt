@@ -594,21 +594,23 @@ def lru_cache_on_converted(
 def lru_cache_on_converted(
     *spec_types: type[msgspec.Struct], maxsize: int | None = 128
 ) -> Callable[[Callable[..., _R]], LRUWrapped[..., _R]]:
-    """cache the decorated function, keyed on projections of the leading arguments.
+    """cache the decorated function after conversion of the leading arguments.
 
     Each of the first ``len(spec_types)`` positional arguments is converted with
     `convert_spec_cached` before the cache lookup. Calls that differ only in fields
-    the target types do not declare share one entry. A caller may pass anything
-    `convert_spec` accepts at those positions.
+    not declared by the target types read the same cache entry. Each of those
+    arguments must be hashable and convertible by `convert_spec`. The wrapper of the
+    decorated function exposes `cache_clear` and `cache_info`, and `clear_caches`
+    clears the cache of the wrapper.
 
     Args:
         spec_types: the target struct type of each leading positional argument, in
             order
-        maxsize: the `lru_cache` size, or None for unbounded
+        maxsize: the maximum count of entries in the cache of the wrapper; None
+            selects a cache without a bound
 
     Returns:
-        a decorator. The wrapper that the decorator returns exposes `cache_clear`
-        and `cache_info` and is registered for `clear_caches`.
+        a decorator that returns the caching wrapper of the decorated function
 
     Raises:
         TypeError: from the wrapper, when fewer than ``len(spec_types)`` arguments
@@ -894,6 +896,14 @@ def infer_coord_info(
 ) -> tuple[dict, Any]:
     """return the `Meta` attrs and a default coordinate value for a msgspec field type.
 
+    The attrs are the ``extra`` dict of the outermost `Meta` wrapper of the type,
+    or an empty dict for a type without a `Meta` wrapper. The value is
+    determined by the type under the `Meta` and ``Optional`` wrappers, in 3 cases:
+
+    - a float, bool, int, str, or dict type: 0.0, False, 0, ``''``, or ``{}``
+    - a `Literal` type: the Python type of the first value of the `Literal`
+    - a custom type: the value selected by `allow_timestamps`
+
     Args:
         type_: the field type, as an annotation or as the `msgspec.inspect.Type` of
             the annotation
@@ -902,10 +912,7 @@ def infer_coord_info(
             without arguments
 
     Returns:
-        an ``(attrs, value)`` pair. `attrs` is the ``extra`` dict of the outermost
-        `Meta` wrapper of the type, or an empty dict. `value` is 0.0, False, 0,
-        ``''``, or ``{}`` for a float, bool, int, str, or dict type, and the Python
-        type of the first value for a `Literal` type.
+        an ``(attrs, value)`` tuple of the attrs dict and the default value
 
     Raises:
         TypeError: if the type is a union with a member count other than 1 after None
