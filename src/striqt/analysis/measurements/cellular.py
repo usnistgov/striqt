@@ -200,22 +200,22 @@ def get_5g_ssb_spans(
     spec: _Cellular5GNRSSBCorrelator,
     kind: Literal['pss', 'sss'],
 ) -> Array:
-    """return the correlated span of each sync block, at baseband and `spec.sample_rate`.
+    """return the baseband span of each synchronization block of `iq`.
 
-    The band centered at `frequency_offset` (in Hz from the capture center) is
-    shifted to 0 Hz and resampled from `capture.sample_rate` to `sample_rate` over
-    the first ``corr_size`` samples of each synchronization block. Inside a
-    `cache_context`,
-    `ssb_iq_cache` returns the stored result for the same `iq` object, `capture`,
-    `spec`, and `kind`.
+    A span is the first ``corr_size`` samples of a block, in the band centered at
+    `frequency_offset` (in Hz from the capture center), shifted to 0 Hz and
+    resampled from `capture.sample_rate` to `sample_rate`.
+
+    Inside a `cache_context`, `ssb_iq_cache` returns the stored array to a call with
+    the same `iq` object, `capture`, `spec`, and `kind`.
 
     Args:
         iq: shape (port, sample), at `capture.sample_rate`
         kind: the sync signal, ``'pss'`` or ``'sss'``, which sets the span
 
     Returns:
-        shape (port, sync block, corr_size) at `sample_rate`, in the array namespace
-        of `iq`
+        shape (port, synchronization block, corr_size) at `sample_rate`, in the
+        array namespace of `iq`
     """
 
     return sw.comms_5gnr.get_5g_ssb_spans(
@@ -1443,15 +1443,15 @@ class ResourceGridSizing:
     frame_slots: str
     """normalized slot string of one frame"""
     spectrogram: specs.Spectrogram
-    """the STFT spec that hops once per OFDM symbol"""
+    """the STFT spec with one hop per OFDM symbol"""
     time_bin_averaging: typing.Optional[int]
     """STFT hops in one slot, or None when `average_slots` is False"""
     noise_bandwidth: float
-    """noise bandwidth (in Hz) of one histogram bin, as for
-    `spectrum.SpectrogramSizing`"""
+    """the `noise_bandwidth` (in Hz) of the `spectrum.SpectrogramSizing` computed
+    from `spectrogram`"""
     resolution_bandwidth: float
-    """equivalent noise bandwidth (in Hz) of the analysis window, as for
-    `spectrum.SpectrogramSizing`"""
+    """the `resolution_bandwidth` (in Hz) of the `spectrum.SpectrogramSizing`
+    computed from `spectrogram`"""
 
 
 def validated_resource_grid_sizing(

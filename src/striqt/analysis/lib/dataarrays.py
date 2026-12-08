@@ -500,12 +500,11 @@ class EvaluationOptions(msgspec.Struct, typing.Generic[TAR]):
     ``'delayed'`` for `DelayedDataArray` results, or ``False`` for the bare arrays
     in the array namespace of the input"""
     block_each: bool = True
-    """True copies each result to numpy as the measurement returns, False after
-    the last measurement. The field is read when `as_xarray` is ``True`` or
-    ``'delayed'``."""
+    """when each result is copied to numpy: True as each measurement returns, False
+    after the last measurement; not read when `as_xarray` is ``False``"""
     expand_dims: typing.Sequence[str] = (PORT_DIM,)
-    """the name of the leading dimension of each `xarray.DataArray` when
-    `as_xarray` is ``True``. That dimension indexes the port axis of the input."""
+    """the names of the leading dimensions of each `xarray.DataArray`, which index
+    the leading axes of the input; read only when `as_xarray` is ``True``"""
 
     def __post_init__(self):
         if self.as_xarray not in (True, False, 'delayed'):
@@ -538,12 +537,11 @@ def evaluate_by_spec(
         options: the result type and the copy policy
 
     Returns:
-        a dict keyed by measurement name, in the field order of `spec`, by
-        `options.as_xarray`:
+        a dict keyed by measurement name, in the field order of `spec`, with the
+        values selected by `options.as_xarray`:
 
-        - ``True`` or ``'delayed'``: a `DelayedDataArray` per measurement with
-          `result` copied to numpy, each as the measurement returns when
-          `options.block_each` is True, otherwise after the last measurement
+        - ``True`` or ``'delayed'``: a `DelayedDataArray` per measurement, with
+          `result` copied to numpy
         - ``False``: the bare array of each measurement in the array namespace of
           `iq`, without attrs
 
@@ -663,13 +661,13 @@ def analyze_by_spec(
             `as_xarray` ``True``
 
     Returns:
-        by `options.as_xarray`:
+        the result selected by `options.as_xarray`:
 
         - ``True``: an `xarray.Dataset` of the measurements, with the `capture`
-            fields as attrs and `options.expand_dims` as the leading dimension
+          fields as attrs and `options.expand_dims` as the leading dimensions
         - ``'delayed'``: a dict of `DelayedDataArray` keyed by measurement name
         - ``False``: a dict of bare arrays keyed by measurement name, in the array
-            namespace of `iq`
+          namespace of `iq`
 
     Raises:
         TypeError: when `spec` is not an `AnalysisGroup`

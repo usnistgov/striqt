@@ -118,10 +118,10 @@ def dump(
             continue
 
         if isinstance(data[name].data[0], pd.Timestamp):
-            # ensure nanosecond resolution
             target_dtype = 'datetime64[ns]'
         elif _xarray_version() < (2025, 7, 1) and isinstance(data[name].data[0], str):
-            # avoid potential truncation bug due to fixed-length strings
+            # `string_dtype` replaces a fixed-length string dtype, which may truncate
+            # the longer strings of a later append; no test reproduces the truncation
             target_dtype = string_dtype
         else:
             continue
@@ -136,7 +136,7 @@ def dump(
         kws['append_dim'] = append_dim
 
     else:
-        # establish the chunking and encodings for this and any subsequent writes
+        # the first write sets the chunking and encodings of every later append
         kws['mode'] = 'w'
 
         if isinstance(chunk_bytes, int):
@@ -170,10 +170,12 @@ def allocate_store(
 ) -> dict[str, typing.Any]:
     """create the arrays of `template` in `store` with `rows` along the `capture` dimension.
 
-    No chunk of a variable with the `capture` dimension is written. The coordinates
-    without that dimension are written in full. A variable already in `store` is
-    replaced. A second call adds variables to the group. A returned array writes a
-    chunk equal to the fill value of the array instead of deleting the chunk.
+    `store` is modified in 3 ways:
+
+    - a variable with the `capture` dimension is created without a chunk
+    - a variable without that dimension is written in full
+    - a variable already in `store` is replaced, and the other variables of the
+      group are kept
 
     Args:
         store: the open store of the group
@@ -183,12 +185,14 @@ def allocate_store(
         chunks: the chunk shape of each variable, keyed by name, in dimension order
         encoding: xarray encoding entries per variable, applied over the compression
             and chunk entries
-        compression: `True` compresses the measurements registered with
-            ``store_compressed`` with Blosc zstd (clevel 1), `False` stores every
-            variable uncompressed
+        compression: True to compress, with Blosc zstd at clevel 1, the variables of
+            the measurements registered with ``store_compressed``; False to store
+            every variable uncompressed
 
     Returns:
-        the zarr array of each variable with the `capture` dimension, keyed by name
+        the zarr array of each variable with the `capture` dimension, keyed by name;
+        each array writes a chunk equal to the fill value instead of deleting the
+        chunk
 
     Raises:
         ValueError: when `template` has no `capture` dimension or a nonzero length

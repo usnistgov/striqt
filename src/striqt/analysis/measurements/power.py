@@ -23,7 +23,6 @@ class ChannelPowerBinning:
     bin_size: int
     """samples per detector bin"""
     bin_count: int
-    """detector bins across the capture"""
 
 
 def validated_detector_bin_size(
