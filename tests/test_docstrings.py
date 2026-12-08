@@ -143,10 +143,10 @@ def test_registered_long_names_are_sentence_case_titles(subtests) -> None:
 
 
 def test_registered_measurement_docstrings_render_the_output_section(subtests) -> None:
-    """every registered measurement docstring has an `Output:` section with no
-    placeholder left, with the dtype, every dimension, and every coordinate factory
-    rendered into the section, and with no attr named in the prose above the
-    section"""
+    """the docstring of every registered measurement has no unfilled placeholder and
+    has an `Output:` section that lists the dtype, every dimension, and every
+    coordinate factory, and the prose above the section does not contain "attr" or
+    "attrs" as a word"""
     from striqt.analysis.lib import dataarrays
     from striqt.analysis.lib.register import registry
 
@@ -176,7 +176,7 @@ def test_registered_measurement_docstrings_render_the_output_section(subtests) -
 
 def test_registered_coordinate_factories_have_a_docstring(subtests) -> None:
     """every registered coordinate factory has a docstring, and the first paragraph
-    is a noun phrase, not a `Returns` sentence"""
+    does not start with ``return`` or ``returns``"""
     import inspect
 
     from striqt.analysis.lib.register import registry

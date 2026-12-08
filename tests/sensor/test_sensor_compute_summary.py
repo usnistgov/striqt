@@ -343,8 +343,6 @@ def test_acquisition_fields_have_one_value_each():
 
 
 def test_analysis_labels_are_the_registered_long_names():
-    """the registry is keyed by spec type. The expected label of each enabled field
-    is read from the registration of the type of the field value."""
     expected = {
         name: analysis_registry.measurements[type(getattr(ANALYSIS, name))].attrs[
             'long_name'

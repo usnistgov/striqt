@@ -68,9 +68,10 @@ def test_validate_sweep_reports_a_per_source_override():
 
 
 def test_validate_sweep_ignores_loops_over_sensor_only_fields(monkeypatch):
-    """`snr` is invisible to the analysis layer. Both captures project onto one
-    `AnalysisCapture`, and the pair is validated once."""
-    # build before patching, since Sweep.__post_init__ validates too and would be counted
+    """`AnalysisCapture` has no `snr` field, so the 2 looped captures convert to the
+    same `AnalysisCapture`, and `validate_sweep` calls `validate_group` once."""
+    # the sweep is built before the patch because `Sweep.__post_init__` also calls
+    # `validate_group`, and the patch would count that call
     sweep = make_sweep(
         captures=(make_capture(),),
         loops=(ss.specs.List(field='snr', values=(10.0, 20.0)),),

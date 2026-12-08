@@ -238,13 +238,14 @@ def build_acquired_iq(x, capture, source=SOURCE, *, info=None, power_units='mW')
 
 @dataclasses.dataclass(frozen=True, eq=False)
 class Stages:
-    """the acquisition of one capture and the same acquisition set up for conditioning"""
+    """the acquisition of one capture, without and with the conditioning attached"""
 
     raw: ss.specs.AcquiredIQ
-    """``[lead overlap | round(duration*fs_sdr) | tail overlap]`` at `fs_sdr`"""
+    """the acquired samples,
+    ``[lead overlap | round(duration*fs_sdr) | tail overlap]`` at `fs_sdr`"""
     corrected: ss.specs.AcquiredIQ
-    """`raw` with the trigger and `overwrite_x` attached, from which `unfiltered`,
-    `filtered`, and `aligned` select the conditioned waveforms at
+    """the acquisition returned by `attach_corrections` for `raw`, from which
+    `unfiltered`, `filtered`, and `aligned` return a conditioned waveform at
     `capture.sample_rate`"""
     overlaps: tuple[int, int]
     """lead and tail overlap sample counts at `fs_sdr`"""

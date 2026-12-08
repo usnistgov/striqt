@@ -56,11 +56,9 @@ from striqt.analysis.lib import register
 
 
 def evaluate(raw: ss.specs.AcquiredIQ, setup: Setup) -> dict[str, Any]:
-    """return the results of every measurement of `setup`, by name, on a fresh
-    conditioning of `raw`.
-
-    The evaluation runs under ``block_each=True``.
-    """
+    """return a dict from measurement name to the delayed result of each measurement
+    in `setup.analysis`, evaluated on a fresh conditioning of `raw` under
+    ``block_each=True``."""
     raw.x[:] = 1
     device_synchronize()
     iq = ss.lib.compute.attach_corrections(

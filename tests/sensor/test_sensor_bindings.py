@@ -380,7 +380,7 @@ def test_an_extension_measurement_runs_from_the_analysis_block(
 ):
     """a measurement registered outside `striqt.analysis.measurements` runs from the
     ``analysis:`` block of a binding with a group that names the measurement. The
-    value of the spec field in the block reaches the output variable."""
+    output variable equals the `scale` set in the block."""
 
     @sa.register.measurement(
         ToyPower,

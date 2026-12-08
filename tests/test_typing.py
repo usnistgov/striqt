@@ -1,9 +1,9 @@
-"""what the type checker sees at the keyword-unpacking sites of striqt.
+"""the signatures that ty infers at the keyword-unpacking sites of striqt.
 
-Each probe under `tests/ty_probes/` is typed code that must check clean under ty: an
-accepted call asserts the result with `assert_type`, and a rejected call carries
-``# ty: ignore[<rule>]``, which ty reports as unused once the rejection stops. The
-probe over the registered measurements is generated from the measurement registry.
+ty must report no diagnostic for a probe under `tests/ty_probes/`. A probe asserts
+the type of an accepted call with `assert_type` and marks a rejected call with
+``# ty: ignore[<rule>]``, which ty reports as unused when ty accepts the call. The
+probe over the registered measurements is generated from `register.registry`.
 """
 
 from __future__ import annotations

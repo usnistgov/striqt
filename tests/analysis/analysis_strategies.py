@@ -20,7 +20,8 @@ from striqt.analysis.specs.helpers import frozendict
 
 
 def registered_tolerance(capture, spec, **kwargs) -> sa.specs.Tolerance:
-    """return the tolerance registered for the measurement that `spec` selects."""
+    """return the tolerance of the measurement registered for `type(spec)`, computed
+    for `capture` and `spec`."""
     name = register.registry.measurements[type(spec)].name
     group = sa.specs.BuiltinAnalyses(**{name: spec})
     return register.group_tolerances(capture, group, **kwargs)[name]

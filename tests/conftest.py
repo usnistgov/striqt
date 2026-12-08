@@ -465,11 +465,12 @@ def isolated_bindings(monkeypatch):
 
 @pytest.fixture
 def isolated_analysis_registry():
-    """restore the measurement registry after a test registers a measurement.
+    """restore `striqt.analysis.lib.register.registry` after the test and return the
+    registry.
 
-    Teardown restores the contents of every container of the registry in place.
+    Teardown restores the contents of every container field of the registry in place.
     Every `sw.util.lru_cache` is cleared before the test and at teardown, because
-    the cached validation and tolerance walks are keyed without the registry
+    the cache keys of the validation and tolerance walks exclude the registry
     contents.
     """
     import striqt.waveform as sw

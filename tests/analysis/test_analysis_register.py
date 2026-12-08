@@ -1,8 +1,8 @@
-"""striqt.analysis.lib.register: measurement registration hooks, the validation and
-tolerance walks over an analysis group, and the contract every registered measurement
-follows (dtype, dims, coords, and attrs reach the DataArray).
+"""striqt.analysis.lib.register: the registration decorators, the validation and
+tolerance walks over an analysis group, and the dtype, dims, coords, and attrs that
+every registered measurement sets on the returned DataArray.
 
-The hook tests register toy measurements under `isolated_analysis_registry`.
+A test that registers a toy measurement runs under `isolated_analysis_registry`.
 """
 
 from __future__ import annotations
@@ -48,8 +48,9 @@ def build_registry(validate=None, *, spec_type=ToySpec, calls=None, tolerance=No
     """register one measurement of `spec_type`, and return the registry and the
     wrapped measurement.
 
-    When `calls` is a list, each run of the measurement body appends
-    ``('body', capture, kwargs)``.
+    Args:
+        calls: a list to which the measurement body appends
+            ``('body', capture, kwargs)`` on each run
     """
     registry = register.registry
 
@@ -242,8 +243,8 @@ def test_validate_defaults_to_none_and_the_measurement_still_runs():
 
 
 def build_group_registry(*validators, tolerances=(None, None)):
-    """register 2 measurements, `ToySpec` and `OtherToySpec`, with the validator and
-    tolerance given for each, and return the registry."""
+    """register one measurement for each of `ToySpec` and `OtherToySpec`, with the
+    entries of `validators` and `tolerances` in that order, and return the registry."""
     registry = register.registry
     toy_validate, other_validate = validators
     toy_tolerance, other_tolerance = tolerances
@@ -317,8 +318,8 @@ def test_registry_validate_annotates_the_analysis_field_path():
 
 @pytest.mark.usefixtures('isolated_analysis_registry')
 def test_validator_errors_are_msgspec_validation_errors():
-    """the sweep decode path reports validator errors as decode failures, so a
-    `SpecValidationError` is a `msgspec.ValidationError`."""
+    """`validate_group` raises a `msgspec.ValidationError`, the exception type of a
+    sweep decode failure, for a `ValueError` raised by a validator."""
     build_group_registry(
         lambda capture, spec: (_ for _ in ()).throw(ValueError('nope')), None
     )
@@ -409,8 +410,9 @@ def check_accepted_pair_runs(info, data):
     accepts the pair but the measurement raises on white noise.
 
     `Sweep.__post_init__` runs the validators on every capture before acquisition, so
-    an accepted pair must not raise on shape or scalar arithmetic once IQ arrives. A
-    rejected pair returns without a check.
+    the measurement must not raise `ValueError`, `IndexError`, or `TypeError` for an
+    accepted pair. The function returns without a check when the validator rejects
+    the pair.
     """
     capture, spec = data.draw(VALIDATOR_DOMAINS[info.name], label=info.name)
     group = sa.specs.BuiltinAnalyses(**{info.name: spec})
@@ -443,9 +445,9 @@ NFFT = 8
 SAMPLES = 64
 SPG = {'window': 'boxcar', 'frequency_resolution': FS / NFFT}
 
-# (capture, spec, the spec or capture field the message must name). Every registered
-# validator raises a bare ValueError, so `validate_group` adds one step,
-# `validation_path` wrapping the error at the measurement key. One row names a
+# (capture, spec, the spec or capture field that the message must name). Every
+# registered validator raises a bare ValueError, which `validation_path` replaces in
+# `validate_group` by a `SpecValidationError` at the measurement key. One row names a
 # capture field and one a spec field. The per-measurement rejection tables are in the
 # test_analysis_measurements_* modules.
 REJECTED = {
@@ -464,8 +466,9 @@ REJECTED = {
 
 @pytest.mark.parametrize('case', list(REJECTED), ids=list(REJECTED))
 def test_validator_rejects_at_the_analysis_path_naming_the_field(case):
-    """a pair the registered validator rejects is reported at the measurement key
-    under `$.analysis`, and the message names the spec or capture field at fault."""
+    """for a pair rejected by the registered validator, the path of the
+    `SpecValidationError` starts with the measurement key under `$.analysis`, and the
+    message names the rejected spec or capture field."""
     capture, spec, field = REJECTED[case]
     name = register.registry.measurements[type(spec)].name
     group = sa.specs.BuiltinAnalyses(**{name: spec})
@@ -521,8 +524,8 @@ SPEC_IDS = [type(spec).__name__ for spec in CONTRACT_SPECS]
 
 
 def measure(spec, as_xarray):
-    """return the registration and the result of the measurement registered for
-    `type(spec)` on a unit tone over `CONTRACT_CAPTURE`, acquired in mW."""
+    """return the `AnalysisInfo` registered for `type(spec)` and the value that the
+    measurement returns for a unit tone over `CONTRACT_CAPTURE`, acquired in mW."""
     info = register.registry.measurements[type(spec)]
     ports = 2 if isinstance(spec, sa.specs.SpectrogramHistogramRatio) else 1
     x = sa.testing.tone(
@@ -665,8 +668,8 @@ NO_VALIDATOR = {'iq_waveform'}
 
 
 def test_every_measurement_has_a_validator():
-    """a measurement without a validator skips pre-sweep validation, so every
-    registered measurement has `validate=` or is listed in `NO_VALIDATOR`."""
+    """`validate_group` does not check a measurement registered without `validate=`,
+    so every registered measurement has a validator or is named in `NO_VALIDATOR`."""
     missing = {
         info.name
         for info in register.registry.measurements.values()
@@ -737,7 +740,8 @@ def check_fields(group, expected=TOY_FIELDS):
 
 
 def check_registered(group, *, both=True):
-    """check `group` with `ToySpec` registered, and `OtherToySpec` when `both`."""
+    """run `check_group_registered` on `group` with `ToySpec` registered, and
+    `OtherToySpec` when `both`."""
     if both:
         build_group_registry(None, None)
     else:
@@ -799,9 +803,9 @@ def test_group_checks_accept_matching_groups_and_name_the_rejected_field(case):
 
 
 def test_registry_and_any_analysis_agree():
-    """the import-time guard of `striqt.analysis.measurements`: every registered
-    measurement is a `BuiltinAnalyses` field of the same name, and no other field
-    exists."""
+    """the condition checked at the import of `striqt.analysis.measurements`: each
+    registered measurement has a `BuiltinAnalyses` field with the same name and spec
+    type, and `BuiltinAnalyses` has no other field."""
     expected = {
         info.name: spec_type
         for spec_type, info in register.registry.measurements.items()
@@ -912,8 +916,8 @@ def test_registration_requires_both_names(given):
 
 @pytest.mark.usefixtures('isolated_analysis_registry')
 def test_registered_attrs_are_the_names_and_units():
-    """the attrs of a registration are `standard_name`, `long_name`, and `units` when
-    given, and a `units` of None sets no key."""
+    """the attrs of a registration are `standard_name` and `long_name`, with `units`
+    only when `units` is given."""
     registry = register.registry
 
     @register.measurement(
@@ -966,9 +970,10 @@ class StrScaleSpec(sa.specs.Analysis, frozen=True, kw_only=True):
 )
 @pytest.mark.usefixtures('isolated_analysis_registry')
 def test_a_repeated_parameter_name_of_another_type_is_rejected():
-    """the sweep coordinate of an analysis loop is built from the one
-    `parameter_fields` entry of the loop field, so two measurements share a field name
-    only with one type. The second registration raises `TypeError`."""
+    """a registration raises `TypeError` when a field of the spec type has the name of
+    a registered parameter and another type. The sweep coordinate of an analysis loop
+    is built from the `parameter_fields` entry of the loop field, and
+    `parameter_fields` has one entry per field name."""
 
     @register.measurement(
         IntScaleSpec,
@@ -1064,8 +1069,8 @@ def test_measurement_docstring_fills_dims_and_coords_in_place():
     assert '- Dimensions: `port`, `toy_lag`, `bare`' in doc
     # the first paragraph of the factory docstring, whitespace collapsed
     assert '* `toy_lag` (float64, s): time from the start, in steps of `period`' in doc
-    # an undocumented factory falls back to its standard_name; a power form is
-    # rendered as the calibrated unit
+    # a factory without a docstring is rendered as its standard_name, and a power
+    # form as the calibrated unit
     assert '* `bare` (float32, dBm when calibrated): Bare axis' in doc
     assert 'attrs that the registry does not render' not in doc
     units_item = '* `units`: power units based on acquisition (dBm when calibrated)'
@@ -1116,8 +1121,8 @@ def test_measurement_without_a_docstring_gets_the_args_section():
 def test_register_decorators_write_to_the_default_registry(
     isolated_analysis_registry,
 ):
-    """each `sa.register` decorator adds one entry to the registry read by the
-    evaluation, and `hint_keywords` returns the wrapper unchanged"""
+    """each `sa.register` decorator writes to `register.registry`, and
+    `hint_keywords(ToySpec)` returns the decorated function unchanged"""
     registry = isolated_analysis_registry
 
     @sa.register.coordinates(dtype='float32', standard_name='Toy lag', units='s')
@@ -1147,9 +1152,9 @@ def test_register_decorators_write_to_the_default_registry(
 
 
 def test_the_registry_object_is_not_in_the_public_namespace():
-    """`sa.register` is the decorator module, with the functions of
-    `striqt.analysis.lib.register` under their own names. The registry instance is
-    reached through `striqt.analysis.lib.register` only."""
+    """`sa.register` is the module `striqt.analysis.register`. `KwArgCache` and each of
+    the 4 functions of `sa.register` are the objects with the same names in
+    `striqt.analysis.lib.register`, and `sa` has no `registry` attribute."""
     assert sa.register.__name__ == 'striqt.analysis.register'
     assert not hasattr(sa, 'registry')
     for name in ('measurement', 'coordinates', 'signal_trigger', 'hint_keywords'):

@@ -349,23 +349,25 @@ def profile_measurement(
     trigger: bool,
     overwrite_x: bool,
 ) -> None:
-    """print the time of the channel power measurement layer by layer.
+    """print the median host and device time (in ms) of each layer of the channel
+    power measurement.
+
+    With `overwrite_x`, the raw waveform is refilled with ones before each
+    conditioning of a fresh acquisition. The ``refill raw.x`` row times only the
+    refill. The timed calls of the ``resample stage`` and ``registry call, cold``
+    rows condition a fresh acquisition and include the refill. The ``aligned stage``
+    row excludes the refill, because the conditioning and the resampling run before
+    the timed call.
 
     Args:
         duration: the capture duration (in s)
         backend: the array backend of the source spec, ``'numpy'`` or ``'cupy'``
         xp: the array namespace of the raw waveform
-        repeat: the number of timed calls per row; the table prints the median
+        repeat: the number of timed calls per row
         trigger: True conditions the acquisition with the ``cellular_5g_pss_sync``
             trigger of the production source
-        overwrite_x: True lets the resampling stage consume the raw waveform in
-            place, as the pipeline does
-
-    With `overwrite_x`, each fresh conditioning refills the raw waveform with ones
-    before the stage consumes it. The ``refill raw.x`` row times that refill alone.
-    The rows that condition a fresh acquisition inside the timed call (``resample
-    stage``, ``registry call, cold``) include the refill. The ``aligned stage`` row
-    conditions and resamples before the timed call and excludes the refill.
+        overwrite_x: True allows the resampling stage to overwrite the raw waveform,
+            as in a sweep without `reuse_iq`
     """
     setup = build_setup(duration, backend, trigger)
     raw = build_raw(setup, xp)
@@ -385,8 +387,8 @@ def profile_measurement(
             raw, signal_trigger=setup.trigger, overwrite_x=overwrite_x
         )
 
-    # the preprocessor holds the acquisition weakly, so each fresh acquisition stays
-    # bound to a local, or to `pending`, for the duration of the call
+    # the preprocessor holds a weak reference to the acquisition, so each fresh
+    # acquisition stays bound to a local, or to `pending`, during the call
     def resample_stage() -> Any:
         fresh = conditioned()
         return fresh.preprocess(prefer_filtered=False, prefer_aligned=False)
