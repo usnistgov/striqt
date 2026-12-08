@@ -307,32 +307,45 @@ def index_pss_symbols(
     symbol_indexes: CellSSBIndexes = 'auto',
     center_frequency: tuple[float, ...] | float | None = None,
 ) -> tuple[int, ...]:
-    """return the symbol indexes of the PSS within a 3GPP TS 38.213 §4.1 SSB burst.
+    """return the OFDM symbol index of the PSS in each candidate SSB of a half-frame.
 
-    ``'auto'`` in `symbol_indexes` selects the cell search case from
-    `subcarrier_spacing`: 15 kHz is case A, 30 kHz is case C and requires
-    `shared_spectrum`, 120 kHz is case D, 240 kHz is case E, 480 kHz is case F, and
-    960 kHz is case G. For cases A, B, and C, a `center_frequency` at or below 3 GHz
-    (1.88 GHz for case C) selects the reduced candidate count of the standard.
+    The indexes follow the cell search cases A through G (3GPP TS 38.213 §4.1). With
+    `symbol_indexes` ``'auto'``, `subcarrier_spacing` selects the case from 6 values:
+
+    - 15 kHz: case A
+    - 30 kHz: case C when `shared_spectrum` is True
+    - 120 kHz: case D
+    - 240 kHz: case E
+    - 480 kHz: case F
+    - 960 kHz: case G
+
+    The number of indexes for case A, B, or C is 4 when `center_frequency` is at or
+    below 3 GHz (1.88 GHz for case C), and 8 otherwise. With `shared_spectrum` True,
+    the number is 10 for case A and 20 for case C at any `center_frequency`. The
+    number is 64 for each of the cases D through G.
 
     Args:
-        subcarrier_spacing: in Hz; one of the SSB subcarrier spacings of the standard
-        shared_spectrum: True selects the shared-spectrum candidate count of cases
-            A and C; accepted for those cases only
-        symbol_indexes: ``'auto'``; ``'a'``, ``'b'``, or ``'c'`` to select that case;
-            or a tuple or list of symbol indexes, returned unchanged
-        center_frequency: in Hz, the maximum when given as a tuple; ``None`` selects
-            the full candidate count
+        subcarrier_spacing: the SSB subcarrier spacing (in Hz)
+        shared_spectrum: True selects the candidate SSB positions for operation with
+            shared spectrum channel access in case A or C
+        symbol_indexes: the cell search case as ``'a'``, ``'b'``, or ``'c'``,
+            ``'auto'``, or a tuple or list of OFDM symbol indexes
+        center_frequency: the carrier frequency (in Hz), or a tuple of frequencies
+            reduced to the maximum; None selects the number of indexes for a
+            frequency above 3 GHz
 
     Returns:
-        tuple of symbol indexes relative to the start of the half-frame, in
-        increasing order
+        the OFDM symbol indexes counted from the start of the half-frame, in
+        ascending order, as a tuple; `symbol_indexes` itself when given as a tuple
+        or list
 
     Raises:
-        TypeError: `symbol_indexes` is not a str, tuple, or list
-        ValueError: 30 kHz spacing with ``'auto'`` and `shared_spectrum` False,
-            a spacing without a standardized case, an unknown case string, or
-            `shared_spectrum` with a case other than A or C
+        TypeError: if `symbol_indexes` is not a str, tuple, or list
+        ValueError: if `symbol_indexes` is a str that in lowercase is not ``'auto'``,
+            ``'a'``, ``'b'``, or ``'c'``
+        ValueError: if `symbol_indexes` is ``'auto'`` and `subcarrier_spacing` is
+            30 kHz with `shared_spectrum` False, or is outside the 6 values above
+        ValueError: if `shared_spectrum` is True for a case other than A or C
 
     References:
         3GPP TS 38.213, "NR; Physical layer procedures for control", §4.1.
