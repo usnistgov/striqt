@@ -221,6 +221,8 @@
       
         
       
+        
+      
     
     
     
@@ -277,6 +279,8 @@
       
         
           
+        
+      
         
       
         
@@ -455,6 +459,8 @@
       
         
       
+        
+      
     
     
     
@@ -568,6 +574,33 @@
     
   
   Datasets
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+                
+              
+                
+                  
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../../../cli/studio/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+  Studio
 
     
   </span>
@@ -708,6 +741,8 @@
       
         
       
+        
+      
     
     
     
@@ -759,6 +794,33 @@
             </label>
             <ul class="md-nav__list" data-md-scrollfix>
               
+                
+              
+                
+                  
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../../analysis/register/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+  striqt.analysis.register
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
                 
               
                 
@@ -2916,12 +2978,12 @@ blocks until a buffer slot is free and is never dropped.</p>
 
 
 
-        <p>an <code>ActionSpec</code> with the <code>captures</code>, <code>loops</code>, and <code>adjust_captures</code> blocks.</p>
-<p>The <code>loops</code> are expanded over <code>captures</code> into the sequence of captures that the
-action runs, and the <code>adjust_captures</code> remaps for the open source are applied to
-each expanded capture. Construction rejects a <code>repeat</code> loop that is not the
-outermost entry, two loops over one field, and a loop over a field that the
-listed captures set to different values.</p>
+        <p>the spec of an action that runs a sequence of captures expanded from loops.</p>
+<p>The <code>loops</code> are expanded over <code>captures</code> into the sequence of captures run by
+the action, and the <code>adjust_captures</code> values for <code>'defaults'</code> and for the id
+of the open source are applied to each expanded capture. Construction rejects a
+<code>Repeat</code> loop that is not the outermost entry, 2 loops over the same field, and
+a capture loop over a field that the <code>captures</code> entries set to different values.</p>
 
 
 
@@ -3381,12 +3443,12 @@ the measurement default.</p>
 
 
         <p>the spec of a sweep over 5G NR channels.</p>
-<p>Each entry of <code>captures</code> names a channel by <code>center_frequency</code>, and
-<code>cell_channels</code> maps a label to the <code>CellChannel</code> at that frequency. The
-<code>sample_rate</code> and <code>analysis_bandwidth</code> of a capture are left at the class
-defaults and set from the matched channel. A loop over <code>center_frequency</code> is
-rejected, two <code>cell_channels</code> entries must not share a <code>center_frequency</code>, and
-every channel in use must share one subcarrier spacing.</p>
+<p>Each entry of <code>captures</code> names a channel of <code>cell_channels</code> by
+<code>center_frequency</code>, and the entry in the derived <code>Sweep</code> has the <code>sample_rate</code>
+and <code>analysis_bandwidth</code> computed from the matched channel. Construction rejects a
+loop over <code>center_frequency</code> and 2 <code>cell_channels</code> entries with the same
+<code>center_frequency</code>, and construction of an instance of a class from
+<code>bind_sensor</code> rejects matched channels that differ in subcarrier spacing.</p>
 
 
 
@@ -5764,7 +5826,10 @@ alone</p>
 
 
 
-        <p>Capture specification for a generic waveform with resampling support</p>
+        <p>Capture specification for a generic waveform with resampling support.</p>
+<p>Construction rejects a <code>port</code> tuple with a repeated index, a tuple in a <code>PerPort</code>
+field when <code>port</code> is a scalar, and a tuple in a <code>PerPort</code> field with a length
+other than the port count.</p>
 
 
 
@@ -6066,8 +6131,6 @@ is added at the SNR below the tone power, and an SNR of None adds no noise.</p>
 
 
         <p>the capture of a SoapySDR source: a <code>SensorCapture</code> with a tuned frequency and gain.</p>
-<p>Construction rejects a gain tuple when the port is a scalar, and a gain tuple
-with a length other than the port count.</p>
 
 
 
@@ -6704,13 +6767,8 @@ starts with a <code>Preprocessor</code> of its own and every stage empty.</p>
 
     <div class="doc doc-contents ">
 
-        <p>returns a copy of self with changed attributes.</p>
+        <p>return a copy of <code>self</code> with the fields named in <code>attrs</code> replaced</p>
 
-
-<details class="see-also" open>
-  <summary>See also</summary>
-  <p>Python standard library <code>copy.replace</code></p>
-</details>
 
     </div>
 
@@ -7861,7 +7919,7 @@ dataset.</p>
 <p>The time and clock sources, the time sync point, and the overload limits are set
 on the device when the source opens, and the IQ is in full-scale units unless a
 calibration path is set. Construction rejects a signal trigger that names no
-registered trigger or that enables more than one.</p>
+registered trigger or that does not enable exactly 1 trigger.</p>
 
 
 

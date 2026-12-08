@@ -15,7 +15,7 @@
         <link rel="prev" href="../waveform/units/">
       
       
-        <link rel="next" href="./specs/">
+        <link rel="next" href="./register/">
       
       
         
@@ -221,6 +221,8 @@
       
         
       
+        
+      
     
     
     
@@ -279,6 +281,8 @@
       
         
           
+        
+      
         
       
         
@@ -455,6 +459,8 @@
       
         
       
+        
+      
     
     
     
@@ -568,6 +574,33 @@
     
   
   Datasets
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+                
+              
+                
+                  
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../../cli/studio/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+  Studio
 
     
   </span>
@@ -710,6 +743,8 @@
       
         
       
+        
+      
     
     
     
@@ -764,6 +799,33 @@
             </label>
             <ul class="md-nav__list" data-md-scrollfix>
               
+                
+              
+                
+                  
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="./register/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+  striqt.analysis.register
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
                 
               
                 
@@ -1203,32 +1265,10 @@
       <ul class="md-nav__list">
         
           <li class="md-nav__item">
-  <a href="#striqt.analysis.registry" class="md-nav__link">
-    <span class="md-ellipsis">
-      <span class="md-typeset">
-        <code class="doc-symbol doc-symbol-toc doc-symbol-attribute"></code>&nbsp;registry
-      </span>
-    </span>
-  </a>
-  
-</li>
-        
-          <li class="md-nav__item">
   <a href="#striqt.analysis.AcquiredIQ" class="md-nav__link">
     <span class="md-ellipsis">
       <span class="md-typeset">
         <code class="doc-symbol doc-symbol-toc doc-symbol-class"></code>&nbsp;AcquiredIQ
-      </span>
-    </span>
-  </a>
-  
-</li>
-        
-          <li class="md-nav__item">
-  <a href="#striqt.analysis.AnalysisRegistry" class="md-nav__link">
-    <span class="md-ellipsis">
-      <span class="md-typeset">
-        <code class="doc-symbol doc-symbol-toc doc-symbol-class"></code>&nbsp;AnalysisRegistry
       </span>
     </span>
   </a>
@@ -1548,7 +1588,7 @@
     </div>
 
 </div><h2 id="evaluation-and-storage">Evaluation and storage<a class="headerlink" href="#evaluation-and-storage" title="Permanent link">&para;</a></h2>
-<p>Evaluation of measurement specs against IQ captures into xarray objects, the measurement registry, and zarr stores.</p>
+<p>Evaluation of measurement specs against IQ captures into xarray objects, and zarr stores.</p>
 
 
 <div class="doc doc-object doc-module">
@@ -1574,28 +1614,6 @@
 
 
 
-
-<div class="doc doc-object doc-attribute">
-
-
-
-<h3 id="striqt.analysis.registry" class="doc doc-heading">
-<code class="doc-symbol doc-symbol-heading doc-symbol-attribute"></code>            <span class="doc doc-object-name doc-attribute-name">registry</span>
-
-
-  <span class="doc doc-labels">
-      <small class="doc doc-label doc-label-module-attribute"><code>module-attribute</code></small>
-  </span>
-
-<a href="#striqt.analysis.registry" class="headerlink" title="Permanent link">&para;</a></h3>
-<div class="doc-signature highlight"><pre><span></span><code><a id="__codelineno-0-1" name="__codelineno-0-1" href="#__codelineno-0-1"></a><span class="n">registry</span><span class="p">:</span> <span class="n"><a class="autorefs autorefs-internal" title="            AnalysisRegistry (striqt.analysis.lib.register.AnalysisRegistry)" href="./#striqt.analysis.AnalysisRegistry">AnalysisRegistry</a></span> <span class="o">=</span> <span class="n"><a class="autorefs autorefs-internal" title="            AnalysisRegistry (striqt.analysis.lib.register.AnalysisRegistry)" href="./#striqt.analysis.AnalysisRegistry">AnalysisRegistry</a></span><span class="p">()</span>
-</code></pre></div>
-
-    <div class="doc doc-contents ">
-
-    </div>
-
-</div>
 
 
 
@@ -1754,422 +1772,6 @@ A copy from <code>dataclasses.replace</code> is a separate instance with a
 
 
 
-<h3 id="striqt.analysis.AnalysisRegistry" class="doc doc-heading">
-<code class="doc-symbol doc-symbol-heading doc-symbol-class"></code>            <span class="doc doc-object-name doc-class-name">AnalysisRegistry</span>
-
-
-<a href="#striqt.analysis.AnalysisRegistry" class="headerlink" title="Permanent link">&para;</a></h3>
-<div class="doc-signature highlight"><pre><span></span><code><a id="__codelineno-0-1" name="__codelineno-0-1" href="#__codelineno-0-1"></a><span class="nf">AnalysisRegistry</span><span class="p">()</span>
-</code></pre></div>
-
-    <div class="doc doc-contents ">
-            <p class="doc doc-class-bases">
-              Bases: <code><span title="dict">dict</span>[<span title="type">type</span>[<a class="autorefs autorefs-internal" title="            Analysis (striqt.analysis.specs.Analysis)" href="specs/#striqt.analysis.specs.Analysis">Analysis</a>], <span title="striqt.analysis.lib.register.AnalysisInfo">AnalysisInfo</span>]</code></p>
-
-
-
-        <p>a registry of keyword-only arguments for decorated functions</p>
-
-
-
-
-
-
-
-
-
-
-
-<div class="doc doc-children">
-
-
-
-
-
-
-
-
-
-
-<div class="doc doc-object doc-function">
-
-
-<h4 id="striqt.analysis.AnalysisRegistry.measurement" class="doc doc-heading">
-<code class="doc-symbol doc-symbol-heading doc-symbol-method"></code>            <span class="doc doc-object-name doc-function-name">measurement</span>
-
-
-<a href="#striqt.analysis.AnalysisRegistry.measurement" class="headerlink" title="Permanent link">&para;</a></h4>
-<div class="doc-signature highlight"><pre><span></span><code><a id="__codelineno-0-1" name="__codelineno-0-1" href="#__codelineno-0-1"></a><span class="nf">measurement</span><span class="p">(</span>
-<a id="__codelineno-0-2" name="__codelineno-0-2" href="#__codelineno-0-2"></a>    <span class="n">spec_type</span><span class="p">:</span> <span class="n"><span title="type">type</span></span><span class="p">[</span><span class="n"><a class="autorefs autorefs-internal" title="            Analysis (striqt.analysis.specs.Analysis)" href="specs/#striqt.analysis.specs.Analysis">Analysis</a></span><span class="p">],</span>
-<a id="__codelineno-0-3" name="__codelineno-0-3" href="#__codelineno-0-3"></a>    <span class="o">*</span><span class="p">,</span>
-<a id="__codelineno-0-4" name="__codelineno-0-4" href="#__codelineno-0-4"></a>    <span class="n">dtype</span><span class="p">:</span> <span class="n"><span title="str">str</span></span><span class="p">,</span>
-<a id="__codelineno-0-5" name="__codelineno-0-5" href="#__codelineno-0-5"></a>    <span class="n">standard_name</span><span class="p">:</span> <span class="n"><span title="str">str</span></span><span class="p">,</span>
-<a id="__codelineno-0-6" name="__codelineno-0-6" href="#__codelineno-0-6"></a>    <span class="n">long_name</span><span class="p">:</span> <span class="n"><span title="str">str</span></span><span class="p">,</span>
-<a id="__codelineno-0-7" name="__codelineno-0-7" href="#__codelineno-0-7"></a>    <span class="n">units</span><span class="p">:</span> <span class="n"><span title="str">str</span></span> <span class="o">|</span> <span class="kc">None</span> <span class="o">=</span> <span class="kc">None</span><span class="p">,</span>
-<a id="__codelineno-0-8" name="__codelineno-0-8" href="#__codelineno-0-8"></a>    <span class="n">dims</span><span class="p">:</span> <span class="n"><span title="tuple">tuple</span></span><span class="p">[</span><span class="n"><span title="str">str</span></span><span class="p">,</span> <span class="o">...</span><span class="p">]</span> <span class="o">|</span> <span class="n"><span title="str">str</span></span> <span class="o">|</span> <span class="kc">None</span> <span class="o">=</span> <span class="kc">None</span><span class="p">,</span>
-<a id="__codelineno-0-9" name="__codelineno-0-9" href="#__codelineno-0-9"></a>    <span class="n">coord_factories</span><span class="p">:</span> <span class="n"><span title="striqt.analysis.lib.typing.Iterable">Iterable</span></span><span class="p">[</span><span class="n"><span title="striqt.analysis.lib.typing.CoordFunc">CoordFunc</span></span><span class="p">]</span>
-<a id="__codelineno-0-10" name="__codelineno-0-10" href="#__codelineno-0-10"></a>    <span class="o">|</span> <span class="n"><span title="striqt.analysis.lib.typing.CoordFunc">CoordFunc</span></span>
-<a id="__codelineno-0-11" name="__codelineno-0-11" href="#__codelineno-0-11"></a>    <span class="o">|</span> <span class="kc">None</span> <span class="o">=</span> <span class="kc">None</span><span class="p">,</span>
-<a id="__codelineno-0-12" name="__codelineno-0-12" href="#__codelineno-0-12"></a>    <span class="n">depends</span><span class="p">:</span> <span class="n"><span title="striqt.analysis.lib.typing.Iterable">Iterable</span></span><span class="p">[</span><span class="n"><span title="typing.Callable">Callable</span></span><span class="p">]</span> <span class="o">|</span> <span class="n"><span title="typing.Callable">Callable</span></span> <span class="o">=</span> <span class="p">(),</span>
-<a id="__codelineno-0-13" name="__codelineno-0-13" href="#__codelineno-0-13"></a>    <span class="n">caches</span><span class="p">:</span> <span class="n"><span title="striqt.analysis.lib.typing.Iterable">Iterable</span></span><span class="p">[</span><span class="n"><span title="striqt.analysis.lib.register.KwArgCache">KwArgCache</span></span><span class="p">]</span> <span class="o">|</span> <span class="n"><span title="striqt.analysis.lib.register.KwArgCache">KwArgCache</span></span> <span class="o">|</span> <span class="kc">None</span> <span class="o">=</span> <span class="kc">None</span><span class="p">,</span>
-<a id="__codelineno-0-14" name="__codelineno-0-14" href="#__codelineno-0-14"></a>    <span class="n">store_compressed</span><span class="p">:</span> <span class="n"><span title="bool">bool</span></span> <span class="o">=</span> <span class="kc">True</span><span class="p">,</span>
-<a id="__codelineno-0-15" name="__codelineno-0-15" href="#__codelineno-0-15"></a>    <span class="n">prefer_filtered</span><span class="p">:</span> <span class="n"><span title="bool">bool</span></span> <span class="o">=</span> <span class="kc">True</span><span class="p">,</span>
-<a id="__codelineno-0-16" name="__codelineno-0-16" href="#__codelineno-0-16"></a>    <span class="n">prefer_aligned</span><span class="p">:</span> <span class="n"><span title="bool">bool</span></span> <span class="o">=</span> <span class="kc">True</span><span class="p">,</span>
-<a id="__codelineno-0-17" name="__codelineno-0-17" href="#__codelineno-0-17"></a>    <span class="n">validate</span><span class="p">:</span> <span class="n"><span title="striqt.analysis.lib.register.AnalysisValidator">AnalysisValidator</span></span> <span class="o">|</span> <span class="kc">None</span> <span class="o">=</span> <span class="kc">None</span><span class="p">,</span>
-<a id="__codelineno-0-18" name="__codelineno-0-18" href="#__codelineno-0-18"></a>    <span class="n">tolerance</span><span class="p">:</span> <span class="n"><span title="striqt.analysis.lib.register.AnalysisTolerance">AnalysisTolerance</span></span> <span class="o">|</span> <span class="kc">None</span> <span class="o">=</span> <span class="kc">None</span><span class="p">,</span>
-<a id="__codelineno-0-19" name="__codelineno-0-19" href="#__codelineno-0-19"></a><span class="p">)</span> <span class="o">-&gt;</span> <span class="n"><span title="striqt.analysis.lib.typing.AnalysisFuncWrapper">AnalysisFuncWrapper</span></span><span class="p">[</span><span class="n"><span title="striqt.analysis.lib.typing.P">P</span></span><span class="p">]</span>
-</code></pre></div>
-
-    <div class="doc doc-contents ">
-
-        <p>register the decorated function as the measurement configured by <code>spec_type</code>.</p>
-<p>The returned decorator adds an entry to this registry. The decorated function
-is called as <code>func(x, capture, **spec.to_dict())</code> with <code>x</code> an array of
-shape (port, sample). The function returns an array with a leading port axis
-followed by <code>dims</code>, or an <code>(array, attrs)</code> tuple. The returned wrapper is
-called as <code>wrapper(iq, capture, as_xarray=True, **kwargs)</code> with the fields
-of <code>spec_type</code> as keywords. The <code>__signature__</code> of the wrapper is filled from
-<code>spec_type</code>. The docstring placeholders are filled at registration:
-<code>{args}</code> from the fields of <code>spec_type</code>, <code>{dtype}</code> from <code>dtype</code>,
-<code>{dims}</code> with the dimension names of the output (<code>port</code> first),
-<code>{coords}</code> with one bullet per <code>coord_factories</code> entry, and <code>{attrs}</code>
-with one bullet per registered attr other than <code>standard_name</code> and
-<code>long_name</code>.</p>
-<p>An array <code>iq</code> is passed to the function as <code>x</code>. From an <code>AcquiredIQ</code>, <code>x</code> is
-the waveform that <code>AcquiredIQ.preprocess</code> selects for <code>prefer_filtered</code> and
-<code>prefer_aligned</code>. <code>validate</code> runs before the IQ is read and raises
-<code>specs.helpers.SpecValidationError</code> on a rejected combination. A <code>units</code> in
-a power form (<code>striqt.waveform.units.DB_POWER</code>, <code>POWER</code>, or <code>AMPLITUDE</code>) is
-resolved into the <code>power_units</code> of the acquisition when the output is built.
-A literal unit such as the ratio <code>'dB'</code> is stored as written. The fields of
-the spec and the attrs returned by the function are added to the registered
-attrs, and a key set in both takes the value from the function.</p>
-<p>The wrapper returns, by <code>as_xarray</code>:</p>
-<ul>
-<li><code>True</code>: an <code>xarray.DataArray</code> with a leading <code>port</code> dimension</li>
-<li><code>'delayed'</code>: a <code>DelayedDataArray</code></li>
-<li><code>False</code>: the <code>(array, attrs)</code> pair</li>
-</ul>
-
-
-<p><span class="doc-section-title">Parameters:</span></p>
-    <ul>
-        <li class="doc-section-item field-body">
-            <b><code>spec_type</code></b>
-              (<code><span title="type">type</span>[<a class="autorefs autorefs-internal" title="            Analysis (striqt.analysis.specs.Analysis)" href="specs/#striqt.analysis.specs.Analysis">Analysis</a>]</code>)
-          –
-          <div class="doc-md-description">
-            <p>the <code>specs.Analysis</code> subclass with the keyword arguments of
-the measurement as fields, registered once</p>
-          </div>
-        </li>
-        <li class="doc-section-item field-body">
-            <b><code>dtype</code></b>
-              (<code><span title="str">str</span></code>)
-          –
-          <div class="doc-md-description">
-            <p>numpy dtype name of the output array</p>
-          </div>
-        </li>
-        <li class="doc-section-item field-body">
-            <b><code>standard_name</code></b>
-              (<code><span title="str">str</span></code>)
-          –
-          <div class="doc-md-description">
-            <p>the short noun phrase that names the output on an axis,
-stored as the <code>standard_name</code> attr</p>
-          </div>
-        </li>
-        <li class="doc-section-item field-body">
-            <b><code>long_name</code></b>
-              (<code><span title="str">str</span></code>)
-          –
-          <div class="doc-md-description">
-            <p>the sentence-case title of the measurement for a plot or a
-menu, stored as the <code>long_name</code> attr</p>
-          </div>
-        </li>
-        <li class="doc-section-item field-body">
-            <b><code>units</code></b>
-              (<code><span title="str">str</span> | None</code>, default:
-                  <code>None</code>
-)
-          –
-          <div class="doc-md-description">
-            <p>the units of the output values, stored as the <code>units</code> attr, or
-None for a dimensionless output</p>
-          </div>
-        </li>
-        <li class="doc-section-item field-body">
-            <b><code>dims</code></b>
-              (<code><span title="tuple">tuple</span>[<span title="str">str</span>, ...] | <span title="str">str</span> | None</code>, default:
-                  <code>None</code>
-)
-          –
-          <div class="doc-md-description">
-            <p>the dimension names of the output axes after <code>port</code>, or None for
-the dimensions that <code>coord_factories</code> declare, in order</p>
-          </div>
-        </li>
-        <li class="doc-section-item field-body">
-            <b><code>coord_factories</code></b>
-              (<code><span title="striqt.analysis.lib.typing.Iterable">Iterable</span>[<span title="striqt.analysis.lib.typing.CoordFunc">CoordFunc</span>] | <span title="striqt.analysis.lib.typing.CoordFunc">CoordFunc</span> | None</code>, default:
-                  <code>None</code>
-)
-          –
-          <div class="doc-md-description">
-            <p>functions registered with <code>coordinates</code> that produce the
-coordinate values along <code>dims</code> from <code>(capture, spec)</code></p>
-          </div>
-        </li>
-        <li class="doc-section-item field-body">
-            <b><code>depends</code></b>
-              (<code><span title="striqt.analysis.lib.typing.Iterable">Iterable</span>[<span title="typing.Callable">Callable</span>] | <span title="typing.Callable">Callable</span></code>, default:
-                  <code>()</code>
-)
-          –
-          <div class="doc-md-description">
-            <p>measurements with an intermediate that this measurement reuses,
-recorded on the <code>AnalysisInfo</code> entry and not otherwise read</p>
-          </div>
-        </li>
-        <li class="doc-section-item field-body">
-            <b><code>caches</code></b>
-              (<code><span title="striqt.analysis.lib.typing.Iterable">Iterable</span>[<span title="striqt.analysis.lib.register.KwArgCache">KwArgCache</span>] | <span title="striqt.analysis.lib.register.KwArgCache">KwArgCache</span> | None</code>, default:
-                  <code>None</code>
-)
-          –
-          <div class="doc-md-description">
-            <p>the <code>KwArgCache</code> instances that <code>cache_context</code> enables for one
-capture, shared with the other measurements that list the same cache</p>
-          </div>
-        </li>
-        <li class="doc-section-item field-body">
-            <b><code>store_compressed</code></b>
-              (<code><span title="bool">bool</span></code>, default:
-                  <code>True</code>
-)
-          –
-          <div class="doc-md-description">
-            <p>False to store the output uncompressed in zarr</p>
-          </div>
-        </li>
-        <li class="doc-section-item field-body">
-            <b><code>prefer_filtered</code></b>
-              (<code><span title="bool">bool</span></code>, default:
-                  <code>True</code>
-)
-          –
-          <div class="doc-md-description">
-            <p>False to measure the waveform before the
-<code>analysis_bandwidth</code> low-pass, where one is applied</p>
-          </div>
-        </li>
-        <li class="doc-section-item field-body">
-            <b><code>prefer_aligned</code></b>
-              (<code><span title="bool">bool</span></code>, default:
-                  <code>True</code>
-)
-          –
-          <div class="doc-md-description">
-            <p>False to measure the waveform before the signal-trigger
-shift, where one is applied. A <code>signal_trigger</code> measurement must set
-False</p>
-          </div>
-        </li>
-        <li class="doc-section-item field-body">
-            <b><code>validate</code></b>
-              (<code><span title="striqt.analysis.lib.register.AnalysisValidator">AnalysisValidator</span> | None</code>, default:
-                  <code>None</code>
-)
-          –
-          <div class="doc-md-description">
-            <p>a function of <code>(capture, spec)</code> that raises on a rejected
-combination without reading IQ, called with the
-<code>specs.AnalysisCapture</code> projection of the capture</p>
-          </div>
-        </li>
-        <li class="doc-section-item field-body">
-            <b><code>tolerance</code></b>
-              (<code><span title="striqt.analysis.lib.register.AnalysisTolerance">AnalysisTolerance</span> | None</code>, default:
-                  <code>None</code>
-)
-          –
-          <div class="doc-md-description">
-            <p>a function of <code>(capture, spec, *, array_backend,
-input_error)</code> that returns the <code>specs.Tolerance</code> of the output
-without reading IQ</p>
-          </div>
-        </li>
-    </ul>
-
-
-<p><span class="doc-section-title">Returns:</span></p>
-    <ul>
-        <li class="doc-section-item field-body">
-              <code><span title="striqt.analysis.lib.typing.AnalysisFuncWrapper">AnalysisFuncWrapper</span>[<span title="striqt.analysis.lib.typing.P">P</span>]</code>
-          –
-          <div class="doc-md-description">
-            <p>a decorator that registers the decorated function and returns the wrapper</p>
-          </div>
-        </li>
-    </ul>
-
-
-<p><span class="doc-section-title">Raises:</span></p>
-    <ul>
-        <li class="doc-section-item field-body">
-              <code><span title="ValueError">ValueError</span></code>
-            –
-          <div class="doc-md-description">
-            <p>when <code>spec_type</code> is already registered</p>
-          </div>
-        </li>
-        <li class="doc-section-item field-body">
-              <code><span title="TypeError">TypeError</span></code>
-            –
-          <div class="doc-md-description">
-            <p>when a <code>coord_factories</code> entry is not callable; from the
-returned decorator, when the function name is already registered or
-when <code>caches</code> contains something other than <code>KwArgCache</code> instances</p>
-          </div>
-        </li>
-    </ul>
-
-
-    </div>
-
-</div>
-
-<div class="doc doc-object doc-function">
-
-
-<h4 id="striqt.analysis.AnalysisRegistry.validate" class="doc doc-heading">
-<code class="doc-symbol doc-symbol-heading doc-symbol-method"></code>            <span class="doc doc-object-name doc-function-name">validate</span>
-
-
-<a href="#striqt.analysis.AnalysisRegistry.validate" class="headerlink" title="Permanent link">&para;</a></h4>
-<div class="doc-signature highlight"><pre><span></span><code><a id="__codelineno-0-1" name="__codelineno-0-1" href="#__codelineno-0-1"></a><span class="nf">validate</span><span class="p">(</span><span class="n">capture</span><span class="p">:</span> <span class="n"><a class="autorefs autorefs-internal" title="            Capture (striqt.analysis.specs.Capture)" href="specs/#striqt.analysis.specs.Capture">Capture</a></span><span class="p">,</span> <span class="n">analysis</span><span class="p">:</span> <span class="n"><a class="autorefs autorefs-internal" title="            AnalysisGroup (striqt.analysis.specs.AnalysisGroup)" href="specs/#striqt.analysis.specs.AnalysisGroup">AnalysisGroup</a></span><span class="p">)</span> <span class="o">-&gt;</span> <span class="kc">None</span>
-</code></pre></div>
-
-    <div class="doc doc-contents ">
-
-        <p>check each measurement in <code>analysis</code> against <code>capture</code> without IQ.</p>
-<p>Measurements left unset in <code>analysis</code>, those with a spec type that has no
-fields, and those registered without a <code>validate=</code> function are skipped.
-Results are cached on the <code>specs.AnalysisCapture</code> projection of <code>capture</code>.
-Captures equal in that projection share one entry.</p>
-
-
-<p><span class="doc-section-title">Raises:</span></p>
-    <ul>
-        <li class="doc-section-item field-body">
-              <code><a class="autorefs autorefs-internal" title="            SpecValidationError (striqt.analysis.specs.helpers.SpecValidationError)" href="../sensor/specs/#striqt.sensor.specs.SpecValidationError">SpecValidationError</a></code>
-            –
-          <div class="doc-md-description">
-            <p>on the first invalid combination,
-with a field path rooted at <code>$.analysis</code></p>
-          </div>
-        </li>
-    </ul>
-
-
-    </div>
-
-</div>
-
-<div class="doc doc-object doc-function">
-
-
-<h4 id="striqt.analysis.AnalysisRegistry.tolerances" class="doc doc-heading">
-<code class="doc-symbol doc-symbol-heading doc-symbol-method"></code>            <span class="doc doc-object-name doc-function-name">tolerances</span>
-
-
-<a href="#striqt.analysis.AnalysisRegistry.tolerances" class="headerlink" title="Permanent link">&para;</a></h4>
-<div class="doc-signature highlight"><pre><span></span><code><a id="__codelineno-0-1" name="__codelineno-0-1" href="#__codelineno-0-1"></a><span class="nf">tolerances</span><span class="p">(</span>
-<a id="__codelineno-0-2" name="__codelineno-0-2" href="#__codelineno-0-2"></a>    <span class="n">capture</span><span class="p">:</span> <span class="n"><a class="autorefs autorefs-internal" title="            Capture (striqt.analysis.specs.Capture)" href="specs/#striqt.analysis.specs.Capture">Capture</a></span><span class="p">,</span>
-<a id="__codelineno-0-3" name="__codelineno-0-3" href="#__codelineno-0-3"></a>    <span class="n">analysis</span><span class="p">:</span> <span class="n"><a class="autorefs autorefs-internal" title="            AnalysisGroup (striqt.analysis.specs.AnalysisGroup)" href="specs/#striqt.analysis.specs.AnalysisGroup">AnalysisGroup</a></span><span class="p">,</span>
-<a id="__codelineno-0-4" name="__codelineno-0-4" href="#__codelineno-0-4"></a>    <span class="o">*</span><span class="p">,</span>
-<a id="__codelineno-0-5" name="__codelineno-0-5" href="#__codelineno-0-5"></a>    <span class="n">array_backend</span><span class="p">:</span> <span class="n"><span title="striqt.waveform.lib.typing.ArrayBackend">ArrayBackend</span></span> <span class="o">=</span> <span class="s1">'numpy'</span><span class="p">,</span>
-<a id="__codelineno-0-6" name="__codelineno-0-6" href="#__codelineno-0-6"></a>    <span class="n">input_error</span><span class="p">:</span> <span class="n"><span title="float">float</span></span> <span class="o">=</span> <span class="mf">0.0</span><span class="p">,</span>
-<a id="__codelineno-0-7" name="__codelineno-0-7" href="#__codelineno-0-7"></a><span class="p">)</span> <span class="o">-&gt;</span> <span class="n"><span title="dict">dict</span></span><span class="p">[</span><span class="n"><span title="str">str</span></span><span class="p">,</span> <span class="n"><a class="autorefs autorefs-internal" title="            Tolerance (striqt.analysis.specs.Tolerance)" href="specs/#striqt.analysis.specs.Tolerance">Tolerance</a></span><span class="p">]</span>
-</code></pre></div>
-
-    <div class="doc doc-contents ">
-
-        <p>return the roundoff error budget of each measurement in <code>analysis</code>.</p>
-<p>Results are cached on the <code>specs.AnalysisCapture</code> projection of <code>capture</code>.</p>
-
-
-<p><span class="doc-section-title">Parameters:</span></p>
-    <ul>
-        <li class="doc-section-item field-body">
-            <b><code>array_backend</code></b>
-              (<code><span title="striqt.waveform.lib.typing.ArrayBackend">ArrayBackend</span></code>, default:
-                  <code>&#39;numpy&#39;</code>
-)
-          –
-          <div class="doc-md-description">
-            <p>the array namespace of the measurement evaluation, which
-selects the roundoff model</p>
-          </div>
-        </li>
-        <li class="doc-section-item field-body">
-            <b><code>input_error</code></b>
-              (<code><span title="float">float</span></code>, default:
-                  <code>0.0</code>
-)
-          –
-          <div class="doc-md-description">
-            <p>relative rms amplitude error already present in the IQ
-handed to the measurements, as a ratio</p>
-          </div>
-        </li>
-    </ul>
-
-
-<p><span class="doc-section-title">Returns:</span></p>
-    <ul>
-        <li class="doc-section-item field-body">
-              <code><span title="dict">dict</span>[<span title="str">str</span>, <a class="autorefs autorefs-internal" title="            Tolerance (striqt.analysis.specs.Tolerance)" href="specs/#striqt.analysis.specs.Tolerance">Tolerance</a>]</code>
-          –
-          <div class="doc-md-description">
-            <p>a dict of <code>specs.Tolerance</code> keyed by measurement name, omitting the</p>
-          </div>
-        </li>
-        <li class="doc-section-item field-body">
-              <code><span title="dict">dict</span>[<span title="str">str</span>, <a class="autorefs autorefs-internal" title="            Tolerance (striqt.analysis.specs.Tolerance)" href="specs/#striqt.analysis.specs.Tolerance">Tolerance</a>]</code>
-          –
-          <div class="doc-md-description">
-            <p>measurements left unset in <code>analysis</code>, those with a spec type that has</p>
-          </div>
-        </li>
-        <li class="doc-section-item field-body">
-              <code><span title="dict">dict</span>[<span title="str">str</span>, <a class="autorefs autorefs-internal" title="            Tolerance (striqt.analysis.specs.Tolerance)" href="specs/#striqt.analysis.specs.Tolerance">Tolerance</a>]</code>
-          –
-          <div class="doc-md-description">
-            <p>no fields, and those registered without a <code>tolerance=</code> function</p>
-          </div>
-        </li>
-    </ul>
-
-
-    </div>
-
-</div>
-
-
-
-  </div>
-
-    </div>
-
-</div>
-
-<div class="doc doc-object doc-class">
-
-
-
 <h3 id="striqt.analysis.EvaluationOptions" class="doc doc-heading">
 <code class="doc-symbol doc-symbol-heading doc-symbol-class"></code>            <span class="doc doc-object-name doc-class-name">EvaluationOptions</span>
 
@@ -2183,7 +1785,7 @@ handed to the measurements, as a ratio</p>
 
 
 
-        <p>the result type and registry for one evaluation of an analysis group.</p>
+        <p>the result type and copy policy for one evaluation of an analysis group.</p>
 
 
 <p><span class="doc-section-title">Raises:</span></p>
@@ -2245,30 +1847,6 @@ in the array namespace of the input</p>
 
 
 
-<h4 id="striqt.analysis.EvaluationOptions.registry" class="doc doc-heading">
-<code class="doc-symbol doc-symbol-heading doc-symbol-attribute"></code>            <span class="doc doc-object-name doc-attribute-name">registry</span>
-
-
-  <span class="doc doc-labels">
-      <small class="doc doc-label doc-label-instance-attribute"><code>instance-attribute</code></small>
-  </span>
-
-<a href="#striqt.analysis.EvaluationOptions.registry" class="headerlink" title="Permanent link">&para;</a></h4>
-<div class="doc-signature highlight"><pre><span></span><code><a id="__codelineno-0-1" name="__codelineno-0-1" href="#__codelineno-0-1"></a><span class="n">registry</span><span class="p">:</span> <span class="n">AnalysisRegistry</span>
-</code></pre></div>
-
-    <div class="doc doc-contents ">
-
-        <p>the registry that supplies the measurement function of each spec type</p>
-
-    </div>
-
-</div>
-
-<div class="doc doc-object doc-attribute">
-
-
-
 <h4 id="striqt.analysis.EvaluationOptions.block_each" class="doc doc-heading">
 <code class="doc-symbol doc-symbol-heading doc-symbol-attribute"></code>            <span class="doc doc-object-name doc-attribute-name">block_each</span>
 
@@ -2284,9 +1862,8 @@ in the array namespace of the input</p>
 
     <div class="doc doc-contents ">
 
-        <p>True copies each result to numpy as the measurement returns, False after
-the last measurement. The field is read when <code>as_xarray</code> is <code>True</code> or
-<code>'delayed'</code>.</p>
+        <p>when each result is copied to numpy: True as each measurement returns, False
+after the last measurement; not read when <code>as_xarray</code> is <code>False</code></p>
 
     </div>
 
@@ -2311,8 +1888,8 @@ the last measurement. The field is read when <code>as_xarray</code> is <code>Tru
 
     <div class="doc doc-contents ">
 
-        <p>the name of the leading dimension of each <code>xarray.DataArray</code> when
-<code>as_xarray</code> is <code>True</code>. That dimension indexes the port axis of the input.</p>
+        <p>the names of the leading dimensions of each <code>xarray.DataArray</code>, which index
+the leading axes of the input; read only when <code>as_xarray</code> is <code>True</code></p>
 
     </div>
 
@@ -2508,11 +2085,7 @@ over the unaligned waveform</p>
 
 
 <a href="#striqt.analysis.Trigger" class="headerlink" title="Permanent link">&para;</a></h3>
-<div class="doc-signature highlight"><pre><span></span><code><a id="__codelineno-0-1" name="__codelineno-0-1" href="#__codelineno-0-1"></a><span class="nf">Trigger</span><span class="p">(</span>
-<a id="__codelineno-0-2" name="__codelineno-0-2" href="#__codelineno-0-2"></a>    <span class="n">name_or_func</span><span class="p">:</span> <span class="n"><span title="str">str</span></span> <span class="o">|</span> <span class="n"><span title="typing.Callable">Callable</span></span><span class="p">,</span>
-<a id="__codelineno-0-3" name="__codelineno-0-3" href="#__codelineno-0-3"></a>    <span class="n">spec</span><span class="p">:</span> <span class="n"><a class="autorefs autorefs-internal" title="            Analysis (striqt.analysis.specs.Analysis)" href="specs/#striqt.analysis.specs.Analysis">Analysis</a></span><span class="p">,</span>
-<a id="__codelineno-0-4" name="__codelineno-0-4" href="#__codelineno-0-4"></a>    <span class="n">registry</span><span class="p">:</span> <span class="n"><a class="autorefs autorefs-internal" title="            AnalysisRegistry (striqt.analysis.lib.register.AnalysisRegistry)" href="./#striqt.analysis.AnalysisRegistry">AnalysisRegistry</a></span><span class="p">,</span>
-<a id="__codelineno-0-5" name="__codelineno-0-5" href="#__codelineno-0-5"></a><span class="p">)</span>
+<div class="doc-signature highlight"><pre><span></span><code><a id="__codelineno-0-1" name="__codelineno-0-1" href="#__codelineno-0-1"></a><span class="nf">Trigger</span><span class="p">(</span><span class="n">name_or_func</span><span class="p">:</span> <span class="n"><span title="str">str</span></span> <span class="o">|</span> <span class="n"><span title="typing.Callable">Callable</span></span><span class="p">,</span> <span class="n">spec</span><span class="p">:</span> <span class="n"><a class="autorefs autorefs-internal" title="            Analysis (striqt.analysis.specs.Analysis)" href="specs/#striqt.analysis.specs.Analysis">Analysis</a></span><span class="p">)</span>
 </code></pre></div>
 
     <div class="doc doc-contents ">
@@ -2520,10 +2093,9 @@ over the unaligned waveform</p>
 
 
         <p>a signal trigger bound to the measurement spec that locates the trigger event.</p>
-<p>Construction requires the name or function of a trigger registered in <code>registry</code>
-and an instance of the measurement spec type registered with it; <code>from_spec</code>
-takes the spec from the matching field of an <code>AnalysisGroup</code>. An instance
-evaluates the measurement and returns the sample index of the trigger event.</p>
+<p>Construction requires the name or function of a registered trigger and an
+instance of the measurement spec type registered with that trigger. A call
+evaluates the measurement on the IQ of one capture and returns the output array.</p>
 
 
 
@@ -2620,6 +2192,14 @@ evaluates the measurement and returns the sample index of the trigger event.</p>
 
         <p>evaluate the enabled measurements of <code>spec</code> on the IQ waveform.</p>
 <p>A measurement with a spec type that has no fields is skipped.</p>
+<p><code>options.as_xarray</code> selects one of 3 result types:</p>
+<ul>
+<li><code>True</code>: an <code>xarray.Dataset</code> of the measurements, with the <code>capture</code>
+  fields as attrs and <code>options.expand_dims</code> as the leading dimensions</li>
+<li><code>'delayed'</code>: a dict of <code>DelayedDataArray</code> keyed by measurement name</li>
+<li><code>False</code>: a dict of bare arrays keyed by measurement name, in the array
+  namespace of <code>iq</code></li>
+</ul>
 
 
 <p><span class="doc-section-title">Parameters:</span></p>
@@ -2634,8 +2214,8 @@ evaluates the measurement and returns the sample index of the trigger event.</p>
    (striqt.analysis.lib.dataarrays.AcquiredIQ)" href="./#striqt.analysis.AcquiredIQ">AcquiredIQ</a></code>)
           –
           <div class="doc-md-description">
-            <p>the waveform with shape (port, sample), or an <code>AcquiredIQ</code> from which
-each measurement selects the conditioned waveform</p>
+            <p>an array of IQ samples with shape (port, sample), or an <code>AcquiredIQ</code>
+from which each measurement selects the conditioned waveform</p>
           </div>
         </li>
         <li class="doc-section-item field-body">
@@ -2643,8 +2223,8 @@ each measurement selects the conditioned waveform</p>
               (<code><a class="autorefs autorefs-internal" title="            AnalysisGroup (striqt.analysis.specs.AnalysisGroup)" href="specs/#striqt.analysis.specs.AnalysisGroup">AnalysisGroup</a></code>)
           –
           <div class="doc-md-description">
-            <p>an <code>AnalysisGroup</code> such as <code>specs.BuiltinAnalyses</code>, with the <code>None</code>
-fields skipped</p>
+            <p>the <code>AnalysisGroup</code> of measurement specs, e.g.,
+<code>specs.BuiltinAnalyses</code>; a field set to <code>None</code> is not evaluated</p>
           </div>
         </li>
         <li class="doc-section-item field-body">
@@ -2652,7 +2232,7 @@ fields skipped</p>
               (<code><a class="autorefs autorefs-internal" title="            Capture (striqt.analysis.specs.Capture)" href="specs/#striqt.analysis.specs.Capture">Capture</a></code>)
           –
           <div class="doc-md-description">
-            <p>the acquisition parameters of <code>iq</code></p>
+            <p>the acquisition parameters of the waveform in <code>iq</code></p>
           </div>
         </li>
         <li class="doc-section-item field-body">
@@ -2662,8 +2242,8 @@ fields skipped</p>
 )
           –
           <div class="doc-md-description">
-            <p>the result type and the registry, or <code>None</code> for the default
-registry with <code>as_xarray</code> <code>True</code></p>
+            <p>the result type and the copy policy, or <code>None</code> for
+<code>as_xarray</code> <code>True</code></p>
           </div>
         </li>
     </ul>
@@ -2675,36 +2255,14 @@ registry with <code>as_xarray</code> <code>True</code></p>
               <code><span title="striqt.analysis.lib.typing.Array">Array</span> | <span title="dict">dict</span>[<span title="str">str</span>, <span title="striqt.analysis.lib.typing.Array">Array</span>] | <span title="striqt.analysis.lib.util.xr.Dataset">Dataset</span> | <span title="dict">dict</span>[<span title="str">str</span>, <span title="striqt.analysis.lib.dataarrays.DelayedDataArray">DelayedDataArray</span>]</code>
           –
           <div class="doc-md-description">
-            <p>by <code>options.as_xarray</code>:</p>
+            <p>an <code>xarray.Dataset</code> with one data variable per measurement, or a dict</p>
           </div>
         </li>
         <li class="doc-section-item field-body">
               <code><span title="striqt.analysis.lib.typing.Array">Array</span> | <span title="dict">dict</span>[<span title="str">str</span>, <span title="striqt.analysis.lib.typing.Array">Array</span>] | <span title="striqt.analysis.lib.util.xr.Dataset">Dataset</span> | <span title="dict">dict</span>[<span title="str">str</span>, <span title="striqt.analysis.lib.dataarrays.DelayedDataArray">DelayedDataArray</span>]</code>
           –
           <div class="doc-md-description">
-            <ul>
-<li><code>True</code>: an <code>xarray.Dataset</code> of the measurements, with the <code>capture</code>
-fields as attrs and <code>options.expand_dims</code> as the leading dimension</li>
-</ul>
-          </div>
-        </li>
-        <li class="doc-section-item field-body">
-              <code><span title="striqt.analysis.lib.typing.Array">Array</span> | <span title="dict">dict</span>[<span title="str">str</span>, <span title="striqt.analysis.lib.typing.Array">Array</span>] | <span title="striqt.analysis.lib.util.xr.Dataset">Dataset</span> | <span title="dict">dict</span>[<span title="str">str</span>, <span title="striqt.analysis.lib.dataarrays.DelayedDataArray">DelayedDataArray</span>]</code>
-          –
-          <div class="doc-md-description">
-            <ul>
-<li><code>'delayed'</code>: a dict of <code>DelayedDataArray</code> keyed by measurement name</li>
-</ul>
-          </div>
-        </li>
-        <li class="doc-section-item field-body">
-              <code><span title="striqt.analysis.lib.typing.Array">Array</span> | <span title="dict">dict</span>[<span title="str">str</span>, <span title="striqt.analysis.lib.typing.Array">Array</span>] | <span title="striqt.analysis.lib.util.xr.Dataset">Dataset</span> | <span title="dict">dict</span>[<span title="str">str</span>, <span title="striqt.analysis.lib.dataarrays.DelayedDataArray">DelayedDataArray</span>]</code>
-          –
-          <div class="doc-md-description">
-            <ul>
-<li><code>False</code>: a dict of bare arrays keyed by measurement name, in the array
-namespace of <code>iq</code></li>
-</ul>
+            <p>keyed by measurement name</p>
           </div>
         </li>
     </ul>
@@ -2723,8 +2281,7 @@ namespace of <code>iq</code></li>
               <code><span title="KeyError">KeyError</span></code>
             –
           <div class="doc-md-description">
-            <p>when the spec type of an enabled field is not in
-<code>options.registry</code></p>
+            <p>when the spec type of an enabled field is not registered</p>
           </div>
         </li>
         <li class="doc-section-item field-body">

@@ -221,6 +221,8 @@
       
         
       
+        
+      
     
     
     
@@ -277,6 +279,8 @@
       
         
           
+        
+      
         
       
         
@@ -455,6 +459,8 @@
       
         
       
+        
+      
     
     
     
@@ -568,6 +574,33 @@
     
   
   Datasets
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+                
+              
+                
+                  
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../../../cli/studio/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+  Studio
 
     
   </span>
@@ -708,6 +741,8 @@
       
         
       
+        
+      
     
     
     
@@ -759,6 +794,33 @@
             </label>
             <ul class="md-nav__list" data-md-scrollfix>
               
+                
+              
+                
+                  
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../../analysis/register/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+  striqt.analysis.register
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
                 
               
                 
@@ -2925,23 +2987,11 @@ in progress; if False, the state at the time of the call is returned</p>
 
     <div class="doc doc-contents ">
 
-
-    </div>
-
-</div>
-
-<div class="doc doc-object doc-function">
-
-
-<h4 id="striqt.sensor.bindings.Controller.__del__" class="doc doc-heading">
-<code class="doc-symbol doc-symbol-heading doc-symbol-method"></code>            <span class="doc doc-object-name doc-function-name">__del__</span>
-
-
-<a href="#striqt.sensor.bindings.Controller.__del__" class="headerlink" title="Permanent link">&para;</a></h4>
-<div class="doc-signature highlight"><pre><span></span><code><a id="__codelineno-0-1" name="__codelineno-0-1" href="#__codelineno-0-1"></a><span class="nf">__del__</span><span class="p">()</span>
-</code></pre></div>
-
-    <div class="doc doc-contents ">
+        <p>close the backend and release the slot of the source spec.</p>
+<p>The first call closes the backend, and later calls return without effect.
+When <code>close</code> is never called, the finalizer closes the backend at garbage
+collection of the controller or at interpreter exit. The carryover held by
+the receive buffers is dropped.</p>
 
 
     </div>
@@ -2997,7 +3047,33 @@ in progress; if False, the state at the time of the call is returned</p>
 
     <div class="doc doc-contents ">
 
-        <p>sets or disables an analysis target to auto-select acquisition overlap</p>
+        <p>set the analysis group read by <code>acquire</code> in calls without <code>overlaps</code>.</p>
+
+
+<p><span class="doc-section-title">Parameters:</span></p>
+    <ul>
+        <li class="doc-section-item field-body">
+            <b><code>analysis</code></b>
+              (<code><a class="autorefs autorefs-internal" title="            AnalysisGroup (striqt.sensor.specs.AnalysisGroup)" href="../../analysis/specs/#striqt.analysis.specs.AnalysisGroup">AnalysisGroup</a> | None</code>)
+          –
+          <div class="doc-md-description">
+            <p>the group with the measurement spec of the signal trigger
+named by the source; None clears the group</p>
+          </div>
+        </li>
+    </ul>
+
+
+<p><span class="doc-section-title">Raises:</span></p>
+    <ul>
+        <li class="doc-section-item field-body">
+              <code><span title="TypeError">TypeError</span></code>
+            –
+          <div class="doc-md-description">
+            <p>if <code>analysis</code> is neither None nor an <code>AnalysisGroup</code></p>
+          </div>
+        </li>
+    </ul>
 
 
     </div>
@@ -3857,17 +3933,17 @@ The <code>__module__</code> of the returned class is the module of the caller.</
     <div class="doc doc-contents ">
 
         <p>bind the implementation classes of a sensor to spec types under <code>key</code>.</p>
-<p>The returned <code>Controller</code> subclass has the class attributes <code>sensor</code> (a
-<code>SensorBinding</code>) and <code>schema</code>. Its <code>sensor.sweep_spec_cls</code> is a subclass of the
-action spec type, tagged with <code>key</code> in the <code>sensor_binding</code> field. In that
-subclass, <code>source</code>, <code>peripherals</code>, <code>captures</code> (when the action declares the
-field), and <code>analysis</code> (when the action is a <code>Sweep</code>) are annotated with the
-types in <code>schema</code>. A sweep file with <code>sensor_binding</code> equal to <code>key</code> decodes to
-an instance of that subclass. The tagged subclass has the class attributes
-<code>sensor</code>, <code>schema</code>, <code>controller</code> (the returned class), and <code>sweep_cls</code> (the
-bound <code>Sweep</code> class with the same spec types, or the tagged subclass when the
-action is a <code>Sweep</code>). The tagged subclass of an unregistered binding is decoded
-only by explicit type.</p>
+<p>A sweep file with <code>sensor_binding</code> equal to <code>key</code> decodes to an instance of the
+tagged subclass when the binding is registered, and the tagged subclass of an
+unregistered binding is decoded only by explicit type.</p>
+<p>The tagged subclass has 4 class attributes:</p>
+<ul>
+<li><code>sensor</code>: the <code>SensorBinding</code> with the tagged subclass as <code>sweep_spec_cls</code></li>
+<li><code>schema</code>: the <code>schema</code> argument</li>
+<li><code>controller</code>: the returned class</li>
+<li><code>sweep_cls</code>: the bound <code>Sweep</code> class with the same spec types, or the tagged
+  subclass when the action spec type is a <code>Sweep</code> subclass</li>
+</ul>
 
 
 <p><span class="doc-section-title">Parameters:</span></p>
@@ -3890,8 +3966,7 @@ only by explicit type.</p>
    (striqt.sensor.lib.bindings.Sensor)" href="./#striqt.sensor.bindings.Sensor">Sensor</a>[<span title="striqt.sensor.lib.bindings.TS2">TS2</span>, <span title="striqt.sensor.lib.bindings.TP2">TP2</span>, <span title="striqt.sensor.lib.bindings.TC2">TC2</span>]</code>)
           –
           <div class="doc-md-description">
-            <p>the implementation classes; the <code>sensor</code> of a registered controller
-selects the same hardware for the action in <code>schema</code></p>
+            <p>the source backend class and the peripherals class of the binding</p>
           </div>
         </li>
         <li class="doc-section-item field-body">
@@ -3904,8 +3979,8 @@ selects the same hardware for the action in <code>schema</code></p>
    (striqt.sensor.specs.Schema)" href="../specs/#striqt.sensor.specs.Schema">Schema</a>[<span title="striqt.sensor.lib.typing.SS">SS</span>, <span title="striqt.sensor.lib.typing.SP">SP</span>, <span title="striqt.sensor.lib.typing.SC">SC</span>, <span title="striqt.sensor.lib.typing.SA">SA</span>, <span title="striqt.sensor.lib.typing.PS">PS</span>, <span title="striqt.sensor.lib.typing.PC">PC</span>]</code>)
           –
           <div class="doc-md-description">
-            <p>the spec types; <code>schema.action</code> selects the action spec type and
-<code>schema.analysis</code> the analysis group</p>
+            <p>the spec types of the source, the peripherals, the captures, and
+the analysis group</p>
           </div>
         </li>
         <li class="doc-section-item field-body">
@@ -3916,8 +3991,8 @@ selects the same hardware for the action in <code>schema</code></p>
           –
           <div class="doc-md-description">
             <p>if True, the binding is registered under <code>key</code> for
-<code>get_controller</code>, and the tagged subclass is added to the union that
-<code>get_tagged_sweep_type</code> returns</p>
+<code>get_controller</code>, and the tagged subclass is added to the union
+returned by <code>get_tagged_sweep_type</code></p>
           </div>
         </li>
         <li class="doc-section-item field-body">
@@ -3927,8 +4002,27 @@ selects the same hardware for the action in <code>schema</code></p>
 )
           –
           <div class="doc-md-description">
-            <p>the <code>__module__</code> of the returned class; the module of the caller
-when None</p>
+            <p>the <code>__module__</code> of the returned class; None selects the module of
+the caller</p>
+          </div>
+        </li>
+    </ul>
+
+
+<p><span class="doc-section-title">Returns:</span></p>
+    <ul>
+        <li class="doc-section-item field-body">
+              <code><span title="type">type</span>[<a class="autorefs autorefs-internal" title="            Controller (striqt.sensor.lib.controller.Controller)" href="./#striqt.sensor.bindings.Controller">Controller</a>[<span title="striqt.sensor.lib.typing.SS">SS</span>, <span title="striqt.sensor.lib.typing.SP">SP</span>, <span title="striqt.sensor.lib.typing.SC">SC</span>, <span title="striqt.sensor.lib.typing.SA">SA</span>, <span title="striqt.sensor.lib.typing.PS">PS</span>, <span title="striqt.sensor.lib.typing.PC">PC</span>]]</code>
+          –
+          <div class="doc-md-description">
+            <p>a <code>Controller</code> subclass with the <code>sensor</code> and <code>schema</code> class attributes of</p>
+          </div>
+        </li>
+        <li class="doc-section-item field-body">
+              <code><span title="type">type</span>[<a class="autorefs autorefs-internal" title="            Controller (striqt.sensor.lib.controller.Controller)" href="./#striqt.sensor.bindings.Controller">Controller</a>[<span title="striqt.sensor.lib.typing.SS">SS</span>, <span title="striqt.sensor.lib.typing.SP">SP</span>, <span title="striqt.sensor.lib.typing.SC">SC</span>, <span title="striqt.sensor.lib.typing.SA">SA</span>, <span title="striqt.sensor.lib.typing.PS">PS</span>, <span title="striqt.sensor.lib.typing.PC">PC</span>]]</code>
+          –
+          <div class="doc-md-description">
+            <p>the tagged subclass</p>
           </div>
         </li>
     </ul>
@@ -3940,11 +4034,12 @@ when None</p>
               <code><span title="TypeError">TypeError</span></code>
             –
           <div class="doc-md-description">
-            <p>if <code>sensor</code> or <code>schema</code> has the wrong type, if <code>key</code> is already
-registered, if <code>sensor.sweep_spec_cls</code> and <code>schema.action</code> name
-different non-default types, if the <code>check_schema</code> of the action type
-rejects <code>schema</code>, or if a field of <code>schema.analysis</code> is not a
-registered measurement</p>
+            <p>if <code>sensor</code> is not a <code>Sensor</code> or <code>schema</code> is not a <code>Schema</code>, if
+<code>register</code> is True and <code>key</code> is already registered, if
+<code>sensor</code> is not a <code>SensorBinding</code> and <code>sensor.sweep_spec_cls</code> and
+<code>schema.action</code> are different types other than <code>specs.Sweep</code>, if the
+<code>check_schema</code> of the action spec type rejects <code>schema</code>, or if a field
+of <code>schema.analysis</code> is not a registered measurement</p>
           </div>
         </li>
     </ul>

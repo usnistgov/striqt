@@ -221,6 +221,8 @@
       
         
       
+        
+      
     
     
     
@@ -277,6 +279,8 @@
       
         
           
+        
+      
         
       
         
@@ -455,6 +459,8 @@
       
         
       
+        
+      
     
     
     
@@ -568,6 +574,33 @@
     
   
   Datasets
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+                
+              
+                
+                  
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../../cli/studio/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+  Studio
 
     
   </span>
@@ -708,6 +741,8 @@
       
         
       
+        
+      
     
     
     
@@ -759,6 +794,33 @@
             </label>
             <ul class="md-nav__list" data-md-scrollfix>
               
+                
+              
+                
+                  
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../analysis/register/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+  striqt.analysis.register
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
                 
               
                 
@@ -1246,6 +1308,17 @@
 </li>
       
         <li class="md-nav__item">
+  <a href="#striqt.sensor.read_spec" class="md-nav__link">
+    <span class="md-ellipsis">
+      <span class="md-typeset">
+        <code class="doc-symbol doc-symbol-toc doc-symbol-function"></code>&nbsp;read_spec
+      </span>
+    </span>
+  </a>
+  
+</li>
+      
+        <li class="md-nav__item">
   <a href="#striqt.sensor.read_yaml_spec" class="md-nav__link">
     <span class="md-ellipsis">
       <span class="md-typeset">
@@ -1473,20 +1546,17 @@ rejects <code>captures</code></p>
 <a id="__codelineno-0-3" name="__codelineno-0-3" href="#__codelineno-0-3"></a>    <span class="n">spec_path</span><span class="p">:</span> <span class="n"><span title="str">str</span></span> <span class="o">|</span> <span class="n"><span title="pathlib.Path">Path</span></span> <span class="o">|</span> <span class="kc">None</span> <span class="o">=</span> <span class="kc">None</span><span class="p">,</span>
 <a id="__codelineno-0-4" name="__codelineno-0-4" href="#__codelineno-0-4"></a>    <span class="o">*</span><span class="p">,</span>
 <a id="__codelineno-0-5" name="__codelineno-0-5" href="#__codelineno-0-5"></a>    <span class="n">test_only</span><span class="p">:</span> <span class="n"><span title="bool">bool</span></span> <span class="o">=</span> <span class="kc">False</span><span class="p">,</span>
-<a id="__codelineno-0-6" name="__codelineno-0-6" href="#__codelineno-0-6"></a>    <span class="n">on_source_opened</span><span class="p">:</span> <span class="n"><span title="striqt.sensor.lib.typing.SourceOpenCallback">SourceOpenCallback</span></span> <span class="o">|</span> <span class="kc">None</span> <span class="o">=</span> <span class="kc">None</span><span class="p">,</span>
-<a id="__codelineno-0-7" name="__codelineno-0-7" href="#__codelineno-0-7"></a>    <span class="n">on_analyzed</span><span class="p">:</span> <span class="n"><span title="striqt.sensor.lib.typing.AnalyzedCallback">AnalyzedCallback</span></span> <span class="o">|</span> <span class="kc">None</span> <span class="o">=</span> <span class="kc">None</span><span class="p">,</span>
-<a id="__codelineno-0-8" name="__codelineno-0-8" href="#__codelineno-0-8"></a>    <span class="n">on_sink_cached</span><span class="p">:</span> <span class="n"><span title="striqt.sensor.lib.typing.CachedCallback">CachedCallback</span></span> <span class="o">|</span> <span class="kc">None</span> <span class="o">=</span> <span class="kc">None</span><span class="p">,</span>
-<a id="__codelineno-0-9" name="__codelineno-0-9" href="#__codelineno-0-9"></a>    <span class="n">select_analysis</span><span class="p">:</span> <span class="n"><span title="striqt.sensor.lib.typing.AnalysisSelector">AnalysisSelector</span></span> <span class="o">|</span> <span class="kc">None</span> <span class="o">=</span> <span class="kc">None</span><span class="p">,</span>
-<a id="__codelineno-0-10" name="__codelineno-0-10" href="#__codelineno-0-10"></a><span class="p">)</span> <span class="o">-&gt;</span> <span class="n"><span title="striqt.sensor.lib.resources.ConnectionManager">ConnectionManager</span></span><span class="p">[</span><span class="n"><span title="striqt.sensor.lib.typing.SS">SS</span></span><span class="p">,</span> <span class="n"><span title="striqt.sensor.lib.typing.SP">SP</span></span><span class="p">,</span> <span class="n"><span title="striqt.sensor.lib.typing.SC">SC</span></span><span class="p">,</span> <span class="n"><span title="striqt.sensor.lib.typing.SA">SA</span></span><span class="p">,</span> <span class="n"><span title="striqt.sensor.lib.typing.PS">PS</span></span><span class="p">,</span> <span class="n"><span title="striqt.sensor.lib.typing.PC">PC</span></span><span class="p">]</span>
+<a id="__codelineno-0-6" name="__codelineno-0-6" href="#__codelineno-0-6"></a><span class="p">)</span> <span class="o">-&gt;</span> <span class="n"><span title="striqt.sensor.lib.resources.ConnectionManager">ConnectionManager</span></span><span class="p">[</span><span class="n"><span title="striqt.sensor.lib.typing.SS">SS</span></span><span class="p">,</span> <span class="n"><span title="striqt.sensor.lib.typing.SP">SP</span></span><span class="p">,</span> <span class="n"><span title="striqt.sensor.lib.typing.SC">SC</span></span><span class="p">,</span> <span class="n"><span title="striqt.sensor.lib.typing.SA">SA</span></span><span class="p">,</span> <span class="n"><span title="striqt.sensor.lib.typing.PS">PS</span></span><span class="p">,</span> <span class="n"><span title="striqt.sensor.lib.typing.PC">PC</span></span><span class="p">]</span>
 </code></pre></div>
 
     <div class="doc doc-contents ">
 
-        <p>open the sensor hardware and software contexts needed to run <code>spec</code>.</p>
-<p>The source, peripherals, sink, calibration file, and log file open concurrently
-for the <code>sweep</code> of the action runner built from <code>spec</code>. The compute warmup runs
-in the calling thread. The returned <code>ConnectionManager</code> yields the open
-<code>Resources</code> on entry and closes every resource on exit. An exception from a hook
+        <p>return the manager of the sensor hardware and software contexts that run <code>spec</code>.</p>
+<p>On entry, the source, peripherals, sink, calibration file, and log file open
+concurrently for the <code>sweep</code> of the action runner built from <code>spec</code>, and the
+compute warmup runs in the calling thread; the manager yields the open
+<code>Resources</code> and closes every resource on exit. The hooks of the runs are set
+with <code>ConnectionManager.set_callbacks</code> before entry; an exception from a hook
 ends the run. Progress is logged at INFO on the <code>sweep</code> logger.</p>
 
 
@@ -1507,9 +1577,9 @@ ends the run. Progress is logged at INFO on the <code>sweep</code> logger.</p>
 )
           –
           <div class="doc-md-description">
-            <p>the file from which <code>spec</code> was read, or None; the process working
-directory becomes the directory of the file, and the <code>{spec_path}</code> path
-field is set</p>
+            <p>the file from which <code>spec</code> was read, or None; on entry the
+process working directory becomes the directory of the file, and the
+<code>{spec_path}</code> path field is set</p>
           </div>
         </li>
         <li class="doc-section-item field-body">
@@ -1523,53 +1593,6 @@ field is set</p>
 skip the compute warmup</p>
           </div>
         </li>
-        <li class="doc-section-item field-body">
-            <b><code>on_source_opened</code></b>
-              (<code><span title="striqt.sensor.lib.typing.SourceOpenCallback">SourceOpenCallback</span> | None</code>, default:
-                  <code>None</code>
-)
-          –
-          <div class="doc-md-description">
-            <p>hook run once with <code>(sweep, source_id)</code> in a worker
-thread after the source opens and before the first capture</p>
-          </div>
-        </li>
-        <li class="doc-section-item field-body">
-            <b><code>on_analyzed</code></b>
-              (<code><span title="striqt.sensor.lib.typing.AnalyzedCallback">AnalyzedCallback</span> | None</code>, default:
-                  <code>None</code>
-)
-          –
-          <div class="doc-md-description">
-            <p>hook run in the analysis thread with the <code>DelayedDataset</code> of
-each acquisition, before the sink receives the dataset; the <code>extra_data</code>
-of the dataset lacks the peripheral entries</p>
-          </div>
-        </li>
-        <li class="doc-section-item field-body">
-            <b><code>on_sink_cached</code></b>
-              (<code><span title="striqt.sensor.lib.typing.CachedCallback">CachedCallback</span> | None</code>, default:
-                  <code>None</code>
-)
-          –
-          <div class="doc-md-description">
-            <p>hook run in the analysis thread with <code>(resources, cache,
-capture, result, **kwargs)</code> each time a measurement fills a <code>KwArgCache</code></p>
-          </div>
-        </li>
-        <li class="doc-section-item field-body">
-            <b><code>select_analysis</code></b>
-              (<code><span title="striqt.sensor.lib.typing.AnalysisSelector">AnalysisSelector</span> | None</code>, default:
-                  <code>None</code>
-)
-          –
-          <div class="doc-md-description">
-            <p>hook run in the analysis thread with <code>(capture, analysis)</code>
-before each analysis, returning the group to evaluate in place of the
-adjusted <code>analysis</code>; a sink that allocates a store from the full group
-rejects the narrowed result</p>
-          </div>
-        </li>
     </ul>
 
 
@@ -1579,22 +1602,22 @@ rejects the narrowed result</p>
               <code><span title="TypeError">TypeError</span></code>
             –
           <div class="doc-md-description">
-            <p>if no action runner is registered for the type of <code>spec</code></p>
+            <p>on entry, if no action runner is registered for the type of <code>spec</code></p>
           </div>
         </li>
         <li class="doc-section-item field-body">
               <code><span title="KeyError">KeyError</span></code>
             –
           <div class="doc-md-description">
-            <p>if no sensor binding is registered for the type of <code>spec</code></p>
+            <p>on entry, if no sensor binding is registered for the type of <code>spec</code></p>
           </div>
         </li>
         <li class="doc-section-item field-body">
               <code><span title="ExceptionGroup">ExceptionGroup</span></code>
             –
           <div class="doc-md-description">
-            <p>if more than one resource fails to open; a single failure
-raises that exception</p>
+            <p>on entry, if more than one resource fails to open; a single
+failure raises that exception</p>
           </div>
         </li>
     </ul>
@@ -1848,6 +1871,126 @@ bound under the <code>sensor_binding</code> tag</p>
 
 <p><span class="doc-section-title">Raises:</span></p>
     <ul>
+        <li class="doc-section-item field-body">
+              <code><span title="msgspec.ValidationError">ValidationError</span></code>
+            –
+          <div class="doc-md-description">
+            <p>if the file does not validate as the spec class, or
+if the tag names no registered binding</p>
+          </div>
+        </li>
+        <li class="doc-section-item field-body">
+              <code><span title="TypeError">TypeError</span></code>
+            –
+          <div class="doc-md-description">
+            <p>if <code>store_backend</code> is given and the <code>sink</code> of the spec is not a
+<code>ZarrSink</code></p>
+          </div>
+        </li>
+        <li class="doc-section-item field-body">
+              <code><span title="FileNotFoundError">FileNotFoundError</span></code>
+            –
+          <div class="doc-md-description">
+            <p>if <code>extensions.import_path</code> does not exist</p>
+          </div>
+        </li>
+    </ul>
+
+
+    </div>
+
+</div>
+
+<div class="doc doc-object doc-function">
+
+
+<h3 id="striqt.sensor.read_spec" class="doc doc-heading">
+<code class="doc-symbol doc-symbol-heading doc-symbol-function"></code>            <span class="doc doc-object-name doc-function-name">read_spec</span>
+
+
+<a href="#striqt.sensor.read_spec" class="headerlink" title="Permanent link">&para;</a></h3>
+<div class="doc-signature highlight"><pre><span></span><code><a id="__codelineno-0-1" name="__codelineno-0-1" href="#__codelineno-0-1"></a><span class="nf">read_spec</span><span class="p">(</span>
+<a id="__codelineno-0-2" name="__codelineno-0-2" href="#__codelineno-0-2"></a>    <span class="n">path</span><span class="p">:</span> <span class="n"><span title="str">str</span></span> <span class="o">|</span> <span class="n"><span title="pathlib.Path">Path</span></span><span class="p">,</span>
+<a id="__codelineno-0-3" name="__codelineno-0-3" href="#__codelineno-0-3"></a>    <span class="o">*</span><span class="p">,</span>
+<a id="__codelineno-0-4" name="__codelineno-0-4" href="#__codelineno-0-4"></a>    <span class="nb">type</span><span class="p">:</span> <span class="n"><span title="type">type</span></span><span class="p">[</span><span class="n"><a class="autorefs autorefs-internal" title="            ActionSpec (striqt.sensor.specs.ActionSpec)" href="specs/#striqt.sensor.specs.ActionSpec">ActionSpec</a></span><span class="p">]</span> <span class="o">|</span> <span class="kc">None</span> <span class="o">=</span> <span class="kc">None</span><span class="p">,</span>
+<a id="__codelineno-0-5" name="__codelineno-0-5" href="#__codelineno-0-5"></a>    <span class="n">output_path</span><span class="p">:</span> <span class="n"><span title="typing.Optional">Optional</span></span><span class="p">[</span><span class="n"><span title="str">str</span></span><span class="p">]</span> <span class="o">=</span> <span class="kc">None</span><span class="p">,</span>
+<a id="__codelineno-0-6" name="__codelineno-0-6" href="#__codelineno-0-6"></a>    <span class="n">store_backend</span><span class="p">:</span> <span class="n"><span title="typing.Optional">Optional</span></span><span class="p">[</span><span class="n"><span title="str">str</span></span><span class="p">]</span> <span class="o">=</span> <span class="kc">None</span><span class="p">,</span>
+<a id="__codelineno-0-7" name="__codelineno-0-7" href="#__codelineno-0-7"></a><span class="p">)</span> <span class="o">-&gt;</span> <span class="n"><a class="autorefs autorefs-internal" title="            ActionSpec (striqt.sensor.specs.ActionSpec)" href="specs/#striqt.sensor.specs.ActionSpec">ActionSpec</a></span>
+</code></pre></div>
+
+    <div class="doc doc-contents ">
+
+        <p>decode the action spec in the yaml or json file at <code>path</code> by its suffix.</p>
+<p>A <code>.yaml</code> or <code>.yml</code> suffix selects <code>read_yaml_spec</code>, and <code>.json</code> selects
+<code>read_json_spec</code>. The suffix comparison ignores case.</p>
+
+
+<p><span class="doc-section-title">Parameters:</span></p>
+    <ul>
+        <li class="doc-section-item field-body">
+            <b><code>path</code></b>
+              (<code><span title="str">str</span> | <span title="pathlib.Path">Path</span></code>)
+          –
+          <div class="doc-md-description">
+            <p>the yaml or json file</p>
+          </div>
+        </li>
+        <li class="doc-section-item field-body">
+            <b><code>type</code></b>
+              (<code><span title="type">type</span>[<a class="autorefs autorefs-internal" title="            ActionSpec (striqt.sensor.specs.ActionSpec)" href="specs/#striqt.sensor.specs.ActionSpec">ActionSpec</a>] | None</code>, default:
+                  <code>None</code>
+)
+          –
+          <div class="doc-md-description">
+            <p>the action spec type to decode into, or None to select the type
+bound under the <code>sensor_binding</code> tag</p>
+          </div>
+        </li>
+        <li class="doc-section-item field-body">
+            <b><code>output_path</code></b>
+              (<code><span title="typing.Optional">Optional</span>[<span title="str">str</span>]</code>, default:
+                  <code>None</code>
+)
+          –
+          <div class="doc-md-description">
+            <p>replaces <code>sink.path</code> in the returned spec when given</p>
+          </div>
+        </li>
+        <li class="doc-section-item field-body">
+            <b><code>store_backend</code></b>
+              (<code><span title="typing.Optional">Optional</span>[<span title="str">str</span>]</code>, default:
+                  <code>None</code>
+)
+          –
+          <div class="doc-md-description">
+            <p>replaces <code>sink.store</code> of a <code>Sweep</code> spec when given</p>
+          </div>
+        </li>
+    </ul>
+
+
+<p><span class="doc-section-title">Returns:</span></p>
+    <ul>
+        <li class="doc-section-item field-body">
+              <code><a class="autorefs autorefs-internal" title="            ActionSpec (striqt.sensor.specs.ActionSpec)" href="specs/#striqt.sensor.specs.ActionSpec">ActionSpec</a></code>
+          –
+          <div class="doc-md-description">
+            <p>an instance of <code>type</code>, or of the bound class when <code>type</code> is None</p>
+          </div>
+        </li>
+    </ul>
+
+
+<p><span class="doc-section-title">Raises:</span></p>
+    <ul>
+        <li class="doc-section-item field-body">
+              <code><span title="ValueError">ValueError</span></code>
+            –
+          <div class="doc-md-description">
+            <p>if the suffix of <code>path</code> is none of <code>.yaml</code>, <code>.yml</code>, or
+<code>.json</code></p>
+          </div>
+        </li>
         <li class="doc-section-item field-body">
               <code><span title="msgspec.ValidationError">ValidationError</span></code>
             –

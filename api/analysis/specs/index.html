@@ -12,7 +12,7 @@
       
       
       
-        <link rel="prev" href="../">
+        <link rel="prev" href="../register/">
       
       
         <link rel="next" href="../testing/">
@@ -221,6 +221,8 @@
       
         
       
+        
+      
     
     
     
@@ -279,6 +281,8 @@
       
         
           
+        
+      
         
       
         
@@ -455,6 +459,8 @@
       
         
       
+        
+      
     
     
     
@@ -568,6 +574,33 @@
     
   
   Datasets
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+                
+              
+                
+                  
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../../../cli/studio/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+  Studio
 
     
   </span>
@@ -710,6 +743,8 @@
       
         
       
+        
+      
     
     
     
@@ -764,6 +799,33 @@
             </label>
             <ul class="md-nav__list" data-md-scrollfix>
               
+                
+              
+                
+                  
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../register/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+  striqt.analysis.register
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
                 
               
                 
@@ -1970,8 +2032,7 @@
 
 
 
-        <p>the projection of a capture onto the fields that a measurement may read.</p>
-<p>Two captures with equal values in these fields project to equal instances.</p>
+        <p>the acquisition parameters and the RF center frequency of one IQ capture</p>
 
 
 
@@ -2503,11 +2564,11 @@ holds one block per <code>discovery_periodicity</code> in the capture up to
 
 
 
-        <p>sample_rate (float): output sample rate for the resampled synchronization waveform (samples/s)
-discovery_periodicity (float): time period between synchronization blocks (s)
-frequency_offset (float or dict[float, float]):
-    center frequency offset (see notes)
-max_block_count: number of synchronization blocks to evaluate</p>
+        <p>the keyword block of <code>cellular_5g_ssb_spectrogram</code>.</p>
+<p>The spectrogram is evaluated for one burst set per <code>discovery_periodicity</code> (in
+s) in the capture, across the band of width <code>sample_rate</code> (in Hz) centered at
+<code>frequency_offset</code> (in Hz from the capture center). <code>frequency_offset</code> must be a
+multiple of <code>subcarrier_spacing</code>.</p>
 
 
 
@@ -3924,13 +3985,45 @@ unchanged.</p>
 
     <div class="doc doc-contents ">
 
-        <p>returns a copy of self with changed attributes.</p>
+        <p>return a copy of <code>self</code> with the field values in <code>attrs</code>.</p>
 
 
-<details class="see-also" open>
-  <summary>See also</summary>
-  <p>Python standard library <code>copy.replace</code></p>
-</details>
+<p><span class="doc-section-title">Parameters:</span></p>
+    <ul>
+        <li class="doc-section-item field-body">
+            <b><code>**attrs</code></b>
+          –
+          <div class="doc-md-description">
+            <p>field values, keyed by field name</p>
+          </div>
+        </li>
+    </ul>
+
+
+<p><span class="doc-section-title">Returns:</span></p>
+    <ul>
+        <li class="doc-section-item field-body">
+              <code><span title="typing_extensions.Self">Self</span></code>
+          –
+          <div class="doc-md-description">
+            <p><code>self</code> when <code>attrs</code> is empty; otherwise a copy rebuilt through <code>validate</code></p>
+          </div>
+        </li>
+    </ul>
+
+
+<p><span class="doc-section-title">Raises:</span></p>
+    <ul>
+        <li class="doc-section-item field-body">
+              <code><span title="msgspec.ValidationError">ValidationError</span></code>
+            –
+          <div class="doc-md-description">
+            <p>when a value does not satisfy the annotated type
+or constraints of the field</p>
+          </div>
+        </li>
+    </ul>
+
 
     </div>
 
@@ -4112,9 +4205,12 @@ type or constraints</p>
 
 
 
-        <p>time_aperture (float):
-    if specified, binned RMS averaging is applied along time axis in the
-    spectrogram to yield this coarser resolution (s)</p>
+        <p>the keyword block of <code>spectrogram</code>.</p>
+<p>The time step is the hop period set by <code>fractional_overlap</code> and
+<code>frequency_resolution</code> when <code>time_aperture</code> is None. Otherwise, <code>time_aperture</code>
+(in s) is the time step and must be a whole multiple of the hop period set by
+<code>fractional_overlap</code> and <code>frequency_resolution</code>, and each value is the average
+power of the STFT windows in one time step.</p>
 
 
 

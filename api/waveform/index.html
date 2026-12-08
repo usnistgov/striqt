@@ -12,7 +12,7 @@
       
       
       
-        <link rel="prev" href="../../cli/datasets/">
+        <link rel="prev" href="../../cli/studio/">
       
       
         <link rel="next" href="./units/">
@@ -221,6 +221,8 @@
       
         
       
+        
+      
     
     
     
@@ -279,6 +281,8 @@
       
         
           
+        
+      
         
       
         
@@ -455,6 +459,8 @@
       
         
       
+        
+      
     
     
     
@@ -568,6 +574,33 @@
     
   
   Datasets
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+                
+              
+                
+                  
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../../cli/studio/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+  Studio
 
     
   </span>
@@ -713,6 +746,8 @@
       
         
       
+        
+      
     
     
     
@@ -764,6 +799,33 @@
             </label>
             <ul class="md-nav__list" data-md-scrollfix>
               
+                
+              
+                
+                  
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../analysis/register/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+  striqt.analysis.register
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
                 
               
                 
@@ -1797,12 +1859,69 @@ False returns the <code>numpy</code> or <code>cupy</code> module itself</p>
 
     <div class="doc doc-contents ">
 
-        <p>Return a boolean-indexed selection on axis <code>axis' from</code>a'.</p>
-        <p>a: numpy.ndarray
-    The array to be sliced.
-mask: boolean index array of size a.shape[axis]
-axis : int, optional
-    The axis of <code>a</code> to be sliced.</p>
+        <p>return the elements of <code>a</code> selected by <code>index</code> along <code>axis</code>.</p>
+
+
+<p><span class="doc-section-title">Parameters:</span></p>
+    <ul>
+        <li class="doc-section-item field-body">
+            <b><code>a</code></b>
+          –
+          <div class="doc-md-description">
+            <p>the array to index</p>
+          </div>
+        </li>
+        <li class="doc-section-item field-body">
+            <b><code>index</code></b>
+          –
+          <div class="doc-md-description">
+            <p>an int, a slice, or a boolean or integer array, applied to <code>axis</code></p>
+          </div>
+        </li>
+        <li class="doc-section-item field-body">
+            <b><code>axis</code></b>
+          –
+          <div class="doc-md-description">
+            <p>the axis of <code>a</code> indexed by <code>index</code></p>
+          </div>
+        </li>
+    </ul>
+
+
+<p><span class="doc-section-title">Returns:</span></p>
+    <ul>
+        <li class="doc-section-item field-body">
+          –
+          <div class="doc-md-description">
+            <p>the selected elements, in the array namespace of <code>a</code>; <code>axis</code> is absent for an</p>
+          </div>
+        </li>
+        <li class="doc-section-item field-body">
+          –
+          <div class="doc-md-description">
+            <p>int <code>index</code></p>
+          </div>
+        </li>
+    </ul>
+
+
+<p><span class="doc-section-title">Raises:</span></p>
+    <ul>
+        <li class="doc-section-item field-body">
+              <code><span title="TypeError">TypeError</span></code>
+            –
+          <div class="doc-md-description">
+            <p>if <code>axis</code> is not an int</p>
+          </div>
+        </li>
+        <li class="doc-section-item field-body">
+              <code><span title="ValueError">ValueError</span></code>
+            –
+          <div class="doc-md-description">
+            <p>if <code>axis</code> is below <code>-a.ndim</code></p>
+          </div>
+        </li>
+    </ul>
 
 
     </div>
@@ -1822,13 +1941,78 @@ axis : int, optional
 
     <div class="doc doc-contents ">
 
-        <p>Return a slice on the array <code>a</code> on the axis index <code>axis</code>.</p>
-        <p>a: numpy.ndarray
-    The array to be sliced.
-start, stop=None, step:
-    The arguments to <code>slice</code> on that axis.
-axis : int, optional
-    The axis of <code>a</code> to be sliced.</p>
+        <p>return the view <code>start:stop:step</code> of <code>a</code> along <code>axis</code>.</p>
+
+
+<p><span class="doc-section-title">Parameters:</span></p>
+    <ul>
+        <li class="doc-section-item field-body">
+            <b><code>a</code></b>
+          –
+          <div class="doc-md-description">
+            <p>the array to slice</p>
+          </div>
+        </li>
+        <li class="doc-section-item field-body">
+            <b><code>start</code></b>
+          –
+          <div class="doc-md-description">
+            <p>the first index of the slice</p>
+          </div>
+        </li>
+        <li class="doc-section-item field-body">
+            <b><code>stop</code></b>
+          –
+          <div class="doc-md-description">
+            <p>the index at which the slice ends, exclusive; None extends the slice
+to the last index in the direction of <code>step</code></p>
+          </div>
+        </li>
+        <li class="doc-section-item field-body">
+            <b><code>step</code></b>
+          –
+          <div class="doc-md-description">
+            <p>the index increment; None selects 1</p>
+          </div>
+        </li>
+        <li class="doc-section-item field-body">
+            <b><code>axis</code></b>
+          –
+          <div class="doc-md-description">
+            <p>the axis of <code>a</code> to slice</p>
+          </div>
+        </li>
+    </ul>
+
+
+<p><span class="doc-section-title">Returns:</span></p>
+    <ul>
+        <li class="doc-section-item field-body">
+          –
+          <div class="doc-md-description">
+            <p>a view of <code>a</code>, restricted along <code>axis</code> to the indexes of the slice</p>
+          </div>
+        </li>
+    </ul>
+
+
+<p><span class="doc-section-title">Raises:</span></p>
+    <ul>
+        <li class="doc-section-item field-body">
+              <code><span title="TypeError">TypeError</span></code>
+            –
+          <div class="doc-md-description">
+            <p>if <code>axis</code> is not an int</p>
+          </div>
+        </li>
+        <li class="doc-section-item field-body">
+              <code><span title="ValueError">ValueError</span></code>
+            –
+          <div class="doc-md-description">
+            <p>if <code>axis</code> is below <code>-a.ndim</code></p>
+          </div>
+        </li>
+    </ul>
 
 
     </div>
@@ -1850,7 +2034,7 @@ axis : int, optional
 
     <div class="doc doc-contents ">
 
-        <p>Returns a view on y reshaped into blocks along axis <code>axis</code>.</p>
+        <p>return a view of <code>y</code> with <code>axis</code> split into blocks of <code>size</code> elements.</p>
 
 
 <p><span class="doc-section-title">Parameters:</span></p>
@@ -1860,33 +2044,30 @@ axis : int, optional
               (<code><span title="striqt.waveform.lib.typing.Array">Array</span></code>)
           –
           <div class="doc-md-description">
-            <p>an input array of size (N[0], ... N[K-1])</p>
-          </div>
-        </li>
-    </ul>
-
-
-<p><span class="doc-section-title">Raises:</span></p>
-    <ul>
-        <li class="doc-section-item field-body">
-              <code><span title="TypeError">TypeError</span></code>
-            –
-          <div class="doc-md-description">
-            <p>if not isinstance(size, int)</p>
+            <p>the array to split</p>
           </div>
         </li>
         <li class="doc-section-item field-body">
-              <code><span title="IndexError">IndexError</span></code>
-            –
+            <b><code>size</code></b>
+              (<code><span title="int">int</span></code>)
+          –
           <div class="doc-md-description">
-            <p>if y.size == 0</p>
+            <p>the number of elements per block</p>
           </div>
         </li>
         <li class="doc-section-item field-body">
-              <code><span title="ValueError">ValueError</span></code>
-            –
+            <b><code>truncate</code></b>
+          –
           <div class="doc-md-description">
-            <p>if truncate == False and y.shape[axis] % size != 0</p>
+            <p>True drops the trailing elements along <code>axis</code> that do not fill a
+block; False requires <code>y.shape[axis]</code> to be a multiple of <code>size</code></p>
+          </div>
+        </li>
+        <li class="doc-section-item field-body">
+            <b><code>axis</code></b>
+          –
+          <div class="doc-md-description">
+            <p>the axis of <code>y</code> to split</p>
           </div>
         </li>
     </ul>
@@ -1898,7 +2079,48 @@ axis : int, optional
               <code><span title="striqt.waveform.lib.typing.Array">Array</span></code>
           –
           <div class="doc-md-description">
-            <p>view on <code>y</code> with shape (..., N[axis]//size, size, ..., N[K-1]])</p>
+            <p>an array with the shape of <code>y</code>, except that <code>axis</code> of length <code>n</code> is</p>
+          </div>
+        </li>
+        <li class="doc-section-item field-body">
+              <code><span title="striqt.waveform.lib.typing.Array">Array</span></code>
+          –
+          <div class="doc-md-description">
+            <p>replaced by 2 axes: the block axis of length <code>n // size</code>, then the axis of</p>
+          </div>
+        </li>
+        <li class="doc-section-item field-body">
+              <code><span title="striqt.waveform.lib.typing.Array">Array</span></code>
+          –
+          <div class="doc-md-description">
+            <p>length <code>size</code> for the elements within a block</p>
+          </div>
+        </li>
+    </ul>
+
+
+<p><span class="doc-section-title">Raises:</span></p>
+    <ul>
+        <li class="doc-section-item field-body">
+              <code><span title="TypeError">TypeError</span></code>
+            –
+          <div class="doc-md-description">
+            <p>if <code>size</code> is not an int</p>
+          </div>
+        </li>
+        <li class="doc-section-item field-body">
+              <code><span title="IndexError">IndexError</span></code>
+            –
+          <div class="doc-md-description">
+            <p>if <code>y</code> has no elements</p>
+          </div>
+        </li>
+        <li class="doc-section-item field-body">
+              <code><span title="ValueError">ValueError</span></code>
+            –
+          <div class="doc-md-description">
+            <p>if <code>truncate</code> is False and <code>y.shape[axis]</code> is not a multiple of
+<code>size</code></p>
           </div>
         </li>
     </ul>
@@ -1929,7 +2151,8 @@ axis : int, optional
 
     <div class="doc doc-contents ">
 
-        <p>return the mean of <code>x</code> over bins of <code>count</code> samples along <code>axis</code>.</p>
+        <p>return the mean of <code>x</code> over consecutive blocks of <code>count</code> elements along <code>axis</code>.</p>
+<p>With <code>truncate</code> False, <code>fft</code> has no effect and the first block starts at index 0.</p>
 
 
 <p><span class="doc-section-title">Parameters:</span></p>
@@ -1939,46 +2162,45 @@ axis : int, optional
               (<code><span title="striqt.waveform.lib.typing.Array">Array</span></code>)
           –
           <div class="doc-md-description">
-            <p>the array to bin; NaN samples are excluded from each mean</p>
+            <p>the array to average; NaN elements are excluded from each mean</p>
           </div>
         </li>
         <li class="doc-section-item field-body">
             <b><code>count</code></b>
           –
           <div class="doc-md-description">
-            <p>the number of samples per bin</p>
+            <p>the number of elements per block</p>
           </div>
         </li>
         <li class="doc-section-item field-body">
             <b><code>axis</code></b>
           –
           <div class="doc-md-description">
-            <p>the axis to bin, shortened by a factor of <code>count</code> in the result</p>
+            <p>the axis of <code>x</code> to average</p>
           </div>
         </li>
         <li class="doc-section-item field-body">
             <b><code>truncate</code></b>
           –
           <div class="doc-md-description">
-            <p>True drops the samples at the edges of <code>axis</code> that do not fill a
-bin; False raises <code>ValueError</code> for a length that is not a multiple of
-<code>count</code></p>
+            <p>True drops the elements at the ends of <code>axis</code> that fall outside the
+blocks; False requires <code>x.shape[axis]</code> to be a multiple of <code>count</code></p>
           </div>
         </li>
         <li class="doc-section-item field-body">
             <b><code>reject_extrema</code></b>
           –
           <div class="doc-md-description">
-            <p>True excludes the minimum and maximum sample of each bin</p>
+            <p>True excludes the smallest and the largest element in each
+block from the mean, with NaN sorted as the largest</p>
           </div>
         </li>
         <li class="doc-section-item field-body">
             <b><code>fft</code></b>
           –
           <div class="doc-md-description">
-            <p>True centers a bin on index <code>x.shape[axis] // 2</code>, the DC bin of an
-<code>fftfreq</code> axis, and drops edge samples symmetrically; False starts the
-first bin at index 0; ignored when <code>truncate</code> is False</p>
+            <p>True places index <code>x.shape[axis] // 2</code> at offset <code>count // 2</code> in a
+block; False starts the first block at index 0</p>
           </div>
         </li>
     </ul>
@@ -1990,7 +2212,7 @@ first bin at index 0; ignored when <code>truncate</code> is False</p>
               <code><span title="striqt.waveform.lib.typing.Array">Array</span></code>
           –
           <div class="doc-md-description">
-            <p>the binned means, in the array namespace of <code>x</code></p>
+            <p>the means, with one mean per block along <code>axis</code>, in the array namespace of <code>x</code></p>
           </div>
         </li>
     </ul>
@@ -2056,8 +2278,10 @@ calls, and any call without cupy installed, return with no effect.</p>
 
     <div class="doc doc-contents ">
 
-        <p>computes a histogram along the last axis of an input array.</p>
-<p>For reference see https://stackoverflow.com/questions/44152436/calculate-histograms-along-axis</p>
+        <p>count the values of <code>x</code> in each histogram interval along the last axis.</p>
+<p>A value <code>v</code> is counted in interval <code>i</code> when <code>edges[i] &lt;= v &lt; edges[i + 1]</code>.
+A value equal to the last edge is counted in the last interval, and a value
+outside the edges is not counted.</p>
 
 
 <p><span class="doc-section-title">Parameters:</span></p>
@@ -2067,7 +2291,7 @@ calls, and any call without cupy installed, return with no effect.</p>
               (<code><span title="striqt.waveform.lib.typing.Array">Array</span></code>)
           –
           <div class="doc-md-description">
-            <p>input data of shape (M[0], ..., M[K-1], N)</p>
+            <p>the values, with one histogram for each index on the leading axes</p>
           </div>
         </li>
         <li class="doc-section-item field-body">
@@ -2075,7 +2299,8 @@ calls, and any call without cupy installed, return with no effect.</p>
               (<code><span title="int">int</span> | <span title="striqt.waveform.lib.typing.Array">Array</span></code>)
           –
           <div class="doc-md-description">
-            <p>Number of bins in the histogram, or a vector of bin edges</p>
+            <p>the number of equal-width histogram intervals as an int, or a 1-D array
+of ascending interval edges</p>
           </div>
         </li>
         <li class="doc-section-item field-body">
@@ -2085,7 +2310,8 @@ calls, and any call without cupy installed, return with no effect.</p>
 )
           –
           <div class="doc-md-description">
-            <p>Bounds on the histogram bins [lower bound, upper bound] inclusive</p>
+            <p>the <code>(low, high)</code> pair of the first and last edge for an int <code>bins</code>;
+None selects the minimum and maximum of <code>x</code></p>
           </div>
         </li>
     </ul>
@@ -2097,7 +2323,21 @@ calls, and any call without cupy installed, return with no effect.</p>
               <code><span title="striqt.waveform.lib.typing.Array">Array</span></code>
           –
           <div class="doc-md-description">
-            <p>np.ndarray of shape (M[0], ..., M[K-1], n_bins)</p>
+            <p><code>(counts, edges)</code>: the integer counts with shape <code>x.shape[:-1] + (n,)</code></p>
+          </div>
+        </li>
+        <li class="doc-section-item field-body">
+              <code><span title="striqt.waveform.lib.typing.Array">Array</span></code>
+          –
+          <div class="doc-md-description">
+            <p>for <code>n</code> histogram intervals, and the <code>n + 1</code> interval edges, in the array</p>
+          </div>
+        </li>
+        <li class="doc-section-item field-body">
+              <code><span title="striqt.waveform.lib.typing.Array">Array</span></code>
+          –
+          <div class="doc-md-description">
+            <p>namespace of <code>x</code></p>
           </div>
         </li>
     </ul>
@@ -4468,8 +4708,10 @@ number of segments at <code>nperseg</code> and <code>noverlap</code></p>
     <div class="doc doc-contents ">
 
         <p>compute <code>10**(x/10)</code>.</p>
-<p>The computation is elementwise in a floating-point dtype no narrower than
-<code>min_dtype</code>.</p>
+<p>The computation is elementwise. The return value is a Python number when <code>x</code>
+is a number, and otherwise has the array, pandas, or xarray type of <code>x</code>. A
+<code>units</code> attr of an <code>xarray.DataArray</code> is replaced by the linear power form of
+the attr value.</p>
 
 
 <p><span class="doc-section-title">Parameters:</span></p>
@@ -4479,7 +4721,8 @@ number of segments at <code>nperseg</code> and <code>noverlap</code></p>
               (<code><span title="striqt.waveform.lib.typing._ALN">_ALN</span></code>)
           –
           <div class="doc-md-description">
-            <p>values in dB, as a number, array, or pandas/xarray object</p>
+            <p>values in dB, as a Python int or float, an array, a pandas object,
+or an <code>xarray.DataArray</code></p>
           </div>
         </li>
         <li class="doc-section-item field-body">
@@ -4489,8 +4732,9 @@ number of segments at <code>nperseg</code> and <code>noverlap</code></p>
 )
           –
           <div class="doc-md-description">
-            <p>True to write the result into <code>x</code> when the dtype of <code>x</code> is at
-least <code>min_dtype</code></p>
+            <p>True selects the array of <code>x</code> as the output buffer when the
+dtype of <code>x</code> is at least <code>min_dtype</code>, except for a 0-d array or a dask
+array</p>
           </div>
         </li>
         <li class="doc-section-item field-body">
@@ -4513,21 +4757,7 @@ least <code>min_dtype</code></p>
               <code><span title="striqt.waveform.lib.typing._ALN">_ALN</span></code>
           –
           <div class="doc-md-description">
-            <p>the values in linear power units, in the container type of <code>x</code>: a Python</p>
-          </div>
-        </li>
-        <li class="doc-section-item field-body">
-              <code><span title="striqt.waveform.lib.typing._ALN">_ALN</span></code>
-          –
-          <div class="doc-md-description">
-            <p>number for a number, otherwise the array, pandas, or xarray type of <code>x</code>. An</p>
-          </div>
-        </li>
-        <li class="doc-section-item field-body">
-              <code><span title="striqt.waveform.lib.typing._ALN">_ALN</span></code>
-          –
-          <div class="doc-md-description">
-            <p>xarray <code>units</code> attribute is converted from dB to linear power.</p>
+            <p>the values in linear power units, in the container type of <code>x</code></p>
           </div>
         </li>
     </ul>
@@ -4539,8 +4769,8 @@ least <code>min_dtype</code></p>
               <code><span title="TypeError">TypeError</span></code>
             –
           <div class="doc-md-description">
-            <p>if <code>min_dtype</code> is None or narrower than float32, or if no array
-can be associated with the type of <code>x</code></p>
+            <p>if <code>min_dtype</code> is None or float16, or if <code>x</code> is not a Python int
+or float, an array, a pandas object, or an <code>xarray.DataArray</code></p>
           </div>
         </li>
     </ul>
@@ -4571,8 +4801,12 @@ can be associated with the type of <code>x</code></p>
     <div class="doc doc-contents ">
 
         <p>compute <code>20*log10(abs(x))</code>, or <code>20*log10(x)</code> when <code>abs</code> is False.</p>
-<p>The computation is elementwise in a floating-point dtype no narrower than
-<code>min_dtype</code>.</p>
+<p>The computation is elementwise. The return value is a Python number when <code>x</code>
+is a number, and otherwise has the array, pandas, or xarray type of <code>x</code>. A
+<code>units</code> attr of an <code>xarray.DataArray</code> is replaced by the dB form of
+the attr value.</p>
+<p>The returned values are real for a numpy array and for a cupy array of 1 or
+more dimensions. With <code>bounded</code>, a zero in <code>x</code> converts to <code>10*log10(tiny)</code>.</p>
 
 
 <p><span class="doc-section-title">Parameters:</span></p>
@@ -4582,8 +4816,8 @@ can be associated with the type of <code>x</code></p>
               (<code><span title="striqt.waveform.lib.typing._ALN">_ALN</span></code>)
           –
           <div class="doc-md-description">
-            <p>values in linear amplitude (envelope) units, as a number, array, or
-pandas/xarray object</p>
+            <p>values in linear amplitude (envelope) units, as a Python int or float,
+an array, a pandas object, or an <code>xarray.DataArray</code></p>
           </div>
         </li>
         <li class="doc-section-item field-body">
@@ -4593,8 +4827,9 @@ pandas/xarray object</p>
 )
           –
           <div class="doc-md-description">
-            <p>True to convert <code>abs(x)</code>; a complex <code>x</code> is converted by magnitude in
-either case</p>
+            <p>True selects the conversion of <code>abs(x)</code>; a complex numpy array, or a
+complex cupy array of 1 or more dimensions, is converted by magnitude
+for either value</p>
           </div>
         </li>
         <li class="doc-section-item field-body">
@@ -4604,9 +4839,9 @@ either case</p>
 )
           –
           <div class="doc-md-description">
-            <p>True to floor the result at <code>10*log10(tiny)</code> for the smallest
-normal value <code>tiny</code> of the computation dtype, the floor of <code>powtodB</code>,
-so zeros map to the floor instead of <code>-inf</code></p>
+            <p>True selects the addition of <code>sqrt(tiny)</code> to the argument of the
+logarithm, where <code>tiny</code> is the smallest normal value of the
+computation dtype</p>
           </div>
         </li>
         <li class="doc-section-item field-body">
@@ -4616,9 +4851,10 @@ so zeros map to the floor instead of <code>-inf</code></p>
 )
           –
           <div class="doc-md-description">
-            <p>True to write the result into <code>x</code> when the dtype of <code>x</code> is at
-least <code>min_dtype</code>; a complex <code>x</code> is then returned as the real view of the
-buffer of <code>x</code></p>
+            <p>True selects the array of <code>x</code> as the output buffer when the
+dtype of <code>x</code> is at least <code>min_dtype</code>, except for a 0-d array or a dask
+array; a complex numpy or cupy <code>x</code> is then returned as the real view
+of that buffer</p>
           </div>
         </li>
         <li class="doc-section-item field-body">
@@ -4641,21 +4877,7 @@ buffer of <code>x</code></p>
               <code><span title="striqt.waveform.lib.typing._ALN">_ALN</span></code>
           –
           <div class="doc-md-description">
-            <p>the dB values, real-valued, in the container type of <code>x</code>: a Python number</p>
-          </div>
-        </li>
-        <li class="doc-section-item field-body">
-              <code><span title="striqt.waveform.lib.typing._ALN">_ALN</span></code>
-          –
-          <div class="doc-md-description">
-            <p>for a number, otherwise the array, pandas, or xarray type of <code>x</code>. An xarray</p>
-          </div>
-        </li>
-        <li class="doc-section-item field-body">
-              <code><span title="striqt.waveform.lib.typing._ALN">_ALN</span></code>
-          –
-          <div class="doc-md-description">
-            <p><code>units</code> attribute is converted from amplitude to dB.</p>
+            <p>the values in dB, in the container type of <code>x</code></p>
           </div>
         </li>
     </ul>
@@ -4667,8 +4889,8 @@ buffer of <code>x</code></p>
               <code><span title="TypeError">TypeError</span></code>
             –
           <div class="doc-md-description">
-            <p>if <code>min_dtype</code> is None or narrower than float32, or if no array
-can be associated with the type of <code>x</code></p>
+            <p>if <code>min_dtype</code> is None or float16, or if <code>x</code> is not a Python int
+or float, an array, a pandas object, or an <code>xarray.DataArray</code></p>
           </div>
         </li>
     </ul>
@@ -4697,8 +4919,12 @@ can be associated with the type of <code>x</code></p>
     <div class="doc doc-contents ">
 
         <p>compute <code>abs(x)**2</code>.</p>
-<p>The computation is elementwise in a floating-point dtype no narrower than
-<code>min_dtype</code>.</p>
+<p>The computation is elementwise. The return value is a Python number when <code>x</code>
+is a number, and otherwise has the array, pandas, or xarray type of <code>x</code>. A
+<code>units</code> attr of an <code>xarray.DataArray</code> is replaced by the linear power form of
+the attr value.</p>
+<p>The returned values are real for a numpy array and for a cupy array of 1 or
+more dimensions.</p>
 
 
 <p><span class="doc-section-title">Parameters:</span></p>
@@ -4708,8 +4934,8 @@ can be associated with the type of <code>x</code></p>
               (<code><span title="striqt.waveform.lib.typing._ALN">_ALN</span></code>)
           –
           <div class="doc-md-description">
-            <p>values in linear amplitude (envelope) units, real or complex, as a
-number, array, or pandas/xarray object</p>
+            <p>values in linear amplitude (envelope) units, as a Python int or float,
+or as a real or complex array, pandas object, or <code>xarray.DataArray</code></p>
           </div>
         </li>
         <li class="doc-section-item field-body">
@@ -4719,9 +4945,10 @@ number, array, or pandas/xarray object</p>
 )
           –
           <div class="doc-md-description">
-            <p>True to write the result into <code>x</code> when the dtype of <code>x</code> is at
-least <code>min_dtype</code>; a complex <code>x</code> is then returned as the real view of the
-buffer of <code>x</code></p>
+            <p>True selects the array of <code>x</code> as the output buffer when the
+dtype of <code>x</code> is at least <code>min_dtype</code>, except for a 0-d array or a dask
+array; a complex numpy or cupy <code>x</code> is then returned as the real view
+of that buffer</p>
           </div>
         </li>
         <li class="doc-section-item field-body">
@@ -4744,21 +4971,7 @@ buffer of <code>x</code></p>
               <code><span title="striqt.waveform.lib.typing._ALN">_ALN</span></code>
           –
           <div class="doc-md-description">
-            <p>the power values, real-valued, in the container type of <code>x</code>: a Python number</p>
-          </div>
-        </li>
-        <li class="doc-section-item field-body">
-              <code><span title="striqt.waveform.lib.typing._ALN">_ALN</span></code>
-          –
-          <div class="doc-md-description">
-            <p>for a number, otherwise the array, pandas, or xarray type of <code>x</code>. An xarray</p>
-          </div>
-        </li>
-        <li class="doc-section-item field-body">
-              <code><span title="striqt.waveform.lib.typing._ALN">_ALN</span></code>
-          –
-          <div class="doc-md-description">
-            <p><code>units</code> attribute is converted from amplitude to linear power.</p>
+            <p>the values in linear power units, in the container type of <code>x</code></p>
           </div>
         </li>
     </ul>
@@ -4770,8 +4983,8 @@ buffer of <code>x</code></p>
               <code><span title="TypeError">TypeError</span></code>
             –
           <div class="doc-md-description">
-            <p>if <code>min_dtype</code> is None or narrower than float32, or if no array
-can be associated with the type of <code>x</code></p>
+            <p>if <code>min_dtype</code> is None or float16, or if <code>x</code> is not a Python int
+or float, an array, a pandas object, or an <code>xarray.DataArray</code></p>
           </div>
         </li>
     </ul>
@@ -5095,8 +5308,13 @@ does not contain a whole number of cycles</p>
     <div class="doc doc-contents ">
 
         <p>compute <code>10*log10(abs(x))</code>, or <code>10*log10(x)</code> when <code>abs</code> is False.</p>
-<p>The computation is elementwise in a floating-point dtype no narrower than
-<code>min_dtype</code>.</p>
+<p>The computation is elementwise. The return value is a Python number when <code>x</code>
+is a number, and otherwise has the array, pandas, or xarray type of <code>x</code>. A
+<code>units</code> attr of an <code>xarray.DataArray</code> is replaced by the dB form of
+the attr value.</p>
+<p>The returned values are real for a numpy array and for a cupy array of 1 or
+more dimensions. With <code>bounded</code>, a zero in <code>x</code> converts to <code>10*log10(tiny)</code>,
+about -379 dB in float32 and -3077 dB in float64.</p>
 
 
 <p><span class="doc-section-title">Parameters:</span></p>
@@ -5106,7 +5324,8 @@ does not contain a whole number of cycles</p>
               (<code><span title="striqt.waveform.lib.typing._ALN">_ALN</span></code>)
           –
           <div class="doc-md-description">
-            <p>values in linear power units, as a number, array, or pandas/xarray object</p>
+            <p>values in linear power units, as a Python int or float, an array, a
+pandas object, or an <code>xarray.DataArray</code></p>
           </div>
         </li>
         <li class="doc-section-item field-body">
@@ -5116,8 +5335,9 @@ does not contain a whole number of cycles</p>
 )
           –
           <div class="doc-md-description">
-            <p>True to convert <code>abs(x)</code>; a complex <code>x</code> is converted by magnitude in
-either case</p>
+            <p>True selects the conversion of <code>abs(x)</code>; a complex numpy array, or a
+complex cupy array of 1 or more dimensions, is converted by magnitude
+for either value</p>
           </div>
         </li>
         <li class="doc-section-item field-body">
@@ -5127,9 +5347,9 @@ either case</p>
 )
           –
           <div class="doc-md-description">
-            <p>True to floor the result at <code>10*log10(tiny)</code>, where <code>tiny</code> is the
-smallest normal value of the computation dtype (about -379 dB in float32
-and -3077 dB in float64), so zeros map to the floor instead of <code>-inf</code></p>
+            <p>True selects the addition of <code>tiny</code> to the argument of the
+logarithm, where <code>tiny</code> is the smallest normal value of the
+computation dtype</p>
           </div>
         </li>
         <li class="doc-section-item field-body">
@@ -5139,9 +5359,10 @@ and -3077 dB in float64), so zeros map to the floor instead of <code>-inf</code>
 )
           –
           <div class="doc-md-description">
-            <p>True to write the result into <code>x</code> when the dtype of <code>x</code> is at
-least <code>min_dtype</code>; a complex <code>x</code> is then returned as the real view of the
-buffer of <code>x</code></p>
+            <p>True selects the array of <code>x</code> as the output buffer when the
+dtype of <code>x</code> is at least <code>min_dtype</code>, except for a 0-d array or a dask
+array; a complex numpy or cupy <code>x</code> is then returned as the real view
+of that buffer</p>
           </div>
         </li>
         <li class="doc-section-item field-body">
@@ -5164,21 +5385,7 @@ buffer of <code>x</code></p>
               <code><span title="striqt.waveform.lib.typing._ALN">_ALN</span></code>
           –
           <div class="doc-md-description">
-            <p>the dB values, real-valued, in the container type of <code>x</code>: a Python number</p>
-          </div>
-        </li>
-        <li class="doc-section-item field-body">
-              <code><span title="striqt.waveform.lib.typing._ALN">_ALN</span></code>
-          –
-          <div class="doc-md-description">
-            <p>for a number, otherwise the array, pandas, or xarray type of <code>x</code>. An xarray</p>
-          </div>
-        </li>
-        <li class="doc-section-item field-body">
-              <code><span title="striqt.waveform.lib.typing._ALN">_ALN</span></code>
-          –
-          <div class="doc-md-description">
-            <p><code>units</code> attribute is converted from linear power to dB.</p>
+            <p>the values in dB, in the container type of <code>x</code></p>
           </div>
         </li>
     </ul>
@@ -5190,8 +5397,8 @@ buffer of <code>x</code></p>
               <code><span title="TypeError">TypeError</span></code>
             –
           <div class="doc-md-description">
-            <p>if <code>min_dtype</code> is None or narrower than float32, or if no array
-can be associated with the type of <code>x</code></p>
+            <p>if <code>min_dtype</code> is None or float16, or if <code>x</code> is not a Python int
+or float, an array, a pandas object, or an <code>xarray.DataArray</code></p>
           </div>
         </li>
     </ul>

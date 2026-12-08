@@ -15,7 +15,7 @@
         <link rel="prev" href="../specs/">
       
       
-        <link rel="next" href="../../api/waveform/">
+        <link rel="next" href="../studio/">
       
       
         
@@ -223,6 +223,8 @@
       
         
       
+        
+      
     
     
     
@@ -279,6 +281,8 @@
       
         
           
+        
+      
         
       
         
@@ -450,6 +454,8 @@
   
     
     
+      
+        
       
         
       
@@ -656,21 +662,37 @@
   
 </li>
       
-        <li class="md-nav__item">
-  <a href="#web-plotter" class="md-nav__link">
-    <span class="md-ellipsis">
-      <span class="md-typeset">
-        web-plotter
-      </span>
-    </span>
-  </a>
-  
-</li>
-      
     </ul>
   
 </nav>
       
+    </li>
+  
+
+                
+              
+                
+                  
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../studio/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+  Studio
+
+    
+  </span>
+  
+  
+
+      </a>
     </li>
   
 
@@ -804,6 +826,8 @@
       
         
       
+        
+      
     
     
     
@@ -855,6 +879,33 @@
             </label>
             <ul class="md-nav__list" data-md-scrollfix>
               
+                
+              
+                
+                  
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../../api/analysis/register/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+  striqt.analysis.register
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
                 
               
                 
@@ -1314,17 +1365,6 @@
   
 </li>
       
-        <li class="md-nav__item">
-  <a href="#web-plotter" class="md-nav__link">
-    <span class="md-ellipsis">
-      <span class="md-typeset">
-        web-plotter
-      </span>
-    </span>
-  </a>
-  
-</li>
-      
     </ul>
   
 </nav>
@@ -1346,7 +1386,7 @@
 
 
 <h1 id="datasets">Datasets<a class="headerlink" href="#datasets" title="Permanent link">&para;</a></h1>
-<p>The commands below plot, rechunk, archive, and serve the zarr datasets written by a sweep.</p>
+<p>The commands below plot, rechunk, and archive the zarr datasets written by a sweep.</p>
 <h2 id="plot-capture">plot-capture<a class="headerlink" href="#plot-capture" title="Permanent link">&para;</a></h2>
 <p>plot the analysis results in the dataset at ZARR_PATH.</p>
 <p>ZARR_PATH is a <code>.zarr</code> directory or <code>.zarr.zip</code> archive written by a sweep.
@@ -1457,43 +1497,6 @@ a timestamp suffix from the first <code>start_time</code> in the data.</p>
 <td>boolean</td>
 <td>overwrite an existing archive at the output path</td>
 <td><code>False</code></td>
-</tr>
-<tr>
-<td><code>--help</code></td>
-<td>boolean</td>
-<td>Show this message and exit.</td>
-<td><code>Sentinel.UNSET</code></td>
-</tr>
-</tbody>
-</table>
-<h2 id="web-plotter">web-plotter<a class="headerlink" href="#web-plotter" title="Permanent link">&para;</a></h2>
-<p>run a web-based real-time display for radio diagnostics.</p>
-<p>PATH is the path to a JSON or YAML acquisition specification file.</p>
-<p><strong>Usage:</strong></p>
-<div class="highlight"><pre><span></span><code><a id="__codelineno-3-1" name="__codelineno-3-1" href="#__codelineno-3-1"></a>web-plotter [OPTIONS] PATH
-</code></pre></div>
-<p><strong>Options:</strong></p>
-<table>
-<thead>
-<tr>
-<th>Name</th>
-<th>Type</th>
-<th>Description</th>
-<th>Default</th>
-</tr>
-</thead>
-<tbody>
-<tr>
-<td><code>--host</code>, <code>-h</code></td>
-<td>text</td>
-<td>Host to bind the server to</td>
-<td><code>0.0.0.0</code></td>
-</tr>
-<tr>
-<td><code>--port</code>, <code>-p</code></td>
-<td>integer</td>
-<td>Port to bind the server to</td>
-<td><code>8000</code></td>
 </tr>
 <tr>
 <td><code>--help</code></td>

@@ -219,6 +219,8 @@
       
         
       
+        
+      
     
     
     
@@ -275,6 +277,8 @@
       
         
           
+        
+      
         
       
         
@@ -453,6 +457,8 @@
       
         
       
+        
+      
     
     
     
@@ -566,6 +572,33 @@
     
   
   Datasets
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+                
+              
+                
+                  
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../../../cli/studio/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+  Studio
 
     
   </span>
@@ -706,6 +739,8 @@
       
         
       
+        
+      
     
     
     
@@ -757,6 +792,33 @@
             </label>
             <ul class="md-nav__list" data-md-scrollfix>
               
+                
+              
+                
+                  
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../../analysis/register/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+  striqt.analysis.register
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
                 
               
                 
@@ -1488,7 +1550,8 @@ drawn onto a <code>target</code> adds no legend entry.</p>
               (<code><span title="pathlib.Path">Path</span> | None</code>)
           –
           <div class="doc-md-description">
-            <p>the directory for the figure files; <code>None</code> writes no file</p>
+            <p>the directory that receives the figure files written by
+<code>finish</code>; <code>None</code> disables the file output</p>
           </div>
         </li>
         <li class="doc-section-item field-body">
@@ -1498,9 +1561,13 @@ drawn onto a <code>target</code> adds no legend entry.</p>
 )
           –
           <div class="doc-md-description">
-            <p>True leaves pyplot interactive after each <code>finish</code>; a
-<code>TerminalGraphics</code> name shows each figure in the terminal; False or
-<code>None</code> does neither</p>
+            <p>the display of each figure in <code>finish</code>:</p>
+<ul>
+<li>True: interactive pyplot mode is turned on</li>
+<li>a <code>TerminalGraphics</code> name: the figure is shown in the terminal
+  and closed</li>
+<li>False or <code>None</code>: the figure is not displayed</li>
+</ul>
           </div>
         </li>
         <li class="doc-section-item field-body">
@@ -1510,8 +1577,8 @@ drawn onto a <code>target</code> adds no legend entry.</p>
 )
           –
           <div class="doc-md-description">
-            <p>serializes the terminal image writes across processes; <code>None</code>
-locks nothing</p>
+            <p>the lock held by <code>finish</code> during each terminal image write; <code>None</code>
+disables the locking</p>
           </div>
         </li>
     </ul>
@@ -1576,8 +1643,12 @@ locks nothing</p>
 
     <div class="doc doc-contents ">
 
-        <p>True leaves pyplot interactive after <code>finish</code>; a <code>TerminalGraphics</code> name
-shows each figure in the terminal; False or <code>None</code> does neither</p>
+        <p>the display mode of each figure at <code>finish</code>:</p>
+<ul>
+<li>True: interactive pyplot mode is turned on</li>
+<li>a <code>TerminalGraphics</code> name: the figure is shown in the terminal and closed</li>
+<li>False or <code>None</code>: the figure is not displayed</li>
+</ul>
 
     </div>
 

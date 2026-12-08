@@ -221,6 +221,8 @@
       
         
       
+        
+      
     
     
     
@@ -277,6 +279,8 @@
       
         
           
+        
+      
         
       
         
@@ -455,6 +459,8 @@
       
         
       
+        
+      
     
     
     
@@ -568,6 +574,33 @@
     
   
   Datasets
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+                
+              
+                
+                  
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../../../cli/studio/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+  Studio
 
     
   </span>
@@ -708,6 +741,8 @@
       
         
       
+        
+      
     
     
     
@@ -759,6 +794,33 @@
             </label>
             <ul class="md-nav__list" data-md-scrollfix>
               
+                
+              
+                
+                  
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../../analysis/register/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+  striqt.analysis.register
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
                 
               
                 
@@ -1614,11 +1676,15 @@ range, or no calibrated row remains for the port</p>
 
     <div class="doc doc-contents ">
 
-        <p>return the system noise power (dBm in <code>B</code>) of each port referred to the input.</p>
-<p>The power is <code>k * T * B * F</code>, the noise power that the sensor measures with the
-input terminated at temperature <code>T</code>. <code>F</code> is the linear noise figure interpolated
-in center frequency from the calibration rows at the port, gain, LO shift,
-backend sample rate, and analysis bandwidth of <code>capture</code>.</p>
+        <p>return the input-referred system noise power (dBm in <code>B</code>) at each receiver port.</p>
+<p>The power is <code>10 * log10(k * T * B)</code> plus the noise figure (dB), with the
+Boltzmann constant <code>k</code> in mW/K. The noise figure is interpolated in center
+frequency from the calibration rows at the receiver port, gain, LO shift, backend
+sample rate, and analysis bandwidth of <code>capture</code>.</p>
+<p>The <code>reference_temperature</code> attr of the return value is <code>T</code>. The <code>units</code> attr is
+<code>'dBm/Hz'</code> when <code>B</code> is 1. For another <code>B</code>, the <code>units</code> attr is <code>'dBm'</code> and
+the <code>noise_bandwidth</code> attr is <code>B</code>. The return value is None when <code>cal_data</code> is
+None.</p>
 
 
 <p><span class="doc-section-title">Parameters:</span></p>
@@ -1637,7 +1703,8 @@ calibration</p>
               (<code><a class="autorefs autorefs-internal" title="            SoapyCapture (striqt.sensor.specs.SoapyCapture)" href="../specs/#striqt.sensor.specs.SoapyCapture">SoapyCapture</a></code>)
           –
           <div class="doc-md-description">
-            <p>the capture that selects the calibration row, one row per port</p>
+            <p>the capture that selects the calibration row, one row per receiver
+port</p>
           </div>
         </li>
         <li class="doc-section-item field-body">
@@ -1656,7 +1723,8 @@ sample rate of the row</p>
 )
           –
           <div class="doc-md-description">
-            <p>the formatter of the <code>{field}</code> templates in <code>cal_data</code>, or None</p>
+            <p>the formatter of the <code>{field}</code> templates in <code>cal_data</code>; None
+selects <code>cal_data</code> as written</p>
           </div>
         </li>
         <li class="doc-section-item field-body">
@@ -1688,25 +1756,13 @@ sample rate of the row</p>
         <li class="doc-section-item field-body">
           –
           <div class="doc-md-description">
-            <p>a <code>DataArray</code> on the <code>capture</code> dimension with one value per port. The</p>
+            <p>a <code>DataArray</code> on the <code>capture</code> dimension with one value (dBm in <code>B</code>) per</p>
           </div>
         </li>
         <li class="doc-section-item field-body">
           –
           <div class="doc-md-description">
-            <p><code>units</code> attr is <code>'dBm/Hz'</code> when <code>B</code> is 1, and <code>'dBm'</code> with a</p>
-          </div>
-        </li>
-        <li class="doc-section-item field-body">
-          –
-          <div class="doc-md-description">
-            <p><code>noise_bandwidth</code> attr equal to <code>B</code> otherwise. The <code>reference_temperature</code></p>
-          </div>
-        </li>
-        <li class="doc-section-item field-body">
-          –
-          <div class="doc-md-description">
-            <p>attr is <code>T</code>. None when <code>cal_data</code> is None or the file has no corrections.</p>
+            <p>receiver port, or None</p>
           </div>
         </li>
     </ul>
@@ -1725,16 +1781,17 @@ sample rate of the row</p>
               <code><span title="KeyError">KeyError</span></code>
             –
           <div class="doc-md-description">
-            <p>if the port, gain, LO shift, backend sample rate, or analysis
-bandwidth of a port is not in the calibration grid</p>
+            <p>if the calibration grid lacks the receiver port, or lacks the
+gain, LO shift, backend sample rate, or analysis bandwidth of <code>capture</code>
+at that receiver port</p>
           </div>
         </li>
         <li class="doc-section-item field-body">
               <code><span title="ValueError">ValueError</span></code>
             –
           <div class="doc-md-description">
-            <p>if the center frequency of a port is outside the calibrated
-range, or no calibrated row remains for the port</p>
+            <p>if the center frequency at a receiver port is outside the
+calibrated range, or no calibrated row remains for the receiver port</p>
           </div>
         </li>
     </ul>
