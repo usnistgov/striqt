@@ -102,30 +102,41 @@ def analyze(
 ) -> dict[str, sa.dataarrays.DelayedDataArray] | xr.Dataset | datasets.DelayedDataset:
     """run the analysis of ``options.sweep_spec`` on `iq`.
 
-    The analysis is ``options.sweep_spec.analysis`` adjusted by
-    ``iq.capture.adjust_analysis``. The signal trigger is resolved from that adjusted
-    group. When set, ``options.select_analysis`` receives the capture and the
-    adjusted group and returns the group to evaluate. The input of a measurement
-    registered with `prefer_aligned` is aligned by the signal trigger whether or not
-    the returned group enables the trigger measurement.
+    The adjusted analysis is ``options.sweep_spec.analysis`` adjusted by
+    ``iq.capture.adjust_analysis``. ``iq.source_spec.signal_trigger`` selects the
+    signal trigger. A measurement name in `signal_trigger` selects the spec of that
+    measurement in the adjusted analysis, and an analysis group in `signal_trigger`
+    selects the 1 measurement spec in that group. When set,
+    ``options.select_analysis`` receives the capture and the adjusted analysis and
+    returns the analysis to evaluate. The input of a measurement registered with
+    `prefer_aligned` is aligned by the signal trigger whether or not the returned
+    analysis enables the trigger measurement.
 
     `iq.x` is overwritten during resampling unless
     ``options.sweep_spec.options.reuse_iq`` is set. cupy arrays in `iq.extra_data`
     are replaced in place by numpy copies. ``options.cache_callback`` is called
     after each call to a cached function that is not served from the cache.
 
+    The type of the return value is selected by ``options.as_xarray``:
+
+    - False selects a dict of `DelayedDataArray` keyed by measurement name;
+    - ``'delayed'`` selects a `DelayedDataset`;
+    - True selects an `xr.Dataset`.
+
+    In the `DelayedDataset` and the `xr.Dataset`, the capture fields and acquisition
+    info are coordinates and the entries of `iq.extra_data` are variables.
+
     Returns:
-        the result selected by `options.as_xarray`: a dict of `DelayedDataArray`
-        by measurement name for False, a `DelayedDataset` for ``'delayed'``, or an
-        `xr.Dataset` for True. In the `DelayedDataset` and the `xr.Dataset`, the
-        capture fields and acquisition info are coordinates and the entries of
-        `iq.extra_data` are variables.
+        a dict of `DelayedDataArray` keyed by measurement name, a `DelayedDataset`,
+        or an `xr.Dataset`
 
     Raises:
         TypeError: if `iq.capture` is not a `SensorCapture`, or if `select_analysis`
-            returns an object that is not an instance of the adjusted group type
+            returns an object that is not an instance of the type of the adjusted
+            analysis
         ValueError: if ``iq.source_spec.signal_trigger`` names a measurement that is
-            not enabled in the adjusted analysis
+            not enabled in the adjusted analysis, or is an analysis group that does
+            not hold exactly 1 measurement spec
     """
 
     if isinstance(iq.capture, specs.SensorCapture):

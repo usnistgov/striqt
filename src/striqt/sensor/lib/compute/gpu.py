@@ -12,11 +12,15 @@ from ... import specs
 def sweep_touches_gpu(sweep: specs.Sweep) -> bool:
     """return whether a stage of `sweep` runs on the GPU.
 
-    Returns:
-        False for the ``'numpy'`` array backend. For another backend, False only
-        for a sweep with no calibration, `iq_waveform` as the 1 key in
-        ``sweep.analysis.to_dict()``, and no capture or capture loop point with
-        `host_resample` set or a finite `analysis_bandwidth`.
+    The return value is False for the ``'numpy'`` array backend. For another backend,
+    the return value is False only when 4 conditions hold:
+
+    - ``sweep.source.calibration`` is None;
+    - `iq_waveform` is the 1 key in ``sweep.analysis.to_dict()``;
+    - `host_resample` is false and `analysis_bandwidth` is not finite in every
+      entry of `sweep.captures`;
+    - the points of every loop with `isin` other than ``'analysis'`` include neither
+      True for `host_resample` nor a finite value for `analysis_bandwidth`.
     """
 
     if sweep.source.array_backend == 'numpy':
