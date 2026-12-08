@@ -1,7 +1,7 @@
-"""Register measurements, coordinate factories, and signal triggers for evaluation by spec.
+"""Register measurements, coordinate factories, and signal triggers.
 
-Each decorator writes to one registry per process, so a registration made by an
-imported extension module applies to every sweep that the process runs.
+The decorators write to one registry per process, so a registration made by an
+imported extension module applies to every sweep run by that process.
 """
 
 from __future__ import annotations as __
