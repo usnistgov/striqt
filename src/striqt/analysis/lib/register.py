@@ -158,11 +158,18 @@ class KwArgCache:
 
 @dataclasses.dataclass(frozen=True, eq=False)
 class CoordInfo:
+    """the registration of one coordinate factory."""
+
     name: str
+    """the coordinate name, the `__name__` of the factory"""
     func: CoordFunc
+    """the factory, called as ``func(capture, spec)``"""
     dtype: DTypeLike
+    """numpy dtype of the coordinate values"""
     dims: tuple[str, ...] = ()
+    """the dimension names of the coordinate"""
     attrs: dict = dataclasses.field(default_factory=dict)
+    """the registered attrs: ``'standard_name'``, and ``'units'`` when given"""
 
 
 def _registered_attrs(standard_name: str, units: str | None) -> dict[str, str]:
@@ -237,10 +244,16 @@ def coordinates(
 
 @dataclasses.dataclass(frozen=True, eq=False)
 class SyncInfo:
+    """the registration of one signal trigger."""
+
     name: str
+    """the trigger name, the `__name__` of the measurement"""
     func: WrappedAnalysis
+    """the measurement wrapper that locates the trigger event"""
     lag_coord_func: CoordFunc
+    """the coordinate factory of the lag axis of the measurement"""
     meas_spec_type: type[specs.Analysis]
+    """the spec type of the measurement"""
 
 
 def signal_trigger(
@@ -342,19 +355,38 @@ AnalysisTolerance = Callable[..., 'specs.Tolerance']
 
 @dataclasses.dataclass(frozen=True, eq=False)
 class AnalysisInfo:
+    """the registration of one measurement."""
+
     name: str
+    """the measurement name, the `__name__` of the decorated function"""
     func: AnalysisFunc
+    """the measurement wrapper returned by the decorator"""
     coord_factories: tuple[CoordFunc, ...]
+    """the registered coordinate factories of the output, in dimension order"""
     cache: KwArgCache | None
+    """the ``caches`` argument of the registration, or None for no cache"""
     dtype: str
+    """numpy dtype name of the output array"""
     attrs: dict
+    """the registered attrs: ``'standard_name'``, ``'long_name'``, and ``'units'``
+    when given"""
     depends: Iterable[AnalysisFunc]
+    """the measurements with an intermediate that this measurement reuses"""
     store_compressed: bool
+    """False to store the output uncompressed in zarr"""
     prefer_filtered: bool
+    """False to measure the waveform before the `analysis_bandwidth` low-pass"""
     prefer_aligned: bool
+    """False to measure the waveform before the signal-trigger shift"""
     dims: tuple[str, ...] | None = None
+    """the dimension names of the output axes after ``port``, or None for the
+    dimensions that `coord_factories` declare"""
     validate: AnalysisValidator | None = None
+    """the function of ``(capture, spec)`` that raises on a rejected combination,
+    or None for no check"""
     tolerance: AnalysisTolerance | None = None
+    """the function that returns the `specs.Tolerance` of the output, or None for
+    no error budget"""
 
 
 @dataclasses.dataclass
