@@ -265,12 +265,12 @@ _ITEM_START = r'\s+(?:[-*]|\*{0,2}[\w.]+:|§:)\s'
 
 
 def sentences(prose: str) -> list[str]:
-    """return the sentences, section entries, and list items of `prose`."""
+    """return the sentences, section entries, and list items of `prose`, in order."""
     out = []
     for block in re.split(r'\n\s*\n', prose):
         for part in re.split(r'\n(?=' + _ITEM_START + ')', block):
             flat = ' '.join(part.split())
-            out += [s for s in re.split(r'(?<=[.!?])\s+(?=[A-Z§])', flat) if s]
+            out += [s for s in re.split(r'(?<=[.!?])\s+(?=[A-Z§`])', flat) if s]
     return out
 
 

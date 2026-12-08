@@ -1,0 +1,514 @@
+"""Deny a `git commit` made through Claude Code until the staged prose passes AGENTS.md.
+
+The script is a `PreToolUse` hook for the Bash tool. A commit with staged changes to
+docstrings, comments, or the guidance files is allowed after `tests/prose_lint.py`
+reports no finding of severity `error` and a headless reviewer passes every sentence.
+A failure inside the script denies the commit.
+
+Environment:
+    STRIQT_PROSE_GATE: ``off`` allows every commit
+    STRIQT_PROSE_GATE_MODEL: the model of the reviewer, by default ``opus``
+    STRIQT_PROSE_GATE_REVIEWER: a command that replaces the reviewer; the command
+        reads the prompt on stdin and writes the verdict object as JSON on stdout
+"""
+
+from __future__ import annotations
+
+import json
+import sys
+
+GATE_VERSION = '1'
+BATCH_SIZE = 20
+REVIEW_TIMEOUT_S = 780
+
+INDEX_COMMANDS = frozenset([
+    'add',
+    'rm',
+    'mv',
+    'reset',
+    'restore',
+    'stash',
+    'apply',
+    'checkout',
+    'switch',
+    'merge',
+    'rebase',
+    'cherry-pick',
+])
+VALUE_OPTIONS = frozenset([
+    '-m',
+    '-F',
+    '-C',
+    '-c',
+    '-t',
+    '--message',
+    '--file',
+    '--reuse-message',
+    '--reedit-message',
+    '--template',
+    '--author',
+    '--date',
+    '--cleanup',
+    '--fixup',
+    '--squash',
+    '--trailer',
+    '--pathspec-from-file',
+    '--gpg-sign',
+])
+INDEX_OPTIONS = frozenset([
+    '--all',
+    '--patch',
+    '--include',
+    '--only',
+    '--amend',
+    '--interactive',
+])
+
+VERDICT_SCHEMA = {
+    'type': 'object',
+    'properties': {
+        'verdicts': {
+            'type': 'array',
+            'items': {
+                'type': 'object',
+                'properties': {
+                    'item': {'type': 'integer'},
+                    'sentence': {'type': 'integer'},
+                    'verdict': {'type': 'string', 'enum': ['pass', 'fail']},
+                    'rule': {'type': 'string'},
+                    'evidence': {'type': 'string'},
+                },
+                'required': ['item', 'sentence', 'verdict', 'rule', 'evidence'],
+            },
+        }
+    },
+    'required': ['verdicts'],
+}
+
+INSTRUCTIONS = """\
+You are the independent reviewer of code prose for this repository. An author has
+staged a commit. You decide, sentence by sentence, whether the docstrings, comments,
+guidance paragraphs, and commit message listed below comply with AGENTS.md. You did
+not write the text and you have no context from the author.
+
+Procedure:
+1. Read `AGENTS.md` in the working directory in full: Conventions -> "Prose in code"
+   (Rules, Recipes, Mechanics, Not written, Paragraph rules, Reader memory, Check,
+   Commit messages), "Comments", and "Docstrings". Apply the file as written.
+2. For each item, read the code the text describes (the path and lines are given;
+   use Read and Grep). A sentence that states something the code does not do fails
+   with rule `fact`.
+3. Give one verdict for every numbered sentence of every item. Run the Docstrings
+   rules for the kind of object, then the test of each sentence rule in the order
+   AGENTS.md lists them (`noun`, `agent`, `verb-first`, `attach`, `join`, `verdict`,
+   `compare`), then the Not-written table, then `scope`, `fit`, and `list` for a
+   paragraph, then the Reader-memory rules.
+4. `evidence` is the output of the test, never a restatement of the verdict:
+   - for a pass, name what each noun denotes in the code, and for each factual claim
+     give the `file:line` that implements the claim;
+   - for a fail, quote the failing words, name the rule id, and state the test result
+     (for example "`agent`: a number cannot 'assume'").
+5. A sentence that restates the name or annotation of the object, duplicates an
+   `Args:` entry of another object, narrates mechanism or the change that produced
+   the code, or states no fact a caller can use fails with rule `contract`.
+6. Each item lists the flags raised by a deterministic lint. A flag is a question:
+   decide the flagged sentence on the rule named by the flag, and say so in the
+   evidence of that sentence.
+7. Do not propose replacement text. A sentence proposed by a reviewer is new prose
+   that needs its own review.
+8. Default to `fail` when a test cannot be completed.
+
+Return only the structured object: `verdicts`, one entry per (item, sentence), with
+`rule` set to `none` for a pass.
+"""
+
+
+def main() -> int:
+    payload = json.load(sys.stdin)
+    if payload.get('tool_name') != 'Bash':
+        return 0
+    command = payload.get('tool_input', {}).get('command', '')
+    if 'git' not in command or 'commit' not in command:
+        return 0
+
+    import os
+
+    if os.environ.get('STRIQT_PROSE_GATE', '').lower() == 'off':
+        return 0
+    try:
+        reason = decide(command, payload.get('cwd') or os.getcwd())
+    except Exception as ex:  # a failure of the gate denies the commit
+        import traceback
+
+        tail = traceback.format_exc().strip().splitlines()[-3:]
+        reason = f'the prose gate failed and denies the commit: {ex!r}\n' + '\n'.join(
+            tail
+        )
+    if reason:
+        deny(reason)
+    return 0
+
+
+def deny(reason: str) -> None:
+    out = {
+        'hookSpecificOutput': {
+            'hookEventName': 'PreToolUse',
+            'permissionDecision': 'deny',
+            'permissionDecisionReason': reason[:8000],
+        }
+    }
+    print(json.dumps(out))
+
+
+# %% the commit command
+
+
+def strip_heredocs(command: str) -> tuple[str, list[str]]:
+    """return `command` without heredoc bodies, and the bodies in order."""
+    import re
+
+    bodies: list[str] = []
+    pattern = re.compile(
+        r"<<-?\s*(['\"]?)(\w+)\1[^\n]*\n(.*?)\n[ \t]*\2[ \t]*(?=\n|$)", re.DOTALL
+    )
+
+    def take(match: re.Match) -> str:
+        bodies.append(match.group(3))
+        return ''
+
+    return pattern.sub(take, command), bodies
+
+
+def simple_commands(command: str) -> list[list[str]]:
+    """return the words of each simple command of the shell `command`."""
+    import shlex
+
+    lexer = shlex.shlex(command, posix=True, punctuation_chars=True)
+    lexer.whitespace_split = True
+    commands: list[list[str]] = [[]]
+    for token in lexer:
+        if token and set(token) <= set('&|;()<>'):
+            if set(token) <= set('&|;()'):
+                commands.append([])
+            continue
+        commands[-1].append(token)
+    return [words for words in commands if words]
+
+
+def parse_commit(command: str, cwd: str) -> dict | None:
+    """return the commit that `command` runs, or None when the command runs none.
+
+    Returns:
+        a dict with ``'cwd'``, ``'message'`` (None when the command gives none), and
+        ``'problem'`` (a reason to deny the command unreviewed, or None)
+    """
+    import os
+
+    stripped, bodies = strip_heredocs(command)
+    commit = None
+    staged_before = False
+    for words in simple_commands(stripped.replace('\n', ' ; ')):
+        while words and '=' in words[0] and not words[0].startswith('-'):
+            words = words[1:]
+        if words[:1] == ['cd'] and len(words) > 1:
+            cwd = os.path.join(cwd, os.path.expanduser(words[1]))
+            continue
+        if words[:1] != ['git']:
+            continue
+        rest = words[1:]
+        while rest and rest[0].startswith('-'):
+            if rest[0] == '-C' and len(rest) > 1:
+                cwd = os.path.join(cwd, rest[1])
+            rest = rest[2:] if rest[0] in ('-C', '-c') else rest[1:]
+        if not rest:
+            continue
+        if rest[0] in INDEX_COMMANDS:
+            staged_before = True
+        if rest[0] == 'commit' and commit is None:
+            commit = {'args': rest[1:], 'cwd': cwd}
+    if commit is None:
+        return None
+
+    messages: list[str] = []
+    problem = None
+    message_from_stdin = False
+    args = commit['args']
+    i = 0
+    while i < len(args):
+        arg = args[i]
+        i += 1
+        if arg == '--':
+            problem = 'a pathspec stages files in the commit command'
+            break
+        if arg.startswith('--'):
+            name, _, value = arg.partition('=')
+            if name in INDEX_OPTIONS:
+                problem = f'`{name}` changes what the commit contains'
+            if name in VALUE_OPTIONS and not value and i < len(args):
+                value = args[i]
+                i += 1
+            if name == '--message':
+                messages.append(value)
+            if name == '--file':
+                message_from_stdin = value == '-'
+        elif arg.startswith('-') and len(arg) > 1:
+            flags = arg[1:]
+            for k, flag in enumerate(flags):
+                if flag in 'apio':
+                    problem = f'`-{flag}` changes what the commit contains'
+                if '-' + flag in VALUE_OPTIONS:
+                    value = flags[k + 1 :]
+                    if not value and i < len(args):
+                        value = args[i]
+                        i += 1
+                    if flag == 'm':
+                        messages.append(value)
+                    if flag == 'F':
+                        message_from_stdin = value == '-'
+                    break
+        else:
+            problem = 'a pathspec stages files in the commit command'
+    if staged_before:
+        problem = 'the command changes the index before the commit'
+
+    message = '\n\n'.join(messages) if messages else None
+    if message is None and message_from_stdin and bodies:
+        message = bodies[0]
+    return {'cwd': commit['cwd'], 'message': message, 'problem': problem}
+
+
+# %% the decision
+
+
+def decide(command: str, cwd: str) -> str | None:
+    """return the reason to deny `command`, or None to allow the command."""
+    import hashlib
+    import pathlib
+    import subprocess
+
+    commit = parse_commit(command, cwd)
+    if commit is None:
+        return None
+
+    def git(*args: str) -> str:
+        return subprocess.run(
+            ['git', *args],
+            cwd=commit['cwd'],
+            check=True,
+            capture_output=True,
+            text=True,
+        ).stdout.strip()
+
+    here = pathlib.Path(__file__).resolve().parent.parent
+    common = pathlib.Path(commit['cwd'], git('rev-parse', '--git-common-dir')).resolve()
+    own = subprocess.run(
+        ['git', 'rev-parse', '--git-common-dir'],
+        cwd=here,
+        check=True,
+        capture_output=True,
+        text=True,
+    ).stdout.strip()
+    if common != pathlib.Path(here, own).resolve():
+        return None
+    root = pathlib.Path(git('rev-parse', '--show-toplevel'))
+
+    if commit['problem']:
+        return (
+            f'prose gate: {commit["problem"]}. The gate reviews the index before the '
+            'command runs. Stage in one command (`git add <paths>`), then run '
+            '`git commit` with no pathspec, `-a`, or `--amend` in a separate command.'
+        )
+
+    sys.path.insert(0, str(here / 'tests'))
+    import prose_lint
+
+    items = prose_lint.changed_items(cwd=str(root))
+    if commit['message'] is not None:
+        items.append(
+            prose_lint.Item(
+                '<commit message>', 'message', 'message', 1, 1, commit['message']
+            )
+        )
+    if not items:
+        return None
+    # a commit message is reviewed with the prose of the commit; a commit without
+    # staged prose has its message checked by the lint only
+    message_only = all(item.kind == 'message' for item in items)
+
+    findings = {
+        n: prose_lint.lint(item, public='lib' not in item.path.split('/'))
+        for n, item in enumerate(items)
+    }
+    errors = [
+        f'- {items[n].path}:{items[n].start} {items[n].qualname}: {f.rule}: {f.text}'
+        for n, found in findings.items()
+        for f in found
+        if f.severity == prose_lint.ERROR
+    ]
+    if errors:
+        return (
+            'prose gate: the staged prose breaks rules of AGENTS.md that need no '
+            'judgement. Correct each and stage again:\n' + '\n'.join(errors)
+        )
+
+    if message_only:
+        return None
+
+    numbered = {
+        n: prose_lint.sentences(item.text) or [item.text.strip()]
+        for n, item in enumerate(items)
+    }
+    agents_md = (
+        (root / 'AGENTS.md').read_bytes() if (root / 'AGENTS.md').exists() else b''
+    )
+    key = hashlib.sha256(
+        json.dumps(
+            [GATE_VERSION, hashlib.sha256(agents_md).hexdigest()]
+            + [[i.path, i.qualname, i.kind, i.text] for i in items]
+        ).encode()
+    ).hexdigest()[:16]
+    cache = common / 'prose-gate' / f'{key}.json'
+    if cache.exists():
+        return None
+
+    verdicts = review(items, numbered, findings, str(root))
+    failures = judge(items, numbered, verdicts)
+    record(root, key, items, numbered, verdicts, failures)
+    if failures:
+        return (
+            'prose gate: the independent reviewer rejected staged prose against '
+            'AGENTS.md. Each sentence below needs to be deleted or rewritten (run '
+            'Check on the rewrite), staged, and committed again. The record is in '
+            'claude-outputs/prose-gate/.\n' + '\n'.join(failures)
+        )
+    cache.parent.mkdir(parents=True, exist_ok=True)
+    cache.write_text(json.dumps(verdicts))
+    return None
+
+
+def prompt_for(batch: list[int], items: list, numbered: dict, findings: dict) -> str:
+    blocks = []
+    listing = []
+    for n in batch:
+        item = items[n]
+        flags = sorted({f'{f.rule}: {f.text}' for f in findings[n]})
+        lines = [
+            (
+                f'### item {n}: {item.kind} `{item.qualname}` in {item.path}, '
+                f'lines {item.start}-{item.end}'
+            ),
+            'text:',
+            item.text.strip('\n'),
+            'sentences:',
+            *[f'  {k}. {s}' for k, s in enumerate(numbered[n])],
+            'flags: ' + ('; '.join(flags) if flags else 'none'),
+        ]
+        blocks.append('\n'.join(lines))
+        listing.append({'item': n, 'sentences': len(numbered[n])})
+    return (
+        INSTRUCTIONS
+        + '\n## Items\n\n'
+        + '\n\n'.join(blocks)
+        + '\n\nITEMS_JSON: '
+        + json.dumps(listing)
+        + '\n'
+    )
+
+
+def review(items: list, numbered: dict, findings: dict, root: str) -> list[dict]:
+    """return the verdicts of the reviewer for every item.
+
+    Raises:
+        RuntimeError: when a reviewer run fails or returns no structured verdicts
+        subprocess.TimeoutExpired: when a reviewer run exceeds `REVIEW_TIMEOUT_S`
+    """
+    import os
+    import shlex
+    import subprocess
+    from concurrent.futures import ThreadPoolExecutor
+
+    custom = os.environ.get('STRIQT_PROSE_GATE_REVIEWER')
+    model = os.environ.get('STRIQT_PROSE_GATE_MODEL', 'opus')
+
+    def run(batch: list[int]) -> list[dict]:
+        prompt = prompt_for(batch, items, numbered, findings)
+        if custom:
+            argv = shlex.split(custom)
+        else:
+            argv = [
+                'claude', '-p', '--bare', '--tools', 'Read,Grep,Glob',
+                '--model', model, '--output-format', 'json',
+                '--json-schema', json.dumps(VERDICT_SCHEMA), '--no-session-persistence',
+            ]  # fmt: skip
+        done = subprocess.run(
+            argv, check=False, input=prompt, cwd=root, capture_output=True, text=True,
+            timeout=REVIEW_TIMEOUT_S,
+        )  # fmt: skip
+        if done.returncode != 0:
+            raise RuntimeError(
+                f'reviewer exited {done.returncode}: {done.stderr[-400:]}'
+            )
+        out = json.loads(done.stdout)
+        if not custom:
+            if out.get('is_error') or 'structured_output' not in out:
+                raise RuntimeError(f'reviewer error: {str(out.get("result"))[:400]}')
+            out = out['structured_output']
+        return list(out['verdicts'])
+
+    order = list(range(len(items)))
+    batches = [order[i : i + BATCH_SIZE] for i in range(0, len(order), BATCH_SIZE)]
+    with ThreadPoolExecutor(max_workers=3) as pool:
+        return [v for part in pool.map(run, batches) for v in part]
+
+
+def judge(items: list, numbered: dict, verdicts: list[dict]) -> list[str]:
+    """return one line per sentence that fails, has no verdict, or has no evidence."""
+    by_key = {(v.get('item'), v.get('sentence')): v for v in verdicts}
+    failures = []
+    for n, item in enumerate(items):
+        for k, sentence in enumerate(numbered[n]):
+            where = (
+                f'- {item.path}:{item.start} {item.qualname} [{k}] "{sentence[:160]}"'
+            )
+            verdict = by_key.get((n, k))
+            if verdict is None:
+                failures.append(f'{where}: no verdict from the reviewer')
+            elif verdict.get('verdict') != 'pass':
+                failures.append(
+                    f'{where}: {verdict.get("rule")}: {verdict.get("evidence")}'
+                )
+            elif len(str(verdict.get('evidence', '')).strip()) < 12:
+                failures.append(f'{where}: a pass without evidence')
+    return failures
+
+
+def record(
+    root,
+    key: str,
+    items: list,
+    numbered: dict,
+    verdicts: list[dict],
+    failures: list[str],
+) -> None:
+    """write the sentences and verdicts of one review under `claude-outputs/prose-gate`."""
+    import datetime
+
+    by_key = {(v.get('item'), v.get('sentence')): v for v in verdicts}
+    stamp = datetime.datetime.now().strftime('%Y%m%d-%H%M%S')
+    lines = [f'# Prose gate review {stamp} ({"denied" if failures else "passed"})', '']
+    for n, item in enumerate(items):
+        lines.append(f'## {item.path}:{item.start} `{item.qualname}` ({item.kind})')
+        for k, sentence in enumerate(numbered[n]):
+            v = by_key.get((n, k), {})
+            lines.extend((
+                f'- **{v.get("verdict", "missing")}** [{v.get("rule", "")}] {sentence}',
+                f'  - {v.get("evidence", "")}',
+            ))
+        lines.append('')
+    out = root / 'claude-outputs' / 'prose-gate'
+    out.mkdir(parents=True, exist_ok=True)
+    (out / f'{stamp}-{key}.md').write_text('\n'.join(lines))
+
+
+if __name__ == '__main__':
+    sys.exit(main())
