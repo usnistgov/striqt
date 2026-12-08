@@ -502,7 +502,8 @@ class EvaluationOptions(msgspec.Struct, typing.Generic[TAR]):
     registry: register.AnalysisRegistry = msgspec.field(
         default_factory=lambda: register.registry
     )
-    """the registry that supplies the measurement function of each spec type"""
+    """the registry that supplies the measurement function of each spec type, by
+    default the registry written by the `striqt.analysis.register` decorators"""
     block_each: bool = True
     """True copies each result to numpy as the measurement returns, False after
     the last measurement. The field is read when `as_xarray` is ``True`` or

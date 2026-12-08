@@ -179,32 +179,7 @@ class CoordRegistry(dict['CoordFunc', 'CoordInfo']):
         units: str | None = None,
         dims: tuple[str, ...] | str | None = None,
     ) -> CoordFuncWrapper[TC, TM, R]:
-        """register the decorated function as a coordinate factory.
-
-        The coordinate is named by the `__name__` of the factory. The factory is
-        called as ``func(capture, spec)`` and returns the coordinate values along
-        `dims`, or None for a dimension without coordinate values. A `units` in a
-        power form (`striqt.waveform.units.DB_POWER`, `POWER`, or `AMPLITUDE`) is
-        resolved into the `power_units` of the acquisition when the output is built.
-        A literal unit is stored as written.
-
-        Args:
-            dtype: numpy dtype of the coordinate values
-            standard_name: the short noun phrase that names the coordinate, stored
-                as the `standard_name` attr
-            units: the units of the values, stored as the `units` attr, or None for a
-                dimensionless coordinate
-            dims: the dimension names of the coordinate, a single name, or None
-                for the coordinate name alone
-
-        Returns:
-            a decorator that registers the factory and returns it unchanged
-
-        Raises:
-            TypeError: from the returned decorator, when the factory has no
-                `__name__`
-            KeyError: from the returned decorator, when the name is already registered
-        """
+        """register the decorated function as a coordinate factory in this registry"""
         attrs = _registered_attrs(standard_name, units)
 
         def wrapper(func: CoordFunc[TC, TM, R]) -> CoordFunc[TC, TM, R]:
@@ -255,28 +230,7 @@ class AlignmentSourceRegistry(dict['str | Callable', 'SyncInfo']):
         *,
         lag_coord_func: CoordFunc,
     ) -> Callable[[WrappedAnalysis[P, RM]], WrappedAnalysis[P, RM]]:
-        """register the decorated measurement as a signal trigger.
-
-        The entry is keyed by both the `__name__` of the measurement and the
-        measurement wrapper.
-
-        Args:
-            meas_spec_type: the spec type of a measurement already registered with
-                ``prefer_aligned=False``
-            lag_coord_func: the coordinate factory of the lag axis of the measurement
-
-        Returns:
-            a decorator that registers the measurement wrapper and returns it
-            unchanged
-
-        Raises:
-            KeyError: from the returned decorator, when `meas_spec_type` is not
-                registered
-            ValueError: from the returned decorator, when the measurement was
-                registered with ``prefer_aligned=True``
-            TypeError: from the returned decorator, when the name is already
-                registered
-        """
+        """register the decorated measurement as a signal trigger in this registry"""
 
         def wrapper(
             func: WrappedAnalysis[P, RM],
@@ -387,77 +341,7 @@ class AnalysisRegistry(dict[type[specs.Analysis], AnalysisInfo]):
         validate: AnalysisValidator | None = None,
         tolerance: AnalysisTolerance | None = None,
     ) -> AnalysisFuncWrapper[P]:
-        """register the decorated function as the measurement configured by `spec_type`.
-
-        The returned decorator adds an entry to this registry. The decorated function
-        is called as ``func(x, capture, **spec.to_dict())`` with `x` an array of
-        shape (port, sample). The function returns an array with a leading port axis
-        followed by `dims`, or an ``(array, attrs)`` tuple. The returned wrapper is
-        called as ``wrapper(iq, capture, as_xarray=True, **kwargs)`` with the fields
-        of `spec_type` as keywords. The `__signature__` of the wrapper is filled from
-        `spec_type`. The docstring placeholders are filled at registration:
-        ``{args}`` from the fields of `spec_type`, ``{dtype}`` from `dtype`,
-        ``{dims}`` with the dimension names of the output (``port`` first),
-        ``{coords}`` with one bullet per `coord_factories` entry, and ``{attrs}``
-        with one bullet per registered attr other than `standard_name` and
-        `long_name`.
-
-        An array `iq` is passed to the function as `x`. From an `AcquiredIQ`, `x` is
-        the waveform that `AcquiredIQ.preprocess` selects for `prefer_filtered` and
-        `prefer_aligned`. `validate` runs before the IQ is read and raises
-        `specs.helpers.SpecValidationError` on a rejected combination. A `units` in
-        a power form (`striqt.waveform.units.DB_POWER`, `POWER`, or `AMPLITUDE`) is
-        resolved into the `power_units` of the acquisition when the output is built.
-        A literal unit such as the ratio ``'dB'`` is stored as written. The fields of
-        the spec and the attrs returned by the function are added to the registered
-        attrs, and a key set in both takes the value from the function.
-
-        The wrapper returns, by `as_xarray`:
-
-        - ``True``: an `xarray.DataArray` with a leading ``port`` dimension
-        - ``'delayed'``: a `DelayedDataArray`
-        - ``False``: the ``(array, attrs)`` pair
-
-        Args:
-            spec_type: the `specs.Analysis` subclass with the keyword arguments of
-                the measurement as fields, registered once
-            dtype: numpy dtype name of the output array
-            standard_name: the short noun phrase that names the output on an axis,
-                stored as the `standard_name` attr
-            long_name: the sentence-case title of the measurement for a plot or a
-                menu, stored as the `long_name` attr
-            units: the units of the output values, stored as the `units` attr, or
-                None for a dimensionless output
-            dims: the dimension names of the output axes after ``port``, or None for
-                the dimensions that `coord_factories` declare, in order
-            coord_factories: functions registered with `coordinates` that produce the
-                coordinate values along `dims` from ``(capture, spec)``
-            depends: measurements with an intermediate that this measurement reuses,
-                recorded on the `AnalysisInfo` entry and not otherwise read
-            caches: the `KwArgCache` instances that `cache_context` enables for one
-                capture, shared with the other measurements that list the same cache
-            store_compressed: False to store the output uncompressed in zarr
-            prefer_filtered: False to measure the waveform before the
-                `analysis_bandwidth` low-pass, where one is applied
-            prefer_aligned: False to measure the waveform before the signal-trigger
-                shift, where one is applied. A `signal_trigger` measurement must set
-                False
-            validate: a function of ``(capture, spec)`` that raises on a rejected
-                combination without reading IQ, called with the
-                `specs.AnalysisCapture` projection of the capture
-            tolerance: a function of ``(capture, spec, *, array_backend,
-                input_error)`` that returns the `specs.Tolerance` of the output
-                without reading IQ
-
-        Returns:
-            a decorator that registers the decorated function and returns the wrapper
-
-        Raises:
-            ValueError: when `spec_type` is already registered
-            TypeError: when a `coord_factories` entry is not callable; from the
-                returned decorator, when the function name is already registered or
-                when `caches` contains something other than `KwArgCache` instances
-        """
+        """register the decorated function as the measurement configured by `spec_type`"""
 
         if isinstance(dims, str):
             dims = (dims,)
@@ -811,10 +695,10 @@ def check_group_registered(
 class Trigger:
     """a signal trigger bound to the measurement spec that locates the trigger event.
 
-    Construction requires the name or function of a trigger registered in `registry`
-    and an instance of the measurement spec type registered with it; `from_spec`
-    takes the spec from the matching field of an `AnalysisGroup`. An instance
-    evaluates the measurement and returns the sample index of the trigger event.
+    Construction requires the name or function of a registered trigger and an
+    instance of the measurement spec type registered with it; `from_spec` takes the
+    spec from the matching field of an `AnalysisGroup`. An instance evaluates the
+    measurement and returns the sample index of the trigger event.
     """
 
     def __init__(
