@@ -186,10 +186,20 @@ def simple_commands(command: str) -> list[list[str]]:
     lexer = shlex.shlex(command, posix=True, punctuation_chars=True)
     lexer.whitespace_split = True
     commands: list[list[str]] = [[]]
+    skip_target = False
     for token in lexer:
         if token and set(token) <= set('&|;()<>'):
             if set(token) <= set('&|;()'):
                 commands.append([])
+            else:
+                # `parse_commit` reads a word left by a redirection (`2` and `1` of
+                # `2>&1`) as a pathspec, so the descriptor and the target are not kept
+                if commands[-1] and commands[-1][-1].isdigit():
+                    commands[-1].pop()
+                skip_target = True
+            continue
+        if skip_target:
+            skip_target = False
             continue
         commands[-1].append(token)
     return [words for words in commands if words]

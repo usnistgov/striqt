@@ -88,6 +88,8 @@ def test_a_commit_that_changes_the_index_is_a_problem(command, problem):
         ('cd sub && git commit --message="Add a"', 'Add a', '/repo/sub'),
         ('X=1 git commit --no-edit', None, '/repo'),
         ('git commit -m "Add a" && git log -1', 'Add a', '/repo'),
+        ('git commit -m "Add a" 2>&1 | head -5', 'Add a', '/repo'),
+        ('git commit -m "Add a" > out.txt 2> err.txt', 'Add a', '/repo'),
     ],
 )
 def test_parse_commit_returns_the_message_and_the_directory(command, message, cwd):
