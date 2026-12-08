@@ -803,22 +803,18 @@ class NormalizedTDDSlotConfig:
     """the TDD slot layout of one 10 ms frame, in lowercase slot and symbol codes."""
 
     frame_slots: str
-    """the slot type of each slot of the frame, one of ``'d'``, ``'u'``, or ``'s'``
-    per slot"""
+    """one of ``'d'``, ``'u'``, or ``'s'`` per slot of the frame"""
     special_symbols: str | None
-    """the symbol type of each symbol of an ``'s'`` slot, one of ``'d'``, ``'u'``,
-    or ``'f'`` per symbol, or None when not given"""
+    """one of ``'d'``, ``'u'``, or ``'f'`` per symbol of an ``'s'`` slot"""
     code_maps: dict[str, dict[str, float]]
     """the weight of each symbol code, keyed by ``'downlink'`` or ``'uplink'`` and
     then by code: 1 for a symbol of that link direction, `nan` otherwise"""
     slot_by_symbol: SlotBySymbol
-    """the symbol types of one slot of each slot type"""
+    """the symbol codes of one slot, keyed by slot type"""
     downlink_slot_indexes: tuple[int, ...]
-    """the indexes of the ``'d'`` slots in the frame"""
     uplink_slot_indexes: tuple[int, ...]
-    """the indexes of the ``'u'`` slots in the frame"""
     frame_by_symbol: str
-    """the symbol type of each symbol of the frame; one ``'d'`` per slot when the
+    """one symbol code per symbol of the frame; one ``'d'`` per slot when the
     frame has an ``'s'`` slot and `special_symbols` is None"""
 
 
