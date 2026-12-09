@@ -1,10 +1,11 @@
-"""Deny a `git commit` from Claude Code when staged prose breaks a rule of AGENTS.md.
+"""deny a `git commit` from Claude Code when staged prose breaks a rule of AGENTS.md.
 
-The script is a `PreToolUse` hook for the Bash tool, and reads 3 environment
-variables:
+The hook reads 4 environment variables:
 
-- `STRIQT_PROSE_GATE`: the script does not check a commit when the value is ``off``
+- `STRIQT_PROSE_GATE`: the hook allows every commit when the value is ``off``
 - `STRIQT_PROSE_GATE_MODEL`: the model of the reviewer, ``opus`` by default
+- `STRIQT_PROSE_GATE_EFFORT`: the value of the ``--effort`` option of the reviewer;
+  the reviewer runs without ``--effort`` when the variable is unset
 - `STRIQT_PROSE_GATE_REVIEWER`: a command run in place of the reviewer, with the
   prompt on stdin and the verdict object as JSON on stdout
 """
@@ -13,9 +14,18 @@ from __future__ import annotations
 
 import json
 import sys
+from typing import TYPE_CHECKING
+
+if TYPE_CHECKING:
+    import pathlib
+    from collections.abc import Callable, Iterable
+
+    from prose_lint import Item
 
 GATE_VERSION = '1'
 MAX_REVIEWERS = 8
+DEFAULT_MODEL = 'opus'
+REVIEWER_TOOLS = 'Read,Grep,Glob'
 EXCERPT_LINES = 220
 REVIEW_TIMEOUT_S = 780
 
@@ -90,8 +100,8 @@ guidance paragraphs, and commit message listed below comply with AGENTS.md. You 
 not write the text and you have no context from the author.
 
 Procedure:
-1. The prose rules of `AGENTS.md` are reproduced under "Rules" at the end of this
-   prompt: "Prose in code" (Rules, Recipes, Mechanics, Not written, Paragraph rules,
+1. The prose rules of `AGENTS.md` are reproduced under "Rules" RULES_PLACE:
+   "Prose in code" (Rules, Recipes, Mechanics, Not written, Paragraph rules,
    Reader memory, Check, Commit messages), "Comments", and "Docstrings". Apply the
    rules as written.
 2. The source of the object that each item describes is given with the item, with
@@ -352,24 +362,24 @@ def decide(command: str, cwd: str) -> str | None:
 
 
 def evaluate(
-    items: list, root, common, context: str = '', source_of=None
+    items: list,
+    root: pathlib.Path,
+    common: pathlib.Path,
+    context: str = '',
+    source_of: Callable[[str], str] | None = None,
 ) -> str | None:
     """return the reason to reject `items`, or None.
 
-    `evaluate` caches the verdicts for an item when every sentence of the item has a
-    ``pass`` verdict. The cache key is computed from `GATE_VERSION`, the content of
-    AGENTS.md, and the path, name, kind, and text of the item. An item with cached
-    verdicts is not reviewed.
+    `evaluate` caches the verdicts for an item when `judge` reports no failed
+    sentence for the item. The cache key is computed from `GATE_VERSION`, the content of
+    AGENTS.md, the model and the effort level of the reviewer, and the path, name,
+    kind, and text of the item. An item with cached verdicts is not reviewed.
     """
-    import hashlib
     import time
 
     import prose_lint
 
-    findings = {
-        n: prose_lint.lint(item, public='lib' not in item.path.split('/'))
-        for n, item in enumerate(items)
-    }
+    findings = lint_findings(items)
     errors = [
         f'- {items[n].path}:{items[n].start} {items[n].qualname}: {f.rule}: {f.text}'
         for n, found in findings.items()
@@ -389,34 +399,28 @@ def evaluate(
     agents_md = (
         (root / 'AGENTS.md').read_bytes() if (root / 'AGENTS.md').exists() else b''
     )
-    salt = [GATE_VERSION, hashlib.sha256(agents_md).hexdigest()]
+    model, effort = reviewer_settings()
 
-    def cache_of(item):
-        fields = [*salt, item.path, item.qualname, item.kind, item.text]
-        key = hashlib.sha256(json.dumps(fields).encode()).hexdigest()[:20]
+    def cache_of(item: Item) -> pathlib.Path:
+        key = cache_key(item, agents_md, model, effort)
         return common / 'prose-gate' / f'{key}.json'
 
     pending = [item for item in items if not cache_of(item).exists()]
     if not pending:
         return None
-    numbered = {
-        n: prose_lint.sentences(item.text) or [item.text.strip()]
-        for n, item in enumerate(pending)
-    }
-    pending_findings = {
-        n: prose_lint.lint(item, public='lib' not in item.path.split('/'))
-        for n, item in enumerate(pending)
-    }
+    numbered, pending_findings, excerpts = prepare(pending, source_of)
     started = time.monotonic()
     rules = prose_rules(agents_md.decode())
-    excerpts = {
-        n: excerpt(source_of(item.path), item)
-        if source_of and item.path[:1] != '<'
-        else ''
-        for n, item in enumerate(pending)
-    }
     verdicts = review(
-        pending, numbered, pending_findings, str(root), context, rules, excerpts
+        pending,
+        numbered,
+        pending_findings,
+        str(root),
+        context,
+        rules,
+        excerpts,
+        model=model,
+        effort=effort,
     )
     elapsed = time.monotonic() - started
     failures = judge(pending, numbered, verdicts)
@@ -435,6 +439,59 @@ def evaluate(
             'The record is in claude-outputs/prose-gate/.\n' + '\n'.join(failures)
         )
     return None
+
+
+def lint_findings(items: list) -> dict[int, list]:
+    """return the lint findings for each of `items`, keyed by the index of the item."""
+    import prose_lint
+
+    return {
+        n: prose_lint.lint(item, public='lib' not in item.path.split('/'))
+        for n, item in enumerate(items)
+    }
+
+
+def prepare(
+    items: list, source_of: Callable[[str], str] | None = None
+) -> tuple[dict[int, list[str]], dict[int, list], dict[int, str]]:
+    """return the numbered sentences, lint findings, and source excerpts of `items`.
+
+    Args:
+        source_of: returns the source of the file at a path relative to the root of
+            the repository; None selects an empty excerpt for every item
+
+    Returns:
+        3 dicts keyed by the index of the item in `items`
+    """
+    import prose_lint
+
+    numbered = {
+        n: prose_lint.sentences(item.text) or [item.text.strip()]
+        for n, item in enumerate(items)
+    }
+    excerpts = {
+        n: excerpt(source_of(item.path), item)
+        if source_of and item.path[:1] != '<'
+        else ''
+        for n, item in enumerate(items)
+    }
+    return numbered, lint_findings(items), excerpts
+
+
+def cache_key(item: Item, agents_md: bytes, model: str, effort: str | None) -> str:
+    import hashlib
+
+    fields = [
+        GATE_VERSION,
+        hashlib.sha256(agents_md).hexdigest(),
+        model,
+        effort or '',
+        item.path,
+        item.qualname,
+        item.kind,
+        item.text,
+    ]
+    return hashlib.sha256(json.dumps(fields).encode()).hexdigest()[:20]
 
 
 def check(paths: list[str]) -> int:
@@ -476,13 +533,60 @@ def check(paths: list[str]) -> int:
     return 1 if reason else 0
 
 
-def prose_rules(agents_md: str) -> str:
-    """return the lines of `agents_md` from the "Prose in code" bullet to "## Testing"."""
+DOCSTRING_KINDS = frozenset([
+    'module', 'class', 'function', 'coordinate', 'property', 'attribute',
+])  # fmt: skip
+
+# the heading that opens each part of the rules, with the item kinds that are
+# reviewed against the part; None selects every kind
+RULE_PARTS: tuple[tuple[str, frozenset[str] | None], ...] = (
+    ('  - **Rules.**', None),
+    ('  - **Recipes.**', None),
+    ('  - **Mechanics.**', None),
+    ('  - **Not written.**', None),
+    (
+        '  - **Paragraph rules.**',
+        DOCSTRING_KINDS - {'attribute'} | {'paragraph', 'message'},
+    ),
+    ('  - **Reader memory.**', None),
+    ('  - **Commit messages.**', frozenset(['message'])),
+    ('  - **Check.**', None),
+    ('- **Comments:**', frozenset(['comment'])),
+    ('- **Docstrings**', DOCSTRING_KINDS),
+)
+
+RULES_PLACES = {
+    'end': 'at the end of this prompt',
+    'start': 'before the items',
+    'system': 'in the system prompt',
+}
+
+
+def prose_rules(agents_md: str, kinds: Iterable[str] | None = None) -> str:
+    """return the lines of `agents_md` from the "Prose in code" bullet to "## Testing".
+
+    Args:
+        kinds: the kinds of the items under review; a part that `RULE_PARTS`
+            assigns only to kinds outside `kinds` is omitted, and None selects
+            every part
+    """
     start = agents_md.find('- **Prose in code')
     stop = agents_md.find('\n## Testing')
     if start < 0:
         return agents_md
-    return agents_md[start : stop if stop > start else None]
+    rules = agents_md[start : stop if stop > start else None]
+    if kinds is None:
+        return rules
+
+    wanted = set(kinds)
+    starts = [rules.find(heading) for heading, _ in RULE_PARTS]
+    if any(a < 0 or a >= b for a, b in zip(starts, [*starts[1:], len(rules)])):
+        return rules
+    kept = [rules[: starts[0]]]
+    for (_, readers), a, b in zip(RULE_PARTS, starts, [*starts[1:], len(rules)]):
+        if readers is None or wanted & readers:
+            kept.append(rules[a:b])
+    return ''.join(kept)
 
 
 def excerpt(source: str, item) -> str:
@@ -517,10 +621,19 @@ def prompt_for(
     items: list,
     numbered: dict,
     findings: dict,
-    context: str,
+    context: str | dict[int, str],
     rules: str = '',
     excerpts: dict | None = None,
+    rules_position: str = 'end',
 ) -> str:
+    """return the reviewer prompt for the items of `items` at the indexes in `batch`.
+
+    Args:
+        context: the commit context shown with each item of kind ``'message'``, or
+            a dict of contexts keyed by the index of the item
+        rules_position: ``'end'``, ``'start'``, or ``'system'``, for `rules` after
+            the items, before the items, or absent from the prompt
+    """
     blocks = []
     listing = []
     for n in batch:
@@ -537,22 +650,112 @@ def prompt_for(
             *[f'  {k}. {s}' for k, s in enumerate(numbered[n])],
             'flags: ' + ('; '.join(flags) if flags else 'none'),
         ]
-        if item.kind == 'message' and context:
-            lines.append('context (not under review): ' + context)
+        shown = context.get(n, '') if isinstance(context, dict) else context
+        if item.kind == 'message' and shown:
+            lines.append('context (not under review): ' + shown)
         if excerpts and excerpts.get(n):
             lines += ['source (not under review):', excerpts[n]]
         blocks.append('\n'.join(lines))
         listing.append({'item': n, 'sentences': len(numbered[n])})
-    return (
-        INSTRUCTIONS
-        + '\n## Items\n\n'
-        + '\n\n'.join(blocks)
-        + '\n\nITEMS_JSON: '
-        + json.dumps(listing)
-        + '\n\n## Rules\n\n'
-        + rules
-        + '\n'
+    head = INSTRUCTIONS.replace('RULES_PLACE', RULES_PLACES[rules_position])
+    body = '\n\n'.join(blocks) + '\n\nITEMS_JSON: ' + json.dumps(listing)
+    section = '## Rules\n\n' + rules + '\n'
+    if rules_position == 'start':
+        return head + '\n' + section + '\n## Items\n\n' + body + '\n'
+    if rules_position == 'system':
+        return head + '\n## Items\n\n' + body + '\n'
+    return head + '\n## Items\n\n' + body + '\n\n' + section
+
+
+def reviewer_settings(
+    model: str | None = None, effort: str | None = None
+) -> tuple[str, str | None]:
+    """return the model and the effort level of the reviewer.
+
+    Args:
+        model: None selects `STRIQT_PROSE_GATE_MODEL`, then `DEFAULT_MODEL`
+        effort: None selects `STRIQT_PROSE_GATE_EFFORT`
+
+    Returns:
+        the model, and the effort level or None for an unset effort level
+    """
+    import os
+
+    model = model or os.environ.get('STRIQT_PROSE_GATE_MODEL') or DEFAULT_MODEL
+    return model, effort or os.environ.get('STRIQT_PROSE_GATE_EFFORT') or None
+
+
+def reviewer_argv(
+    model: str, effort: str | None, tools: str, system: str = ''
+) -> list[str]:
+    """return the `claude` command for one reviewer run.
+
+    Args:
+        effort: the value of the ``--effort`` option; None selects a command
+            without ``--effort``
+        tools: the comma-separated tool names; ``''`` selects a run without tools
+        system: text appended to the system prompt; ``''`` selects the system
+            prompt without added text
+    """
+    argv = [
+        'claude', '-p', '--bare', '--tools', tools,
+        '--model', model, '--output-format', 'json',
+        '--json-schema', json.dumps(VERDICT_SCHEMA), '--no-session-persistence',
+    ]  # fmt: skip
+    if effort:
+        argv += ['--effort', effort]
+    if system:
+        argv += ['--append-system-prompt', system]
+    return argv
+
+
+def review_one(
+    prompt: str,
+    root: str,
+    *,
+    model: str,
+    effort: str | None,
+    tools: str,
+    timeout: float = REVIEW_TIMEOUT_S,
+    system: str = '',
+) -> tuple[list[dict], dict]:
+    """return the verdicts and the envelope from one reviewer run on `prompt`.
+
+    The envelope is the JSON object printed by ``claude --output-format json``. With
+    `STRIQT_PROSE_GATE_REVIEWER` set, the envelope is the object printed by the
+    command in `STRIQT_PROSE_GATE_REVIEWER`, without the ``verdicts`` key.
+
+    Args:
+        root: the working directory of the reviewer
+        timeout: the limit on the duration of the run, in s
+        system: text appended to the system prompt of the `claude` run, and not
+            read when `STRIQT_PROSE_GATE_REVIEWER` is set
+
+    Raises:
+        RuntimeError: when the reviewer run exits with a nonzero code, or when the
+            `claude` run reports an error or returns no structured output
+        subprocess.TimeoutExpired: when the duration of the run exceeds `timeout`
+    """
+    import os
+    import shlex
+    import subprocess
+
+    custom = os.environ.get('STRIQT_PROSE_GATE_REVIEWER')
+    argv = (
+        shlex.split(custom) if custom else reviewer_argv(model, effort, tools, system)
     )
+    done = subprocess.run(
+        argv, check=False, input=prompt, cwd=root, capture_output=True, text=True,
+        timeout=timeout,
+    )  # fmt: skip
+    if done.returncode != 0:
+        raise RuntimeError(f'reviewer exited {done.returncode}: {done.stderr[-400:]}')
+    out = json.loads(done.stdout)
+    if custom:
+        return list(out['verdicts']), {k: v for k, v in out.items() if k != 'verdicts'}
+    if out.get('is_error') or 'structured_output' not in out:
+        raise RuntimeError(f'reviewer error: {str(out.get("result"))[:400]}')
+    return list(out['structured_output']['verdicts']), out
 
 
 def review(
@@ -563,50 +766,34 @@ def review(
     context: str = '',
     rules: str = '',
     excerpts: dict | None = None,
+    *,
+    model: str | None = None,
+    effort: str | None = None,
+    max_workers: int = MAX_REVIEWERS,
+    tools: str = REVIEWER_TOOLS,
 ) -> list[dict]:
     """return the verdict list for every item, from one reviewer run per item.
 
+    Args:
+        max_workers: the upper bound on the count of reviewer runs in progress at
+            one time
+
     Raises:
         RuntimeError: when a reviewer run exits with a nonzero code, or when the
-            `claude` run reports an error or returns no structured output
+            `claude` run reports an error or does not return structured output
         subprocess.TimeoutExpired: when the duration of a reviewer run exceeds
             `REVIEW_TIMEOUT_S`
     """
-    import os
-    import shlex
-    import subprocess
     from concurrent.futures import ThreadPoolExecutor
 
-    custom = os.environ.get('STRIQT_PROSE_GATE_REVIEWER')
-    model = os.environ.get('STRIQT_PROSE_GATE_MODEL', 'opus')
+    model, effort = reviewer_settings(model, effort)
 
     def run(batch: list[int]) -> list[dict]:
         prompt = prompt_for(batch, items, numbered, findings, context, rules, excerpts)
-        if custom:
-            argv = shlex.split(custom)
-        else:
-            argv = [
-                'claude', '-p', '--bare', '--tools', 'Read,Grep,Glob',
-                '--model', model, '--output-format', 'json',
-                '--json-schema', json.dumps(VERDICT_SCHEMA), '--no-session-persistence',
-            ]  # fmt: skip
-        done = subprocess.run(
-            argv, check=False, input=prompt, cwd=root, capture_output=True, text=True,
-            timeout=REVIEW_TIMEOUT_S,
-        )  # fmt: skip
-        if done.returncode != 0:
-            raise RuntimeError(
-                f'reviewer exited {done.returncode}: {done.stderr[-400:]}'
-            )
-        out = json.loads(done.stdout)
-        if not custom:
-            if out.get('is_error') or 'structured_output' not in out:
-                raise RuntimeError(f'reviewer error: {str(out.get("result"))[:400]}')
-            out = out['structured_output']
-        return list(out['verdicts'])
+        return review_one(prompt, root, model=model, effort=effort, tools=tools)[0]
 
     batches = [[n] for n in range(len(items))]
-    with ThreadPoolExecutor(max_workers=MAX_REVIEWERS) as pool:
+    with ThreadPoolExecutor(max_workers=max_workers) as pool:
         return [v for part in pool.map(run, batches) for v in part]
 
 
