@@ -21,7 +21,7 @@ from striqt.analysis.specs import frozendict
 
 from . import action, captures, frontend, paths, sequencing, structs, types
 from .dataclasses import AcquiredIQ, PendingExtraData, Schema
-from .structs import SA, SC, SP, SS
+from .structs import SA, SC, SP, SS, tweak_soapy
 from .types import Annotated, Meta
 
 for k, obj in list(locals().items()):

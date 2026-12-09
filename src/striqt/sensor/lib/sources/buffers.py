@@ -195,7 +195,7 @@ def get_read_count(
 
     if include_holdoff:
         # pad the buffer for triggering and transient holdoff
-        tholdoff = setup.transient_holdoff_time or 0
+        tholdoff = setup.tweaks.transient_holdoff_time or 0
         tstrobe = 2 * (setup.trigger_strobe or 0)
         samples_in += ceil(sample_rate * (tholdoff + tstrobe))
 
@@ -268,7 +268,7 @@ def _alloc_empty_iq(
     # the channel buffers that the stream fills. Under `stream_all_rx_ports`, ports
     # outside the capture point at a throwaway buffer
     num_rx_ports = controller.source_info.min_port_count(len(ports))
-    if controller.source_spec.stream_all_rx_ports and len(ports) != num_rx_ports:
+    if controller.source_spec.tweaks.stream_all_rx_ports and len(ports) != num_rx_ports:
         if controller.source_spec.transport_dtype == 'complex64':
             # a throwaway buffer for samples that won't be returned
             extra_count = count
@@ -292,7 +292,7 @@ def _alloc_empty_iq(
         if channel in ports:
             buffers.append(cast(np.ndarray, samples[i].view(buf_dtype)))
             i += 1
-        elif controller.source_spec.stream_all_rx_ports:
+        elif controller.source_spec.tweaks.stream_all_rx_ports:
             assert extra is not None
             buffers.append(extra)
 
@@ -315,7 +315,7 @@ def find_trigger_holdoff(
     # a rearm leaves no carryover samples and requires the transient holdoff
     if buffers.start_time_ns is None:
         min_holdoff = min_holdoff + round(
-            source_spec.transient_holdoff_time * sample_rate
+            source_spec.tweaks.transient_holdoff_time * sample_rate
         )
 
     trigger_strobe = source_spec.trigger_strobe

@@ -19,8 +19,11 @@ SOURCE = ss.specs.FunctionSource(master_clock_rate=MCR, num_rx_ports=2)
 
 
 class FunctionSourceRated(ss.specs.FunctionSource, kw_only=True, frozen=True):
-    dynamic_range = 40
-    dynamic_range_bandwidth = 15.36e6
+    tweaks = msgspec.structs.replace(
+        ss.specs.FunctionSource.tweaks,
+        dynamic_range=40,
+        dynamic_range_bandwidth=15.36e6,
+    )
 
 
 # `SOURCE` with a declared dynamic range of 40 dB in 15.36 MHz

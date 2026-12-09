@@ -347,7 +347,7 @@ class RxStream:
 
     @sa.util.stopwatch('stream initialization', 'source')
     def setup(self, device: SoapySDR.Device, ports: specs.types.Port | None = None):
-        if self.source_spec.stream_all_rx_ports:
+        if self.source_spec.tweaks.stream_all_rx_ports:
             ports = tuple(range(self.info.num_rx_ports))
         elif ports is not None:
             ports = specs.captures.ensure_tuple(ports)
@@ -427,8 +427,8 @@ class RxStream:
             else:
                 kws = {}
 
-            if self.source_spec.rx_enable_delay is not None:
-                delay_ns = round(self.source_spec.rx_enable_delay * 1e9)
+            if self.source_spec.tweaks.rx_enable_delay is not None:
+                delay_ns = round(self.source_spec.tweaks.rx_enable_delay * 1e9)
                 time_ns = device.getHardwareTime('now') + delay_ns
                 kws['timeNs'] = time_ns
 
@@ -469,7 +469,7 @@ class RxStream:
                 `last_sync_time`, or on first samples without a time stamp after a
                 tolerated overflow
         """
-        total_timeout = self.source_spec.rx_enable_delay + timeout_sec + 0.5
+        total_timeout = self.source_spec.tweaks.rx_enable_delay + timeout_sec + 0.5
 
         offset_bufs = [buf[offset * 2 :] for buf in buffers]
         t0 = time.perf_counter()

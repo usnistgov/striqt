@@ -73,7 +73,7 @@ def validate_sweep(
 ) -> None:
     """validate the loops, measurement names, analysis, and signal path of `sweep`.
 
-    The checks, in order:
+    The function runs 7 checks in order and raises at the first rejected item:
 
     * the `loops` entries: a `repeat` only outermost, and at most one loop per field;
     * a loop over a field that the `captures` entries set to different values;
@@ -81,27 +81,30 @@ def validate_sweep(
     * `options.reuse_iq` together with a capture `burst` above 1, and a capture
       `burst` above 1 with a `duration` that is not a whole number of
       `source.trigger_strobe` periods;
+    * a capture with different `center_frequency` values on its ports, for a source
+      with the `shared_internal_rx_lo` tweak;
     * each unique (capture, analysis) combination against the registered
       measurements;
-    * each unique capture against the conditioning signal path: trigger lookup,
-      resampler design, analysis filter, and LO shift.
+    * the conditioning signal path: the signal trigger of the sweep, and the
+      resampler design, analysis filter, and LO shift of each unique capture.
 
-    The captures checked are those that `loop_captures` expands for `source_id`.
+    The last 4 checks read the captures that `loop_captures` expands for
+    `source_id`.
 
     Args:
-        sweep: the sweep to check
-        source_id: hex id of the open source, selecting the `adjust_captures` block
-            applied on top of ``'defaults'``; `None` applies ``'defaults'`` alone
+        sweep: the sweep with the `source`, `loops`, `captures`, `analysis`, and
+            `options` to validate
+        source_id: hex id of the open source, which selects the `adjust_captures`
+            block applied after ``'defaults'``; None applies only ``'defaults'``
 
     Raises:
-        SpecValidationError: at the offending path, with an expanded capture located
-            by the `sweep.captures` entry and the loop point that produced the
-            capture
+        SpecValidationError: when a check rejects an item, at the path of the item
     """
     _validate_loops(sweep.loops)
     _validate_loop_capture_collisions(sweep.loops, sweep.captures)
     _validate_measurement_names(sweep)
     _validate_bursts(sweep, source_id)
+    _validate_shared_internal_rx_lo(sweep, source_id)
     _validate_sweep_analysis(sweep, source_id)
     _validate_sweep_corrections(sweep, source_id)
 
@@ -238,6 +241,32 @@ def _validate_bursts(
                 ('.duration',),
                 locations,
             )
+
+
+def _validate_shared_internal_rx_lo(
+    sweep: structs.Sweep[Any, Any, SC, Any],
+    source_id: types.SourceID | None = None,
+) -> None:
+    """check each expanded capture against the `shared_internal_rx_lo` tweak of the source.
+
+    Raises:
+        SpecValidationError: at the `center_frequency` of the first capture with
+            different values on its ports, when `sweep.source.tweaks.shared_internal_rx_lo`
+            is True
+    """
+    if not getattr(sweep.source.tweaks, 'shared_internal_rx_lo', False):
+        return
+    for capture, origin in sequencing.loop_capture_origins(sweep, source_id).items():
+        frequency = getattr(capture, 'center_frequency', None)
+        if not isinstance(frequency, tuple) or len(set(frequency)) <= 1:
+            continue
+        locations = sequencing.describe_capture_origin(sweep.loops, capture, origin)
+        raise SpecValidationError(
+            'Expected one center frequency for all ports, since one internal local '
+            'oscillator tunes every receiver port of the source',
+            ('.center_frequency',),
+            locations,
+        )
 
 
 def _validate_sweep_analysis(

@@ -10,14 +10,13 @@ import dataclasses
 from striqt.sensor import bindings, peripherals, sources, specs
 
 
+@specs.tweak_soapy(
+    rx_enable_delay=0.35, transient_holdoff_time=2e-3, stream_all_rx_ports=True
+)
 class FakeSoapySourceSpec(specs.SoapySource, kw_only=True, frozen=True):
     master_clock_rate: specs.types.MasterClockRate = 125e6
     array_backend: specs.types.ArrayBackend = 'numpy'
     receive_retries: specs.types.ReceiveRetries = 3
-
-    rx_enable_delay = 0.35
-    transient_holdoff_time = 2e-3
-    stream_all_rx_ports = True
 
 
 _sensor = bindings.Sensor(

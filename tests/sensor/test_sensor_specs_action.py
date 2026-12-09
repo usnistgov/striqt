@@ -10,7 +10,9 @@ from pathlib import Path
 
 import pytest
 from conftest import SWEEP_DIR
+from soapy_factories import soapy_capture
 from sweep_strategies import (
+    AIR,
     SOURCE,
     SPG,
     as_sweep,
@@ -117,6 +119,41 @@ def test_reuse_iq_rejects_a_capture_burst():
             options=ss.specs.SweepOptions(reuse_iq=True),
         )
     assert make_sweep(captures=(make_capture(),), loops=loops)
+
+
+@ss.specs.tweak_soapy(shared_internal_rx_lo=True)
+class SharedLOSource(AIR.schema.source, frozen=True, kw_only=True):
+    pass
+
+
+@pytest.mark.parametrize(
+    ('source_cls', 'center_frequency', 'accepted'),
+    [
+        (SharedLOSource, (3.7e9, 3.8e9), False),
+        (SharedLOSource, (3.7e9, 3.7e9), True),
+        (SharedLOSource, 3.7e9, True),
+        (AIR.schema.source, (3.7e9, 3.8e9), True),
+    ],
+    ids=['different', 'equal_tuple', 'scalar', 'no_shared_lo'],
+)
+def test_shared_internal_rx_lo_requires_one_center_frequency(
+    source_cls, center_frequency, accepted
+):
+    capture = soapy_capture(port=(0, 1), center_frequency=center_frequency)
+
+    def build():
+        return AIR.sensor.sweep_spec_cls(source=source_cls(), captures=(capture,))
+
+    if accepted:
+        assert build()
+    else:
+        match = (
+            re.escape('$.center_frequency: Expected one center frequency')
+            + '.*'
+            + re.escape('at $.captures[0]')
+        )
+        with pytest.raises(SpecValidationError, match=match):
+            build()
 
 
 @pytest.mark.parametrize(

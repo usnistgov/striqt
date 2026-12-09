@@ -27,6 +27,7 @@ if TYPE_CHECKING:
 
 
 P = ParamSpec('P')
+PT = ParamSpec('PT')
 PS = ParamSpec('PS')
 PC = ParamSpec('PC')
 R = TypeVar('R')
@@ -210,3 +211,25 @@ if typing.TYPE_CHECKING:
             result: Any,
             **kwargs: Any,
         ) -> None: ...
+
+
+if TYPE_CHECKING:
+    _TCls = TypeVar('_TCls')
+
+    class ClassDecorator(Protocol):
+        def __call__(self, cls: type[_TCls], /) -> type[_TCls]: ...
+
+
+def hint_signature(
+    func: Callable[PT, Any],
+) -> Callable[[Callable[..., R]], Callable[PT, R]]:
+    """give the decorated function the static parameter types of `func`.
+
+    Args:
+        func: a callable with the signature to expose, such as a spec type
+
+    Returns:
+        a decorator that returns the decorated function unchanged, with the static
+        type of the parameters replaced
+    """
+    return lambda f: f

@@ -12,7 +12,6 @@ import weakref
 from queue import Full
 from threading import Event
 
-import msgspec
 import numpy as np
 import pytest
 from numeric_checks import assert_close, rms, to_numpy
@@ -907,21 +906,13 @@ class TestControllerAcquire:
     def test_dynamic_range_follows_the_transport(
         self, fake_soapy_ext, transport_dtype, dynamic_range_dB
     ):
-        source_cls = msgspec.defstruct(
-            'TransportSource',
-            [],
-            bases=(fake_soapy_ext.FakeSoapySourceSpec,),
-            namespace={'transport_dtype': transport_dtype},
-            kw_only=True,
-            frozen=True,
-        )
+        source = fake_soapy_ext.FakeSoapySourceSpec(transport_dtype=transport_dtype)
         ctrl_cls = ss.lib.bindings.get_controller('fake_soapy')
-        with ctrl_cls.from_source_spec(source_cls(), rx_ports=(0, 1)) as ctrl:
+        with ctrl_cls.from_source_spec(source, rx_ports=(0, 1)) as ctrl:
             ctrl._arm_spec(soapy_capture(port=0, duration=1e-3))
             iq = ctrl.acquire()
 
-        assert fake_soapy_ext.FakeSoapySourceSpec.transport_dtype == 'float32'
-        assert fake_soapy_ext.FakeSoapySourceSpec.dynamic_range is None
+        assert fake_soapy_ext.FakeSoapySourceSpec.tweaks.dynamic_range is None
         if dynamic_range_dB is None:
             assert iq.dynamic_range_dB is None
         else:

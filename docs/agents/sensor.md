@@ -67,6 +67,21 @@ of `trigger_strobe` periods, `ManualYFactorCalibration` rejects a `burst` above 
 warmup sweep forces `burst=1`. `specs.sequencing.count_acquisitions` is the number of
 acquisitions of one pass; `expand_bursts` repeats each capture `burst` times.
 
+The properties of a radio that are fixed for a source class are in `Source.tweaks`, a
+class-level `specs.SourceTweaks` struct: `transient_holdoff_time`,
+`stream_all_rx_ports`, `dynamic_range`, and `dynamic_range_bandwidth`.
+`SoapySource.tweaks` is a `specs.SoapyTweaks`, which adds `rx_enable_delay` and
+`shared_internal_rx_lo`. The tweaks are not spec fields, so a sweep file does not set
+them, and the source code reads `source_spec.tweaks.<name>`. `transport_dtype` is not a
+tweak: it is a field of `SoapySource` that a sweep file may set, and a class value on
+the other source specs. With `shared_internal_rx_lo`, `validate_sweep` rejects a
+capture with different `center_frequency` values on its ports. A
+`SoapySource` subclass sets its tweaks with the class decorator
+`@specs.tweak_soapy(...)`, which takes the `SoapyTweaks` fields as keywords, replaces
+the named fields of the parent class's tweaks, and raises `TypeError` for an unknown
+name. A source subclass that defines a tweaks field name as a class attribute raises
+`TypeError` at class creation.
+
 ## Actions and runners
 
 An *action* is an action spec type paired with a runner. `sensor/lib/actions/registry.py`
@@ -388,8 +403,8 @@ that applies:
   calibrated power at full scale on both the real and the imaginary part (2 times the
   `power_correction`, in mW), over the noise power computed from the calibrated noise
   figure in the capture bandwidth
-- a source class that sets `dynamic_range` (dB) and `dynamic_range_bandwidth` (Hz), as
-  the AIR-T specs in `sources/deepwave.py` do: `dynamic_range`, scaled by the ratio of
+- a source class with `dynamic_range` (dB) and `dynamic_range_bandwidth` (Hz) in its
+  `tweaks`, as the AIR-T specs in `sources/deepwave.py` have: `dynamic_range`, scaled by the ratio of
   `dynamic_range_bandwidth` to the capture bandwidth
 - a source with an `int16` `transport_dtype`: 98.08 dB, the quantization SNR
   `6.02 * 16 + 1.76` dB of an ideal 16-bit converter
@@ -431,7 +446,7 @@ than one source sample from a strobe edge (`Controller._log_record_start`).
 
 `Controller.read_iq` passes that stamp and `overlaps[0]` to
 `sources/buffers.py:find_trigger_holdoff`, which returns the number of source samples
-dropped before the record: at least the lead, plus `transient_holdoff_time` after a
+dropped before the record: at least the lead, plus `tweaks.transient_holdoff_time` after a
 re-arm (no carryover), rounded up to the next `trigger_strobe` edge when a strobe is
 set. The record start time is the stamp plus the holdoff. `sources/buffers.py:cast_iq`
 copies the record and overlaps out of the host buffer from the end of the holdoff. The
