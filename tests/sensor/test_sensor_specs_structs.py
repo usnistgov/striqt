@@ -2,7 +2,6 @@
 
 from __future__ import annotations
 
-import json
 import math
 import re
 from typing import Optional
@@ -10,7 +9,6 @@ from typing import Optional
 import msgspec
 import pytest
 from conftest import construct_both, raises_on_both_paths
-from hypothesis import given, strategies as st
 from site_strategies import SiteCaptureCls, make_site_capture_kws
 from sweep_strategies import (
     RESOLUTION_MSG,
@@ -32,7 +30,6 @@ from sweep_strategies import (
 import striqt.analysis as sa
 import striqt.sensor as ss
 from striqt.analysis.lib.register import registry as analysis_registry
-from striqt.analysis.specs.helpers import frozendict
 from striqt.sensor.specs.types import PerPort
 
 SoapyCapture = ss.specs.SoapyCapture
@@ -41,7 +38,6 @@ SoapySource = ss.specs.SoapySource
 Air7101BSource = ss.bindings.air7101b.schema.source
 List = ss.specs.List
 Repeat = ss.specs.Repeat
-Remap = ss.specs.CaptureRemap
 
 BASE = {'center_frequency': 1e9, 'duration': 1e-3, 'sample_rate': 1e6}
 MCR = {'master_clock_rate': 1e6}
@@ -57,11 +53,6 @@ DUPLICATE_MSG = 'Expected at most one loop over field'
 COLLISION_MSG = 'looped or set per capture, not both'
 IMPLIED_MSG = re.escape('$.captures:') + '.*implied_loops'
 SOURCE_CAL_MSG = re.escape('$.source.calibration:')
-
-key_pairs = st.tuples(
-    st.integers(min_value=-100, max_value=100),
-    st.integers(min_value=-100, max_value=100),
-)
 
 
 # %% Capture specs
@@ -354,50 +345,6 @@ def test_calibration_spec_keeps_the_base_sink():
         widened.replace(loops=())
 
 
-# %% CaptureRemap
-
-
-class TestCaptureRemap:
-    """decoding of multi-field lookup keys"""
-
-    def test_multi_key_tuple_keys_pass_through(self):
-        remap = Remap(key=('a', 'b'), lookup={(1, 2): 5})
-        assert remap.lookup == {(1, 2): 5}
-
-    @given(keys=st.lists(key_pairs, unique=True, max_size=6))
-    def test_multi_key_roundtrip(self, construct, keys):
-        lookup = {json.dumps(list(k)): i for i, k in enumerate(keys)}
-        remap = construct(Remap, key=('a', 'b'), lookup=lookup)
-        assert isinstance(remap.lookup, frozendict)
-        assert remap.lookup == {k: i for i, k in enumerate(keys)}
-        hash(remap)
-
-    @pytest.mark.parametrize('key', ['a', ('a',)])
-    def test_single_field_key_leaves_string_keys(self, construct, key):
-        remap = construct(Remap, key=key, lookup={'[1]': 5})
-        assert remap.lookup == {'[1]': 5}
-
-    @pytest.mark.xfail(
-        strict=True,
-        reason=(
-            'CaptureRemap.__post_init__ leaks msgspec.DecodeError/TypeError from '
-            'json.decode instead of a ValidationError naming the lookup key'
-        ),
-    )
-    @pytest.mark.parametrize('lookup', [{'foo': 5}, {1: 5}], ids=['text', 'int'])
-    def test_multi_key_undecodable_key_is_a_validation_error(self, lookup):
-        with pytest.raises(msgspec.ValidationError, match='lookup'):
-            Remap(key=('a', 'b'), lookup=lookup)
-
-    def test_nested_lookup_values_are_frozen(self, construct):
-        remap = construct(Remap, key='a', lookup={'x': [1, 2]})
-        assert remap.lookup == frozendict({'x': (1, 2)})
-
-    def test_replace_reconverts_keys(self):
-        remap = Remap(key=('a', 'b'), lookup={(1, 2): 5})
-        assert remap.replace(lookup={'[3, 4]': 1}).lookup == {(3, 4): 1}
-
-
 # %% ActionSpec, CapturePlan, Sweep: the spec chain
 
 
@@ -575,49 +522,6 @@ class TestSweepAnalysisValidation:
         capture, loops, location = INVALID_RESOLUTION_ORIGINS[origin]
         kws = make_sweep_kws(captures=(capture,), loops=loops, analysis=SPG)
         match = re.escape(f'$.analysis.spectrogram: {RESOLUTION_MSG} {location}')
-        raises_on_both_paths(SweepCls, msgspec.ValidationError, match, **kws)
-
-
-class TestSweepAdjustCaptures:
-    def test_lookup_keys_are_converted_before_freezing(self, construct):
-        remap = Remap(key='frequency_offset', lookup={'1': 2.0})
-        adjust = {'defaults': {'snr': remap}}
-        sweep = construct(SweepCls, **make_sweep_kws(adjust_captures=adjust))
-        assert isinstance(sweep.adjust_captures, frozendict)
-        lookup = sweep.adjust_captures['defaults']['snr'].lookup
-        assert lookup == {1.0: 2.0}
-        assert isinstance(next(iter(lookup)), float)
-
-    @pytest.mark.parametrize(
-        'adjust, match',
-        [
-            (
-                {'zz': {'snr': 1.0}},
-                re.escape("$.adjust_captures['zz']"),
-            ),
-            (
-                {'defaults': {'duration': 1.0}},
-                re.escape('Object contains reserved capture field `duration`'),
-            ),
-            (
-                {'defaults': {'port': 3}},
-                re.escape('Object contains reserved capture field `port`'),
-            ),
-            (
-                {'defaults': ['snr', 1.0]},
-                # msgspec names the path after the message, SpecValidationError before
-                r'(?s)Expected `object`.*adjust_captures\[|adjust_captures\[.*Expected `object`',
-            ),
-        ],
-        ids=[
-            'unknown source id',
-            'reserved field',
-            'reserved port',
-            'per-source list not mapping',
-        ],
-    )
-    def test_invalid_adjustments_rejected(self, adjust, match):
-        kws = make_sweep_kws(adjust_captures=adjust)
         raises_on_both_paths(SweepCls, msgspec.ValidationError, match, **kws)
 
 

@@ -177,7 +177,7 @@ layout table draws the marks from the module's `scs_cp_layout` builder
 
 ### 8. Required `defaults` remaps are silently omitted on a miss
 
-`tests/sensor/test_sensor_specs_sequencing.py::test_adjust_captures_missing_required_default_lookup_raises`
+`tests/sensor/test_sensor_actions_legacy.py::test_adjust_captures_missing_required_default_lookup_raises`
 
 - **Mechanism.** `helpers.py:286`: the `elif required: return msgspec.UNSET`
   and `else: raise KeyError` arms are inverted. A `defaults` remap is its own
@@ -194,11 +194,11 @@ layout table draws the marks from the module's `scs_cp_layout` builder
 
 ### 9. A remap keyed on an unknown field is pruned, not rejected
 
-`tests/sensor/test_sensor_specs_sequencing.py::test_remap_keyed_on_an_unknown_field_is_rejected[scalar_key]`
-and `[tuple_key]` (parametrized over both branches on 2026-11-07)
+`tests/sensor/test_sensor_actions_legacy.py::test_remap_keyed_on_an_unknown_field_is_rejected[scalar_key]`
+and `[tuple_key]`
 
-- **Mechanism.** `sensor/specs/sequencing.py` `_convert_label_lookup_keys`:
-  `continue` immediately precedes the `raise msgspec.ValidationError(...)` in
+- **Mechanism.** `sensor/lib/actions/legacy.py` `_convert_label_lookup_keys`:
+  `continue` precedes the `raise msgspec.ValidationError(...)` in
   both the scalar and tuple-key branches, so the raise is unreachable.
 - **Why the test is right.** The dead error messages show validation was
   intended; an unknown field name in the same table raises a few lines above,
@@ -222,7 +222,7 @@ and `[tuple_key]` (parametrized over both branches on 2026-11-07)
 
 ### 16. Remaps keyed on a fixed numeric alias reject numeric keys
 
-`tests/sensor/test_sensor_specs_sequencing.py::test_remap_keyed_on_a_fixed_numeric_alias_accepts_numeric_keys`
+`tests/sensor/test_sensor_actions_legacy.py::test_remap_keyed_on_a_fixed_numeric_alias_accepts_numeric_keys`
 
 - **Mechanism.** `helpers.py:832` and `:872` set `lookup_types[field] = str`
   after a fixed value or a remap is processed, overriding the real field type
@@ -280,7 +280,7 @@ and `[tuple_key]` (parametrized over both branches on 2026-11-07)
 
 ### 10. Chained remaps resolve only in declaration order
 
-`tests/sensor/test_sensor_specs_sequencing.py::test_chained_remap_declared_before_its_key_resolves`
+`tests/sensor/test_sensor_actions_legacy.py::test_chained_remap_declared_before_its_key_resolves`
 
 - **Mechanism.** `helpers.py:298` iterates the merged fields once with
   `ChainMap(ret, capture)`; a remap keyed on an alias declared later sees the
@@ -613,7 +613,7 @@ added 2026-09-16, formerly passing tests that pinned the depth-0 result:
 
 ### 71. `CaptureRemap.__post_init__` leaks msgspec decode errors
 
-`tests/sensor/test_sensor_specs_structs.py::TestCaptureRemap::test_multi_key_undecodable_key_is_a_validation_error[text]`, `[int]`
+`tests/sensor/test_sensor_actions_legacy.py::TestCaptureRemap::test_multi_key_undecodable_key_is_a_validation_error[text]`, `[int]`
 
 - **Mechanism.** The multi-key form decodes each key with
   `msgspec.json.decode`, and a non-JSON or non-string key surfaces as

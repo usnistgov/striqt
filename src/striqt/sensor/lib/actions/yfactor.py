@@ -237,31 +237,33 @@ def build_calibration_sweep(
 ) -> specs.Sweep[SS, SP, SC, SA]:
     """return the `Sweep` derived from a `ManualYFactorCalibration`.
 
-    The captures, loops, and `adjust_captures` of `spec` are copied. The analysis is
-    `calibration_analysis`, and the options set `reuse_iq`, `loop_only_nyquist`, and
-    `skip_warmup`. The sink is `spec.sink` converted to a `ZarrSink` with default
-    store fields. The result is an instance of the `sweep_cls` of the spec class and
-    is memoized by `spec`.
+    Each field declared by both the class of `spec` and the `sweep_cls` of that class
+    is copied from `spec`, other than `sink`, `analysis`, and `mock_source`. The sink
+    is `spec.sink` converted by `ZarrSink.from_spec`, and the analysis is the return
+    value of `calibration_analysis`. The options are `reuse_iq`, `loop_only_nyquist`,
+    and `skip_warmup`, each set to True.
+
+    Returns:
+        a `Sweep` of the type ``type(spec).sweep_cls``, memoized by `spec`
 
     Raises:
         TypeError: if the class of `spec` is not bound to a sensor
-        msgspec.ValidationError: if `calibration.detector_period` is None and the
-            captures and loops have more than one `duration`, or if `validate_sweep`
-            rejects the sweep
+        SpecValidationError: if `calibration_analysis` rejects `spec`, or if the
+            `__post_init__` of the `sweep_cls` rejects the derived sweep
     """
     sweep_cls = type(spec).sweep_cls
     if sweep_cls is None:
         raise TypeError('the calibration spec is not bound to a sensor')
 
+    shared = set(type(spec).__struct_fields__) & set(sweep_cls.__struct_fields__)
+    copied = {
+        name: getattr(spec, name)
+        for name in shared - {'sink', 'analysis', 'mock_source'}
+    }
+
     return sweep_cls(
-        description=spec.description,
-        source=spec.source,
-        peripherals=spec.peripherals,
-        extensions=spec.extensions,
+        **copied,
         sink=specs.ZarrSink.from_spec(spec.sink),
-        captures=spec.captures,
-        loops=spec.loops,
-        adjust_captures=spec.adjust_captures,
         analysis=calibration_analysis(spec),
         # reuse_iq shares one acquisition across the analysis_bandwidth points of a
         # radio setting. The diode state is not a capture field, so the runner calls

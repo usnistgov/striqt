@@ -188,9 +188,8 @@ def test_sweep_sections():
     assert store.kind == 'literal'
     assert store.choices == ('zip', 'directory')
 
-    for name in ('adjust_captures', 'plot_hint'):
-        assert secs[name].kind == 'opaque'
-        assert secs[name].read_only
+    assert secs['plot_hint'].kind == 'opaque'
+    assert secs['plot_hint'].read_only
 
     for name in ('source', 'peripherals', 'description', 'extensions', 'options'):
         assert secs[name].kind == 'struct'

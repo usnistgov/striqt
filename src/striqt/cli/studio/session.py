@@ -368,13 +368,13 @@ def configure(
 
     # the loop selectors show the looped values, so the table lists the fields that
     # differ between the entries themselves
-    entries = sweep.replace(loops=(), adjust_captures={})
+    entries = actions.legacy.without_adjustments(sweep).replace(loops=())
     session.open = OpenSpec(
         sweep=sweep,
         source_id=source_id,
         choices=sequencing.plan_choices(sweep, source_id),
         varying_fields=summary.varying_fields(entries, source_id),
-        adjustments=sequencing.list_capture_adjustments(sweep, source_id),
+        adjustments=actions.legacy.list_capture_adjustments(sweep, source_id),
         sink_path=actions.core.output_path(spec, resources['format_path']),
         available_variables=available,
         variable_labels={name: labels[name] for name in available},

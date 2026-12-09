@@ -43,9 +43,9 @@ class Sensor(Generic[SS, SP, SC]):
 
     source_cls: type[SourceBackend[SS, SC]]
     """the source backend class instantiated from the `source` block of a spec"""
-    sweep_spec_cls: type[specs.ActionSpec[SS, SP, Any]] = specs.Sweep
-    """the action spec type to bind, or the default `specs.Sweep` to take the type
-    from `Schema.action`"""
+    sweep_spec_cls: type[specs.ActionSpec[SS, SP, Any]] = specs.ActionSpec
+    """the action spec type to bind; the default `specs.ActionSpec` selects
+    `Schema.action`, or `LegacySweep` when `Schema.action` is None"""
     peripherals_cls: type[Peripherals[SP, SC] | NoPeripherals[SP, SC]] = NoPeripherals
     """the peripherals class instantiated from a `Sweep`; `NoPeripherals` opens
     nothing"""
@@ -70,23 +70,35 @@ class SensorBinding(Sensor[SS, SP, SC]):
 def _resolve_action_type(
     sensor: Sensor[Any, Any, Any], schema: specs.Schema[Any, Any, Any, Any, Any, Any]
 ) -> type[specs.ActionSpec[Any, Any, Any]]:
-    """return the action spec type from `schema.action` or `sensor.sweep_spec_cls`.
+    """return the action spec type selected by `sensor.sweep_spec_cls` and `schema.action`.
 
-    The `sweep_spec_cls` of a `SensorBinding` is disregarded.
+    The `sweep_spec_cls` of a `SensorBinding` is read as `specs.ActionSpec`. The
+    return value is selected by 3 rules:
+
+    - `sensor.sweep_spec_cls` is `specs.ActionSpec` and `schema.action` is None:
+      `LegacySweep`;
+    - `sensor.sweep_spec_cls` is `specs.ActionSpec` and `schema.action` is a type:
+      `schema.action`;
+    - `sensor.sweep_spec_cls` is another type, and `schema.action` is None or that
+      type: `sensor.sweep_spec_cls`.
 
     Raises:
-        TypeError: if `schema.action` and `sensor.sweep_spec_cls` name different
-            types and neither is `specs.Sweep`
+        TypeError: if `sensor.sweep_spec_cls` is not `specs.ActionSpec`, and
+            `schema.action` is a type other than `sensor.sweep_spec_cls`
     """
+    # `lib.actions` is still initializing when this module loads, so `legacy` is
+    # imported in the function body
+    from .actions import legacy
+
     if isinstance(sensor, SensorBinding):
-        from_sensor = specs.Sweep
+        from_sensor = specs.ActionSpec
     else:
         from_sensor = sensor.sweep_spec_cls
     from_schema = schema.action
 
-    if from_sensor is specs.Sweep:
-        return from_schema
-    if from_schema is specs.Sweep or from_schema is from_sensor:
+    if from_sensor is specs.ActionSpec:
+        return legacy.LegacySweep if from_schema is None else from_schema
+    if from_schema is None or from_schema is from_sensor:
         return from_sensor
 
     raise TypeError(
@@ -105,9 +117,8 @@ def bind_sensor(
 ) -> type[Controller[SS, SP, SC, SA, PS, PC]]:
     """bind the implementation classes of a sensor to spec types under `key`.
 
-    A sweep file with ``sensor_binding`` equal to `key` decodes to an instance of the
-    tagged subclass when the binding is registered, and the tagged subclass of an
-    unregistered binding is decoded only by explicit type.
+    `bind_sensor` creates a tagged subclass of the action spec type, with `key` as
+    the tag in the ``sensor_binding`` field.
 
     The tagged subclass has 4 class attributes:
 
@@ -133,12 +144,14 @@ def bind_sensor(
         the tagged subclass
 
     Raises:
-        TypeError: if `sensor` is not a `Sensor` or `schema` is not a `Schema`, if
-            `register` is True and `key` is already registered, if
-            `sensor` is not a `SensorBinding` and `sensor.sweep_spec_cls` and
-            `schema.action` are different types other than `specs.Sweep`, if the
-            `check_schema` of the action spec type rejects `schema`, or if a field
-            of `schema.analysis` is not a registered measurement
+        TypeError: if `sensor` is not a `Sensor` or `schema` is not a `Schema`
+        TypeError: if `register` is True and `key` is already registered
+        TypeError: if `sensor` is not a `SensorBinding`, `sensor.sweep_spec_cls` is
+            not `specs.ActionSpec`, and `schema.action` is a type other than
+            `sensor.sweep_spec_cls`
+        TypeError: if the `check_schema` of the action spec type rejects `schema`
+        TypeError: if the spec type of a field in `schema.analysis` has no
+            registered measurement
     """
     if not isinstance(sensor, Sensor):
         raise TypeError('sensor argument must be a Sensor instance')
@@ -166,7 +179,10 @@ def bind_sensor(
     if issubclass(action_type, specs.Sweep):
         sweep_cls = tagged_cls
     else:
-        sweep_cls = _bind_spec_class(f'{key}.sweep', specs.Sweep, schema, binding)
+        from .actions import legacy
+
+        sweep_base = legacy.sweep_type_for(action_type)
+        sweep_cls = _bind_spec_class(f'{key}.sweep', sweep_base, schema, binding)
     _set_class_attrs(tagged_cls, sweep_cls, sweep_cls=sweep_cls)
 
     # assigned in place because the bound spec classes and the controller reference
@@ -195,7 +211,9 @@ def bind_sensor(
 def bind_manual_yfactor_calibration(
     name: str, ctrl_cls: type[Controller[SS, SP, Any, SA, PS, PC]]
 ) -> type[Controller[SS, SP, Any, SA, PS, PC]]:
-    """bind the sensor of `ctrl_cls` for `ManualYFactorCalibration` under `name`.
+    """bind the sensor of `ctrl_cls` under `name` for a Y-factor calibration.
+
+    The action spec type is `LegacyManualYFactorCalibration`.
 
     The function is deprecated and emits a `DeprecationWarning` on each call. The
     replacement is `bind_sensor` with `ctrl_cls.sensor` and
@@ -208,7 +226,11 @@ def bind_manual_yfactor_calibration(
         DeprecationWarning,
         stacklevel=2,
     )
-    schema = dataclasses.replace(ctrl_cls.schema, action=specs.ManualYFactorCalibration)
+    from .actions import legacy
+
+    schema = dataclasses.replace(
+        ctrl_cls.schema, action=legacy.LegacyManualYFactorCalibration
+    )
 
     return bind_sensor(
         name,

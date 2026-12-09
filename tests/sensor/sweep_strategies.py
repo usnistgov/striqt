@@ -33,13 +33,9 @@ def make_capture(**kws):
 
 
 def make_sweep_kws(captures=(), loops=(), adjust_captures=None, **kws) -> dict:
-    return {
-        'source': SOURCE,
-        'captures': tuple(captures),
-        'loops': tuple(loops),
-        'adjust_captures': {} if adjust_captures is None else adjust_captures,
-        **kws,
-    }
+    if adjust_captures is not None:
+        kws['adjust_captures'] = adjust_captures
+    return {'source': SOURCE, 'captures': tuple(captures), 'loops': tuple(loops), **kws}
 
 
 def make_sweep(captures=(), loops=(), adjust_captures=None, **kws):
@@ -94,8 +90,8 @@ class PlanCls(
     """a capture plan over the single_tone capture class with no analysis or options"""
 
 
-def make_plan(captures=(), loops=(), adjust_captures=None, **kws):
-    return PlanCls(**make_sweep_kws(captures, loops, adjust_captures, **kws))
+def make_plan(captures=(), loops=(), **kws):
+    return PlanCls(**make_sweep_kws(captures, loops, **kws))
 
 
 # 1e4 Hz divides the 1e6 sample_rate of make_capture into 100 bins; 3e4 does not

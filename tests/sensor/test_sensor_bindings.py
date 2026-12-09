@@ -26,6 +26,7 @@ from synthetic_sources import run_in_memory
 import striqt.analysis as sa
 import striqt.sensor as ss
 from striqt.analysis.specs.helpers import SpecValidationError
+from striqt.sensor.lib.actions import legacy
 
 MOCK_MSG = 'no sensor was bound with this name'
 
@@ -72,7 +73,7 @@ def test_yaml_spec_decodes_into_the_tagged_class_of_its_binding(subtests):
         assert isinstance(spec.source, ctrl_cls.schema.source)
     with subtests.test(msg='tagged class'):
         assert cls is ctrl_cls.sensor.sweep_spec_cls
-        assert cls.__mro__.index(ss.specs.Sweep) == 1, 'one bound class, no nesting'
+        assert cls.__mro__[1] is legacy.LegacySweep, 'one bound class, no nesting'
         assert cls.sweep_cls is cls
     with subtests.test(msg='controller and binding'):
         assert ss.lib.bindings.get_controller(spec) is ctrl_cls
@@ -180,9 +181,6 @@ def test_derived_calibration_binding_records_the_extension_module():
 
 
 def test_bind_manual_yfactor_calibration_is_deprecated(isolated_bindings):
-    """the function warns and binds the controller that `bind_sensor` binds from the
-    schema with `action` replaced by `ManualYFactorCalibration`. The module of the
-    controller is the module of the caller unless `module=` names another."""
     with pytest.warns(DeprecationWarning, match='bind_sensor'):
         derived = ss.lib.bindings.bind_manual_yfactor_calibration(
             'deprecated_cal_test', TONE
@@ -190,16 +188,16 @@ def test_bind_manual_yfactor_calibration_is_deprecated(isolated_bindings):
     direct = ss.bindings.bind_sensor(
         'direct_cal_test',
         TONE.sensor,
-        dataclasses.replace(TONE.schema, action=ss.specs.ManualYFactorCalibration),
+        dataclasses.replace(TONE.schema, action=legacy.LegacyManualYFactorCalibration),
         register=False,
         module='some.extension',
     )
     assert derived.schema == direct.schema
-    assert derived.schema.action is ss.specs.ManualYFactorCalibration
+    assert derived.schema.action is legacy.LegacyManualYFactorCalibration
     for ctrl_cls in (derived, direct):
         action_cls = ctrl_cls.sensor.sweep_spec_cls
-        assert action_cls.__mro__[1] is ss.specs.ManualYFactorCalibration
-        assert action_cls.sweep_cls.__mro__[1] is ss.specs.Sweep
+        assert action_cls.__mro__[1] is legacy.LegacyManualYFactorCalibration
+        assert action_cls.sweep_cls.__mro__[1] is legacy.LegacySweep
     assert (
         derived.sensor.sweep_spec_cls.__struct_fields__
         == direct.sensor.sweep_spec_cls.__struct_fields__
@@ -301,7 +299,10 @@ class TestAnalysisSchema:
         field = analysis_field(cls)
         assert field.type is QuickAnalyses
         assert field.default_factory is QuickAnalyses
-        assert cls.__struct_fields__ == SweepCls.__struct_fields__
+        default_fields = SweepCls.__struct_fields__
+        assert cls.__struct_fields__ == tuple(
+            name for name in default_fields if name != 'adjust_captures'
+        )
         assert cls.__mro__.index(ss.specs.Sweep) == 1
 
     def test_measurement_in_the_group_decodes_as_the_group(self):

@@ -13,13 +13,11 @@ from pathlib import Path
 import pytest
 from conftest import SITE_SPEC
 from hypothesis import given, strategies as st
-from site_strategies import OTHER_ID, RADIO_ID
-from sweep_strategies import SOURCE, ActionCls, make_sweep
+from sweep_strategies import SOURCE, ActionCls
 
 import striqt.sensor as ss
 
 P = ss.specs.paths
-Remap = ss.specs.CaptureRemap
 
 
 # %% get_format_fields, get_path_fields and PathFormatter
@@ -59,27 +57,10 @@ def test_path_fields_accept_a_callable_source_id(synthetic_sweep):
     assert fields['source_id'] == 'abcd'
 
 
-def test_path_fields_include_fixed_adjustments_only():
-    remap = Remap(key='frequency_offset', lookup={100: 1.0})
-    sweep = make_sweep(adjust_captures={'defaults': {'lo_shift': 'left', 'snr': remap}})
-    fields = P.get_path_fields(sweep, source_id='abcd')
-    assert fields['lo_shift'] == 'left'
-    assert 'snr' not in fields
-
-
 def test_path_fields_of_an_action_spec_without_captures():
     fields = P.get_path_fields(ActionCls(source=SOURCE), source_id='abcd')
     assert set(fields) == {'start_time', 'sensor_binding', 'source_id'}
     assert fields['sensor_binding'] == 'ActionCls'
-
-
-def test_path_fields_only_string_fixed_values_from_site_files(site_sweep):
-    # documented as current: numeric and null fixed values are not formattable
-    fields = P.get_path_fields(site_sweep, source_id=RADIO_ID)
-    assert fields['radio_name'] == 'radio02'
-    assert fields['site_name'] == 'WAPA-north'
-    assert not {'gain', 'mast_height', 'azimuth_offset'} & set(fields)
-    assert 'mast_height' not in P.get_path_fields(site_sweep, source_id=OTHER_ID)
 
 
 def test_formatter_passes_through_paths_without_fields(synthetic_sweep, monkeypatch):

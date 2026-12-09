@@ -14,6 +14,7 @@ from typing import Annotated, Optional
 
 import striqt.analysis as sa
 from striqt.sensor import bindings, peripherals, sources, specs
+from striqt.sensor.lib.actions import legacy
 
 RADIO_ID = '48b02d17a587'
 
@@ -94,7 +95,9 @@ site_survey = bindings.bind_sensor(
 site_single_tone_calibration = bindings.bind_sensor(
     'site_single_tone_calibration',
     _site_sensor,
-    dataclasses.replace(_schema(SiteCapture), action=specs.ManualYFactorCalibration),
+    dataclasses.replace(
+        _schema(SiteCapture), action=legacy.LegacyManualYFactorCalibration
+    ),
 )
 
 site_cellular = bindings.bind_sensor(

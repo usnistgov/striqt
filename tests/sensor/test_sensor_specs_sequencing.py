@@ -17,15 +17,8 @@ import msgspec
 import pytest
 from hypothesis import given, strategies as st
 from site_strategies import (
-    ANTENNA_MODELS,
-    OTHER_ID,
     RADIO_ID,
-    SITE_ADJUST,
-    SiteSweepCls,
-    SurveyCaptureCls,
     SurveySweepCls,
-    make_site_capture,
-    make_site_capture_kws,
     make_site_sweep,
 )
 from sweep_strategies import (
@@ -34,7 +27,6 @@ from sweep_strategies import (
     QuickAnalyses,
     frequency_bin_range_loop,
     make_capture,
-    make_capture_kws,
     make_plan,
     make_sweep,
     range_loop,
@@ -45,30 +37,6 @@ import striqt.sensor as ss
 from striqt.analysis.specs.helpers import frozendict
 
 S = ss.specs.sequencing
-Remap = ss.specs.CaptureRemap
-
-SNR_BY_OFFSET = {'100': 1.0, '200': 2.0}
-DEFAULT_SNR = Remap(key='frequency_offset', lookup=SNR_BY_OFFSET, default=-1.0)
-AB12_SNR = Remap(key='frequency_offset', lookup={100: 11.0})
-ADJUST = {
-    'defaults': {'lo_shift': 'left', 'snr': DEFAULT_SNR},
-    'ab12': {'snr': AB12_SNR, 'lo_shift': 'right'},
-}
-MODEL_FROM_NAME = Remap(key='antenna_name', lookup=ANTENNA_MODELS)
-NAME_FROM_PORT = Remap(key='port', lookup={0: 'Omni'})
-
-
-def shiftable_capture(**kws):
-    """return `make_capture` with the finite `analysis_bandwidth` that an `lo_shift`
-    design requires"""
-    return make_capture(analysis_bandwidth=0.5e6, **kws)
-
-
-def first_site_capture(sweep, source_id, **capture_kws):
-    if capture_kws:
-        sweep = sweep.replace(captures=(make_site_capture(**capture_kws),))
-    return S.loop_captures(sweep, source_id=source_id)[0]
-
 
 # %% describe_capture
 
@@ -95,17 +63,6 @@ def test_describe_capture_joins_the_fields_in_order():
     fields = ('sample_rate', 'duration')
     text = S.describe_capture(DESCRIBED, fields, join=' | ')
     assert text == 'sample_rate: 15.36 MS/s | duration: 2.5 ms'
-
-
-def test_remap_key_fields_name_the_field_driven_by_a_key():
-    remap = Remap(key='frequency_offset', lookup={100.0: 1.0}, default=-1.0)
-    sweep = make_sweep(
-        captures=(make_capture(frequency_offset=100.0),),
-        adjust_captures={'defaults': {'snr': remap}},
-    )
-    for source_id in (None, 'ab12'):
-        deps = S._get_capture_adjust_dependencies(sweep.adjust_captures, source_id)
-        assert deps == {'frequency_offset': 'snr'}
 
 
 # %% max_by_frequency
@@ -356,51 +313,6 @@ def test_expansion_args_take_the_nyquist_filter_as_an_argument(
     assert [c.analysis_bandwidth for c in expanded] == expected
 
 
-def test_adjustments_apply_before_loops_take_priority():
-    loops = (ss.specs.List(field='lo_shift', values=('right',)),)
-    adjust = {'defaults': {'lo_shift': 'left'}}
-    sweep = make_sweep(
-        captures=(shiftable_capture(),), loops=loops, adjust_captures=adjust
-    )
-    assert S.loop_captures(sweep)[0].lo_shift == 'right'
-    assert S.loop_captures(sweep.replace(loops=()))[0].lo_shift == 'left'
-
-
-def test_source_specific_adjustments_in_loop_captures():
-    captures = tuple(
-        shiftable_capture(frequency_offset=fo) for fo in (100.0, 200.0, 300.0)
-    )
-    sweep = make_sweep(captures=captures, adjust_captures=ADJUST)
-
-    def summary(source_id):
-        result = S.loop_captures(sweep, source_id)
-        return [(c.frequency_offset, c.snr, c.lo_shift) for c in result]
-
-    assert summary('ab12') == [
-        (100.0, 11.0, 'right'),
-        (200.0, -1.0, 'right'),
-        (300.0, -1.0, 'right'),
-    ]
-    assert summary(None) == [
-        (100.0, 1.0, 'left'),
-        (200.0, 2.0, 'left'),
-        (300.0, -1.0, 'left'),
-    ]
-
-
-def test_site_adjustments_apply_to_calibration_points(site_calibration_sweep):
-    sweep = ss.lib.actions.ManualYFactorRunner(site_calibration_sweep).sweep
-    captures = S.loop_captures(sweep, source_id=RADIO_ID)
-    assert {c.radio_name for c in captures} == {'radio02'}
-    assert {c.site_name for c in captures} == {'WAPA-north'}
-    assert {c.channel_name for c in captures} == {
-        '3750 MHz',
-        '3830 MHz',
-        '3900 MHz',
-        None,
-    }
-
-
 def test_tuple_port_fields_survive_looping(subtests):
     capture = make_capture(port=(0, 1), external_lo_frequency=(1e9, 2e9))
     loops = (ss.specs.List(field='frequency_offset', values=(1.0, 2.0)),)
@@ -485,16 +397,6 @@ def test_range_loop_on_an_int_field_rejects_fractions():
     match = re.escape('$.loops[0]') + '.*azimuth_repeat'
     with pytest.raises(msgspec.ValidationError, match=match):
         make_site_sweep(cls=SurveySweepCls, loops=loops)
-
-
-@pytest.mark.parametrize(
-    'values', [[3750e6, 3900e6], ['3750e6', '3900e6']], ids=['numbers', 'yaml_strings']
-)
-def test_remaps_see_loop_values_as_the_field_type(site_sweep, values):
-    loops = [{'kind': 'list', 'field': 'center_frequency', 'values': values}]
-    sweep = SiteSweepCls.from_dict({**site_sweep.to_dict(), 'loops': loops})
-    captures = S.loop_captures(sweep, source_id=RADIO_ID)
-    assert [c.channel_name for c in captures] == ['3750 MHz', '3900 MHz']
 
 
 # %% repeat_captures
@@ -795,306 +697,6 @@ def test_select_plan_with_a_value_outside_the_loop_is_empty():
 def test_select_plan_rejects_a_key_that_names_no_loop(key):
     with pytest.raises(KeyError):
         S.select_plan(choice_sweep(SELECT_LOOPS), loops={key: 1.0})
-
-
-# %% adjust_captures
-
-
-def test_adjust_captures_missing_required_source_lookup_raises():
-    adjust = {'ab12': {'snr': Remap(key='frequency_offset', lookup={100: 1.0})}}
-    spec = make_sweep(adjust_captures=adjust).adjust_captures
-    match = re.escape(
-        "$.adjust_captures['ab12'].snr.lookup: Object missing a lookup entry for key"
-    )
-    with pytest.raises(msgspec.ValidationError, match=match):
-        S.adjust_captures(make_capture_kws(frequency_offset=300.0), spec, 'ab12')
-
-
-@pytest.mark.xfail(
-    strict=True,
-    reason='do_lookup returns UNSET for a required defaults remap without a default, '
-    'so the field is silently omitted; the required/not-required branches are inverted',
-)
-def test_adjust_captures_missing_required_default_lookup_raises():
-    adjust = {'defaults': {'snr': Remap(key='frequency_offset', lookup={100: 1.0})}}
-    spec = make_sweep(adjust_captures=adjust).adjust_captures
-    with pytest.raises(
-        msgspec.ValidationError, match='Object missing a lookup entry for key'
-    ):
-        S.adjust_captures(make_capture_kws(frequency_offset=300.0), spec, None)
-
-
-# (remap kws, capture kws, expected adjustment) for a remap of snr keyed on
-# frequency_offset. PER_PORT hits 100 and misses 200.
-SCALAR_HIT = {'frequency_offset': 100.0}
-SCALAR_MISS = {'frequency_offset': 300.0}
-PER_PORT = {'port': (0, 1), 'frequency_offset': (100.0, 200.0)}
-
-REMAP_CASES = {
-    'optional_scalar_hit': (
-        {'lookup': {100: 1.0}, 'required': False},
-        SCALAR_HIT,
-        {'snr': 1.0},
-    ),
-    'optional_scalar_miss': (
-        {'lookup': {100: 1.0}, 'required': False},
-        SCALAR_MISS,
-        {},
-    ),
-    'per_port_hits': ({'lookup': {100: 5.0, 200: 6.0}}, PER_PORT, {'snr': (5.0, 6.0)}),
-    'per_port_miss_default': (
-        {'lookup': {100: 5.0}, 'default': 0.0},
-        PER_PORT,
-        {'snr': (5.0, 0.0)},
-    ),
-    'per_port_miss_optional': ({'lookup': {100: 5.0}, 'required': False}, PER_PORT, {}),
-}
-
-
-@pytest.mark.parametrize('case', list(REMAP_CASES), ids=list(REMAP_CASES))
-def test_adjust_captures_remap(case):
-    remap_kws, capture_kws, expected = REMAP_CASES[case]
-    remap = Remap(key='frequency_offset', **remap_kws)
-    spec = make_sweep(adjust_captures={'defaults': {'snr': remap}}).adjust_captures
-    capture = make_capture_kws(**capture_kws)
-    assert S.adjust_captures(capture, spec, None) == expected
-
-
-def test_adjust_captures_multi_field_key():
-    remap = Remap(key=('frequency_offset', 'lo_shift'), lookup={'[100.0, "none"]': 7.0})
-    spec = make_sweep(adjust_captures={'defaults': {'snr': remap}}).adjust_captures
-    assert (100.0, 'none') in spec['defaults']['snr'].lookup
-    capture = make_capture_kws(frequency_offset=100.0, lo_shift='none')
-    assert S.adjust_captures(capture, spec, None) == {'snr': 7.0}
-
-
-def test_adjust_captures_requires_a_mapping():
-    spec = make_sweep(adjust_captures=ADJUST).adjust_captures
-    match = 'Expected `capture` as a mapping, got `SingleToneCapture`'
-    with pytest.raises(TypeError, match=re.escape(match)):
-        S.adjust_captures(make_capture(), spec, None)
-
-
-# %% adjust_captures: site override files on the extension binding
-
-
-def test_yaml_and_direct_adjustments_agree(site_sweep):
-    direct = make_site_sweep(adjust_captures=SITE_ADJUST)
-    assert site_sweep.adjust_captures == direct.adjust_captures
-
-
-def test_builtin_binding_rejects_site_fields():
-    match = re.escape("$.adjust_captures['defaults']") + '.*`channel_name`'
-    with pytest.raises(msgspec.ValidationError, match=match):
-        make_sweep(adjust_captures={'defaults': {'channel_name': 'x'}})
-
-
-def test_source_block_chains_through_defaults(site_sweep):
-    c = first_site_capture(site_sweep, RADIO_ID, port=(0, 1))
-    assert c.radio_name == 'radio02'
-    assert c.site_name == 'WAPA-north'
-    assert c.antenna_name == ('Omni', '1x32')
-    assert c.antenna_polarization == ('Vertical', 'Linear +45')
-    assert c.antenna_model == ('OmniModel', 'PanelModel')
-    assert c.antenna_index == (0, 1)
-    assert c.channel_name == '3750 MHz'
-    assert c.gain == 0
-    assert c.mast_height == pytest.approx(1.7)
-    assert c.azimuth_offset == 150
-
-
-def test_source_override_of_a_defaults_alias_keeps_its_evaluation_position():
-    # the source block lists antenna_model before antenna_name, but antenna_name
-    # was declared first in defaults, so the merged field order still resolves it first
-    adjust = {
-        'defaults': {'antenna_name': 'Unspecified', 'antenna_model': MODEL_FROM_NAME},
-        RADIO_ID: {'antenna_model': MODEL_FROM_NAME, 'antenna_name': NAME_FROM_PORT},
-    }
-    sweep = make_site_sweep(adjust_captures=adjust)
-    assert first_site_capture(sweep, RADIO_ID).antenna_model == 'OmniModel'
-
-
-def test_scalar_miss_returns_the_null_default(site_sweep):
-    c = first_site_capture(site_sweep, RADIO_ID, center_frequency=3960e6)
-    assert c.channel_name is None
-
-
-def test_nan_string_fixed_value_becomes_float_nan(site_survey_sweep):
-    c = S.loop_captures(site_survey_sweep, source_id=RADIO_ID, limit=1)[0]
-    assert isinstance(c, SurveyCaptureCls)
-    assert math.isnan(c.tx1_power)
-    assert c.test_case == 3
-
-
-def test_per_port_miss_uses_the_default(site_sweep):
-    capture = make_site_capture_kws(port=(0, 1), center_frequency=(7350e6, 7350e6))
-    result = S.adjust_captures(capture, site_sweep.adjust_captures, RADIO_ID)
-    assert result['channel_name'] == (None, None)
-
-
-@pytest.mark.parametrize(
-    'center_frequency, gain', [(3750e6, 0), (3900e6, -10)], ids=['hit', 'miss']
-)
-def test_single_element_tuple_key_remap_is_optional(site_sweep, center_frequency, gain):
-    c = first_site_capture(site_sweep, OTHER_ID, center_frequency=center_frequency)
-    assert c.gain == gain
-
-
-def test_multi_field_key_with_per_port_values(site_sweep):
-    c = first_site_capture(site_sweep, OTHER_ID, port=(0, 1), switch_input=1)
-    assert c.antenna_index == (2, 3)
-
-
-@pytest.mark.xfail(
-    strict=True,
-    reason='_convert_label_lookup_keys prunes remaps keyed on unknown fields with a '
-    '`continue` that precedes the intended raise',
-)
-@pytest.mark.parametrize(
-    'key, lookup_key',
-    [('centre_frequency', 1.0), (('centre_frequency', 'port'), (1.0, 0))],
-    ids=['scalar_key', 'tuple_key'],
-)
-def test_remap_keyed_on_an_unknown_field_is_rejected(key, lookup_key):
-    """an unknown remap key is rejected like an unknown field name, on the scalar
-    and the tuple key branches alike."""
-    remap = Remap(key=key, lookup={lookup_key: 'x'})
-    with pytest.raises(msgspec.ValidationError, match='centre_frequency'):
-        make_site_sweep(adjust_captures={'defaults': {'channel_name': remap}})
-
-
-@pytest.mark.xfail(
-    strict=True,
-    raises=msgspec.ValidationError,
-    reason='after a fixed value or remap is processed its lookup type is forced to '
-    'str, so remaps keyed on numeric aliases reject numeric lookup keys',
-)
-def test_remap_keyed_on_a_fixed_numeric_alias_accepts_numeric_keys():
-    index_from_switch = Remap(key='switch_input', lookup={1: 7})
-    adjust = {'defaults': {'switch_input': 1, 'antenna_index': index_from_switch}}
-    sweep = make_site_sweep(adjust_captures=adjust)
-    assert first_site_capture(sweep, None).antenna_index == 7
-
-
-@pytest.mark.xfail(
-    strict=True,
-    raises=AssertionError,
-    reason='remaps are evaluated in declaration order, so a remap keyed on an alias '
-    'declared after it sees the unadjusted capture value and is silently omitted',
-)
-def test_chained_remap_declared_before_its_key_resolves():
-    adjust = {
-        'defaults': {'antenna_model': MODEL_FROM_NAME, 'antenna_name': NAME_FROM_PORT}
-    }
-    sweep = make_site_sweep(adjust_captures=adjust)
-    result = S.adjust_captures(make_site_capture_kws(), sweep.adjust_captures, None)
-    assert result.get('antenna_model') == 'OmniModel'
-
-
-def test_empty_string_source_key_is_valid_hex():
-    # documented as current: the built-in function sources report '' as their id
-    sweep = make_site_sweep(adjust_captures={'': {'radio_name': 'anon'}})
-    result = S.adjust_captures(make_site_capture_kws(), sweep.adjust_captures, '')
-    assert result == {'radio_name': 'anon'}
-
-
-# %% list_capture_adjustments
-
-
-def test_list_capture_adjustments_by_source():
-    loops = (ss.specs.List(field='frequency_offset', values=(100, 200, 300)),)
-    sweep = make_sweep(
-        captures=(shiftable_capture(),), loops=loops, adjust_captures=ADJUST
-    )
-    assert S.list_capture_adjustments(sweep, 'ffff') == {
-        'lo_shift': ('left',),
-        'snr': (1.0, 2.0, -1.0),
-    }
-    assert S.list_capture_adjustments(sweep, 'ab12') == {
-        'lo_shift': ('right',),
-        'snr': (11.0, -1.0),
-    }
-
-
-def test_list_capture_adjustments_empty():
-    sweep = make_sweep(captures=(make_capture(),))
-    assert S.list_capture_adjustments(sweep, 'ffff') == {}
-
-
-def test_list_capture_adjustments_of_the_synthetic_sweep(synthetic_sweep):
-    # the defaults remap of synthetic.yaml keys frequency_offset on the snr loop
-    listed = S.list_capture_adjustments(synthetic_sweep, 'ffff')
-    assert set(listed) == {'frequency_offset'}
-    assert {float(v) for v in listed['frequency_offset']} == {-1e6, 1e6}
-
-
-@pytest.mark.parametrize(
-    'offsets, expected',
-    [
-        ((100.0,), (1.0,)),
-        ((300.0, 100.0, 300.0, 200.0), (-1.0, 1.0, 2.0)),
-        ((200.0, 100.0, 200.0, 100.0), (2.0, 1.0)),
-    ],
-    ids=['single', 'miss_first', 'repeated_pairs'],
-)
-def test_list_capture_adjustments_are_unique_in_first_seen_order(offsets, expected):
-    loops = (ss.specs.List(field='frequency_offset', values=offsets),)
-    sweep = make_sweep(
-        captures=(shiftable_capture(),), loops=loops, adjust_captures=ADJUST
-    )
-    assert S.list_capture_adjustments(sweep, 'ffff')['snr'] == expected
-
-
-def test_list_capture_adjustments_for_a_radio(site_sweep):
-    listed = S.list_capture_adjustments(site_sweep, RADIO_ID)
-    assert listed['radio_name'] == ('radio02',)
-    assert listed['antenna_name'] == (('Omni', '1x32'),)
-    assert listed['channel_name'] == ('3750 MHz',)
-
-
-HOST_RESAMPLE_LOOP = ss.specs.List(field='host_resample', values=(True, False))
-
-
-@pytest.mark.parametrize(
-    'adjust, source_id',
-    [
-        ({'defaults': {'host_resample': False}}, 'ffff'),
-        ({'ab12': {'host_resample': False}}, 'ab12'),
-    ],
-    ids=['defaults', 'source_block'],
-)
-def test_list_capture_adjustments_of_a_looped_field_lists_the_loop_values(
-    adjust, source_id
-):
-    # loop_captures re-applies the loop point after the adjustment, so the loop
-    # values are what the runner produces and the listing must follow them
-    sweep = make_sweep(
-        captures=(make_capture(),), loops=(HOST_RESAMPLE_LOOP,), adjust_captures=adjust
-    )
-    listed = S.list_capture_adjustments(sweep, source_id)
-    assert listed == {'host_resample': HOST_RESAMPLE_LOOP.values}
-    produced = (c.host_resample for c in S.loop_captures(sweep, source_id=source_id))
-    assert listed['host_resample'] == tuple(dict.fromkeys(produced))
-
-
-def test_list_capture_adjustments_of_unlooped_fields_beside_a_looped_one():
-    offsets = (200.0, 100.0, 300.0)
-    loops = (
-        HOST_RESAMPLE_LOOP,
-        ss.specs.List(field='frequency_offset', values=offsets),
-    )
-    adjust = {
-        'defaults': {'lo_shift': 'none', 'snr': DEFAULT_SNR, 'host_resample': False}
-    }
-    sweep = make_sweep(captures=(make_capture(),), loops=loops, adjust_captures=adjust)
-    snr_over_loop = (
-        SNR_BY_OFFSET.get(f'{o:.0f}', DEFAULT_SNR.default) for o in offsets
-    )
-    assert S.list_capture_adjustments(sweep, 'ffff') == {
-        'host_resample': HOST_RESAMPLE_LOOP.values,
-        'lo_shift': ('none',),
-        'snr': tuple(snr_over_loop),
-    }
 
 
 # %% adjust_analysis

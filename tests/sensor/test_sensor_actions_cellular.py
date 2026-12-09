@@ -489,7 +489,6 @@ def test_build_sweep_is_the_bound_sweep_class():
 
 
 def test_build_sweep_copies_the_document_fields():
-    adjust = {'defaults': {'antenna_name': 'Omni'}}
     plot_hint = ss.specs.PlotOptions.from_dict({
         'data': {'sweep_index': 0},
         'plotter': {},
@@ -498,7 +497,6 @@ def test_build_sweep_copies_the_document_fields():
         description=ss.specs.Description(summary='cellular'),
         extensions=ss.specs.Extension(import_name='extensions'),
         sink=ss.specs.ZarrSink(path='out.zarr', log_path='log.json'),
-        adjust_captures=adjust,
         plot_hint=plot_hint,
         options=ss.specs.SweepOptions(reuse_iq=True),
         loops=(GAIN_LOOP,),
@@ -511,7 +509,6 @@ def test_build_sweep_copies_the_document_fields():
         'extensions',
         'sink',
         'loops',
-        'adjust_captures',
         'plot_hint',
         'options',
     )

@@ -37,9 +37,9 @@ def confirm_labels(
     from pprint import pformat
 
     import striqt.analysis as sa
-    import striqt.sensor as ss
+    from striqt.sensor.lib.actions import legacy
 
-    labels = ss.specs.sequencing.list_capture_adjustments(spec, source_id)
+    labels = legacy.list_capture_adjustments(spec, source_id)
     if len(labels) == 0:
         return
     if prompt is None:
@@ -96,7 +96,7 @@ def log_spectrogram_snr(
         **kwargs: the measurement keywords, unused
     """
     import striqt.analysis as sa
-    import striqt.sensor as ss
+    from striqt.sensor.lib.actions import legacy
     from striqt.sensor.lib.compute import summary
 
     if 'spectrogram' not in cache.name:
@@ -107,9 +107,7 @@ def log_spectrogram_snr(
         sweep, capture, result, format_path=resources['format_path']
     )
     logger = sa.util.get_logger('analysis')
-    rename = ss.specs.sequencing._get_capture_adjust_dependencies(
-        sweep.adjust_captures, resources['source'].source_id
-    )
+    rename = legacy.remap_key_fields(sweep, resources['source'].source_id)
     for entry in entries or ():
         logger.info(summary.describe_spectrogram_snr(entry, rename=rename))
 
