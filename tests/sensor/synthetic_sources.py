@@ -12,9 +12,10 @@ import dataclasses
 import math
 from collections.abc import Iterable
 from fractions import Fraction
+from typing import Optional
 
 import numpy as np
-from sweep_strategies import SOURCE
+from sweep_strategies import SOURCE, make_capture
 
 import striqt.analysis as sa
 import striqt.sensor as ss
@@ -430,3 +431,115 @@ def mixed_rate_sweep(path=None, **sink_kws):
     if path is None:
         return sweep
     return sweep.replace(sink=ss.specs.ZarrSink(path=str(path), **sink_kws))
+
+
+def outer_join(datasets):
+    """return the per-capture `datasets` concatenated along `capture`.
+
+    A dimension with a coordinate is outer-joined by value. A dimension without a
+    coordinate is padded with NaN after the last position to the longest length
+    over `datasets`.
+    """
+    # `xarray.concat` raises when a dimension without an index has different sizes
+    # in 2 of `datasets`
+    import xarray as xr
+
+    lengths: dict = {}
+    for ds in datasets:
+        for dim, size in ds.sizes.items():
+            if dim not in ds.coords:
+                lengths[dim] = max(size, lengths.get(dim, 0))
+
+    padded = []
+    for ds in datasets:
+        pad = {d: (0, n - ds.sizes[d]) for d, n in lengths.items() if d in ds.sizes}
+        pad = {d: widths for d, widths in pad.items() if widths[1] > 0}
+        padded.append(ds.pad(pad) if pad else ds)
+
+    return xr.concat(padded, 'capture', join='outer', combine_attrs='drop_conflicts')
+
+
+class ToyRows(sa.specs.Analysis, frozen=True, kw_only=True):
+    rate: float = 3000.0
+
+
+class ToyTwin(sa.specs.Analysis, frozen=True, kw_only=True):
+    rate: float = 3000.0
+
+
+TOY_PORTS = (0, 1)
+
+
+def toy_rows_sweep(durations, *, twin_rate=None, sink=None):
+    """return a sweep that runs `toy_rows`, and `toy_twin` when `twin_rate` is given."""
+
+    @sa.register.coordinates('int32', standard_name='Toy bin')
+    def toy_bin(capture: sa.specs.Capture, spec: sa.specs.Analysis) -> np.ndarray:
+        """0 and the capture `duration` in ms"""
+        return np.array([0, round(capture.duration * 1e3)], dtype='int32')
+
+    @sa.register.dimension
+    def toy_sample(capture: sa.specs.Capture, spec: sa.specs.Analysis) -> int:
+        return round(capture.duration * spec.rate)  # ty: ignore[unresolved-attribute]
+
+    def body(x: np.ndarray, capture: sa.specs.Capture, rate: float) -> np.ndarray:
+        return toy_rows_values(round(capture.duration * rate))
+
+    @sa.register.measurement(
+        ToyRows,
+        dtype='float32',
+        standard_name='Toy rows',
+        long_name='Toy rows',
+        coord_factories=[toy_bin, toy_sample],
+    )
+    def toy_rows(
+        x: np.ndarray, capture: sa.specs.Capture, rate: float = 3000.0
+    ) -> np.ndarray:
+        return body(x, capture, rate)
+
+    @sa.register.measurement(
+        ToyTwin,
+        dtype='float32',
+        standard_name='Toy twin',
+        long_name='Toy twin',
+        coord_factories=[toy_sample],
+    )
+    def toy_twin(
+        x: np.ndarray, capture: sa.specs.Capture, rate: float = 3000.0
+    ) -> np.ndarray:
+        return body(x, capture, rate)[:, 0]
+
+    class ToyAnalyses(
+        sa.specs.AnalysisGroup, frozen=True, kw_only=True, omit_defaults=True
+    ):
+        toy_rows: Optional[ToyRows] = None
+        toy_twin: Optional[ToyTwin] = None
+
+    tone = ss.bindings.single_tone
+    ctrl = ss.bindings.bind_sensor(
+        'toy_rows', tone.sensor, dataclasses.replace(tone.schema, analysis=ToyAnalyses)
+    )
+    twin = None if twin_rate is None else ToyTwin(rate=twin_rate)
+    return ctrl.sensor.sweep_spec_cls(
+        source=SOURCE,
+        captures=tuple(make_capture(port=TOY_PORTS, duration=d) for d in durations),
+        analysis=ToyAnalyses(toy_rows=ToyRows(), toy_twin=twin),
+        sink=ss.specs.ZarrSink(path=None) if sink is None else sink,
+    )
+
+
+def toy_rows_values(length: int) -> np.ndarray:
+    """return the `toy_rows` output of shape ``(2 ports, 2 bins, length)``.
+
+    Each value is ``100 * port + 10 * bin + sample``.
+    """
+    port, bin_, sample = np.indices((len(TOY_PORTS), 2, length))
+    return (100 * port + 10 * bin_ + sample).astype('float32')
+
+
+def toy_rows_reference(duration_ms: int, shape: tuple[int, ...]) -> np.ndarray:
+    values = toy_rows_values(3 * duration_ms)
+    block = np.full((len(TOY_PORTS), *shape), np.nan, dtype='float32')
+    block[:, 0, : values.shape[2]] = values[:, 0]
+    block[:, duration_ms, : values.shape[2]] = values[:, 1]
+    return block

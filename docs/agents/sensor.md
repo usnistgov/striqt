@@ -362,7 +362,11 @@ no data. The row count is `compute/datasets.py:sweep_row_count`; `burst` and
 lengths and fixed coordinates come from the coordinate factories of the registry, the
 per-capture coordinates from the capture type and the `acquisition_info_cls` of the
 source backend (`sources/base.py`), and captures with different grids are unioned per
-dimension as `xr.concat(join='outer')` would. `analysis/lib/io.py:allocate_store` writes
+dimension as `xr.concat(join='outer')` would. A dimension registered with
+`sa.register.dimension` has no coordinate, so the store axis has the longest length over
+the captures, and each capture is written from position 0 with fill (NaN for a float or
+complex dtype) in the tail. `sweep_template` raises `ValueError` when 2 measurements
+share such a dimension at different lengths. `analysis/lib/io.py:allocate_store` writes
 the metadata and resizes the arrays. Each `append` writes the arrays of the
 `DelayedDataset` into the chunks it completes (`ZarrSink.max_chunk_bytes` bounds a
 chunk), queues the rest, and adds the attrs that measurement bodies return, dropping a

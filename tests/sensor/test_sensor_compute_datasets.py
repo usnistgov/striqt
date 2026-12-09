@@ -19,9 +19,12 @@ from synthetic_sources import (
     SCALE_ONLY,
     SPECTROGRAM,
     mixed_rate_sweep,
+    outer_join,
     preset_capture,
     preset_sweep,
     spectrogram_frames,
+    toy_rows_reference,
+    toy_rows_sweep,
 )
 
 import striqt.analysis as sa
@@ -417,11 +420,8 @@ def test_drop_conflicts_keeps_agreeing_keys_and_drops_differing_ones():
 @functools.lru_cache
 def mixed_rate_reference():
     """the outer-join concatenation that the production sink writes for `mixed_rate_sweep`"""
-    import xarray as xr
-
     sweep = mixed_rate_sweep()
-    results = [compute.from_delayed(dd) for dd in delayed_results(sweep)]
-    return xr.concat(results, 'capture', join='outer', combine_attrs='drop_conflicts')
+    return outer_join([compute.from_delayed(dd) for dd in delayed_results(sweep)])
 
 
 def test_sweep_template_matches_the_outer_join_geometry(subtests):
@@ -444,6 +444,9 @@ def test_sweep_template_matches_the_outer_join_geometry(subtests):
             assert template[name].shape[1:] == ref[name].shape[1:]
             assert template[name].dtype == ref[name].dtype
             for dim in ref[name].dims[1:]:
+                assert (dim in template.coords) == (dim in ref.coords)
+                if dim not in ref.coords:
+                    continue
                 assert np.array_equal(template[dim].values, ref[dim].values)
                 assert dict(template[dim].attrs) == dict(ref[dim].attrs)
             # the attrs that a measurement body returns are known only with data
@@ -565,6 +568,59 @@ def test_row_index_rejects_a_value_off_the_grid():
     capture = sweep.captures[0]
     with pytest.raises(ValueError):
         datasets.row_index(off_grid, capture, sweep.analysis.power_spectral_density)
+
+
+@pytest.mark.parametrize(
+    ('durations', 'mixed', 'bins', 'length'),
+    [((1e-3, 1e-3), False, [0, 1], 3), ((1e-3, 2e-3), True, [0, 1, 2], 6)],
+    ids=['equal_lengths', 'differing_lengths'],
+)
+def test_sweep_template_gives_a_length_only_dim_the_longest_length(
+    isolated_analysis_registry, isolated_bindings, durations, mixed, bins, length
+):
+    sweep = toy_rows_sweep(durations)
+    template, grids, *_ = datasets.sweep_template(
+        sweep, 'x', ss.specs.AcquisitionInfo, attrs={}, power_units='mW'
+    )
+    grid = grids['toy_rows']
+
+    assert grid.mixed is mixed
+    assert grid.dims == ('toy_bin', 'toy_sample')
+    assert grid.shape == (len(bins), length)
+    assert set(grid.coords) == set(grid.coord_attrs) == {'toy_bin'}
+    assert grid.dtype == np.dtype('float32')
+    assert template.toy_rows.dims == ('capture', 'toy_bin', 'toy_sample')
+    assert template.toy_rows.shape == (0, len(bins), length)
+    assert template.toy_bin.values.tolist() == bins
+    assert 'toy_sample' not in template.variables
+
+
+def test_row_index_and_scatter_rows_fill_the_tail_of_a_length_only_dim(
+    isolated_analysis_registry, isolated_bindings
+):
+    sweep = toy_rows_sweep((1e-3, 2e-3))
+    _, grids, *_ = datasets.sweep_template(
+        sweep, 'x', ss.specs.AcquisitionInfo, attrs={}, power_units='mW'
+    )
+    grid = grids['toy_rows']
+
+    for duration_ms, dd in zip((1, 2), delayed_results(sweep)):
+        index = datasets.row_index(grid, dd.capture, sweep.analysis.toy_rows)
+        block = datasets.scatter_rows(grid, dd.delayed['toy_rows'].result, index)
+        np.testing.assert_array_equal(
+            block, toy_rows_reference(duration_ms, grid.shape)
+        )
+    assert isinstance(index[1], slice)
+
+
+def test_sweep_template_rejects_a_length_only_dim_shared_at_2_lengths(
+    isolated_analysis_registry, isolated_bindings
+):
+    sweep = toy_rows_sweep((1e-3,), twin_rate=4000.0)
+    with pytest.raises(ValueError, match='toy_sample'):
+        datasets.sweep_template(
+            sweep, 'x', ss.specs.AcquisitionInfo, attrs={}, power_units='mW'
+        )
 
 
 # %% capture_coord_storage
