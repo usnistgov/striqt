@@ -654,6 +654,48 @@ def pinned_array_as_cupy(
     return out
 
 
+def round_mantissa(x: Array, keepbits: int) -> Array:
+    """return a copy of `x` with each float32 component rounded to `keepbits` mantissa bits.
+
+    Each real and imaginary part is rounded to the nearest value with `keepbits`
+    bits after the leading bit of the mantissa, with ties to the even value. A
+    value that is not finite is copied unchanged.
+
+    Args:
+        x: array of dtype float32 or complex64
+        keepbits: the number of mantissa bits kept, at least 1; 23 or more keeps
+            every bit of float32
+
+    Returns:
+        an array with the shape and dtype of `x`; the array namespace follows `x`
+
+    Raises:
+        TypeError: when the dtype of `x` is not float32 or complex64
+        ValueError: when `keepbits` is less than 1
+    """
+    xp = array_namespace(x)
+    if x.dtype not in (xp.float32, xp.complex64):
+        raise TypeError('x must have dtype float32 or complex64')
+    if keepbits < 1:
+        raise ValueError('keepbits must be at least 1')
+
+    out = xp.array(x, order='C', copy=True)
+    if keepbits >= 23:
+        return out
+
+    # the integer arithmetic of numcodecs.BitRound: add half of the dropped quantum,
+    # less 1 when the last kept bit is 0 (ties to even), then clear the dropped bits
+    drop = 23 - keepbits
+    bits = out.view(xp.uint32)
+    half = xp.uint32((1 << (drop - 1)) - 1)
+    bits += ((bits >> xp.uint32(drop)) & xp.uint32(1)) + half
+    bits &= xp.uint32((0xFFFFFFFF >> drop) << drop)
+
+    # the addition changes the exponent bits of a NaN with every mantissa bit set
+    finite = xp.isfinite(x)
+    return xp.where(finite, out, x)
+
+
 def sync_if_cupy(x: Array):
     if is_cupy_array(x) and cp is not None:
         stream = cp.cuda.get_current_stream()
