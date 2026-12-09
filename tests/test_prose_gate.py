@@ -344,7 +344,7 @@ def test_reviewer_argv_has_an_effort_option_only_when_an_effort_is_set():
 def test_reviewer_settings_read_the_environment_for_an_argument_of_none(monkeypatch):
     monkeypatch.delenv('STRIQT_PROSE_GATE_MODEL', raising=False)
     monkeypatch.delenv('STRIQT_PROSE_GATE_EFFORT', raising=False)
-    assert prose_gate.reviewer_settings() == ('opus', None)
+    assert prose_gate.reviewer_settings() == ('opus', 'medium')
     monkeypatch.setenv('STRIQT_PROSE_GATE_MODEL', 'haiku')
     monkeypatch.setenv('STRIQT_PROSE_GATE_EFFORT', 'low')
     assert prose_gate.reviewer_settings() == ('haiku', 'low')

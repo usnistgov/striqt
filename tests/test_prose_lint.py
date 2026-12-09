@@ -270,6 +270,19 @@ def test_changed_items_skip_docs_and_the_agents_files(repo):
     assert found == {'tests/xfail-audit.md'}
 
 
+def test_changed_items_skip_an_item_moved_with_the_same_sentences(repo):
+    (repo / 'kept.py').write_text('def f():\n    """return 1."""\n    return 1\n')
+    (repo / 'other.py').write_text(
+        'class C:\n    def g(self):\n        """return 2."""\n\n'
+        '    def n(self):\n        """return 5."""\n'
+    )
+    git(repo, 'rm', '-q', 'gone.py')
+    git(repo, 'add', 'other.py')
+
+    found = {(i.path, i.qualname) for i in prose_lint.changed_items(cwd=str(repo))}
+    assert found == {('other.py', 'C.n')}
+
+
 def test_changed_items_raises_on_a_staged_syntax_error(repo):
     (repo / 'kept.py').write_text('def f(:\n')
     git(repo, 'add', 'kept.py')

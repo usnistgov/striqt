@@ -4,8 +4,8 @@ The hook reads 4 environment variables:
 
 - `STRIQT_PROSE_GATE`: the hook allows every commit when the value is ``off``
 - `STRIQT_PROSE_GATE_MODEL`: the model of the reviewer, ``opus`` by default
-- `STRIQT_PROSE_GATE_EFFORT`: the value of the ``--effort`` option of the reviewer;
-  the reviewer runs without ``--effort`` when the variable is unset
+- `STRIQT_PROSE_GATE_EFFORT`: the value of the ``--effort`` option of the reviewer,
+  ``medium`` by default
 - `STRIQT_PROSE_GATE_REVIEWER`: a command run in place of the reviewer, with the
   prompt on stdin and the verdict object as JSON on stdout
 """
@@ -25,6 +25,7 @@ if TYPE_CHECKING:
 GATE_VERSION = '1'
 MAX_REVIEWERS = 8
 DEFAULT_MODEL = 'opus'
+DEFAULT_EFFORT = 'medium'
 REVIEWER_TOOLS = 'Read,Grep,Glob'
 EXCERPT_LINES = 220
 REVIEW_TIMEOUT_S = 780
@@ -669,20 +670,18 @@ def prompt_for(
 
 def reviewer_settings(
     model: str | None = None, effort: str | None = None
-) -> tuple[str, str | None]:
+) -> tuple[str, str]:
     """return the model and the effort level of the reviewer.
 
     Args:
         model: None selects `STRIQT_PROSE_GATE_MODEL`, then `DEFAULT_MODEL`
-        effort: None selects `STRIQT_PROSE_GATE_EFFORT`
-
-    Returns:
-        the model, and the effort level or None for an unset effort level
+        effort: None selects `STRIQT_PROSE_GATE_EFFORT`, then `DEFAULT_EFFORT`
     """
     import os
 
     model = model or os.environ.get('STRIQT_PROSE_GATE_MODEL') or DEFAULT_MODEL
-    return model, effort or os.environ.get('STRIQT_PROSE_GATE_EFFORT') or None
+    effort = effort or os.environ.get('STRIQT_PROSE_GATE_EFFORT') or DEFAULT_EFFORT
+    return model, effort
 
 
 def reviewer_argv(
@@ -787,10 +786,15 @@ def review(
     from concurrent.futures import ThreadPoolExecutor
 
     model, effort = reviewer_settings(model, effort)
+    system = '## Rules\n\n' + rules + '\n'
 
     def run(batch: list[int]) -> list[dict]:
-        prompt = prompt_for(batch, items, numbered, findings, context, rules, excerpts)
-        return review_one(prompt, root, model=model, effort=effort, tools=tools)[0]
+        prompt = prompt_for(
+            batch, items, numbered, findings, context, rules, excerpts, 'system'
+        )
+        return review_one(
+            prompt, root, model=model, effort=effort, tools=tools, system=system
+        )[0]
 
     batches = [[n] for n in range(len(items))]
     with ThreadPoolExecutor(max_workers=max_workers) as pool:
