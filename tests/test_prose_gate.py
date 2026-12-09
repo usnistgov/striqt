@@ -20,6 +20,13 @@ spec = importlib.util.spec_from_file_location('prose_gate', GATE)
 prose_gate = importlib.util.module_from_spec(spec)
 spec.loader.exec_module(prose_gate)
 
+spec = importlib.util.spec_from_file_location(
+    'prose_gate_bench', ROOT / 'chores' / 'prose_gate_bench.py'
+)
+bench = importlib.util.module_from_spec(spec)
+sys.modules['prose_gate_bench'] = bench
+spec.loader.exec_module(bench)
+
 # reads the prompt of the gate on stdin and answers every sentence as MODE selects
 STUB = """
 import json, os, sys
@@ -111,11 +118,21 @@ def git(repo, *args):
 
 
 @pytest.fixture
-def repo(tmp_path, monkeypatch):
-    """return a scratch repository with a copy of the gate and of the lint.
+def stub_reviewer(tmp_path, monkeypatch) -> None:
+    """select a stub in place of the reviewer through the environment."""
+    (tmp_path / 'stub.py').write_text(STUB)
+    monkeypatch.setenv(
+        'STRIQT_PROSE_GATE_REVIEWER', f'{sys.executable} {tmp_path}/stub.py'
+    )
+    monkeypatch.setenv('STUB_MODE', 'pass')
+    monkeypatch.setenv('STUB_LOG', str(tmp_path / 'stub.log'))
+    monkeypatch.delenv('STRIQT_PROSE_GATE_MODEL', raising=False)
+    monkeypatch.delenv('STRIQT_PROSE_GATE_EFFORT', raising=False)
 
-    The environment selects a stub in place of the reviewer.
-    """
+
+@pytest.fixture
+def repo(tmp_path, monkeypatch, stub_reviewer):
+    """return a scratch repository with a copy of the gate and of the lint."""
     root = tmp_path / 'repo'
     (root / 'chores').mkdir(parents=True)
     (root / 'tests').mkdir()
@@ -125,15 +142,9 @@ def repo(tmp_path, monkeypatch):
     )
     (root / 'AGENTS.md').write_text('# AGENTS.md\n')
     (root / 'm.py').write_text('def f():\n    return 1\n')
-    (tmp_path / 'stub.py').write_text(STUB)
     git(root, 'init', '-q')
     git(root, 'add', '-A')
     git(root, 'commit', '-q', '-m', 'Add the files')
-    monkeypatch.setenv(
-        'STRIQT_PROSE_GATE_REVIEWER', f'{sys.executable} {tmp_path}/stub.py'
-    )
-    monkeypatch.setenv('STUB_MODE', 'pass')
-    monkeypatch.setenv('STUB_LOG', str(tmp_path / 'stub.log'))
     monkeypatch.delenv('STRIQT_PROSE_GATE', raising=False)
     return root
 
@@ -212,6 +223,19 @@ def test_a_passed_review_allows_the_commit_and_is_cached(repo):
     assert re.search(
         r'2 items, \d+ sentences, reviewed in \d+ s', records[0].read_text()
     )
+
+
+@pytest.mark.parametrize(
+    'variable', ['STRIQT_PROSE_GATE_MODEL', 'STRIQT_PROSE_GATE_EFFORT']
+)
+def test_a_pass_cached_under_one_reviewer_setting_is_not_reused(
+    repo, monkeypatch, variable
+):
+    stage(repo, 'return 1.')
+    assert hook(repo) is None
+    monkeypatch.setenv(variable, 'high')
+    assert hook(repo) is None
+    assert reviews(repo) == 4
 
 
 @pytest.mark.parametrize(
@@ -299,8 +323,271 @@ def test_prose_rules_are_the_conventions_from_prose_in_code_to_testing():
     assert prose_gate.prose_rules(text) == '- **Prose in code** y\n- **Docstrings** z\n'
 
 
-def prose_gate_item(path: str, line: int):
+# %% the reviewer command
+
+
+def test_reviewer_argv_names_the_model_and_the_tools():
+    argv = prose_gate.reviewer_argv('sonnet', None, '')
+    assert argv[argv.index('--model') + 1] == 'sonnet'
+    assert argv[argv.index('--tools') + 1] == ''
+    assert json.loads(argv[argv.index('--json-schema') + 1]) == (
+        prose_gate.VERDICT_SCHEMA
+    )
+
+
+def test_reviewer_argv_has_an_effort_option_only_when_an_effort_is_set():
+    assert '--effort' not in prose_gate.reviewer_argv('opus', None, 'Read')
+    argv = prose_gate.reviewer_argv('opus', 'xhigh', 'Read')
+    assert argv[argv.index('--effort') + 1] == 'xhigh'
+
+
+def test_reviewer_settings_read_the_environment_for_an_argument_of_none(monkeypatch):
+    monkeypatch.delenv('STRIQT_PROSE_GATE_MODEL', raising=False)
+    monkeypatch.delenv('STRIQT_PROSE_GATE_EFFORT', raising=False)
+    assert prose_gate.reviewer_settings() == ('opus', 'medium')
+    monkeypatch.setenv('STRIQT_PROSE_GATE_MODEL', 'haiku')
+    monkeypatch.setenv('STRIQT_PROSE_GATE_EFFORT', 'low')
+    assert prose_gate.reviewer_settings() == ('haiku', 'low')
+    assert prose_gate.reviewer_settings('sonnet', 'max') == ('sonnet', 'max')
+
+
+def test_review_one_returns_the_verdicts_of_the_stub(stub_reviewer, tmp_path):
+    items = [prose_gate_item('m.py', 2, 'return 1.\n\nThe value is an int.')]
+    numbered, findings, excerpts = prose_gate.prepare(items, lambda path: 'x = 1\n')
+    assert numbered == {0: ['return 1.', 'The value is an int.']}
+    assert excerpts == {0: '    1  x = 1'}
+    prompt = prose_gate.prompt_for([0], items, numbered, findings, '', '', excerpts)
+    verdicts, envelope = prose_gate.review_one(
+        prompt, str(tmp_path), model='opus', effort=None, tools=''
+    )
+    assert [(v['item'], v['sentence'], v['verdict']) for v in verdicts] == [
+        (0, 0, 'pass'),
+        (0, 1, 'pass'),
+    ]
+    assert envelope == {}
+
+
+def test_cache_key_differs_by_model_and_by_effort():
+    item = prose_gate_item('m.py', 2, 'return 1.')
+    keys = {
+        prose_gate.cache_key(item, b'rules', model, effort)
+        for model in ('opus', 'sonnet')
+        for effort in (None, 'low', 'high')
+    }
+    assert len(keys) == 6
+    assert prose_gate.cache_key(item, b'rules', 'opus', None) in keys
+
+
+def prose_gate_item(path: str, line: int, text: str = ''):
     sys.path.insert(0, str(ROOT / 'tests'))
     import prose_lint
 
-    return prose_lint.Item(path, 'f', 'function', line, line, '')
+    return prose_lint.Item(path, 'f', 'function', line, line, text)
+
+
+# %% the benchmark
+
+CLEAN = 'return the gain.\n\nThe gain is in dB.'
+CORPUS = [
+    {
+        'id': 'c1', 'set': 'clean', 'path': 'src/striqt/m.py', 'qualname': 'f',
+        'kind': 'function', 'start': 2, 'end': 4, 'text': CLEAN, 'field': '',
+        'excerpt': '    1  def f():', 'parent': None, 'defect': None,
+    },
+    {
+        'id': 'p1', 'set': 'planted', 'path': 'tests/test_m.py', 'qualname': 'f',
+        'kind': 'function', 'start': 2, 'end': 4, 'field': '', 'excerpt': '',
+        'text': 'return the gain.\n\nThe gain sits in dB.', 'parent': 'c1',
+        'defect': {'sentence': 1, 'rule': 'agent', 'note': 'a gain cannot sit'},
+    },
+    {
+        'id': 'a1', 'set': 'ambiguous', 'path': '<commit message>',
+        'qualname': 'message', 'kind': 'message', 'start': 1, 'end': 1,
+        'text': 'Return the gain in dB', 'context': 'the commit stages: m.py',
+        'excerpt': '', 'parent': None, 'defect': None,
+    },
+]  # fmt: skip
+
+
+def run_line(effort: str, replicate: int, entry_id: str, *outcomes: str) -> dict:
+    return {
+        'label': 'base', 'model': 'opus', 'effort': effort, 'tools': '', 'batch': 1,
+        'replicate': replicate, 'item_ids': [entry_id], 'seconds': 2.0 + replicate,
+        'ok': True, 'error': None,
+        'envelope': {
+            'usage': {'input_tokens': 10, 'cache_read_input_tokens': 90,
+                      'output_tokens': 7},
+            'total_cost_usd': 0.5, 'num_turns': 2,
+        },
+        'verdicts': [
+            {'item': 0, 'sentence': k, 'rule': rule,
+             'verdict': 'pass' if rule == 'none' else 'fail',
+             'evidence': 'the gain is `x.gain`, m.py:3'}
+            for k, rule in enumerate(outcomes)
+        ],
+    }  # fmt: skip
+
+
+RUNS = [
+    run_line('low', 0, 'c1', 'none', 'none'),
+    run_line('low', 1, 'c1', 'none', 'noun'),
+    run_line('low', 0, 'p1', 'none', '`Agent`'),
+    run_line('low', 1, 'p1', 'verdict', 'noun'),
+    run_line('low', 0, 'a1', 'none'),
+    run_line('low', 1, 'a1', 'join'),
+]
+
+
+@pytest.fixture
+def corpus(tmp_path) -> pathlib.Path:
+    path = tmp_path / 'corpus'
+    path.mkdir()
+    (path / 'meta.json').write_text(json.dumps({'commit': 'abc'}))
+    (path / 'items.json').write_text(json.dumps(CORPUS))
+    return path
+
+
+@pytest.mark.parametrize(
+    ('rule', 'normalized'),
+    [
+        ('`Agent`', 'agent'),
+        (' verb-first ', 'verb-first'),
+        ('docstrings-args', 'contract'),
+        ('Raises', 'contract'),
+        ('`class-docstring`', 'contract'),
+        ('fact', 'fact'),
+    ],
+)
+def test_normalize_rule_folds_the_docstring_tags_into_contract(rule, normalized):
+    assert bench.normalize_rule(rule) == normalized
+
+
+@pytest.mark.parametrize(
+    'verdict',
+    [
+        None,
+        {'item': 0, 'sentence': 0, 'verdict': 'fail', 'rule': 'noun', 'evidence': 'x'},
+        {'item': 0, 'sentence': 0, 'verdict': 'pass', 'rule': 'none', 'evidence': 'x'},
+        {
+            'item': 0,
+            'sentence': 0,
+            'verdict': 'pass',
+            'rule': 'none',
+            'evidence': 'the gain is `x.gain`',
+        },
+    ],
+)
+def test_sentence_passes_where_judge_reports_no_failure(verdict):
+    items = [prose_gate_item('m.py', 2, 'return 1.')]
+    failures = prose_gate.judge(items, {0: ['return 1.']}, [verdict] if verdict else [])
+    assert bench.sentence_passes(verdict) == (not failures)
+
+
+def test_load_corpus_returns_the_commit_and_the_entries(corpus):
+    commit, entries = bench.load_corpus(corpus)
+    assert commit == 'abc'
+    assert [(e.id, bench.path_class(e)) for e in entries] == [
+        ('c1', 'src/'),
+        ('p1', 'tests/ .py'),
+        ('a1', 'message'),
+    ]
+    assert entries[0].item.text == CLEAN
+    assert bench.corpus_problems(entries) == []
+    assert bench.corpus_counts(entries)['planted rule'] == {'agent': 1}
+
+
+def test_corpus_problems_name_a_planted_entry_that_differs_at_another_sentence():
+    moved = {**CORPUS[1], 'defect': {'sentence': 0, 'rule': 'agent'}}
+    orphan = {**CORPUS[1], 'id': 'p2', 'parent': 'c9'}
+    entries = [bench.entry_from(obj) for obj in (CORPUS[0], moved, orphan, CORPUS[0])]
+    problems = bench.corpus_problems(entries)
+    assert [p.split(':')[0] for p in problems] == ['c1', 'p1', 'p2']
+    assert '[1] differ' in problems[1]
+
+
+def test_score_counts_the_planted_and_the_clean_sentences():
+    entries = [bench.entry_from(obj) for obj in CORPUS]
+    verdicts, calls = bench.collect(RUNS, {e.id: e for e in entries})
+    found = bench.score(entries, verdicts['base', 'opus', 'low'])
+    assert (found['planted_n'], found['detection']) == (2, 1.0)
+    assert (found['clean_elsewhere'], found['rule_match']) == (0.5, 0.5)
+    assert (found['clean_sentences_n'], found['clean_false_fail']) == (4, 0.25)
+    assert found['clean_whole_pass'] == 0.5
+    assert found['retest_sentence_agreement'] == 2 / 5
+    assert found['retest_item_agreement'] == 1 / 3
+    assert len(calls['base', 'opus', 'low']) == 6
+
+
+def test_summarize_lists_a_clean_sentence_that_opus_fails_in_most_replicates():
+    entries = [bench.entry_from(obj) for obj in CORPUS]
+    failed_call = {**run_line('high', 0, 'p1'), 'ok': False, 'error': 'timeout'}
+    runs = [*RUNS, run_line('high', 0, 'c1', 'none', 'noun'), failed_call]
+    summary = bench.summarize(entries, runs)
+
+    assert [(c['effort'], c['calls'], c['failed_calls']) for c in summary['cells']] == [
+        ('high', 2, 1),
+        ('low', 6, 0),
+    ]
+    low = summary['cells'][1]
+    assert (low['seconds_median'], low['seconds_p90']) == (2.5, 3.0)
+    assert (low['input_tokens'], low['output_tokens']) == (100, 7)
+    assert (low['cost_usd'], low['turns']) == (0.5, 2)
+    # the ambiguous entry is excluded from the retest agreement of the cell
+    assert low['retest_sentence_agreement'] == 0.5
+
+    # sentence 1 of c1 fails in 2 of the 3 replicates over both opus cells
+    assert [(d['id'], d['sentence'], d['failed']) for d in summary['disputed']] == [
+        ('c1', 1, 2)
+    ]
+    assert [a['fail_share'][1]['share'] for a in summary['ambiguous']] == [0.5]
+    assert {(r['rule'], r['effort'], r['detection']) for r in summary['by_rule']} == {
+        ('agent', 'low', 1.0),
+        ('agent', 'high', None),
+    }
+    assert {r['path_class'] for r in summary['by_path_class']} == {
+        'src/',
+        'tests/ .py',
+    }
+    text = bench.markdown(summary)
+    assert '| base opus/low | 2 | 100.0% | 50.0% | 50.0% | 4 | 25.0% | 50.0% |' in text
+
+
+def test_run_records_each_call_and_skips_the_calls_already_recorded(
+    stub_reviewer, corpus, tmp_path, monkeypatch
+):
+    tree = tmp_path / 'tree'
+    tree.mkdir()
+    (tree / 'AGENTS.md').write_text('- **Prose in code** y\n\n## Testing\n')
+    out = tmp_path / 'runs' / 'smoke.jsonl'
+    args = bench.parser().parse_args([
+        'run', '--corpus', str(corpus), '--tree', str(tree), '--out', str(out),
+        '--models', 'opus', '--efforts', 'low,default', '--replicates', '2',
+        '--tools', '', '--workers', '4', '--label', 'smoke',
+    ])  # fmt: skip
+
+    monkeypatch.setenv('STUB_MODE', 'crash')
+    assert bench.run(args) == 0
+    lines = bench.read_lines([out])
+    assert len(lines) == 12
+    assert not any(line['ok'] for line in lines)
+    assert 'reviewer exited 3' in lines[0]['error']
+
+    monkeypatch.setenv('STUB_MODE', 'pass')
+    assert bench.run(args) == 0
+    assert bench.run(args) == 0
+    lines = bench.read_lines([out])[12:]
+    assert len(lines) == 12
+    assert {bench.run_key(line) for line in lines} == {
+        ('smoke', 'opus', effort, replicate, (entry_id,))
+        for effort in ('low', None)
+        for replicate in (0, 1)
+        for entry_id in ('c1', 'p1', 'a1')
+    }
+    line = next(line for line in lines if line['item_ids'] == ['c1'])
+    assert set(line) == {
+        'label', 'model', 'effort', 'tools', 'batch', 'replicate', 'item_ids',
+        'seconds', 'ok', 'error', 'verdicts', 'envelope',
+        'rules_position', 'rules_by_kind', 'rules_chars',
+    }  # fmt: skip
+    assert [v['sentence'] for v in line['verdicts']] == [0, 1]
+    assert (line['ok'], line['batch'], line['tools']) == (True, 1, '')

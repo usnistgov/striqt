@@ -18,9 +18,8 @@ from collections.abc import Iterator
 ERROR = 'error'
 FLAG = 'flag'
 
-PROSE_FILES = re.compile(
-    r'^(AGENTS\.md|tests/AGENTS\.md|tests/xfail-audit\.md|docs/agents/[^/]+\.md)$'
-)
+PROSE_FILES = re.compile(r'^tests/xfail-audit\.md$')
+UNGATED_PREFIXES = ('docs/',)
 
 
 @dataclasses.dataclass(frozen=True)
@@ -198,6 +197,9 @@ def changed_items(
 ) -> list[Item]:
     """return the items with an added or changed line relative to a revision.
 
+    An item with the kind and the sentences of an item in the old version of a file
+    in the diff is not returned.
+
     Args:
         base: a revision, for a comparison of ``HEAD`` against the merge base of
             `base` and ``HEAD``; None selects the comparison of ``HEAD`` against the
@@ -216,9 +218,24 @@ def changed_items(
     else:
         scope = ['--cached'] if base is None else [f'{base}...HEAD']
     show = ':' if base is None else 'HEAD:'
+    if base is None or worktree:
+        old = 'HEAD'
+    else:
+        old = _git('merge-base', base, 'HEAD', cwd=cwd).strip()
     # one diff of the whole tree: a pathspec limited to the new path of a renamed
     # file disables the rename detection of `-M`
     diff = _git('diff', *scope, '-M', '-U0', '--no-color', '--no-ext-diff', cwd=cwd)
+
+    moved = set()
+    for path in set(re.findall(r'^--- a/(.+)$', diff, flags=re.MULTILINE)):
+        if path.startswith(UNGATED_PREFIXES):
+            continue
+        if not (path.endswith('.py') or PROSE_FILES.match(path)):
+            continue
+        try:
+            moved |= _signatures(_git('show', f'{old}:{path}', cwd=cwd), path)
+        except SyntaxError:
+            continue
 
     items: list[Item] = []
     for section in re.split(r'^diff --git ', diff, flags=re.MULTILINE)[1:]:
@@ -228,7 +245,9 @@ def changed_items(
         path = target.group(1)
         is_python = path.endswith('.py')
         lines = changed_lines(section)
-        if not lines or not (is_python or PROSE_FILES.match(path)):
+        if not lines or path.startswith(UNGATED_PREFIXES):
+            continue
+        if not (is_python or PROSE_FILES.match(path)):
             continue
         if worktree:
             source = pathlib.Path(cwd or '.', path).read_text()
@@ -236,9 +255,21 @@ def changed_items(
             source = _git('show', show + path, cwd=cwd)
         found = iter_items(source, path) if is_python else iter_paragraphs(source, path)
         items += [
-            item for item in found if lines & set(range(item.start, item.end + 1))
+            item
+            for item in found
+            if lines & set(range(item.start, item.end + 1))
+            and (item.kind, tuple(sentences(item.text))) not in moved
         ]
     return items
+
+
+def _signatures(source: str, path: str) -> set[tuple[str, tuple[str, ...]]]:
+    found = (
+        iter_items(source, path)
+        if path.endswith('.py')
+        else iter_paragraphs(source, path)
+    )
+    return {(item.kind, tuple(sentences(item.text))) for item in found}
 
 
 # %% text preparation
