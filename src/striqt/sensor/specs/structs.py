@@ -178,6 +178,7 @@ class Source(SpecBase, frozen=True, kw_only=True):
     transient_holdoff_time: ClassVar[float] = 0
     stream_all_rx_ports: ClassVar[Union[bool, None]] = False
     transport_dtype: ClassVar[types.TransportDType] = 'float32'
+    input_resolution_bits: ClassVar[Optional[int]] = None
 
 
 class SoapySource(Source, frozen=True, kw_only=True):
@@ -288,6 +289,20 @@ class ZarrIQSource(Source, frozen=True, kw_only=True):
 
 
 # %% Sweep metadata - not used in sweep control flow
+
+
+def source_resolution_bits(source: Source) -> Optional[int]:
+    """return the converter resolution (in bits) declared by the class of `source`.
+
+    Returns:
+        the `input_resolution_bits` of the class when set, otherwise 16 for a
+        `transport_dtype` of ``'int16'``, otherwise None
+    """
+    if source.input_resolution_bits is not None:
+        return source.input_resolution_bits
+    if source.transport_dtype == 'int16':
+        return 16
+    return None
 
 
 class Description(SpecBase, frozen=True, kw_only=True):
@@ -945,6 +960,7 @@ class CellularIQWaveformSpec(SpecBase, frozen=True, kw_only=True):
 
     start_time_sec: Optional[float] = None
     stop_time_sec: Optional[float] = None
+    resolution_margin: types.ResolutionMargin = 20
 
 
 class Cellular5GNRAnalysis(SpecBase, frozen=True, kw_only=True):

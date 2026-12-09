@@ -61,6 +61,55 @@ class TestIqWaveform:
         assert np.array_equal(da.values, iq[:, start:stop])
         assert 'iq_index' not in da.coords
 
+    @pytest.mark.parametrize(
+        ('input_resolution_bits', 'spec_kws'),
+        [
+            ('bare', {}),
+            (None, {}),
+            (12, {'resolution_margin': None}),
+        ],
+        ids=['bare_array', 'no_input_resolution', 'no_margin'],
+    )
+    def test_values_are_exact_without_a_resolution_or_a_margin(
+        self, input_resolution_bits, spec_kws
+    ):
+        x = self.waveform()
+        if input_resolution_bits == 'bare':
+            iq = x
+        else:
+            iq = sa.AcquiredIQ(
+                x=x,
+                capture=capture(),
+                power_units='a.u.',
+                input_resolution_bits=input_resolution_bits,
+            )
+        da = sa.measurements.iq_waveform(
+            iq, capture(), start_time_sec=2e-5, stop_time_sec=6e-5, **spec_kws
+        )
+
+        assert np.array_equal(da.values, x[:, 20:60])
+        assert 'mantissa_bits' not in da.attrs
+
+    def test_a_12_bit_acquisition_is_rounded_to_14_mantissa_bits(self):
+        x = self.waveform()
+        iq = sa.AcquiredIQ(
+            x=x, capture=capture(), power_units='a.u.', input_resolution_bits=12
+        )
+        da = sa.measurements.iq_waveform(
+            iq, capture(), start_time_sec=2e-5, stop_time_sec=6e-5
+        )
+        expected = x[:, 20:60]
+
+        assert da.attrs['mantissa_bits'] == 14
+        assert da.dtype == np.complex64
+        assert np.array_equal(da.values, sw.round_mantissa(expected, 14))
+        assert not np.array_equal(da.values, expected)
+
+        error = da.values.astype('complex128') - expected.astype('complex128')
+        signal = np.mean(np.abs(expected.astype('complex128')) ** 2)
+        snr_dB = 10 * np.log10(signal / np.mean(np.abs(error) ** 2))
+        assert snr_dB >= 6.02 * 12 + 1.76 + 20
+
     def test_reversed_window_is_empty(self):
         iq = self.waveform()
         da = sa.measurements.iq_waveform(

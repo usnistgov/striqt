@@ -921,6 +921,9 @@ class Controller(Generic[SS, SP, SC, SA, PS, PC]):
                 x=samples,
                 capture=self.capture_spec,
                 power_units=self.backend.power_units(),
+                input_resolution_bits=specs.structs.source_resolution_bits(
+                    self.source_spec
+                ),
                 info=info,
                 extra_data={},
                 source_spec=self.source_spec,

@@ -109,12 +109,17 @@ def iq_waveform(x: Array, capture: specs.Capture, **kwargs: Any) -> Measurement:
     the capture is clamped to the capture. The first IQ sample of the output is
     the IQ sample at `start_time_sec`. The noise bandwidth of the values is the
     `analysis_bandwidth` of the capture, or `sample_rate` where `analysis_bandwidth`
-    is infinite.
+    is infinite. Each real and imaginary part is rounded to a limited number of
+    float32 mantissa bits when the acquisition gives the resolution of its
+    converter and `resolution_margin` is not None.
 
     Output:
         - Array dtype: {dtype}
         - Dimensions: {dims}
         - Attributes: {attrs}
+          * `mantissa_bits`: the number of float32 mantissa bits kept in each real
+            and imaginary part, from `resolution_margin` and the resolution of the
+            acquisition; set only when the values are rounded
 
     Args:
     {args}

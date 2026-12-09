@@ -183,7 +183,7 @@ field set. The spec in that field then wins over the sweep analysis.
 
 ### Registry features in a measurement module
 
-Three registry features matter when reading a measurement module.
+Four registry features matter when reading a measurement module.
 
 - **`caches=`.** `KwArgCache` is a memo of up to `maxsize` (4) results of one
   function per capture, keyed on the capture plus the listed kwargs, the oldest
@@ -215,6 +215,16 @@ Three registry features matter when reading a measurement module.
   `KwArgCache` keys each entry on the identity of the selected array as well as the
   capture and kwargs. Measurements that share an intermediate through a cache must
   register the same preferences.
+- **Mantissa rounding (`resolution_margin`).** The registry wrapper rounds the output
+  of a measurement to a limited number of float32 mantissa bits when the spec has a
+  `resolution_margin` field (in dB) that is not None and `iq` is an `AcquiredIQ`
+  with `input_resolution_bits`, the resolution of the converter that the source
+  declares. `dataarrays.output_mantissa_bits` returns the kept bit count,
+  `sw.round_mantissa` rounds the array for all 3 `as_xarray` modes, and the wrapper
+  sets the `mantissa_bits` attr to the count. `specs.IQWaveform` is the only builtin
+  spec with the field, so the stored `iq_waveform` compresses on disk and the other
+  measurements are not rounded; a bare array, or an `input_resolution_bits` of None,
+  is not rounded.
 - **`register.signal_trigger`.** The decorator registers
   a measurement as a start-of-waveform detector. `Trigger` runs the measurement
   with `as_xarray=False`. The sensor uses the returned lags to align captures when a

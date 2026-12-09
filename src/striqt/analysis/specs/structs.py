@@ -520,6 +520,7 @@ class IQWaveform(
 
     start_time_sec: typing.Optional[float] = None
     stop_time_sec: typing.Optional[float] = None
+    resolution_margin: types.ResolutionMargin = 20
 
 
 class PowerSpectralDensity(FrequencyAnalysisSpecBase, kw_only=True, frozen=True):

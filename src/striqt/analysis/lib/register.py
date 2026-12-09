@@ -13,6 +13,8 @@ from typing import TYPE_CHECKING, Any, Callable, Literal, cast
 
 import msgspec
 
+import striqt.waveform as sw
+
 from .. import specs
 from . import util
 
@@ -483,6 +485,11 @@ def measurement(
     The attrs of the `xarray.DataArray` are merged from the registered attrs, the
     fields of the spec, and then the attrs returned by the function.
 
+    Where `spec_type` has a `resolution_margin` field and `iq` is an `AcquiredIQ`
+    with `input_resolution_bits`, the wrapper rounds the array to the float32
+    mantissa bits counted by `dataarrays.output_mantissa_bits`, and sets the
+    `mantissa_bits` attr to that count.
+
     The docstring of the wrapper is the docstring of the decorated function with
     5 placeholders filled at registration:
 
@@ -584,7 +591,7 @@ def measurement(
             *args: P.args,
             **kwargs: P.kwargs,
         ) -> Measurement:
-            from .dataarrays import DelayedDataArray
+            from .dataarrays import DelayedDataArray, output_mantissa_bits
 
             if as_xarray not in ('delayed', True, False):
                 raise ValueError(
@@ -603,6 +610,13 @@ def measurement(
             ret = func(x, capture, *args, **spec.to_dict())
 
             data, more_attrs = normalize_factory_return(ret, name=func.__name__)
+
+            keepbits = output_mantissa_bits(
+                spec, getattr(iq, 'input_resolution_bits', None)
+            )
+            if keepbits is not None:
+                data = sw.round_mantissa(data, keepbits)
+                more_attrs = {**more_attrs, 'mantissa_bits': keepbits}
 
             if not as_xarray:
                 return data, more_attrs

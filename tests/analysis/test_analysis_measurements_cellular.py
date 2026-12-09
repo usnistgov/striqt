@@ -405,7 +405,9 @@ RESOURCE_GRID_KWS = {
 
 def resource_histogram(*, frame_slots, **kwargs):
     x = sa.testing.tone(RESOURCE_GRID_DURATION, RESOURCE_GRID_FS)
-    iq = sa.AcquiredIQ(x, RESOURCE_GRID_CAPTURE, power_units='mW')
+    iq = sa.AcquiredIQ(
+        x, RESOURCE_GRID_CAPTURE, power_units='mW', input_resolution_bits=None
+    )
     return sa.measurements.cellular_resource_power_histogram(
         iq,
         RESOURCE_GRID_CAPTURE,

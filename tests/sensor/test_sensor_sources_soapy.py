@@ -777,6 +777,7 @@ class TestSoapySourceAcquire:
             x=samples,
             capture=capture,
             power_units='FS',
+            input_resolution_bits=None,
             info=ss.specs.AcquisitionInfo(source_id='x'),
             extra_data={},
             source_spec=source.spec,
