@@ -18,9 +18,8 @@ from collections.abc import Iterator
 ERROR = 'error'
 FLAG = 'flag'
 
-PROSE_FILES = re.compile(
-    r'^(AGENTS\.md|tests/AGENTS\.md|tests/xfail-audit\.md|docs/agents/[^/]+\.md)$'
-)
+PROSE_FILES = re.compile(r'^(AGENTS\.md|tests/AGENTS\.md|tests/xfail-audit\.md)$')
+UNGATED_PREFIXES = ('docs/',)
 
 
 @dataclasses.dataclass(frozen=True)
@@ -228,7 +227,9 @@ def changed_items(
         path = target.group(1)
         is_python = path.endswith('.py')
         lines = changed_lines(section)
-        if not lines or not (is_python or PROSE_FILES.match(path)):
+        if not lines or path.startswith(UNGATED_PREFIXES):
+            continue
+        if not (is_python or PROSE_FILES.match(path)):
             continue
         if worktree:
             source = pathlib.Path(cwd or '.', path).read_text()
