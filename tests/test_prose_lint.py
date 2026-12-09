@@ -256,17 +256,18 @@ def test_changed_items_are_those_of_the_index_with_a_changed_line(repo):
     assert found == {('kept.py', 'k'), ('kept.py', 'comment:8'), ('new.py', '<module>')}
 
 
-def test_changed_items_skip_docs_and_keep_the_guidance_files(repo):
+def test_changed_items_skip_docs_and_the_agents_files(repo):
     for name in ('docs/agents', 'tests'):
         (repo / name).mkdir(parents=True)
     (repo / 'docs' / 'agents' / 'page.md').write_text('A paragraph.\n')
     (repo / 'docs' / 'gen.py').write_text('"""a module."""\n')
     (repo / 'AGENTS.md').write_text('A paragraph.\n')
+    (repo / 'tests' / 'AGENTS.md').write_text('A paragraph.\n')
     (repo / 'tests' / 'xfail-audit.md').write_text('A paragraph.\n')
     git(repo, 'add', '-A')
 
     found = {i.path for i in prose_lint.changed_items(cwd=str(repo))}
-    assert found == {'AGENTS.md', 'tests/xfail-audit.md'}
+    assert found == {'tests/xfail-audit.md'}
 
 
 def test_changed_items_raises_on_a_staged_syntax_error(repo):

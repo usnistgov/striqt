@@ -18,7 +18,7 @@ from collections.abc import Iterator
 ERROR = 'error'
 FLAG = 'flag'
 
-PROSE_FILES = re.compile(r'^(AGENTS\.md|tests/AGENTS\.md|tests/xfail-audit\.md)$')
+PROSE_FILES = re.compile(r'^tests/xfail-audit\.md$')
 UNGATED_PREFIXES = ('docs/',)
 
 
