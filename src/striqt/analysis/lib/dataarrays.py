@@ -640,7 +640,7 @@ def evaluate_by_spec(
             func_kws = spec_dict[name]
             if not func_kws:
                 continue
-            ret = meas.func(iq=iq, capture=capture, as_xarray=as_xarray, **func_kws)
+            ret = meas.func(iq, capture=capture, as_xarray=as_xarray, **func_kws)
 
             if not as_xarray:
                 results[name] = ret[0]
