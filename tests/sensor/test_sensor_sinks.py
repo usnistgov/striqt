@@ -19,10 +19,13 @@ from synthetic_sources import (
     ONE_PORT,
     SPECTROGRAM,
     mixed_rate_sweep,
+    outer_join,
     spectrogram_frames,
     tone_capture,
     tone_captures,
     tone_sweep,
+    toy_rows_reference,
+    toy_rows_sweep,
 )
 
 import striqt.analysis as sa
@@ -81,12 +84,6 @@ def test_sweep_row_count_sums_ports_times_burst():
 def materialize(delayed):
     """return the `xr.Dataset` of each `DelayedDataset` that the sink returned"""
     return [compute.from_delayed(dd) for dd in delayed]
-
-
-def outer_join(datasets):
-    import xarray as xr
-
-    return xr.concat(datasets, 'capture', join='outer', combine_attrs='drop_conflicts')
 
 
 def json_attrs(attrs):
@@ -269,6 +266,36 @@ def test_zarr_capture_sink_unions_mixed_grids_like_outer_join(tmp_path):
         expected.power_spectral_density.attrs
     )
     assert dict(stored.attrs) == json_attrs(expected.attrs)
+
+    # `iq_index` has no coordinate, so each capture starts at position 0
+    assert 'iq_index' not in stored.coords
+    lengths = [result.sizes['iq_index'] for result in results]
+    assert len(set(lengths)) == 2
+    assert stored.sizes['iq_index'] == max(lengths)
+    row = 0
+    for result, length in zip(results, lengths):
+        values = result.iq_waveform.values
+        block = stored.iq_waveform.values[row : row + values.shape[0]]
+        assert np.array_equal(block[:, :length], values)
+        assert np.isnan(block[:, length:]).all()
+        row += values.shape[0]
+    assert row == stored.sizes['capture']
+
+
+def test_zarr_capture_sink_fills_the_tail_of_a_length_only_dim(
+    isolated_analysis_registry, isolated_bindings, tmp_path
+):
+    path = tmp_path / 'toy.zarr'
+    sweep = toy_rows_sweep((1e-3, 2e-3), sink=ss.specs.ZarrSink(path=str(path)))
+    run_to_store(sweep)
+    stored = sa.load(path)
+
+    assert stored.toy_rows.dims == ('capture', 'toy_bin', 'toy_sample')
+    assert 'toy_sample' not in stored.variables
+    assert stored.toy_bin.values.tolist() == [0, 1, 2]
+    expected = [toy_rows_reference(ms, (3, 6)) for ms in (1, 2)]
+    np.testing.assert_array_equal(stored.toy_rows.values, np.concatenate(expected))
+    assert stored.toy_rows.dtype == np.dtype('float32')
 
 
 def test_zarr_capture_sink_writes_extra_data_variables(tmp_path):
