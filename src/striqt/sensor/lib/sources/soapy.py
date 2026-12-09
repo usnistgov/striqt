@@ -7,6 +7,7 @@ import typing
 
 import striqt.analysis as sa
 import striqt.waveform as sw
+from striqt.analysis.lib.util import np
 
 from ... import specs
 from .. import util
@@ -325,7 +326,7 @@ def compute_overload_info(
 class RxStream:
     """manage the state of the RX stream"""
 
-    ports: specs.types.Port
+    ports: tuple[int, ...]
 
     def __init__(
         self,
@@ -343,23 +344,40 @@ class RxStream:
         self._enabled: bool = False
         self._on_overflow: specs.types.OnOverflow = on_overflow
         self.ports = ()
+        self.capture_ports: tuple[int, ...] = ()
+        self._scratch: np.ndarray | None = None
 
     @sa.util.stopwatch('stream initialization', 'source')
     def setup(self, device: SoapySDR.Device, ports: specs.types.Port) -> None:
+        """open the stream on `ports`, or keep a stream opened on a superset of `ports`.
+
+        A stream opened without one of `ports` is closed, then a stream is opened on
+        the sorted union of the ports of the closed stream and `ports`. `read` fills
+        one buffer per entry of `ports`, in that order.
+
+        Args:
+            ports: the receiver ports of the armed capture, at least 1
+
+        Raises:
+            ValueError: when `ports` is empty
+        """
         ports = specs.captures.ensure_tuple(ports)
 
         if len(ports) == 0:
             raise ValueError('an RX stream requires at least one port')
 
-        # an open stream on the same ports is kept
-        if self.stream is None:
-            pass
-        elif ports == self.ports:
-            return
-        else:
+        stream_ports = set(ports)
+        if self.stream is not None:
+            if stream_ports <= set(self.ports):
+                self.capture_ports = ports
+                return
+            # `setupStream` takes seconds on the AIR-T, so the ports of the closed
+            # stream are kept in the reopened stream
+            stream_ports |= set(self.ports)
             self.close(device)
 
-        self.ports = ports
+        self.ports = tuple(sorted(stream_ports))
+        self.capture_ports = ports
 
         if self.source_spec.transport_dtype == 'int16':
             stype = SoapySDR.SOAPY_SDR_CS16
@@ -371,7 +389,7 @@ class RxStream:
             )
 
         with self._minimized_rx_gain(device):
-            self.stream = device.setupStream(SoapySDR.SOAPY_SDR_RX, stype, ports)
+            self.stream = device.setupStream(SoapySDR.SOAPY_SDR_RX, stype, self.ports)
 
     @contextlib.contextmanager
     def _minimized_rx_gain(self, device: SoapySDR.Device):
@@ -467,7 +485,7 @@ class RxStream:
         """
         total_timeout = self.source_spec.tweaks.rx_enable_delay + timeout_sec + 0.5
 
-        offset_bufs = [buf[offset * 2 :] for buf in buffers]
+        offset_bufs = self._stream_buffers(buffers, offset, count)
         t0 = time.perf_counter()
         rx_result = device.readStream(
             self.stream,
@@ -509,6 +527,25 @@ class RxStream:
         if first_samples and rx_result.ret == SoapySDR.SOAPY_SDR_OVERFLOW:
             self.overflow_before_samples = True
         return result
+
+    def _stream_buffers(self, buffers: list, offset: int, count: int) -> list:
+        """return one buffer per stream port for a read of `count` samples.
+
+        The buffer for a port of the armed capture is the entry of `buffers` for
+        that port, from sample `offset`. The buffer for any other stream port is a
+        scratch array held by the stream.
+        """
+        if self.ports == self.capture_ports:
+            return [buf[offset * 2 :] for buf in buffers]
+
+        by_port = dict(zip(self.capture_ports, buffers))
+        if self._scratch is None or self._scratch.size < 2 * count:
+            self._scratch = np.empty(2 * count, dtype=buffers[0].dtype)
+
+        return [
+            by_port[port][offset * 2 :] if port in by_port else self._scratch
+            for port in self.ports
+        ]
 
     @staticmethod
     def validate_stream_read(

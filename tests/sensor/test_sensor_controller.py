@@ -847,13 +847,14 @@ def test_read_iq_after_a_rearm_drops_the_strobe_holdoff(isolated_lookup):
 @pytest.mark.parametrize(
     'captures, expected',
     [
-        ((soapy_capture(port=1), soapy_capture(port=0)), (1,)),
-        ((soapy_capture(port=(1, 0), gain=(0, 0)),), (1, 0)),
+        ((soapy_capture(port=1),), (1,)),
+        ((soapy_capture(port=1), soapy_capture(port=0)), (0, 1)),
+        ((soapy_capture(port=(1, 0), gain=(0, 0)),), (0, 1)),
         ((), None),
     ],
-    ids=['cycled_single_ports', 'reversed_pair', 'no_captures'],
+    ids=['one_port', 'cycled_single_ports', 'reversed_pair', 'no_captures'],
 )
-def test_from_sweep_spec_opens_the_stream_on_the_first_capture_ports(
+def test_from_sweep_spec_opens_one_stream_on_every_port_of_the_sweep(
     fake_soapy, fake_soapy_ext, captures, expected
 ):
     sweep = ss.read_yaml_spec(FAKE_SOAPY_SPEC).replace(captures=captures, loops=())
@@ -891,7 +892,7 @@ class TestControllerAcquire:
             assert stream.activate_time_ns <= iq.info.start_time.value
             assert iq.info.start_time.value <= stream.activate_time_ns + window_ns
 
-    def test_single_port_capture_streams_its_own_port(
+    def test_single_port_capture_keeps_its_own_port_of_a_2_port_stream(
         self, fake_soapy, fake_controller
     ):
         fake_soapy.model.tones[1] = (1.505e9, -60.0)
@@ -899,7 +900,7 @@ class TestControllerAcquire:
             ctrl._arm_spec(soapy_capture(port=1, duration=1e-3))
             iq = ctrl.acquire()
             streams = fake_soapy.devices[0].streams
-            assert [s.channels for s in streams] == [(1,)]
+            assert [s.channels for s in streams] == [(0, 1)]
 
         # -60 dBm through 50 dB of gain is -10 dBfs. Port 0 would be noise only.
         # The noise floor of the model biases the level 0.014 dB above the tone, so
@@ -919,7 +920,7 @@ class TestControllerAcquire:
             ctrl._arm_spec(soapy_capture(port=ports, gain=gains, duration=1e-3))
             iq = ctrl.acquire()
             streams = fake_soapy.devices[0].streams
-            assert [s.channels for s in streams] == [ports]
+            assert [s.channels for s in streams] == [(0, 1)]
 
         expected = [
             10 * np.log10(fake_soapy.model.noise_variance(port, gain, MCR, 1e9))

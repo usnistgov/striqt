@@ -327,7 +327,7 @@ def _stream(device, spec=None, **kws):
 class TestRxStreamSetup:
     @pytest.mark.parametrize(
         'ports, expected',
-        [((1,), (1,)), (0, (0,)), ((0, 1), (0, 1)), ((1, 0), (1, 0))],
+        [((1,), (1,)), (0, (0,)), ((0, 1), (0, 1)), ((1, 0), (0, 1))],
         ids=['tuple', 'scalar', 'both', 'reversed'],
     )
     def test_requested_ports_open_the_stream(self, soapy_device, ports, expected):
@@ -355,7 +355,7 @@ class TestRxStreamSetup:
         assert len(soapy_device.calls_named('setupStream')) == 1
 
     @pytest.mark.parametrize('ports', [(1,), (0, 1)], ids=['other_port', 'more_ports'])
-    def test_setup_with_other_ports_replaces_the_stream(
+    def test_setup_with_a_port_outside_the_stream_grows_the_stream(
         self, soapy_device, soapy_stream, ports
     ):
         soapy_stream.setup(soapy_device, ports=ports)
@@ -365,9 +365,72 @@ class TestRxStreamSetup:
             'closeStream',
             'setupStream',
         ]
-        assert [s.channels for s in soapy_device.streams] == [ports]
-        assert soapy_stream.ports == ports
+        assert [s.channels for s in soapy_device.streams] == [(0, 1)]
+        assert soapy_stream.ports == (0, 1)
+        assert soapy_stream.capture_ports == ports
         assert not soapy_stream.is_enabled
+
+    @pytest.mark.parametrize('ports', [(0,), (1,), (1, 0)], ids=['0', '1', 'reversed'])
+    def test_setup_with_ports_of_the_open_stream_keeps_the_stream(
+        self, soapy_device, ports
+    ):
+        stream = _stream(soapy_device)
+        stream.setup(soapy_device, ports=(0, 1))
+        stream.setup(soapy_device, ports=ports)
+
+        assert call_names(soapy_device, 'setupStream', 'closeStream') == ['setupStream']
+        assert stream.ports == (0, 1)
+        assert stream.capture_ports == ports
+
+
+class TestRxStreamBuffers:
+    def test_equal_stream_and_capture_ports_read_into_the_capture_buffers(
+        self, soapy_device
+    ):
+        stream = _stream(soapy_device)
+        stream.setup(soapy_device, ports=(0, 1))
+        buffers = [np.zeros(16, dtype='float32'), np.zeros(16, dtype='float32')]
+
+        out = stream._stream_buffers(buffers, offset=3, count=5)
+
+        assert stream._scratch is None
+        assert [np.shares_memory(o, b) for o, b in zip(out, buffers)] == [True, True]
+        assert [o.size for o in out] == [10, 10]
+
+    @pytest.mark.parametrize('ports', [(1,), (0,)], ids=['port_1', 'port_0'])
+    def test_a_port_outside_the_capture_reads_into_a_reused_scratch_buffer(
+        self, soapy_device, ports
+    ):
+        stream = _stream(soapy_device)
+        stream.setup(soapy_device, ports=(0, 1))
+        stream.setup(soapy_device, ports=ports)
+        buffer = np.zeros(16, dtype='float32')
+
+        first = stream._stream_buffers([buffer], offset=0, count=4)
+        scratch = stream._scratch
+        second = stream._stream_buffers([buffer], offset=2, count=4)
+
+        kept = ports[0]
+        assert len(first) == len(second) == 2
+        assert np.shares_memory(first[kept], buffer)
+        assert np.shares_memory(second[kept], buffer)
+        assert second[kept].size == buffer.size - 4
+        assert first[1 - kept] is scratch is second[1 - kept]
+        assert scratch.dtype == buffer.dtype and scratch.size >= 8
+
+        stream._stream_buffers([buffer], offset=0, count=8)
+        assert stream._scratch.size >= 16
+
+    def test_a_reversed_capture_maps_each_buffer_to_its_port(self, soapy_device):
+        stream = _stream(soapy_device)
+        stream.setup(soapy_device, ports=(1, 0))
+        port_1, port_0 = np.zeros(8, dtype='float32'), np.zeros(8, dtype='float32')
+
+        out = stream._stream_buffers([port_1, port_0], offset=0, count=4)
+
+        assert stream.ports == (0, 1)
+        assert np.shares_memory(out[0], port_0)
+        assert np.shares_memory(out[1], port_1)
 
 
 class TestRxStreamEnable:
@@ -619,8 +682,9 @@ class TestSoapySourceSetup:
     def test_initial_ports_set_up_the_stream(self, fake_soapy, rx_ports):
         source = _source()
         source.setup(rx_ports=rx_ports)
-        assert source.rx_stream.ports == rx_ports
-        assert [s.channels for s in fake_soapy.devices[0].streams] == [rx_ports]
+        expected = tuple(sorted(rx_ports))
+        assert source.rx_stream.ports == expected
+        assert [s.channels for s in fake_soapy.devices[0].streams] == [expected]
 
 
 class TestSoapySourceArm:
@@ -671,42 +735,47 @@ class TestSoapySourceArm:
         assert not source.rx_stream.is_enabled
 
     @pytest.mark.parametrize(
-        'first, second, stream_calls',
+        'first, second, stream_calls, stream_ports',
         [
             pytest.param(
                 {'port': 0},
                 {'port': 1},
                 ['setupStream', 'closeStream', 'setupStream'],
+                (0, 1),
                 id='other_port',
             ),
             pytest.param(
                 {'port': 0},
                 {'port': (0, 1), 'gain': (0, 0)},
                 ['setupStream', 'closeStream', 'setupStream'],
+                (0, 1),
                 id='more_ports',
             ),
             pytest.param(
                 {'port': (0, 1), 'gain': (0, 0)},
                 {'port': (1, 0), 'gain': (0, 0)},
-                ['setupStream', 'closeStream', 'setupStream'],
+                ['setupStream'],
+                (0, 1),
                 id='reordered',
+            ),
+            pytest.param(
+                {'port': (0, 1), 'gain': (0, 0)},
+                {'port': 1, 'gain': 0},
+                ['setupStream'],
+                (0, 1),
+                id='fewer_ports',
             ),
             pytest.param(
                 {'port': 1, 'gain': 0},
                 {'port': 1, 'gain': -5},
                 ['setupStream'],
+                (1,),
                 id='same_port',
-            ),
-            pytest.param(
-                {'port': (0, 1), 'gain': (0, 0)},
-                {'port': (0, 1), 'gain': (0, -5)},
-                ['setupStream'],
-                id='same_ports',
             ),
         ],
     )
-    def test_stream_is_rebuilt_only_when_the_capture_ports_change(
-        self, fake_soapy, first, second, stream_calls
+    def test_stream_is_rebuilt_only_for_a_port_outside_the_stream(
+        self, fake_soapy, first, second, stream_calls, stream_ports
     ):
         source = _source()
         source.setup()
@@ -715,10 +784,21 @@ class TestSoapySourceArm:
         source.arm(capture)
 
         device = fake_soapy.devices[0]
-        ports = ss.specs.captures.ensure_tuple(capture.port)
         assert call_names(device, 'setupStream', 'closeStream') == stream_calls
-        assert source.rx_stream.ports == ports
-        assert [s.channels for s in device.streams] == [ports]
+        assert source.rx_stream.ports == stream_ports
+        assert source.rx_stream.capture_ports == ss.specs.captures.ensure_tuple(
+            capture.port
+        )
+        assert [s.channels for s in device.streams] == [stream_ports]
+
+    def test_alternating_ports_do_not_rebuild_a_stream_on_both_ports(self, fake_soapy):
+        source = _source()
+        source.setup(rx_ports=(0, 1))
+        for port in (0, 1, 0, 1):
+            source.arm(soapy_capture(port=port))
+
+        device = fake_soapy.devices[0]
+        assert call_names(device, 'setupStream', 'closeStream') == ['setupStream']
 
 
 class TestSoapySourceDisarm:

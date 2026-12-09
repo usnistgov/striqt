@@ -99,11 +99,14 @@ frequency and the conjugate flag from the same functions. `validate_sweep` runs 
 `adjust_captures` block. The second pass passes `info=None`, because the device
 information is probed during the backend setup on another thread.
 
-`RxStream.setup` opens the Soapy stream for exactly the ports of the capture, in the
-order of `capture.port`, and `arm` rebuilds the stream only when the ports differ
-from those of the open stream. `Controller.from_sweep_spec` opens the stream for the
-ports of the first expanded capture. The receive buffer has one row per capture
-port.
+One Soapy stream carries every port that a sweep uses, because `setupStream` takes
+about 6.5 s on an AIR7101B. `Controller.from_sweep_spec` opens the stream on the
+sorted union of the ports of the expanded captures. `RxStream.setup` keeps an open
+stream that carries the ports of the armed capture, and otherwise reopens the stream
+on the sorted union of its ports and the ports of the capture. The receive buffer has
+one row per capture port, in the order of `capture.port`. `RxStream.read` passes
+`readStream` the capture buffer for each port of the capture and a scratch buffer
+for any other port of the stream.
 
 ## Actions and runners
 
