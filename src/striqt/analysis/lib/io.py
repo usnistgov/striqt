@@ -230,6 +230,21 @@ def allocate_store(
     return arrays
 
 
+def bitshuffle_encoding() -> dict[str, typing.Any]:
+    """return the xarray encoding entry that selects Blosc zstd at clevel 1 with bit shuffle.
+
+    Returns:
+        ``{'compressor': codec}`` with a `numcodecs.Blosc` under zarr 2, or
+        ``{'compressors': [codec]}`` with a `zarr.codecs.BloscCodec` under zarr 3
+    """
+    if _zarr_version() >= (3, 0, 0):
+        codecs: typing.Any = importlib.import_module('zarr.codecs')
+        codec = codecs.BloscCodec(cname='zstd', clevel=1, shuffle='bitshuffle')
+        return {'compressors': [codec]}
+    codec = numcodecs.Blosc(cname='zstd', clevel=1, shuffle=numcodecs.Blosc.BITSHUFFLE)
+    return {'compressor': codec}
+
+
 def _write_empty_chunks() -> typing.ContextManager[typing.Any]:
     """return a context in which an opened zarr array writes its all-fill chunks."""
     if _zarr_version() < (3, 0, 0):

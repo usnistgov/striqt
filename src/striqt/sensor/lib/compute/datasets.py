@@ -804,6 +804,32 @@ def capture_coords_template(
     return xr.Coordinates(coords), encoding, encoders
 
 
+def rounded_output_encoding(sweep: specs.Sweep) -> dict[str, dict[str, Any]]:
+    """return the xarray encoding of each measurement of `sweep` with a rounded output.
+
+    A measurement has a rounded output when the spec of the measurement in
+    `sweep.analysis` has a `resolution_margin` that is not None and
+    `specs.structs.has_dynamic_range` returns True for `sweep.source`. The analysis
+    adjustments of a capture are not read, so a `resolution_margin` set by an
+    analysis loop does not change the encoding. The encoding is the same for every
+    capture.
+
+    Returns:
+        the xarray encoding entry that selects Blosc zstd with bit shuffle, keyed by
+        the name of each enabled measurement with a rounded output
+    """
+    encoding: dict[str, dict[str, Any]] = {}
+    if not specs.structs.has_dynamic_range(sweep.source):
+        return encoding
+    for name, kws in sweep.analysis.to_dict().items():
+        if not kws:
+            continue
+        spec = getattr(sweep.analysis, name)
+        if getattr(spec, 'resolution_margin', None) is not None:
+            encoding[name] = sa.lib.io.bitshuffle_encoding()
+    return encoding
+
+
 def sweep_template(
     sweep: specs.Sweep,
     source_id: str,
@@ -820,9 +846,11 @@ def sweep_template(
     length 0 and the dims, dtype, coordinates, and attrs returned by
     `measurement_grids`. A dim without a coordinate in the grids has no coordinate
     variable. The dataset has the per-capture coordinates returned by
-    `capture_coords_template`. The dataset attrs are `attrs` and the capture fields
-    that are equal on every capture and are not coordinates. Where `attrs` and a
-    capture field have the same key, the value from `attrs` is kept.
+    `capture_coords_template`. The returned encodings are the entries returned by
+    `capture_coords_template` and `rounded_output_encoding`. The dataset attrs are
+    `attrs` and the capture fields that are equal on every capture and are not
+    coordinates. Where `attrs` and a capture field have the same key, the value
+    from `attrs` is kept.
 
     Args:
         sweep: the sweep with the captures, loops, and enabled measurements
@@ -836,7 +864,7 @@ def sweep_template(
 
     Returns:
         the dataset, the `VariableGrid` of each data variable keyed by name, the
-        xarray encodings keyed by coordinate name, and the row encoders keyed by
+        xarray encodings keyed by variable name, and the row encoders keyed by
         per-capture coordinate name
 
     Raises:
@@ -870,6 +898,7 @@ def sweep_template(
     capture_coords, encoding, encoders = capture_coords_template(
         sweep, captures, source_id, info_cls
     )
+    encoding.update(rounded_output_encoding(sweep))
 
     capture_attrs = drop_conflicts([
         {

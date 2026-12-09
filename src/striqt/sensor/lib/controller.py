@@ -921,6 +921,9 @@ class Controller(Generic[SS, SP, SC, SA, PS, PC]):
                 x=samples,
                 capture=self.capture_spec,
                 power_units=self.backend.power_units(),
+                dynamic_range_dB=specs.structs.capture_dynamic_range(
+                    self.source_spec, self.capture_spec
+                ),
                 info=info,
                 extra_data={},
                 source_spec=self.source_spec,

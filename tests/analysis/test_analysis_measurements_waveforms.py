@@ -61,6 +61,55 @@ class TestIqWaveform:
         assert np.array_equal(da.values, iq[:, start:stop])
         assert 'iq_index' not in da.coords
 
+    @pytest.mark.parametrize(
+        ('dynamic_range_dB', 'spec_kws'),
+        [
+            ('bare', {}),
+            (None, {}),
+            (74, {'resolution_margin': None}),
+        ],
+        ids=['bare_array', 'no_dynamic_range', 'no_margin'],
+    )
+    def test_values_are_exact_without_a_dynamic_range_or_a_margin(
+        self, dynamic_range_dB, spec_kws
+    ):
+        x = self.waveform()
+        if dynamic_range_dB == 'bare':
+            iq = x
+        else:
+            iq = sa.AcquiredIQ(
+                x=x,
+                capture=capture(),
+                power_units='a.u.',
+                dynamic_range_dB=dynamic_range_dB,
+            )
+        da = sa.measurements.iq_waveform(
+            iq, capture(), start_time_sec=2e-5, stop_time_sec=6e-5, **spec_kws
+        )
+
+        assert np.array_equal(da.values, x[:, 20:60])
+        assert 'mantissa_bits' not in da.attrs
+
+    def test_a_74_dB_dynamic_range_is_rounded_to_14_mantissa_bits(self):
+        x = self.waveform()
+        iq = sa.AcquiredIQ(
+            x=x, capture=capture(), power_units='a.u.', dynamic_range_dB=74
+        )
+        da = sa.measurements.iq_waveform(
+            iq, capture(), start_time_sec=2e-5, stop_time_sec=6e-5
+        )
+        expected = x[:, 20:60]
+
+        assert da.attrs['mantissa_bits'] == 14
+        assert da.dtype == np.complex64
+        assert np.array_equal(da.values, sw.round_mantissa(expected, 14))
+        assert not np.array_equal(da.values, expected)
+
+        error = da.values.astype('complex128') - expected.astype('complex128')
+        signal = np.mean(np.abs(expected.astype('complex128')) ** 2)
+        snr_dB = 10 * np.log10(signal / np.mean(np.abs(error) ** 2))
+        assert snr_dB >= 74 + 20
+
     def test_reversed_window_is_empty(self):
         iq = self.waveform()
         da = sa.measurements.iq_waveform(

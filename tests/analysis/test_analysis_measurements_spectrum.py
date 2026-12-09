@@ -552,7 +552,10 @@ def test_spectrogram_histogram_bin_coordinate_follows_the_integration_bandwidth(
     """the `noise_bandwidth` attr of the bin coordinate and of the histogram variable
     is the `integration_bandwidth`, 2 bins of the 50 kHz resolution."""
     iq = sa.AcquiredIQ(
-        sa.testing.tone(HIST_DURATION, HIST_FS), HIST_CAPTURE, power_units='mW'
+        sa.testing.tone(HIST_DURATION, HIST_FS),
+        HIST_CAPTURE,
+        power_units='mW',
+        dynamic_range_dB=None,
     )
 
     da = spectrogram_histogram_of(iq, integration_bandwidth=100e3)

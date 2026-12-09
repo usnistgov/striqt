@@ -127,7 +127,7 @@ def test_the_wrapper_hands_the_body_the_preprocessed_array():
         prefer_filtered=False, prefer_aligned=True
     )
     x = np.arange(8, dtype='complex64').reshape(1, 8)
-    iq = RecordingIQ(x=x, capture=CAPTURE, power_units='a.u.')
+    iq = RecordingIQ(x=x, capture=CAPTURE, power_units='a.u.', dynamic_range_dB=None)
 
     toy(iq, CAPTURE, as_xarray=False)
 
@@ -542,7 +542,7 @@ def measure(spec, as_xarray):
     x = sa.testing.tone(
         CONTRACT_CAPTURE.duration, CONTRACT_CAPTURE.sample_rate, ports=ports
     )
-    iq = sa.AcquiredIQ(x, CONTRACT_CAPTURE, power_units='mW')
+    iq = sa.AcquiredIQ(x, CONTRACT_CAPTURE, power_units='mW', dynamic_range_dB=None)
     return info, info.func(iq, CONTRACT_CAPTURE, as_xarray=as_xarray, **spec.to_dict())
 
 
@@ -997,6 +997,82 @@ def test_coordinate_registration_names_itself_and_keeps_its_units():
     assert info.attrs == {'standard_name': 'Toy lag', 'units': 's'}
     with pytest.raises(KeyError):
         register.coordinates(dtype='float64', standard_name='Again')(toy_lag)
+
+
+# %% mantissa rounding of the output of a spec with a resolution_margin field
+
+
+class MarginToySpec(sa.specs.Analysis, frozen=True, kw_only=True):
+    resolution_margin: Optional[float] = 20
+
+
+ROUNDING_X = ((np.arange(8) + 1) / 3 * (1 - 0.7j)).astype('complex64').reshape(1, 8)
+
+
+def build_rounding_toy(spec_type):
+    body_attrs = {'extra': 1}
+
+    @register.measurement(
+        spec_type,
+        dtype='complex64',
+        standard_name='Toy',
+        long_name='Toy',
+        coord_factories=[toy_dimension(size=8)],
+    )
+    def toy(x, capture, **kwargs):
+        return x, body_attrs
+
+    return toy, body_attrs
+
+
+def rounding_iq(dynamic_range_dB=74):
+    return sa.AcquiredIQ(
+        x=ROUNDING_X,
+        capture=CAPTURE,
+        power_units='a.u.',
+        dynamic_range_dB=dynamic_range_dB,
+    )
+
+
+@pytest.mark.parametrize('as_xarray', [False, 'delayed', True], ids=repr)
+@pytest.mark.usefixtures('isolated_analysis_registry')
+def test_a_spec_with_a_resolution_margin_rounds_the_output(as_xarray):
+    toy, body_attrs = build_rounding_toy(MarginToySpec)
+
+    ret = toy(rounding_iq(), CAPTURE, as_xarray=as_xarray)
+
+    if as_xarray is False:
+        data, attrs = ret
+    elif as_xarray == 'delayed':
+        data, attrs = ret.result, ret.attrs
+    else:
+        data, attrs = ret.values, ret.attrs
+    assert np.array_equal(data, sw.round_mantissa(ROUNDING_X, 14))
+    assert not np.array_equal(data, ROUNDING_X)
+    assert attrs['mantissa_bits'] == 14
+    assert attrs['extra'] == 1
+    assert body_attrs == {'extra': 1}
+
+
+@pytest.mark.parametrize(
+    ('spec_type', 'dynamic_range_dB', 'kwargs'),
+    [
+        (ToySpec, 74, {}),
+        (MarginToySpec, None, {}),
+        (MarginToySpec, 74, {'resolution_margin': None}),
+    ],
+    ids=['spec_without_the_field', 'no_dynamic_range', 'no_margin'],
+)
+@pytest.mark.usefixtures('isolated_analysis_registry')
+def test_the_output_is_not_rounded_without_a_margin_or_a_dynamic_range(
+    spec_type, dynamic_range_dB, kwargs
+):
+    toy, _ = build_rounding_toy(spec_type)
+
+    data, attrs = toy(rounding_iq(dynamic_range_dB), CAPTURE, as_xarray=False, **kwargs)
+
+    assert data is ROUNDING_X
+    assert attrs == {'extra': 1}
 
 
 # %% the output dims declared by coord_factories= on measurement registration
