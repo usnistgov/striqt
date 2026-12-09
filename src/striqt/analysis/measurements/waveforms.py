@@ -6,7 +6,6 @@ from typing import Any, Literal
 import striqt.waveform as sw
 
 from .. import register, specs
-from ..lib.util import pd
 from . import shared
 
 if typing.TYPE_CHECKING:
@@ -33,8 +32,8 @@ def _get_start_stop_index(
     spec: specs.IQWaveform,
     allow_none: bool = True,
 ) -> tuple[int | None, int | None]:
-    # numpy clips an out-of-range slice silently. Clamping keeps the index coordinate
-    # the same length as the slice.
+    # numpy clips an out-of-range slice silently. Each index is clamped to the
+    # capture, so `iq_index` returns the length of ``x[:, start:stop]``.
     size = round(capture.duration * capture.sample_rate)
 
     if spec.start_time_sec is None:
@@ -85,13 +84,11 @@ def iq_waveform_tolerance(
     )
 
 
-@register.coordinates(dtype='uint64', standard_name='Sample index')
-@specs.helpers.lru_cache_on_converted(specs.Capture)
-def iq_index(capture: specs.Capture, spec: specs.IQWaveform) -> typing.Iterable[int]:
-    """index of each sample in the capture, from `start_time_sec` to `stop_time_sec`
-    at `sample_rate`"""
+@register.dimension
+def iq_index(capture: specs.Capture, spec: specs.IQWaveform) -> int:
+    """return the number of IQ samples from `start_time_sec` to `stop_time_sec`."""
     start, stop = _get_start_stop_index(capture, spec, allow_none=False)
-    return pd.RangeIndex(start, stop, name=iq_index.__name__)
+    return max(stop - start, 0)
 
 
 @register.hint_keywords(specs.IQWaveform)
@@ -108,17 +105,15 @@ def iq_index(capture: specs.Capture, spec: specs.IQWaveform) -> typing.Iterable[
 def iq_waveform(x: Array, capture: specs.Capture, **kwargs: Any) -> Measurement:
     """return the IQ samples between `start_time_sec` and `stop_time_sec`.
 
-    The input is the IQ after the `analysis_bandwidth` filter and trigger alignment.
-    The squared magnitude ``|iq|**2`` is power in the power unit of the acquisition.
     A None time bound selects the start or the end of the capture. A bound outside
-    the capture is clamped to the capture. The noise bandwidth of the values is the
+    the capture is clamped to the capture. The first IQ sample of the output is
+    the IQ sample at `start_time_sec`. The noise bandwidth of the values is the
     `analysis_bandwidth` of the capture, or `sample_rate` where `analysis_bandwidth`
     is infinite.
 
     Output:
         - Array dtype: {dtype}
         - Dimensions: {dims}
-        - Coordinates: {coords}
         - Attributes: {attrs}
 
     Args:

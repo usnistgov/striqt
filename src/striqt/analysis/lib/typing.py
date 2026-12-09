@@ -139,3 +139,5 @@ if TYPE_CHECKING:
         def __call__(self, capture: TC, spec: TM, /) -> R: ...
 
     CoordFuncWrapper: TypeAlias = Callable[[CoordFunc[TC, TM, R]], CoordFunc[TC, TM, R]]
+
+    DimFunc: TypeAlias = CoordFunc[TC, TM, int]

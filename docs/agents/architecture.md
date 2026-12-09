@@ -85,12 +85,13 @@ place, do not take a registry argument, and do not rebind `registry`. A test tha
 registers a measurement requests the `isolated_analysis_registry` fixture, which
 restores the containers at teardown.
 
-The decorators are `measurement`, `coordinates`, `signal_trigger`, and `hint_keywords`.
+The decorators are `measurement`, `coordinates`, `dimension`, `signal_trigger`, and
+`hint_keywords`.
 `cache_context`, `validate_group`, `group_tolerances`, and `check_group_registered`
 read the registrations to evaluate a capture or to check an analysis group.
 
 Code reaches the registry through 2 modules. The public module
-`striqt.analysis.register` re-exports the 4 decorators and `KwArgCache`, and every
+`striqt.analysis.register` re-exports the 5 decorators and `KwArgCache`, and every
 measurement module and extension decorates through that module. Code that reads
 `registry` or calls one of the other 4 functions (`striqt.sensor`, `striqt.figures`,
 the tests, the docs generator) imports `striqt.analysis.lib.register`, which is not
@@ -98,7 +99,8 @@ public API.
 
 A measurement is declared by decorating a function with
 `@register.measurement(spec_type=..., dtype=..., coord_factories=[...])`. A
-coordinate factory is declared with `@register.coordinates(...)`. The decorator
+coordinate factory is declared with `@register.coordinates(...)`, and a dimension
+without a coordinate with `@register.dimension`. The `measurement` decorator
 wraps the function so that the wrapper accepts the fields of the spec as keyword
 arguments, validates the fields, and returns a `DelayedDataArray`
 (`analysis/lib/dataarrays.py`). The `@register.hint_keywords(spec_type)` stacked above the
@@ -114,15 +116,22 @@ Attrs returned by the measurement body are hand-written bullets after `{attrs}`.
 template and the rules are under **Measurement docstrings** and **Coordinate factory
 docstrings** in `AGENTS.md`.
 
-The dimensions of an output after `port` are selected by the `dims=` keyword of the
-registration. Without `dims=`, the dimensions are those declared by `coord_factories`,
-in order (`register.measurement_dims`). With `dims=`, the registration raises
-`ValueError` unless `dims` contains every dimension declared by a coordinate factory,
-and a dimension in `dims` that no factory declares has no coordinate in the returned
-`DataArray`. `dataarrays.measurement_shape` and the zarr sink grids
-(`sensor/lib/compute/datasets.py` `measurement_grids`) take the length of each
-dimension from its coordinate, so both raise `NotImplementedError` for a dimension
-without a coordinate factory.
+The dimensions of an output after `port` are the dimensions declared by the entries
+of `coord_factories`, in list order (`register.measurement_dims`). An entry is a
+function registered with `register.coordinates` or with `register.dimension`, and
+the registration raises `TypeError` for any other entry. A function decorated with
+`@register.dimension` declares a dimension with the name of the function and without
+a coordinate. The function is called as `func(capture, spec)` and returns the length
+of the dimension. The registration raises `ValueError` when the dimension of a
+`register.dimension` entry is declared by another entry, and `register.dimension` and
+`register.coordinates` raise `KeyError` for a name that is already registered with
+either decorator. `dataarrays.measurement_dim_sizes` returns the lengths of the
+dimensions without a coordinate, and `dataarrays.measurement_shape` takes the
+remaining lengths from the coordinate values. `build_dataarray` raises `ValueError`
+when the measurement body returns another length along a `register.dimension`
+dimension. The zarr sink (`sensor/lib/compute/datasets.py` `measurement_grids`)
+allocates a dimension without a coordinate at the longest length over the sweep, and
+writes each capture from position 0.
 
 A registration names its output with the `standard_name=` keyword (the axis label), its
 title with `long_name=` (the plot or menu title, written in sentence case with acronyms

@@ -466,18 +466,22 @@ class VariableGrid:
     dims: tuple[str, ...]
     """the dims of one row, after the ``capture`` axis"""
     shape: tuple[int, ...]
-    """the length of each of `dims` on the union grid"""
+    """the length of each of `dims`: the length of the union coordinate, or the
+    longest length over the captures for a dim without a coordinate"""
     dtype: np.dtype
     """the storage dtype: the registered dtype, promoted to a float when `mixed`
     and the registered dtype is an integer or bool"""
     coords: dict[str, np.ndarray]
-    """the coordinate values of each of `dims`, the union over the captures"""
+    """the coordinate values of each of `dims` that has a coordinate, the union over
+    the captures"""
     coord_attrs: dict[str, dict[str, Any]]
-    """the attrs of each coordinate, without the attrs that differ between captures"""
+    """the attrs of each coordinate in `coords`, without the attrs that differ between
+    captures"""
     attrs: dict[str, Any]
     """the registered and spec attrs, without the attrs that differ between captures"""
     mixed: bool
-    """True when a dim has different coordinate values on 2 captures"""
+    """True when the coordinate values of a dim, or the length of a dim without a
+    coordinate, differ between 2 captures"""
 
 
 def _equivalent(a: Any, b: Any) -> bool:
@@ -546,13 +550,17 @@ def measurement_grids(
     """return the output geometry of each enabled measurement over `captures`.
 
     The coordinate factories of each measurement run once per distinct pair of
-    capture and adjusted analysis. Where the coordinate values of a dim are equal on
-    every pair, the coordinate of the grid is those values. Otherwise, the
-    coordinate is the sorted union of the values (the outer join of
-    `xarray.concat`) and the grid is `mixed`. The attrs of each variable and
-    coordinate are those of `striqt.analysis.dataarrays.measurement_attrs` and
-    `measurement_coords` in `power_units`, without the attrs returned by the
-    measurement body.
+    capture and adjusted analysis. The grid coordinate and the grid length along
+    each dim are set by one of 2 rules:
+
+    - a dim with a coordinate: where the coordinate values differ between 2 pairs,
+      the grid coordinate is the sorted union of the values (the outer join of
+      `xarray.concat`), so the grid is `mixed`
+    - a dim registered with `striqt.analysis.register.dimension`: the dim has no
+      coordinate, the grid length is the longest length over the pairs, and the
+      grid is `mixed` when the lengths differ
+
+    The attrs returned by the measurement body are not in the grid attrs.
 
     Args:
         sweep: the sweep with the enabled measurements in `analysis`
@@ -564,7 +572,9 @@ def measurement_grids(
 
     Raises:
         NotImplementedError: if a coordinate with more than one dim differs between
-            captures, or if a dim of a measurement has no coordinate factory
+            captures, or if a dim of a measurement has neither a coordinate with the
+            name of the dim nor a length registered with
+            `striqt.analysis.register.dimension`
     """
     pairs = _distinct_analyses(sweep, captures)
     names = [name for name, kws in sweep.analysis.to_dict().items() if kws]
@@ -578,19 +588,27 @@ def measurement_grids(
             spec = getattr(analysis, name).validate()
             info = sa_register.registry.measurements[type(spec)]
             coords = sa.dataarrays.measurement_coords(info, capture, spec, power_units)
-            per_pair.append((coords, spec))
+            sizes = sa.dataarrays.measurement_dim_sizes(info, capture, spec)
+            per_pair.append((coords, spec, sizes))
         info = sa_register.registry.measurements[type(per_pair[0][1])]
         dims = sa.dataarrays.measurement_dims(info)
 
         union: dict[str, np.ndarray] = {}
         coord_attrs: dict[str, dict[str, Any]] = {}
+        lengths: dict[str, int] = {}
         mixed = False
         for dim in dims:
+            if dim in per_pair[0][2]:
+                sizes = [pair_sizes[dim] for _, _, pair_sizes in per_pair]
+                lengths[dim] = max(sizes)
+                mixed = mixed or min(sizes) != max(sizes)
+                continue
             if dim not in per_pair[0][0]:
                 raise NotImplementedError(
-                    f'dimension {dim!r} of measurement {name!r} has no coordinate factory'
+                    f'dimension {dim!r} of measurement {name!r} has neither a '
+                    'coordinate factory with that name nor a registered length'
                 )
-            arrays = [coords[dim][0] for coords, _ in per_pair]
+            arrays = [coords[dim][0] for coords, _, _ in per_pair]
             if all(_equivalent(arrays[0], a) for a in arrays[1:]):
                 union[dim] = arrays[0]
             elif any(a.ndim != 1 for a in arrays):
@@ -601,8 +619,9 @@ def measurement_grids(
             else:
                 union[dim] = np.unique(np.concatenate(arrays))
                 mixed = True
+            lengths[dim] = len(union[dim])
             coord_attrs[dim] = drop_conflicts([
-                coords[dim][1] for coords, _ in per_pair
+                coords[dim][1] for coords, _, _ in per_pair
             ])
 
         dtype = np.dtype(info.dtype)
@@ -610,12 +629,12 @@ def measurement_grids(
             dtype = np.promote_types(dtype, np.float32)
         attrs = drop_conflicts([
             sa.dataarrays.measurement_attrs(info, spec, {}, power_units)
-            for _, spec in per_pair
+            for _, spec, _ in per_pair
         ])
         grids[name] = VariableGrid(
             name=name,
             dims=dims,
-            shape=tuple(len(union[d]) for d in dims),
+            shape=tuple(lengths[d] for d in dims),
             dtype=dtype,
             coords=union,
             coord_attrs=coord_attrs,
@@ -629,20 +648,41 @@ def measurement_grids(
 def row_index(
     grid: VariableGrid, capture: specs.SensorCapture, spec: sa.specs.Analysis
 ) -> tuple[slice | np.ndarray, ...]:
-    """return the index of the coordinate values of `capture` on the union grid.
+    """return the index into `grid` for the measurement of `capture` with `spec`.
+
+    The index along a dim is selected by 3 rules:
+
+    - the coordinate values or the length computed from `capture` and `spec` equal
+      those of `grid`: ``slice(None)``
+    - a dim with a coordinate: an integer array with the position of each
+      coordinate value in the coordinate of `grid`
+    - a dim without a coordinate: ``numpy.arange(n)``, with `n` the length
+      computed from `capture` and `spec`
 
     Returns:
-        one entry per dim of `grid`: ``slice(None)`` when the coordinate values of
-        the capture equal the union, and otherwise an integer array with the
-        position of each value in the union
+        one entry per dim of `grid`
 
     Raises:
-        ValueError: if a coordinate value of the capture is not on the union grid
+        ValueError: if a coordinate value computed from `capture` and `spec` is
+            not in the coordinate of `grid`, or if the length of a dim without a
+            coordinate exceeds the length of that dim in `grid`
     """
     info = sa_register.registry.measurements[type(spec)]
     coords = sa.dataarrays.measurement_coords(info, capture, spec)
+    sizes = sa.dataarrays.measurement_dim_sizes(info, capture, spec)
     index: list[slice | np.ndarray] = []
-    for dim in grid.dims:
+    for dim, grid_size in zip(grid.dims, grid.shape):
+        if dim in sizes:
+            if sizes[dim] > grid_size:
+                raise ValueError(
+                    f'the length {sizes[dim]} of {dim!r} exceeds the grid length '
+                    f'{grid_size}'
+                )
+            if sizes[dim] == grid_size:
+                index.append(slice(None))
+            else:
+                index.append(np.arange(sizes[dim]))
+            continue
         values = coords[dim][0]
         union = grid.coords[dim]
         if _equivalent(values, union):
@@ -774,36 +814,50 @@ def sweep_template(
 ) -> tuple[
     xr.Dataset, dict[str, VariableGrid], dict[str, dict[str, Any]], dict[str, Callable]
 ]:
-    """return the zero-row dataset of a sweep, built from the specs without IQ.
+    """return the zero-row dataset of a sweep.
 
-    The data variables are the enabled measurements on the union grids, with the
-    fixed coordinates and attrs of `measurement_grids` in `power_units`. The
-    per-capture coordinates are those of `capture_coords_template`. The dataset attrs
-    are `attrs` over the capture fields that are equal on every capture and are not
-    coordinates.
+    The data variable of each enabled measurement has a leading ``capture`` axis of
+    length 0 and the dims, dtype, coordinates, and attrs returned by
+    `measurement_grids`. A dim without a coordinate in the grids has no coordinate
+    variable. The dataset has the per-capture coordinates returned by
+    `capture_coords_template`. The dataset attrs are `attrs` and the capture fields
+    that are equal on every capture and are not coordinates. Where `attrs` and a
+    capture field have the same key, the value from `attrs` is kept.
 
     Args:
-        sweep: the sweep to allocate
-        source_id: the id of the source that runs the sweep
-        info_cls: the `AcquisitionInfo` subclass of the source backend
-        attrs: the dataset attrs
-        power_units: the unit of the squared magnitude of the IQ of the source
+        sweep: the sweep with the captures, loops, and enabled measurements
+        source_id: the source id that selects the captures returned by
+            `loop_captures`
+        info_cls: the `AcquisitionInfo` subclass with the fields that become
+            per-capture coordinates
+        attrs: attrs added to the dataset attrs
+        power_units: the power unit of the acquisition, into which a power-form
+            `units` attr is resolved
 
     Returns:
-        the dataset, the grid of each data variable, the xarray encoding per
-        coordinate that needs one, and the row encoder per per-capture coordinate
+        the dataset, the `VariableGrid` of each data variable keyed by name, the
+        xarray encodings keyed by coordinate name, and the row encoders keyed by
+        per-capture coordinate name
 
     Raises:
-        NotImplementedError: under the conditions of `measurement_grids`
-        ValueError: if 2 measurements share a dim with different union coordinates
+        NotImplementedError: if a coordinate with more than one dim differs between
+            captures
+        ValueError: if 2 measurements share a dim with different union coordinates,
+            or share a dim without a coordinate at different grid lengths
     """
     captures = specs.sequencing.loop_captures(sweep, source_id=source_id)
     grids = measurement_grids(sweep, captures, power_units)
 
     coords: dict[str, Any] = {}
     data_vars: dict[str, Any] = {}
+    lengths: dict[str, int] = {}
     for name, grid in grids.items():
-        for dim in grid.dims:
+        for dim, size in zip(grid.dims, grid.shape):
+            length_only = dim not in grid.coords or dim not in coords
+            if lengths.setdefault(dim, size) != size and length_only:
+                raise ValueError(f'measurements disagree on the length of {dim!r}')
+            if dim not in grid.coords:
+                continue
             entry = (dim, grid.coords[dim], grid.coord_attrs[dim])
             if dim in coords and not _equivalent(coords[dim][1], entry[1]):
                 raise ValueError(f'measurements disagree on the coordinate {dim!r}')

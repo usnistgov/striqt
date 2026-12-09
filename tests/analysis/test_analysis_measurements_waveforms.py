@@ -59,20 +59,15 @@ class TestIqWaveform:
 
         assert da.sizes['iq_index'] == stop - start
         assert np.array_equal(da.values, iq[:, start:stop])
-        indices = da.coords['iq_index']
-        assert indices.dtype == np.dtype('uint64')
-        np.testing.assert_array_equal(indices.values, np.arange(start, stop))
+        assert 'iq_index' not in da.coords
 
     def test_reversed_window_is_empty(self):
-        """a window that ends before it starts yields an empty result with a 0-size
-        index coordinate."""
         iq = self.waveform()
         da = sa.measurements.iq_waveform(
             iq, capture(), start_time_sec=6e-5, stop_time_sec=2e-5
         )
 
         assert da.sizes['iq_index'] == 0
-        assert da.coords['iq_index'].size == 0
 
     def test_tolerance_is_the_input_error_on_the_envelope_level(self):
         """the slice adds no error, so exact IQ passes through with a zero budget. An

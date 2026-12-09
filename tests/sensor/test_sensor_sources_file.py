@@ -149,6 +149,19 @@ def test_zarr_select_narrows_rows(zarr_iq_file):
     assert_close(waveform[0], zarr_rows(zarr_iq_file, 1)[0, :16])
 
 
+def test_zarr_store_with_an_iq_index_coordinate_is_read(zarr_iq_file, tmp_path):
+    ds = sa.load(zarr_iq_file.path).load()
+    ds = ds.assign_coords(iq_index=np.arange(ds.sizes['iq_index'], dtype='uint64'))
+    path = tmp_path / 'indexed.zarr'
+    sa.dump(sa.open_store(path, mode='w'), ds)
+
+    spec = zarr_spec(SimpleNamespace(path=path), capture_index=1)
+    source = ss.lib.sources.ZarrIQSource(spec)
+    waveform = source.get_waveform(16, 0, port=0, xp=np)
+
+    assert_close(waveform[0], zarr_rows(zarr_iq_file, 1)[0, :16])
+
+
 @pytest.mark.parametrize('port, ok', [(1, True), (2, False)], ids=['last', 'one_past'])
 def test_zarr_port_bound(zarr_iq_file, port, ok):
     source = ss.lib.sources.ZarrIQSource(zarr_spec(zarr_iq_file, capture_index=0))

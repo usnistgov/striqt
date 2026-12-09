@@ -18,7 +18,6 @@ from collections.abc import Iterator
 ERROR = 'error'
 FLAG = 'flag'
 
-PROSE_FILES = re.compile(r'^tests/xfail-audit\.md$')
 UNGATED_PREFIXES = ('docs/',)
 
 
@@ -230,7 +229,7 @@ def changed_items(
     for path in set(re.findall(r'^--- a/(.+)$', diff, flags=re.MULTILINE)):
         if path.startswith(UNGATED_PREFIXES):
             continue
-        if not (path.endswith('.py') or PROSE_FILES.match(path)):
+        if not path.endswith('.py'):
             continue
         try:
             moved |= _signatures(_git('show', f'{old}:{path}', cwd=cwd), path)
@@ -243,20 +242,18 @@ def changed_items(
         if target is None:
             continue
         path = target.group(1)
-        is_python = path.endswith('.py')
         lines = changed_lines(section)
         if not lines or path.startswith(UNGATED_PREFIXES):
             continue
-        if not (is_python or PROSE_FILES.match(path)):
+        if not path.endswith('.py'):
             continue
         if worktree:
             source = pathlib.Path(cwd or '.', path).read_text()
         else:
             source = _git('show', show + path, cwd=cwd)
-        found = iter_items(source, path) if is_python else iter_paragraphs(source, path)
         items += [
             item
-            for item in found
+            for item in iter_items(source, path)
             if lines & set(range(item.start, item.end + 1))
             and (item.kind, tuple(sentences(item.text))) not in moved
         ]

@@ -18,8 +18,16 @@ LAZY_IMPORT_CHECK = textwrap.dedent(
     class ToySpec(striqt.analysis.specs.Analysis, frozen=True, kw_only=True):
         pass
 
+    @striqt.analysis.register.dimension
+    def toy_dim(capture, spec):
+        return 2
+
     @striqt.analysis.register.measurement(
-        ToySpec, dtype='float32', standard_name='Toy', long_name='Toy', dims='toy'
+        ToySpec,
+        dtype='float32',
+        standard_name='Toy',
+        long_name='Toy',
+        coord_factories=[toy_dim],
     )
     def toy(iq, capture, **kwargs):
         return np.zeros((1, 2), dtype='float32')
