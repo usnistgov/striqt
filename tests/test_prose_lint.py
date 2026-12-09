@@ -102,6 +102,7 @@ FLAGGED = {
         'return x.\n\n    Args:\n        x: the array; None for zeros, and the '
         'dtype is float32\n'
     ),
+    'join-and': 'return x. The key names a field, and the lookup maps each value.',
 }
 
 
@@ -113,6 +114,31 @@ def test_flag_rule_flags(rule):
 def test_flags_do_not_block():
     for text in FLAGGED.values():
         assert rules(docstring(text), ERROR) == set()
+
+
+@pytest.mark.parametrize(
+    ('text', 'kind'),
+    [
+        (FLAGGED['entry-clauses'], 'function'),
+        ('return x. The gain, the lag, and the phase are returned.', 'function'),
+        (
+            'return x. The noise is estimated at each port, and is subtracted.',
+            'function',
+        ),
+        (
+            'return x.\n\n    - the key names a field, and the lookup is a dict\n',
+            'function',
+        ),
+        ('the key of the field, and the lookup is a dict', 'attribute'),
+        (
+            'return x. A remap has 2 parts: the key is a str, and the lookup is a dict.',
+            'function',
+        ),
+    ],
+    ids=['entry', 'series', 'shared-subject', 'list-item', 'attribute', 'colon'],
+)
+def test_join_and_skips_slots_series_and_named_members(text, kind):
+    assert 'join-and' not in rules(docstring(text, kind))
 
 
 # the `units` entry of `striqt.analysis.register.coordinates` rejected by the owner
