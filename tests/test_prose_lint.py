@@ -282,7 +282,7 @@ def test_changed_items_are_those_of_the_index_with_a_changed_line(repo):
     assert found == {('kept.py', 'k'), ('kept.py', 'comment:8'), ('new.py', '<module>')}
 
 
-def test_changed_items_skip_docs_and_the_agents_files(repo):
+def test_changed_items_skip_docs_and_markdown_files(repo):
     for name in ('docs/agents', 'tests'):
         (repo / name).mkdir(parents=True)
     (repo / 'docs' / 'agents' / 'page.md').write_text('A paragraph.\n')
@@ -293,7 +293,7 @@ def test_changed_items_skip_docs_and_the_agents_files(repo):
     git(repo, 'add', '-A')
 
     found = {i.path for i in prose_lint.changed_items(cwd=str(repo))}
-    assert found == {'tests/xfail-audit.md'}
+    assert found == set()
 
 
 def test_changed_items_skip_an_item_moved_with_the_same_sentences(repo):
