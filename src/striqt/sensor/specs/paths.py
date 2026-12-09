@@ -36,7 +36,7 @@ def get_path_fields(
 ) -> dict[str, str]:
     """return the ``{field_name}`` values for sink and calibration path templates.
 
-    The return value has these keys:
+    The return value has the keys in these 5 list items:
 
     - ``start_time``: the time of the first call with equal arguments, formatted as
       ``%Y%m%d-%Hh%Mm%S``;
@@ -44,17 +44,15 @@ def get_path_fields(
     - ``source_id``: the hex id of the source;
     - ``spec_name`` and ``parent_name``: the stem of `spec_path` and the name of the
       directory of `spec_path`, when `spec_path` is given;
-    - the name of each capture field set to a fixed string value in
-      `sweep.adjust_captures`, when `sweep` is a `CapturePlan`. The values are those
-      of the ``'defaults'`` block, replaced field by field by the block of
-      `source_id`.
+    - the keys returned by `path_fields`, when `sweep` is a `CapturePlan` with a
+      `CaptureAdjuster`. `path_fields` is called on that `CaptureAdjuster` with the
+      hex id of the source. Where `path_fields` returns a key from an earlier item,
+      the key is set to the value from `path_fields`.
 
     Args:
-        sweep: the action spec that sets ``sensor_binding`` and, for a `CapturePlan`,
-            the `adjust_captures` fields
         source_id: hex id of the open source, or a callable that returns the id
-        spec_path: the path of the file that defined `sweep`, or None for a spec
-            constructed in code
+        spec_path: the path of the file from which `sweep` was decoded; None
+            selects a return value without ``spec_name`` and ``parent_name``
 
     Returns:
         a dict of the string value of each path field, keyed by field name

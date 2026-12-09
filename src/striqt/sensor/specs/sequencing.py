@@ -1,10 +1,4 @@
-"""expansion of a sweep specification into the captures that the sweep runs.
-
-Loops nest over the listed captures, the `adjust_captures` remaps for the open source
-are applied on top, and the loop point is applied last. A field named in both the
-loop and an adjustment takes the loop value. Each expanded capture is paired with the
-entry and loop point that produced the capture.
-"""
+"""expansion of a sweep specification into the captures run by the sweep"""
 
 from __future__ import annotations as __
 
@@ -85,29 +79,30 @@ def loop_captures(
     The loops are nested in declaration order, outermost first, with `sweep.captures`
     innermost. For example, 2 captures under a 3-point loop give 6 captures ordered
     ``(point0, capture0), (point0, capture1), (point1, capture0), ...``. A leading
-    `Repeat` is not expanded. The points of a capture loop are coerced to the type
-    of the capture field. The capture class is that of `sweep.captures[0]`, or
-    `schema.capture` of the sensor binding when `sweep.captures` is empty.
+    `Repeat` is not expanded.
+
+    The capture class is that of `sweep.captures[0]`, or `schema.capture` of the
+    sensor binding when `sweep.captures` is empty. The points of a capture loop are
+    coerced to the type of the looped field in the capture class.
 
     Each capture is assembled in 3 passes. A field set in several passes is set to
     the value from the last of those passes:
 
     1. the entry from `sweep.captures`, with the loop point applied;
-    2. `adjust_captures` for `source_id`, evaluated against the output of pass 1. A
-       `CaptureRemap` may key on a looped field;
-    3. the loop point again. A field named in both a loop and an adjustment is set
-       to the loop value.
+    2. the values that the `CaptureAdjuster` from `sweep.capture_adjuster()` returns
+       for the output of pass 1 and `source_id`. Pass 2 is omitted when
+       `sweep.capture_adjuster()` returns None;
+    3. the loop point again.
 
     When `sweep.captures` is empty, pass 1 starts from the loop point in place of an
-    entry. The loops and the adjustments must then set every required field of the
-    capture class.
+    entry. Passes 1 and 2 must then set every required field of the capture class.
 
     A loop with ``isin='analysis'`` names a measurement parameter. The points of the
     analysis loops are merged into the `adjust_analysis` mapping of the capture, and
     the analysis loops are kept for every value of `only_fields`.
 
     The tuple is a function of 8 inputs: `sweep.captures`, `sweep.loops`,
-    `sweep.adjust_captures`, ``sweep.options.loop_only_nyquist``, the capture class,
+    `sweep.capture_adjuster()`, ``sweep.options.loop_only_nyquist``, the capture class,
     `source_id`, `only_fields`, and `limit`. A repeated call with equal inputs
     returns the identical tuple while the earlier expansion is among the 128 most
     recently used expansions.
@@ -117,10 +112,10 @@ def loop_captures(
     has a finite `analysis_bandwidth` above the `sample_rate` of that capture.
 
     Args:
-        sweep: the sweep with the `captures`, `loops`, `adjust_captures`, and
-            ``options.loop_only_nyquist`` to expand
-        source_id: the hex id that selects the `adjust_captures` block applied on
-            top of ``'defaults'``; None selects the ``'defaults'`` block only
+        sweep: the sweep with the `captures` and `loops` to expand, and with the
+            ``options.loop_only_nyquist`` flag
+        source_id: the hex id of the source for which pass 2 computes the values;
+            None selects the values common to every source
         only_fields: the field names of the capture loops to keep; None selects
             every capture loop
         limit: the maximum number of expanded captures before the
@@ -134,8 +129,7 @@ def loop_captures(
         msgspec.ValidationError: if a capture loop names a field that the capture
             class does not declare, if the sweep has neither captures nor a sensor
             binding, if a loop point does not convert to the type of the capture
-            field, if a required `CaptureRemap` has no lookup entry for the key of a
-            capture, or if an expanded capture does not convert to the capture class
+            field, or if an expanded capture does not convert to the capture class
             (a `Meta` bound, a `Capture.__post_init__` rule, or a required field
             left unset)
     """
@@ -313,20 +307,7 @@ def _expansion_args(
     limit: int | None,
     loop_only_nyquist: bool,
 ) -> tuple[tuple, dict]:
-    """marshal `plan` into the arguments of `_expand_capture_loops_with_origins`.
-
-    Args:
-        plan: the spec with the `captures`, `loops`, and `adjust_captures` to expand
-        source_id: as `loop_captures`
-        only_fields: as `loop_captures`
-        limit: as `loop_captures`
-        loop_only_nyquist: True drops each expanded capture with a finite
-            `analysis_bandwidth` above the capture `sample_rate`
-
-    Returns:
-        ``(args, kws)`` to splat into `_expand_capture_loops_with_origins`, with the
-        keys of `kws` in one fixed order
-    """
+    """marshal `plan` into the arguments of `_expand_capture_loops_with_origins`."""
 
     args = (plan.captures, plan.loops, plan.capture_adjuster())
     # lru_cache keys on keyword insertion order, so one fixed order maps equal plans
