@@ -18,7 +18,7 @@ import striqt.waveform as sw
 from striqt.analysis.lib import register as sa_register
 from striqt.analysis.specs.helpers import SpecValidationError, validation_path
 
-from . import sequencing, structs, types
+from . import captures, sequencing, structs, types
 
 if TYPE_CHECKING:
     from ..lib.typing import SC
@@ -70,10 +70,11 @@ def analysis_group_type(
 def validate_sweep(
     sweep: structs.Sweep[Any, Any, SC, Any],
     source_id: types.SourceID | None = None,
+    info: structs.SourceInfo | None = None,
 ) -> None:
     """validate the loops, measurement names, analysis, and signal path of `sweep`.
 
-    The function runs 7 checks in order and raises at the first rejected item:
+    The function runs 8 checks in order and raises at the first rejected item:
 
     * the `loops` entries: a `repeat` only outermost, and at most one loop per field;
     * a loop over a field that the `captures` entries set to different values;
@@ -81,14 +82,15 @@ def validate_sweep(
     * `options.reuse_iq` together with a capture `burst` above 1, and a capture
       `burst` above 1 with a `duration` that is not a whole number of
       `source.trigger_strobe` periods;
-    * a capture with different `center_frequency` values on its ports, for a source
-      with the `shared_internal_rx_lo` tweak;
+    * the ports of the captures: every capture has one port, or every capture has
+      the same tuple of several ports;
     * each unique (capture, analysis) combination against the registered
       measurements;
     * the conditioning signal path: the signal trigger of the sweep, and the
-      resampler design, analysis filter, and LO shift of each unique capture.
+      resampler design, analysis filter, and LO shift of each unique capture;
+    * the rules of the source type, through `sweep.source.check_sweep`.
 
-    The last 4 checks read the captures that `loop_captures` expands for
+    The last 5 checks read the captures that `loop_captures` expands for
     `source_id`.
 
     Args:
@@ -96,6 +98,8 @@ def validate_sweep(
             `options` to validate
         source_id: hex id of the open source, which selects the `adjust_captures`
             block applied after ``'defaults'``; None applies only ``'defaults'``
+        info: the device information of the open source, passed to
+            `sweep.source.check_sweep`; None before the source is open
 
     Raises:
         SpecValidationError: when a check rejects an item, at the path of the item
@@ -104,9 +108,10 @@ def validate_sweep(
     _validate_loop_capture_collisions(sweep.loops, sweep.captures)
     _validate_measurement_names(sweep)
     _validate_bursts(sweep, source_id)
-    _validate_shared_internal_rx_lo(sweep, source_id)
+    _validate_port_sequence(sweep, source_id)
     _validate_sweep_analysis(sweep, source_id)
     _validate_sweep_corrections(sweep, source_id)
+    sweep.source.check_sweep(sweep, source_id, info)
 
 
 @sa.util.lru_cache()
@@ -243,27 +248,80 @@ def _validate_bursts(
             )
 
 
-def _validate_shared_internal_rx_lo(
+def _validate_port_sequence(
     sweep: structs.Sweep[Any, Any, SC, Any],
     source_id: types.SourceID | None = None,
 ) -> None:
-    """check each expanded capture against the `shared_internal_rx_lo` tweak of the source.
+    """check that the expanded captures of `sweep` have the same port pattern.
+
+    The pattern is that of the first capture: one port, where every other capture
+    must have one port, or a tuple of several ports, where every other capture must
+    have the same tuple. A tuple of 1 port is one port.
+
+    Raises:
+        SpecValidationError: at the `port` of the first capture that departs from
+            the pattern
+    """
+    first: tuple[int, ...] | None = None
+    for capture, origin in sequencing.loop_capture_origins(sweep, source_id).items():
+        ports = captures.ensure_tuple(capture.port)
+        if first is None:
+            first = ports
+            continue
+        if len(first) == 1 and len(ports) == 1:
+            continue
+        if ports == first:
+            continue
+        locations = sequencing.describe_capture_origin(sweep.loops, capture, origin)
+        if len(first) == 1:
+            expected = 'one port, as in the first capture'
+        else:
+            expected = f'the ports {first!r} of the first capture'
+        raise SpecValidationError(
+            f'Expected {expected}, since a sweep cycles between single ports or '
+            f'acquires the same ports in every capture',
+            ('.port',),
+            locations,
+        )
+
+
+def check_soapy_sweep(
+    sweep: structs.Sweep[Any, Any, Any, Any],
+    source_id: types.SourceID | None = None,
+    info: structs.SourceInfo | None = None,
+) -> None:
+    """check the expanded captures of `sweep` against the tweaks of its SoapySDR source.
+
+    With the `shared_internal_rx_lo` tweak, the frequency requested from the radio
+    (`compute.radio_frequencies`) must be the same for every receiver port of a
+    capture. A capture that is not a `SoapyCapture` is not checked.
+
+    Args:
+        sweep: the sweep with a `SoapySource` source
+        source_id: selects the `adjust_captures` block applied to the captures, by
+            the hex id of the open source; None selects only ``'defaults'``
+        info: the device information of the open source; has no effect
 
     Raises:
         SpecValidationError: at the `center_frequency` of the first capture with
-            different values on its ports, when `sweep.source.tweaks.shared_internal_rx_lo`
-            is True
+            different requested frequencies on its receiver ports
     """
-    if not getattr(sweep.source.tweaks, 'shared_internal_rx_lo', False):
+    from ..lib import compute
+
+    if not sweep.source.tweaks.shared_internal_rx_lo:
         return
+    mcr = sweep.source.master_clock_rate
     for capture, origin in sequencing.loop_capture_origins(sweep, source_id).items():
-        frequency = getattr(capture, 'center_frequency', None)
-        if not isinstance(frequency, tuple) or len(set(frequency)) <= 1:
+        if not isinstance(capture, structs.SoapyCapture):
+            continue
+        frequencies = compute.radio_frequencies(capture, mcr)
+        if len({round(f, 3) for f in frequencies}) <= 1:
             continue
         locations = sequencing.describe_capture_origin(sweep.loops, capture, origin)
         raise SpecValidationError(
-            'Expected one center frequency for all ports, since one internal local '
-            'oscillator tunes every receiver port of the source',
+            f'Expected one frequency requested from the radio for all ports, after '
+            f'`external_lo_frequency`, since one internal local oscillator tunes '
+            f'every receiver port of the source; got {frequencies!r} Hz',
             ('.center_frequency',),
             locations,
         )

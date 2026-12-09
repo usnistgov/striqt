@@ -423,7 +423,7 @@ def test_has_dynamic_range(source, expected):
 # %% SourceTweaks, SoapyTweaks, and tweak_soapy
 
 
-@ss.specs.tweak_soapy(rx_enable_delay=0.35, stream_all_rx_ports=True)
+@ss.specs.tweak_soapy(rx_enable_delay=0.35, shared_internal_rx_lo=True)
 class _TweakedSource(SoapySource, frozen=True, kw_only=True):
     pass
 
@@ -438,11 +438,11 @@ def test_tweak_soapy_sets_the_named_fields_and_inherits_the_others():
     assert defaults == ss.specs.SoapyTweaks()
 
     parent = _TweakedSource.tweaks
-    assert (parent.rx_enable_delay, parent.stream_all_rx_ports) == (0.35, True)
+    assert (parent.rx_enable_delay, parent.shared_internal_rx_lo) == (0.35, True)
     assert parent.transient_holdoff_time == defaults.transient_holdoff_time
 
     child = _TweakedChild.tweaks
-    assert (child.rx_enable_delay, child.stream_all_rx_ports) == (1.4, True)
+    assert (child.rx_enable_delay, child.shared_internal_rx_lo) == (1.4, True)
     assert _TweakedChild(**MCR).tweaks is child
 
 
@@ -462,7 +462,7 @@ def test_tweak_soapy_rejects_an_unknown_name_and_another_class():
     [
         (SoapySource, 'rx_enable_delay'),
         (SoapySource, 'transient_holdoff_time'),
-        (ss.specs.FunctionSource, 'stream_all_rx_ports'),
+        (ss.specs.FunctionSource, 'dynamic_range'),
     ],
     ids=['soapy_tweak', 'shared_tweak_on_soapy', 'shared_tweak_on_function'],
 )
@@ -511,7 +511,6 @@ def test_air_t_specs_declare_the_receiver_tweaks():
         assert tweaks == ss.specs.SoapyTweaks(
             rx_enable_delay=delay,
             transient_holdoff_time=2e-3,
-            stream_all_rx_ports=True,
             shared_internal_rx_lo=True,
             dynamic_range=74,
             dynamic_range_bandwidth=100e6,

@@ -28,7 +28,7 @@ def test_airstack_specs_target_the_gpu_with_retries(subtests):
             assert getattr(ss.bindings, name).schema.source is cls
             assert spec.array_backend == 'cupy'
             assert spec.receive_retries == 3
-            assert spec.tweaks.stream_all_rx_ports is True
+            assert spec.tweaks.shared_internal_rx_lo is True
 
 
 # %% _set_jesd_sysref_delay

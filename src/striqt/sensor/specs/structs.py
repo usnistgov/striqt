@@ -160,7 +160,6 @@ class SourceTweaks(SpecBase, frozen=True, kw_only=True, forbid_unknown_fields=Tr
     """
 
     transient_holdoff_time: types.TransientHoldoffTime = 0
-    stream_all_rx_ports: types.StreamAllRxPorts = False
     dynamic_range: types.DynamicRange = None
     dynamic_range_bandwidth: types.DynamicRangeBandwidth = None
 
@@ -201,6 +200,27 @@ class Source(SpecBase, frozen=True, kw_only=True):
             bursts = msgspec.convert(self.bursts, BurstOptions)
             msgspec.structs.force_setattr(self, 'bursts', bursts)
         super().__post_init__()
+
+    def check_sweep(
+        self,
+        sweep: Sweep[Any, Any, Any, Any],
+        source_id: Optional[str] = None,
+        info: Optional[SourceInfo] = None,
+    ) -> None:
+        """raise if `sweep` breaks a rule of the source class.
+
+        The base implementation accepts every sweep.
+
+        Args:
+            sweep: the sweep with this source as `source`
+            source_id: the hex id of the open source; None when the source is not
+                open
+            info: the device information of the open source; None when the source
+                is not open
+
+        Raises:
+            SpecValidationError: if a subclass rejects `sweep`
+        """
 
     def __init_subclass__(cls, **kwargs: Any) -> None:
         super().__init_subclass__(**kwargs)
@@ -250,6 +270,29 @@ class SoapySource(Source, frozen=True, kw_only=True):
         elif trigger not in registry.signal_trigger:
             registered = {k for k in registry.signal_trigger if isinstance(k, str)}
             raise ValueError(f'signal_trigger must be one of {registered!r}')
+
+    def check_sweep(
+        self,
+        sweep: Sweep[Any, Any, Any, Any],
+        source_id: Optional[str] = None,
+        info: Optional[SourceInfo] = None,
+    ) -> None:
+        """raise if `sweep` breaks the `shared_internal_rx_lo` rule of the source class.
+
+        Args:
+            sweep: the sweep with this source as `source`
+            source_id: selects the `adjust_captures` block applied to the captures,
+                by the hex id of the open source; None selects only ``'defaults'``
+            info: the device information of the open source; has no effect
+
+        Raises:
+            SpecValidationError: with the `shared_internal_rx_lo` tweak, if the
+                frequencies requested from the radio differ between the receiver
+                ports of a capture
+        """
+        from . import action
+
+        action.check_soapy_sweep(sweep, source_id, info)
 
 
 class FunctionSource(Source, kw_only=True, frozen=True):
@@ -1236,9 +1279,3 @@ class SourceInfo(SpecBase, kw_only=True, frozen=True, cache_hash=True):
 
     num_rx_ports: Union[int, None]
     retries: Union[int, None] = None
-
-    def min_port_count(self, tuple_size: int):
-        if self.num_rx_ports is None:
-            return tuple_size
-        else:
-            return self.num_rx_ports

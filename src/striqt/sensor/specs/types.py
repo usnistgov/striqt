@@ -206,10 +206,6 @@ TransientHoldoffTime = Annotated[
     float,
     Meta('time discarded at the start of a stream while the receiver settles', 's'),
 ]
-StreamAllRxPorts = Annotated[
-    Union[bool, None],
-    Meta('True when the device streams every receiver port on each acquisition'),
-]
 DynamicRange = Annotated[
     Optional[float],
     Meta(

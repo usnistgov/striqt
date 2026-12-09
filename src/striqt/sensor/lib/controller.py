@@ -479,8 +479,16 @@ class Controller(Generic[SS, SP, SC, SA, PS, PC]):
     ) -> Controller[SS, SP, SC, SA, PS, PC]:
         self = cast(Controller[SS, SP, SC, SA, PS, PC], object.__new__(cls))
 
+        # the union of the ports in the sweep is not a stream configuration when
+        # the captures cycle through single ports
+        captures = specs.sequencing.loop_captures(spec)
+        if captures:
+            init_rx_ports = specs.captures.ensure_tuple(captures[0].port)
+        else:
+            init_rx_ports = None
+
         config = ControllerConfig(
-            init_rx_ports=specs.captures.get_unique_ports(spec.captures, spec.loops),
+            init_rx_ports=init_rx_ports,
             reuse_iq=spec.options.reuse_iq,
             analysis=spec.analysis,
             format_path=format_path,

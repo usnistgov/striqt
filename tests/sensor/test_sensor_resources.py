@@ -7,11 +7,14 @@ import math
 import os
 from pathlib import Path
 
+import fake_soapy
 import pytest
 from conftest import FAKE_SOAPY_SPEC, assert_source_released
+from sweep_strategies import RECORDING_SOURCE, RecordingSource
 from synthetic_sources import SCALE_ONLY, preset_capture, preset_sweep, tone_sweep
 
 import striqt.sensor as ss
+from striqt.analysis.specs.helpers import SpecValidationError
 
 OFFSETS = (1e6, 2e6)
 
@@ -202,6 +205,40 @@ def test_on_source_opened_is_called_once_with_the_spec_and_id():
         source_id = ss.lib.controller.lookup.id(sweep.source)
         assert res['callbacks'].on_source_opened is on_opened
     assert calls == [(sweep, source_id)]
+
+
+# %% validation with the source id
+
+
+def test_open_validates_the_sweep_with_the_source_id():
+    sweep = tone_sweep(OFFSETS, source=RECORDING_SOURCE)
+    RecordingSource.calls.clear()
+    with ss.open_resources(sweep, None):
+        source_id = ss.lib.controller.lookup.id(sweep.source)
+    assert RecordingSource.calls == [(sweep, source_id, None)]
+
+
+def test_an_adjustment_for_the_open_source_is_validated_at_open(
+    fake_soapy_ext, isolated_lookup, monkeypatch
+):
+    # an `adjust_captures` block is keyed by a hex source id
+    monkeypatch.setattr(fake_soapy, 'HARDWARE_KEY', 'beef')
+    spec = ss.read_yaml_spec(FAKE_SOAPY_SPEC)
+    spec = spec.replace(
+        adjust_captures={'beef': {'lo_shift': 'left'}},
+        sink=spec.sink.replace(path=None),
+    )
+
+    with (
+        pytest.raises(SpecValidationError, match='lo_shift requires host_resample'),
+        ss.open_resources(spec, None),
+    ):
+        pass
+
+    assert_source_released(isolated_lookup, spec)
+
+
+# %% callbacks (bundle)
 
 
 def test_resources_carry_empty_callbacks_by_default():

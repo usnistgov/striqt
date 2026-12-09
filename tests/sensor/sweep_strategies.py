@@ -4,7 +4,7 @@ from __future__ import annotations
 
 import dataclasses
 import functools
-from typing import Optional
+from typing import ClassVar, Optional
 
 import msgspec
 import numpy as np
@@ -28,6 +28,16 @@ class FunctionSourceRated(ss.specs.FunctionSource, kw_only=True, frozen=True):
 
 # `SOURCE` with a declared dynamic range of 40 dB in 15.36 MHz
 SOURCE_RATED = FunctionSourceRated(master_clock_rate=MCR, num_rx_ports=2)
+
+
+class RecordingSource(ss.specs.FunctionSource, kw_only=True, frozen=True):
+    calls: ClassVar[list] = []
+
+    def check_sweep(self, sweep, source_id=None, info=None) -> None:
+        type(self).calls.append((sweep, source_id, info))
+
+
+RECORDING_SOURCE = RecordingSource(master_clock_rate=MCR, num_rx_ports=2)
 CaptureCls = ss.bindings.single_tone.schema.capture
 SweepCls = ss.bindings.single_tone.sensor.sweep_spec_cls
 
@@ -218,6 +228,16 @@ def loop_sets(draw, allow_repeat: bool = True, allow_analysis: bool = True):
 def sweeps(draw, min_captures: int = 1):
     captures = draw(capture_tuples(min_size=min_captures))
     loops = draw(loop_sets())
+
+    if captures:
+        first = ss.specs.captures.ensure_tuple(captures[0].port)
+        if len(first) > 1:
+            captures = tuple(c.replace(port=first) for c in captures)
+        else:
+            captures = tuple(
+                c.replace(port=ss.specs.captures.ensure_tuple(c.port)[0])
+                for c in captures
+            )
 
     # a loop point overwrites its field in every capture, so Sweep rejects captures
     # that disagree on a looped field. capture_kwargs draws those fields freely

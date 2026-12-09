@@ -444,8 +444,8 @@ def test_cli_run_cellular(fake_soapy, tmp_path, monkeypatch):
     rates = derived_sample_rates(spec)
     assert sorted(set(rates)) == [53.76e6, 107.52e6]
     assert ds.sample_rate.values.tolist() == rates
-    assert ds.analysis_bandwidth.values.tolist() == [100e6, 100e6, 40e6]
-    assert ds.port.values.tolist() == [0, 1, 0]
+    assert ds.analysis_bandwidth.values.tolist() == [100e6, 100e6, 40e6, 40e6]
+    assert ds.port.values.tolist() == [0, 1, 0, 1]
     assert set(ds.attrs['cell_channels']) == {'3750 MHz', '3960 MHz'}
 
     enabled = {k for k, v in spec.analysis.to_dict().items() if v is not None}

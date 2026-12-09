@@ -68,20 +68,42 @@ warmup sweep forces `burst=1`. `specs.sequencing.count_acquisitions` is the numb
 acquisitions of one pass; `expand_bursts` repeats each capture `burst` times.
 
 The properties of a radio that are fixed for a source class are in `Source.tweaks`, a
-class-level `specs.SourceTweaks` struct: `transient_holdoff_time`,
-`stream_all_rx_ports`, `dynamic_range`, and `dynamic_range_bandwidth`.
+class-level `specs.SourceTweaks` struct: `transient_holdoff_time`, `dynamic_range`,
+and `dynamic_range_bandwidth`.
 `SoapySource.tweaks` is a `specs.SoapyTweaks`, which adds `rx_enable_delay` and
 `shared_internal_rx_lo`. The tweaks are not spec fields, so a sweep file does not set
 them, and the source code reads `source_spec.tweaks.<name>`. `transport_dtype` is not a
 tweak: it is a field of `SoapySource` that a sweep file may set to `'int16'` or
-`'float32'`, and a class value on the other source specs. With
-`shared_internal_rx_lo`, which the AIR-T specs set, `validate_sweep` rejects a capture
-with different `center_frequency` values on its ports. A
+`'float32'`, and a class value on the other source specs. A
 `SoapySource` subclass sets its tweaks with the class decorator
 `@specs.tweak_soapy(...)`, which takes the `SoapyTweaks` fields as keywords, replaces
 the named fields of the parent class's tweaks, and raises `TypeError` for an unknown
 name. A source subclass that defines a tweaks field name as a class attribute raises
 `TypeError` at class creation.
+
+`specs.action.validate_sweep` runs 8 checks in order: the loops, loop and capture
+collisions, measurement names, bursts, the port sequence, the analysis, the
+conditioning signal path, and last the rules of the source type through the hook
+`sweep.source.check_sweep(sweep, source_id, info)`. The port sequence rule applies to
+every source: each expanded capture has one port (the port may differ between
+captures), or every capture has the same tuple of several ports. `Source.check_sweep`
+does nothing, and `SoapySource.check_sweep` calls `specs.action.check_soapy_sweep`.
+With the `shared_internal_rx_lo` tweak, which the AIR-T specs set, that function
+rejects a capture where `compute.radio_frequencies` differ between ports. The
+frequency requested from the radio for a port is the magnitude of
+`external_lo_frequency` (0 without an external LO) minus `center_frequency` less the
+`lo_offset` of the resampler design, and `SoapySource.arm` and `package_iq` take the
+frequency and the conjugate flag from the same functions. `validate_sweep` runs at
+`Sweep` construction without a source id, and again in `lib/resources.py`
+`_prepare_sweep` once the source is open, with the source id that selects the
+`adjust_captures` block. The second pass passes `info=None`, because the device
+information is probed during the backend setup on another thread.
+
+`RxStream.setup` opens the Soapy stream for exactly the ports of the capture, in the
+order of `capture.port`, and `arm` rebuilds the stream only when the ports differ
+from those of the open stream. `Controller.from_sweep_spec` opens the stream for the
+ports of the first expanded capture. The receive buffer has one row per capture
+port.
 
 ## Actions and runners
 
