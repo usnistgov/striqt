@@ -751,19 +751,18 @@ def _facet_titles(data: xr.DataArray, opts: specs.SharedPlotOptions) -> list[str
     )
 
 
-def _measurand(da: xr.DataArray) -> sa.labels.Measurand:
-    name = None if da.name is None else str(da.name)
-    return sa.labels.measurand_from_attrs(da.attrs, name)
-
-
 def _axis_title(da: xr.DataArray) -> str:
-    """return the `standard_name` of `da` with its units in parentheses."""
-    return sa.labels.quantity_label(_measurand(da), short=True)
+    """return the axis title of `da`, with the units in parentheses.
+
+    The title is the `standard_name` attr when set, otherwise the `long_name` attr
+    when set, otherwise the name of `da` with each ``_`` replaced by a space.
+    """
+    return sa.labels.quantity_label(labels._measurand(da), short=True)
 
 
 def _colorbar_title(da: xr.DataArray) -> str:
     """return the units text of `da` from its attrs, or ``''`` without units."""
-    return sa.labels.units_label(_measurand(da)) or ''
+    return sa.labels.units_label(labels._measurand(da)) or ''
 
 
 def _mpl_to_plotly_colorscale(cmap: str) -> Any:

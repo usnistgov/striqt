@@ -180,6 +180,15 @@ def test_a_quantity_without_units_is_labeled_by_name(ax) -> None:
     assert ax.get_ylabel() == 'fraction'
 
 
+def test_a_dimension_without_a_coordinate_is_labeled_by_name_without_units(ax) -> None:
+    da = xr.DataArray(np.arange(3.0), dims='sample_index', name='power')
+    ax.plot(da.values)
+
+    labels.label_axis('x', da, coord_name='sample_index', ax=ax)
+
+    assert ax.get_xlabel() == 'sample index'
+
+
 def test_which_axis_is_validated(ax) -> None:
     da = xr.DataArray(np.arange(3.0), dims='f', name='fraction')
     with pytest.raises(ValueError, match='which_axis'):

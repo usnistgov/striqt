@@ -194,3 +194,19 @@ def cyclic_statistics(
     """return the (min, mean, max) cyclic channel power of `ds`, or of `make_dataset()`"""
     da = (make_dataset() if ds is None else ds)['cyclic_channel_power']
     return tuple(da.sel(cyclic_statistic=s) for s in ('min', 'mean', 'max'))
+
+
+def positional_array() -> xr.DataArray:
+    """return the power (dBm) on 2 ports at 3 positions of the `sample_index` dimension.
+
+    The `sample_index` dimension has no coordinate. The value at position `i` on port
+    `p` is ``10 * p + i``.
+    """
+    values = 10.0 * np.arange(2)[:, np.newaxis] + np.arange(3)
+    return xr.DataArray(
+        values.astype('float32'),
+        dims=('port', 'sample_index'),
+        coords={'port': [0, 1]},
+        name='toy_power',
+        attrs={'standard_name': 'Toy power', 'units': 'dBm'},
+    )

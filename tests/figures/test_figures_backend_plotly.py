@@ -15,6 +15,7 @@ from figures_datasets import (
     cyclic_mean_dBm,
     cyclic_statistics,
     make_dataset,
+    positional_array,
     predicted_levels_dBm,
 )
 
@@ -222,6 +223,27 @@ def test_reset_clears_the_pending_figures() -> None:
     plotter.reset()
 
     assert plotter.get_plot_data() == []
+
+
+# %% line
+
+
+def test_line_along_a_dimension_without_a_coordinate_is_drawn_against_position() -> (
+    None
+):
+    opts = specs.SharedPlotOptions(
+        col='port', col_label_format='{port}', suptitle_fmt='title'
+    )
+    data = positional_array()
+
+    fig = PlotlyBackend(opts).line(data, x='sample_index')
+
+    assert fig.layout.xaxis.title.text == 'sample index'
+    assert fig.layout.xaxis2.title.text == 'sample index'
+    for port in range(2):
+        (trace,) = facet_traces(fig, port)
+        assert np.array_equal(trace.x, [0, 1, 2])
+        assert np.array_equal(trace.y, data.values[port])
 
 
 # %% validation

@@ -140,6 +140,20 @@ def _coords_to_dicts(
     return result
 
 
+def _measurand(
+    target: typing.Union[xr.DataArray, xr.Dataset],
+) -> sa.labels.Measurand:
+    """return the `Measurand` named by the attrs and the name of `target`.
+
+    The name of the `Measurand` is the name of `target` with each ``_`` replaced by
+    a space, or ``''`` for a `Dataset`.
+    """
+    name = getattr(target, 'name', None)
+    if name is not None:
+        name = str(name).replace('_', ' ')
+    return sa.labels.measurand_from_attrs(target.attrs, name)
+
+
 def _get_fig_center_x(fig: matplotlib.figure.Figure) -> float:
     left = math.inf
     right = -math.inf
@@ -179,33 +193,34 @@ def label_axis(
 ) -> None:
     """label an axis with the quantity and units named by the attrs of `ax_data`.
 
-    The label text is `striqt.analysis.labels.quantity_label` of the attrs. With a
-    `units` attr, an `EngFormatter` with one SI prefix is set on each target axis.
-    The prefix is `striqt.waveform.units.si_prefix` of the extent of the finite
-    values, and is fixed for the axis. The prefixed units are in every tick label
-    with `tick_units` True, or in the axis label with `tick_units` False, never in
-    both. A label is set with or without finite values. The xarray plot unit label
-    format is changed process-wide to ``'Label (units)'``.
+    The label text is `striqt.analysis.labels.quantity_label` of the attrs. An array
+    without a `standard_name` or `long_name` attr is labeled by its name with each
+    ``_`` replaced by a space. With a `units` attr, an `EngFormatter` with one SI
+    prefix is set on each target axis. The prefix is
+    `striqt.waveform.units.si_prefix` of the extent of the finite values, and is
+    fixed for the axis. A label is set with or without finite values. The xarray
+    plot unit label format is changed process-wide to ``'Label (units)'``.
 
     Args:
-        which_axis: ``'x'``, ``'y'``, or ``'colorbar'``; the colorbar axis is the
-            first colorbar of the figure
+        which_axis: ``'x'``, ``'y'``, or ``'colorbar'``; with `ax` None, the
+            colorbar axis is the first colorbar of the figure
         ax_data: the array with the attrs that name the quantity and the values that
             select the prefix
-        coord_name: a coordinate of `ax_data` that supplies the attrs and values
-            instead, or None
-        tick_units: True places the prefixed units in each tick label and False in
-            the axis label; ``'auto'`` is True for a `units` attr of 1 or 2 characters
-        short: True labels with `standard_name`; False labels with `long_name` when
-            the attrs set one
-        ax: the axes, or list of axes, to label; None labels the current axes, or
+        coord_name: a coordinate of `ax_data` that supplies the attrs and the
+            values; None selects `ax_data`
+        tick_units: with True, the prefixed units are in each tick label, and with
+            False, in the axis label; ``'auto'`` selects True for a `units` attr
+            of 1 or 2 characters
+        short: with True, the label is the `standard_name` attr when set, and with
+            False, the `long_name` attr when set
+        ax: the axes, or list of axes, to label; None selects the current axes, or
             every axes of `fig` when `fig` is given
-        fig: when given with `ax` None, an x or y label is set once as a figure
-            super-label and the per-axes labels are hidden
+        fig: when given, an x or y label is set once as a figure super-label and
+            the per-axes labels are hidden
 
     Raises:
-        ValueError: if `which_axis` is not one of the 3 values, if a colorbar is
-            requested and the figure has none, or if there are no axes to label
+        ValueError: if `which_axis` is not one of the 3 values, or if a colorbar
+            is requested with `ax` None and the figure has none
     """
 
     import matplotlib.pyplot as plt
@@ -218,7 +233,7 @@ def label_axis(
         raise ValueError("which_axis must be one of 'x', 'y', 'colorbar'")
 
     target = ax_data if coord_name is None else ax_data[coord_name]
-    m = sa.labels.measurand_from_attrs(target.attrs, getattr(target, 'name', None))
+    m = _measurand(target)
 
     if tick_units == 'auto':
         tick_units = len(m.units or '') in (1, 2)

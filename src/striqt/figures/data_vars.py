@@ -33,13 +33,10 @@ if _typing.TYPE_CHECKING:
 _data_plots: dict[str, _DataVariablePlotter] = {}
 
 
-def _coord_names(spec_type: type[sa.specs.Analysis]) -> tuple[str, ...]:
-    """return the coordinate names of the measurement registered for `spec_type`.
-
-    The order is that of `coord_factories` in the registry entry.
-    """
-    factories = _sa_register.registry.measurements[spec_type].coord_factories
-    return tuple(_sa_register.registry.coordinates[f].name for f in factories)
+def _measurement_dims(spec_type: type[sa.specs.Analysis]) -> tuple[str, ...]:
+    """return the dimension names, after `port`, of the measurement for `spec_type`."""
+    info = _sa_register.registry.measurements[spec_type]
+    return sa.dataarrays.measurement_dims(info)
 
 
 def _register_data_var_plot(func: _TVP) -> _TVP:
@@ -381,7 +378,7 @@ def power_spectral_density(
         the path of the figure file, or `None` when the backend writes no file
     """
     name = sa.measurements.power_spectral_density.__name__
-    _, x = _coord_names(sa.specs.PowerSpectralDensity)
+    _, x = _measurement_dims(sa.specs.PowerSpectralDensity)
     # a store may name these 'persistence_spectrum' and 'persistence_statistics'
     if name not in data.data_vars and 'persistence_spectrum' in data.data_vars:
         name = 'persistence_spectrum'
@@ -410,7 +407,7 @@ def spectrogram(data: _DS, plotter: _PlotBackend, noise_line: bool = True) -> No
             variable; nothing is marked without `system_noise`
     """
     name = sa.measurements.spectrogram.__name__
-    x, y = _coord_names(sa.specs.Spectrogram)
+    x, y = _measurement_dims(sa.specs.Spectrogram)
     sub = data[name].dropna(y)
     vmin = util.system_noise_floor(data, name, 6)
     grid = plotter.heatmap(sub, x=x, y=y, vmin=vmin, vstep=2)
