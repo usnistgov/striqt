@@ -166,9 +166,7 @@ class TestChannelPowerTimeSeries:
     def test_absolute_level_is_the_amplitude_in_dBm(self, power):
         amplitude = np.float32(10 ** (power / 20))
         x = testing.tone(DURATION, FS, frequency=1e5) * amplitude
-        da = cpts(
-            sa.AcquiredIQ(x, capture(), power_units='mW', input_resolution_bits=None)
-        )
+        da = cpts(sa.AcquiredIQ(x, capture(), power_units='mW', dynamic_range_dB=None))
 
         assert da.attrs['units'] == 'dBm'
         tol = tolerance(CPTS_SPEC)

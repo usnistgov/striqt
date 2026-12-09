@@ -24,6 +24,15 @@ class FunctionSource16Bit(ss.specs.FunctionSource, kw_only=True, frozen=True):
 
 # `SOURCE` with a declared converter resolution of 16 bits
 SOURCE_16_BIT = FunctionSource16Bit(master_clock_rate=MCR, num_rx_ports=2)
+
+
+class FunctionSourceRated(ss.specs.FunctionSource, kw_only=True, frozen=True):
+    dynamic_range = 40
+    dynamic_range_bandwidth = 15.36e6
+
+
+# `SOURCE` with a declared dynamic range of 40 dB in 15.36 MHz
+SOURCE_RATED = FunctionSourceRated(master_clock_rate=MCR, num_rx_ports=2)
 CaptureCls = ss.bindings.single_tone.schema.capture
 SweepCls = ss.bindings.single_tone.sensor.sweep_spec_cls
 

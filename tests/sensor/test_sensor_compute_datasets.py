@@ -13,7 +13,13 @@ import numpy as np
 import pytest
 from numeric_checks import assert_close, elementwise_rtol
 from soapy_factories import soapy_capture
-from sweep_strategies import SOURCE, SOURCE_16_BIT, air_sweep, make_delayed
+from sweep_strategies import (
+    SOURCE,
+    SOURCE_16_BIT,
+    SOURCE_RATED,
+    air_sweep,
+    make_delayed,
+)
 from synthetic_sources import (
     ANALYSIS,
     IQ_ONLY,
@@ -626,6 +632,12 @@ def test_sweep_template_rejects_a_length_only_dim_shared_at_2_lengths(
 
 ROUNDING_CASES = {
     'declared_resolution': (SOURCE_16_BIT, {}, ['iq_waveform']),
+    'class_dynamic_range': (SOURCE_RATED, {}, ['iq_waveform']),
+    'class_dynamic_range_margin_disabled': (
+        SOURCE_RATED,
+        {'resolution_margin': None},
+        [],
+    ),
     'margin_disabled': (SOURCE_16_BIT, {'resolution_margin': None}, []),
     'no_resolution': (SOURCE, {}, []),
 }

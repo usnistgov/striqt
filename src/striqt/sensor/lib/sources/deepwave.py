@@ -20,8 +20,9 @@ class Air7101BSourceSpec(specs.SoapySource, kw_only=True, frozen=True):
     rx_enable_delay = 0.35
     transient_holdoff_time = 2e-3
     stream_all_rx_ports = True
-    # the AIR7101 user guide (docs.deepwave.ai) states a 16-bit receive ADC
-    input_resolution_bits = 16
+    # `dynamic_range` (dB) is estimated from lab tests of the receiver
+    dynamic_range = 74
+    dynamic_range_bandwidth = 100e6
 
 
 class Air7201BSourceSpec(specs.SoapySource, kw_only=True, frozen=True):
@@ -32,8 +33,9 @@ class Air7201BSourceSpec(specs.SoapySource, kw_only=True, frozen=True):
     rx_enable_delay = 0.35
     transient_holdoff_time = 2e-3
     stream_all_rx_ports = True
-    # the AIR7201 user guide (docs.deepwave.ai) states a 16-bit receive ADC
-    input_resolution_bits = 16
+    # `dynamic_range` (dB) is estimated from lab tests of the receiver
+    dynamic_range = 74
+    dynamic_range_bandwidth = 100e6
 
 
 class Air8201BSourceSpec(specs.SoapySource, kw_only=True, frozen=True):
@@ -44,8 +46,9 @@ class Air8201BSourceSpec(specs.SoapySource, kw_only=True, frozen=True):
     rx_enable_delay = 1.4
     transient_holdoff_time = 2e-3
     stream_all_rx_ports = True
-    # the AIR8201 user guide (docs.deepwave.ai) states a 16-bit receive ADC
-    input_resolution_bits = 16
+    # `dynamic_range` (dB) is estimated from lab tests of the receiver
+    dynamic_range = 74
+    dynamic_range_bandwidth = 100e6
 
 
 class Airstack1Source(soapy.SoapySource):

@@ -82,9 +82,10 @@ class AcquiredIQ:
     power_units: sw.units.PowerUnits
     """the unit of the squared magnitude of `x`: ``'mW'`` when calibrated, ``'FS'``
     for full scale, ``'a.u.'`` for arbitrary units"""
-    input_resolution_bits: typing.Optional[int]
-    """the resolution (in bits) of the converter that sampled `x`; None when not
-    known, which disables the mantissa rounding of measurement outputs"""
+    dynamic_range_dB: typing.Optional[float]
+    """the ratio (dB) of the largest sample power of `x` to the noise power in the
+    capture bandwidth; None when not known, which disables the mantissa rounding of
+    measurement outputs"""
 
     @cached_property
     def preprocess(self) -> Preprocessor:
@@ -223,30 +224,30 @@ def measurement_dims(info: register.AnalysisInfo) -> tuple[str, ...]:
 
 
 def output_mantissa_bits(
-    spec: specs.Analysis, input_resolution_bits: int | None
+    spec: specs.Analysis, dynamic_range_dB: float | None
 ) -> int | None:
     """return the number of float32 mantissa bits kept by a measurement run with `spec`.
 
-    The quantization SNR of an ideal converter with `input_resolution_bits` bits is
-    ``6.02 * bits + 1.76`` dB. The rounding SNR with `count` kept mantissa bits is
-    at least ``6.02 * count + 10.79`` dB. The returned count is the smallest count
-    with a rounding SNR bound that exceeds the quantization SNR by the
-    `resolution_margin` (in dB) of `spec`. The return value is None when `spec`
-    has no `resolution_margin` field, when the field is None, or when the count
-    is 23 or more.
+    The rounding SNR with `count` kept mantissa bits is at least
+    ``6.02 * count + 10.79`` dB. The returned count is the smallest count with a
+    rounding SNR bound that exceeds `dynamic_range_dB` by the `resolution_margin`
+    (in dB) of `spec`. The return value is None when `spec` has no
+    `resolution_margin` field, when the field is None, or when the count is 23 or
+    more.
 
     Args:
         spec: the measurement parameters with the `resolution_margin` field
-        input_resolution_bits: the resolution (in bits) of the converter that
-            sampled the acquisition; None selects no rounding
+        dynamic_range_dB: the ratio (dB) of the largest sample power of the
+            acquisition to the noise power in the capture bandwidth; None selects
+            no rounding
 
     Returns:
         the kept mantissa bits, from 1 to 22, or None when the values are not rounded
     """
     margin = getattr(spec, 'resolution_margin', None)
-    if margin is None or input_resolution_bits is None:
+    if margin is None or dynamic_range_dB is None:
         return None
-    keepbits = math.ceil(input_resolution_bits + (margin + 1.76 - 10.79) / 6.02)
+    keepbits = math.ceil((dynamic_range_dB + margin - 10.79) / 6.02)
     if keepbits >= 23:
         return None
     return max(keepbits, 1)

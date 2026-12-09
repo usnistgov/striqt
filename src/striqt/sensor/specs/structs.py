@@ -6,6 +6,7 @@ msgspec resolves the field annotations at runtime. Field types are written as
 
 from __future__ import annotations as __
 
+import math
 import warnings
 from typing import (
     TYPE_CHECKING,
@@ -179,6 +180,8 @@ class Source(SpecBase, frozen=True, kw_only=True):
     stream_all_rx_ports: ClassVar[Union[bool, None]] = False
     transport_dtype: ClassVar[types.TransportDType] = 'float32'
     input_resolution_bits: ClassVar[Optional[int]] = None
+    dynamic_range: ClassVar[Optional[float]] = None
+    dynamic_range_bandwidth: ClassVar[Optional[float]] = None
 
 
 class SoapySource(Source, frozen=True, kw_only=True):
@@ -302,6 +305,80 @@ def source_resolution_bits(source: Source) -> Optional[int]:
         return source.input_resolution_bits
     if source.transport_dtype == 'int16':
         return 16
+    return None
+
+
+def has_dynamic_range(source: Source) -> bool:
+    """return whether `capture_dynamic_range` can return a value for `source`.
+
+    Returns:
+        True when the class of `source` sets `dynamic_range` and
+        `dynamic_range_bandwidth`, when `source_resolution_bits` returns a bit
+        count, or when `source` has a `calibration` that is not None
+    """
+    if source.dynamic_range is not None and source.dynamic_range_bandwidth is not None:
+        return True
+    if source_resolution_bits(source) is not None:
+        return True
+    return getattr(source, 'calibration', None) is not None
+
+
+def capture_dynamic_range(
+    source: Source,
+    capture: sa.specs.Capture,
+    *,
+    power_scale: Any = None,
+    system_noise: Any = None,
+) -> Optional[float]:
+    """return the dynamic range (in dB) of the acquisition of `capture` from `source`.
+
+    The dynamic range is the ratio of the largest IQ sample power to the noise
+    power in the capture bandwidth. The capture bandwidth is `capture.analysis_bandwidth`
+    when finite and `capture.sample_rate` otherwise. The return value is selected
+    by the first of 4 rules that applies:
+
+    - `power_scale` and `system_noise` are given: the ratio of ``2 * power_scale``
+      to the noise power in the capture bandwidth, at the port with the largest
+      ratio
+    - the class of `source` sets `dynamic_range` and `dynamic_range_bandwidth`:
+      `dynamic_range`, scaled by the ratio of `dynamic_range_bandwidth` to the
+      capture bandwidth
+    - `source_resolution_bits` returns a bit count: the quantization SNR
+      ``6.02 * bits + 1.76`` of an ideal converter
+    - otherwise: None
+
+    Args:
+        source: the source spec with the class attributes `dynamic_range`,
+            `dynamic_range_bandwidth`, `input_resolution_bits`, and `transport_dtype`
+        capture: the capture with the `sample_rate` and `analysis_bandwidth`
+        power_scale: the calibrated power (in mW) of an IQ sample of unit magnitude,
+            one value per port or a scalar; None when the source is not calibrated
+        system_noise: the input-referred noise power density (in dBm/Hz), one value
+            per port or a scalar; None when the source is not calibrated
+
+    Returns:
+        the dynamic range in dB, or None when no rule applies
+    """
+    if math.isfinite(capture.analysis_bandwidth):
+        bandwidth = capture.analysis_bandwidth
+    else:
+        bandwidth = capture.sample_rate
+
+    if power_scale is not None and system_noise is not None:
+        import numpy as np
+
+        full_scale = 10 * np.log10(2 * np.asarray(power_scale, dtype='float64'))
+        noise = np.asarray(system_noise, dtype='float64') + 10 * math.log10(bandwidth)
+        return float(np.max(full_scale - noise))
+
+    if source.dynamic_range is not None and source.dynamic_range_bandwidth is not None:
+        scale = source.dynamic_range_bandwidth / bandwidth
+        return source.dynamic_range + 10 * math.log10(scale)
+
+    bits = source_resolution_bits(source)
+    if bits is not None:
+        return 6.02 * bits + 1.76
+
     return None
 
 

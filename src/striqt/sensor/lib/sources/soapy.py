@@ -202,7 +202,24 @@ def _probe_channel(
     )
 
 
-def _assign_iq_calibration(iq: specs.AcquiredIQ):
+def _assign_iq_calibration(iq: specs.AcquiredIQ) -> None:
+    """set the calibration values on `iq`, in place.
+
+    The 3 values are set when `iq.source_spec.calibration` is not None:
+
+    - `voltage_scale`: the factor that scales the transport samples to the square
+      root of mW, one value per receiver port
+    - ``extra_data['system_noise']``: the input-referred noise power density
+      (dBm/Hz), one value per receiver port
+    - `dynamic_range_dB`: the return value of `specs.structs.capture_dynamic_range`
+      for the calibrated power at full scale and the noise power density
+
+    Raises:
+        KeyError: if the calibration grid lacks the receiver port, gain, LO shift,
+            backend sample rate, or analysis bandwidth of `iq.capture`
+        ValueError: if a center frequency of `iq.capture` is outside the calibrated
+            range
+    """
     from ..compute.cal_lookups import lookup_power_correction, lookup_system_noise_power
 
     assert isinstance(iq.capture, specs.SoapyCapture)
@@ -215,12 +232,20 @@ def _assign_iq_calibration(iq: specs.AcquiredIQ):
         'format_path': iq.format_path,
     }
 
-    # calibration data
     power_scale = lookup_power_correction(**kwargs, xp=xp)
-    if power_scale is not None:
-        voltage_scale = buffers.get_dtype_scale(iq.source_spec.transport_dtype)
-        iq.voltage_scale = voltage_scale * (power_scale**0.5)
-        iq.extra_data['system_noise'] = lookup_system_noise_power(**kwargs)
+    if power_scale is None:
+        return
+
+    voltage_scale = buffers.get_dtype_scale(iq.source_spec.transport_dtype)
+    iq.voltage_scale = voltage_scale * (power_scale**0.5)
+    system_noise = lookup_system_noise_power(**kwargs)
+    iq.extra_data['system_noise'] = system_noise
+
+    if sw.is_cupy_array(power_scale):
+        power_scale = power_scale.get()
+    iq.dynamic_range_dB = specs.structs.capture_dynamic_range(
+        iq.source_spec, iq.capture, power_scale=power_scale, system_noise=system_noise
+    )
 
 
 def probe_soapy_info(device: SoapySDR.Device, retries: int | None = None) -> SoapyInfo:

@@ -127,9 +127,7 @@ def test_the_wrapper_hands_the_body_the_preprocessed_array():
         prefer_filtered=False, prefer_aligned=True
     )
     x = np.arange(8, dtype='complex64').reshape(1, 8)
-    iq = RecordingIQ(
-        x=x, capture=CAPTURE, power_units='a.u.', input_resolution_bits=None
-    )
+    iq = RecordingIQ(x=x, capture=CAPTURE, power_units='a.u.', dynamic_range_dB=None)
 
     toy(iq, CAPTURE, as_xarray=False)
 
@@ -544,9 +542,7 @@ def measure(spec, as_xarray):
     x = sa.testing.tone(
         CONTRACT_CAPTURE.duration, CONTRACT_CAPTURE.sample_rate, ports=ports
     )
-    iq = sa.AcquiredIQ(
-        x, CONTRACT_CAPTURE, power_units='mW', input_resolution_bits=None
-    )
+    iq = sa.AcquiredIQ(x, CONTRACT_CAPTURE, power_units='mW', dynamic_range_dB=None)
     return info, info.func(iq, CONTRACT_CAPTURE, as_xarray=as_xarray, **spec.to_dict())
 
 
@@ -1029,12 +1025,12 @@ def build_rounding_toy(spec_type):
     return toy, body_attrs
 
 
-def rounding_iq(input_resolution_bits=12):
+def rounding_iq(dynamic_range_dB=74):
     return sa.AcquiredIQ(
         x=ROUNDING_X,
         capture=CAPTURE,
         power_units='a.u.',
-        input_resolution_bits=input_resolution_bits,
+        dynamic_range_dB=dynamic_range_dB,
     )
 
 
@@ -1059,23 +1055,21 @@ def test_a_spec_with_a_resolution_margin_rounds_the_output(as_xarray):
 
 
 @pytest.mark.parametrize(
-    ('spec_type', 'input_resolution_bits', 'kwargs'),
+    ('spec_type', 'dynamic_range_dB', 'kwargs'),
     [
-        (ToySpec, 12, {}),
+        (ToySpec, 74, {}),
         (MarginToySpec, None, {}),
-        (MarginToySpec, 12, {'resolution_margin': None}),
+        (MarginToySpec, 74, {'resolution_margin': None}),
     ],
-    ids=['spec_without_the_field', 'no_input_resolution', 'no_margin'],
+    ids=['spec_without_the_field', 'no_dynamic_range', 'no_margin'],
 )
 @pytest.mark.usefixtures('isolated_analysis_registry')
-def test_the_output_is_not_rounded_without_a_margin_or_a_resolution(
-    spec_type, input_resolution_bits, kwargs
+def test_the_output_is_not_rounded_without_a_margin_or_a_dynamic_range(
+    spec_type, dynamic_range_dB, kwargs
 ):
     toy, _ = build_rounding_toy(spec_type)
 
-    data, attrs = toy(
-        rounding_iq(input_resolution_bits), CAPTURE, as_xarray=False, **kwargs
-    )
+    data, attrs = toy(rounding_iq(dynamic_range_dB), CAPTURE, as_xarray=False, **kwargs)
 
     assert data is ROUNDING_X
     assert attrs == {'extra': 1}

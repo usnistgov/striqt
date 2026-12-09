@@ -230,7 +230,7 @@ def build_acquired_iq(x, capture, source=SOURCE, *, info=None, power_units='mW')
         x=x,
         capture=capture,
         power_units=power_units,
-        input_resolution_bits=None,
+        dynamic_range_dB=None,
         info=ss.specs.AcquisitionInfo() if info is None else info,
         extra_data={},
         source_spec=source,

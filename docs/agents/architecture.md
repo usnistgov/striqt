@@ -218,13 +218,16 @@ Four registry features matter when reading a measurement module.
 - **Mantissa rounding (`resolution_margin`).** The registry wrapper rounds the output
   of a measurement to a limited number of float32 mantissa bits when the spec has a
   `resolution_margin` field (in dB) that is not None and `iq` is an `AcquiredIQ`
-  with `input_resolution_bits`, the resolution of the converter that the source
-  declares. `dataarrays.output_mantissa_bits` returns the kept bit count,
-  `sw.round_mantissa` rounds the array for all 3 `as_xarray` modes, and the wrapper
-  sets the `mantissa_bits` attr to the count. `specs.IQWaveform` is the only builtin
-  spec with the field, so the stored `iq_waveform` compresses on disk and the other
-  measurements are not rounded; a bare array, or an `input_resolution_bits` of None,
-  is not rounded.
+  with an `AcquiredIQ.dynamic_range_dB` that is not None. `dynamic_range_dB` is the
+  ratio (in dB) of the largest sample power to the noise power in the capture
+  bandwidth. `dataarrays.output_mantissa_bits` returns the kept bit count,
+  `ceil((dynamic_range_dB + resolution_margin - 10.79) / 6.02)`, at least 1, because
+  the rounding SNR with `count` kept bits is at least `6.02 * count + 10.79` dB. A
+  count of 23 or more selects no rounding. `sw.round_mantissa` rounds the array for
+  all 3 `as_xarray` modes, and the wrapper sets the `mantissa_bits` attr to the
+  count. `specs.IQWaveform` is the only builtin spec with the field, so the stored
+  `iq_waveform` compresses on disk and the other measurements are not rounded. A
+  bare array, or an `AcquiredIQ` with a `dynamic_range_dB` of None, is not rounded.
 - **`register.signal_trigger`.** The decorator registers
   a measurement as a start-of-waveform detector. `Trigger` runs the measurement
   with `as_xarray=False`. The sensor uses the returned lags to align captures when a

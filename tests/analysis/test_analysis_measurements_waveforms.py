@@ -62,26 +62,26 @@ class TestIqWaveform:
         assert 'iq_index' not in da.coords
 
     @pytest.mark.parametrize(
-        ('input_resolution_bits', 'spec_kws'),
+        ('dynamic_range_dB', 'spec_kws'),
         [
             ('bare', {}),
             (None, {}),
-            (12, {'resolution_margin': None}),
+            (74, {'resolution_margin': None}),
         ],
-        ids=['bare_array', 'no_input_resolution', 'no_margin'],
+        ids=['bare_array', 'no_dynamic_range', 'no_margin'],
     )
-    def test_values_are_exact_without_a_resolution_or_a_margin(
-        self, input_resolution_bits, spec_kws
+    def test_values_are_exact_without_a_dynamic_range_or_a_margin(
+        self, dynamic_range_dB, spec_kws
     ):
         x = self.waveform()
-        if input_resolution_bits == 'bare':
+        if dynamic_range_dB == 'bare':
             iq = x
         else:
             iq = sa.AcquiredIQ(
                 x=x,
                 capture=capture(),
                 power_units='a.u.',
-                input_resolution_bits=input_resolution_bits,
+                dynamic_range_dB=dynamic_range_dB,
             )
         da = sa.measurements.iq_waveform(
             iq, capture(), start_time_sec=2e-5, stop_time_sec=6e-5, **spec_kws
@@ -90,10 +90,10 @@ class TestIqWaveform:
         assert np.array_equal(da.values, x[:, 20:60])
         assert 'mantissa_bits' not in da.attrs
 
-    def test_a_12_bit_acquisition_is_rounded_to_14_mantissa_bits(self):
+    def test_a_74_dB_dynamic_range_is_rounded_to_14_mantissa_bits(self):
         x = self.waveform()
         iq = sa.AcquiredIQ(
-            x=x, capture=capture(), power_units='a.u.', input_resolution_bits=12
+            x=x, capture=capture(), power_units='a.u.', dynamic_range_dB=74
         )
         da = sa.measurements.iq_waveform(
             iq, capture(), start_time_sec=2e-5, stop_time_sec=6e-5
@@ -108,7 +108,7 @@ class TestIqWaveform:
         error = da.values.astype('complex128') - expected.astype('complex128')
         signal = np.mean(np.abs(expected.astype('complex128')) ** 2)
         snr_dB = 10 * np.log10(signal / np.mean(np.abs(error) ** 2))
-        assert snr_dB >= 6.02 * 12 + 1.76 + 20
+        assert snr_dB >= 74 + 20
 
     def test_reversed_window_is_empty(self):
         iq = self.waveform()

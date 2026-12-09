@@ -555,7 +555,7 @@ def test_spectrogram_histogram_bin_coordinate_follows_the_integration_bandwidth(
         sa.testing.tone(HIST_DURATION, HIST_FS),
         HIST_CAPTURE,
         power_units='mW',
-        input_resolution_bits=None,
+        dynamic_range_dB=None,
     )
 
     da = spectrogram_histogram_of(iq, integration_bandwidth=100e3)

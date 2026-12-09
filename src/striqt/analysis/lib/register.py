@@ -485,10 +485,9 @@ def measurement(
     The attrs of the `xarray.DataArray` are merged from the registered attrs, the
     fields of the spec, and then the attrs returned by the function.
 
-    Where `spec_type` has a `resolution_margin` field and `iq` is an `AcquiredIQ`
-    with `input_resolution_bits`, the wrapper rounds the array to the float32
-    mantissa bits counted by `dataarrays.output_mantissa_bits`, and sets the
-    `mantissa_bits` attr to that count.
+    Where `dataarrays.output_mantissa_bits` returns a count for the spec and the
+    `dynamic_range_dB` of `iq`, the wrapper rounds the array to that count of
+    float32 mantissa bits and sets the `mantissa_bits` attr to the count.
 
     The docstring of the wrapper is the docstring of the decorated function with
     5 placeholders filled at registration:
@@ -611,9 +610,7 @@ def measurement(
 
             data, more_attrs = normalize_factory_return(ret, name=func.__name__)
 
-            keepbits = output_mantissa_bits(
-                spec, getattr(iq, 'input_resolution_bits', None)
-            )
+            keepbits = output_mantissa_bits(spec, getattr(iq, 'dynamic_range_dB', None))
             if keepbits is not None:
                 data = sw.round_mantissa(data, keepbits)
                 more_attrs = {**more_attrs, 'mantissa_bits': keepbits}

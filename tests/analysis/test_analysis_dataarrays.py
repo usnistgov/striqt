@@ -54,9 +54,7 @@ def raw_measurement(iq: np.ndarray, name: str) -> np.ndarray:
 
 def test_the_base_preprocessor_returns_x_for_every_preference() -> None:
     x = np.zeros((2, 8), dtype='complex64')
-    iq = sa.AcquiredIQ(
-        x=x, capture=None, power_units='a.u.', input_resolution_bits=None
-    )
+    iq = sa.AcquiredIQ(x=x, capture=None, power_units='a.u.', dynamic_range_dB=None)
     for prefer_filtered in (True, False):
         for prefer_aligned in (True, False):
             out = iq.preprocess(
@@ -70,7 +68,7 @@ def test_a_preprocessor_outliving_its_acquisition_raises() -> None:
         x=np.zeros((2, 8), dtype='complex64'),
         capture=None,
         power_units='a.u.',
-        input_resolution_bits=None,
+        dynamic_range_dB=None,
     )
     preprocess = iq.preprocess
     del iq
@@ -108,9 +106,7 @@ def test_evaluate_by_spec_hands_the_acquisition_to_the_measurement() -> None:
     `preprocess` for the preferences registered with the measurement."""
     capture = sa.specs.Capture(duration=16e-6, sample_rate=1e6)
     x = np.arange(32, dtype='complex64').reshape(2, 16)
-    iq = RecordingIQ(
-        x=x, capture=capture, power_units='a.u.', input_resolution_bits=None
-    )
+    iq = RecordingIQ(x=x, capture=capture, power_units='a.u.', dynamic_range_dB=None)
     spec = sa.specs.BuiltinAnalyses(iq_waveform=sa.specs.IQWaveform())
     options = sa.EvaluationOptions(as_xarray='delayed')
 
@@ -206,7 +202,7 @@ def units_by_power_units(power_units_x: np.ndarray) -> dict[str, dict[str, str]]
             power_units_x,
             POWER_UNITS_CAPTURE,
             power_units=power_units,
-            input_resolution_bits=None,
+            dynamic_range_dB=None,
         )
         results[power_units] = units_of(iq)
     results['bare'] = units_of(power_units_x)
@@ -248,7 +244,7 @@ def test_to_xarray_leaves_the_delayed_attrs_as_the_form(
     """the attrs that a measurement body returns keep the form token after the
     DataArray is built in a family."""
     iq = sa.AcquiredIQ(
-        power_units_x, POWER_UNITS_CAPTURE, power_units='FS', input_resolution_bits=None
+        power_units_x, POWER_UNITS_CAPTURE, power_units='FS', dynamic_range_dB=None
     )
     results = sa.analyze_by_spec(
         iq, POWER_UNITS_GROUP, POWER_UNITS_CAPTURE, options(as_xarray='delayed')
@@ -263,7 +259,7 @@ def test_to_xarray_leaves_the_delayed_attrs_as_the_form(
 
 def test_compute_keeps_the_power_units(power_units_x: np.ndarray) -> None:
     iq = sa.AcquiredIQ(
-        power_units_x, POWER_UNITS_CAPTURE, power_units='FS', input_resolution_bits=None
+        power_units_x, POWER_UNITS_CAPTURE, power_units='FS', dynamic_range_dB=None
     )
     results = sa.dataarrays.evaluate_by_spec(
         iq, GROUP, POWER_UNITS_CAPTURE, options(as_xarray='delayed', block_each=False)
@@ -296,53 +292,52 @@ def test_measurement_attrs_layers_and_resolves_the_form():
 # %% output_mantissa_bits
 
 
-def quantization_snr_dB(bits: int) -> float:
-    return 6.02 * bits + 1.76
-
-
 def rounding_snr_dB(keepbits: int) -> float:
     return 6.02 * keepbits + 10.79
 
 
+# The rounding SNR bound is 64.97 dB at 9 kept bits, 83.03 dB at 12, 95.07 dB at 14,
+# 101.09 dB at 15, 143.23 dB at 22, and 149.25 dB at 23.
 @pytest.mark.parametrize(
-    ('bits', 'margin', 'expected'),
+    ('dynamic_range_dB', 'margin', 'expected'),
     [
-        (8, 20, 10),
-        (12, 20, 14),
-        (16, 20, 18),
-        (12, 0, 11),
-        (16, 44, 22),
+        (61, 20, 12),
+        (74, 20, 14),
+        (76, 20, 15),
+        (61, 0, 9),
+        (120, 20, 22),
     ],
-    ids=['8_bit', '12_bit', '16_bit', 'zero_margin', 'last_count_below_float32'],
+    ids=['61_dB', '74_dB', '76_dB', 'zero_margin', 'last_count_below_float32'],
 )
 def test_output_mantissa_bits_is_the_smallest_count_that_meets_the_margin(
-    bits: int, margin: float, expected: int
+    dynamic_range_dB: float, margin: float, expected: int
 ) -> None:
     spec = sa.specs.IQWaveform(resolution_margin=margin)
-    keepbits = sa.dataarrays.output_mantissa_bits(spec, bits)
+    keepbits = sa.dataarrays.output_mantissa_bits(spec, dynamic_range_dB)
 
     assert keepbits == expected
-    required = quantization_snr_dB(bits) + margin
+    required = dynamic_range_dB + margin
     assert rounding_snr_dB(keepbits) >= required
     assert rounding_snr_dB(keepbits - 1) < required
 
 
 def test_output_mantissa_bits_defaults_to_a_20_dB_margin() -> None:
-    assert sa.dataarrays.output_mantissa_bits(sa.specs.IQWaveform(), 12) == 14
+    assert sa.dataarrays.output_mantissa_bits(sa.specs.IQWaveform(), 61) == 12
 
 
+# A required rounding SNR of 144 dB exceeds the 143.23 dB bound at 22 kept bits.
 @pytest.mark.parametrize(
-    ('spec', 'bits'),
+    ('spec', 'dynamic_range_dB'),
     [
         (sa.specs.IQWaveform(), None),
-        (sa.specs.IQWaveform(resolution_margin=None), 12),
-        (sa.specs.ChannelPowerTimeSeries(detector_period=1e-4), 12),
-        (sa.specs.IQWaveform(), 21),
-        (sa.specs.IQWaveform(resolution_margin=50), 16),
-        (sa.specs.IQWaveform(), 32),
+        (sa.specs.IQWaveform(resolution_margin=None), 61),
+        (sa.specs.ChannelPowerTimeSeries(detector_period=1e-4), 61),
+        (sa.specs.IQWaveform(), 124),
+        (sa.specs.IQWaveform(resolution_margin=50), 94),
+        (sa.specs.IQWaveform(), 200),
     ],
     ids=[
-        'no_input_resolution',
+        'no_dynamic_range',
         'no_margin',
         'spec_without_the_field',
         '23_bits_at_the_default_margin',
@@ -351,9 +346,9 @@ def test_output_mantissa_bits_defaults_to_a_20_dB_margin() -> None:
     ],
 )
 def test_output_mantissa_bits_is_none_without_rounding(
-    spec: sa.specs.Analysis, bits: int | None
+    spec: sa.specs.Analysis, dynamic_range_dB: float | None
 ) -> None:
-    assert sa.dataarrays.output_mantissa_bits(spec, bits) is None
+    assert sa.dataarrays.output_mantissa_bits(spec, dynamic_range_dB) is None
 
 
 def test_output_mantissa_bits_is_at_least_one() -> None:

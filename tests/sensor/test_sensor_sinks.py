@@ -13,7 +13,12 @@ from pathlib import Path
 import numpy as np
 import pytest
 from conftest import FAKE_SOAPY_SPEC
-from sweep_strategies import SOURCE, SOURCE_16_BIT, make_cellular_sweep
+from sweep_strategies import (
+    SOURCE,
+    SOURCE_16_BIT,
+    SOURCE_RATED,
+    make_cellular_sweep,
+)
 from synthetic_sources import (
     IQ_ONLY,
     ONE_PORT,
@@ -120,11 +125,11 @@ def test_zarr_capture_sink_store_equals_the_concatenated_captures(tmp_path):
     assert dict(stored.iq_waveform.attrs) == json_attrs(expected.iq_waveform.attrs)
 
 
-def noise_zarr_sweep(path, source, **iq_kws):
+def noise_zarr_sweep(path, source, capture_kws=(), **iq_kws):
     analysis = IQ_ONLY.replace(iq_waveform=sa.specs.IQWaveform(**iq_kws))
     return preset_sweep(
         'noise',
-        [preset_capture('noise', **ONE_PORT)],
+        [preset_capture('noise', **{**ONE_PORT, **dict(capture_kws)})],
         analysis=analysis,
         source=source,
         sink=ss.specs.ZarrSink(path=str(path)),
@@ -157,6 +162,7 @@ def chunk_bytes(path, name):
 
 ROUNDING_CASES = {
     'declared_resolution': (SOURCE_16_BIT, {}, ('zstd', 1, 'bitshuffle')),
+    'class_dynamic_range': (SOURCE_RATED, {}, ('zstd', 1, 'bitshuffle')),
     'margin_disabled': (SOURCE_16_BIT, {'resolution_margin': None}, None),
     'no_resolution': (SOURCE, {}, None),
 }
@@ -177,17 +183,35 @@ def test_zarr_capture_sink_codec_follows_the_output_rounding(
     np.testing.assert_array_equal(stored.iq_waveform.values, result.iq_waveform.values)
 
 
-def test_zarr_capture_sink_stores_a_rounded_noise_waveform_in_fewer_bytes(tmp_path):
-    sweep = noise_zarr_sweep(tmp_path / 'out.zarr', SOURCE_16_BIT)
+# (source, capture fields, dynamic range in dB, kept mantissa bits). The kept bits
+# are ceil((dynamic range + 20 - 10.79) / 6.02) at the default 20 dB margin.
+ROUNDED_NOISE_CASES = {
+    # 6.02 * 16 + 1.76 = 98.08 dB, so ceil(17.82)
+    '16_bit': (SOURCE_16_BIT, {}, 98.08, 18),
+    'rated_bandwidth': (SOURCE_RATED, {}, 40.0, 9),
+    # 40 + 10*log10(15.36 / 3.84) = 46.02 dB, so ceil(9.17)
+    'quarter_bandwidth': (SOURCE_RATED, {'analysis_bandwidth': 3.84e6}, 46.02, 10),
+}
+
+
+@pytest.mark.parametrize(
+    ('source', 'capture_kws', 'dynamic_range_dB', 'keepbits'),
+    ROUNDED_NOISE_CASES.values(),
+    ids=list(ROUNDED_NOISE_CASES),
+)
+def test_zarr_capture_sink_stores_a_rounded_noise_waveform_in_fewer_bytes(
+    tmp_path, source, capture_kws, dynamic_range_dB, keepbits
+):
+    sweep = noise_zarr_sweep(tmp_path / 'out.zarr', source, capture_kws)
     run_to_store(sweep)
-    exact = noise_zarr_sweep(tmp_path / 'exact.zarr', SOURCE)
+    exact = noise_zarr_sweep(tmp_path / 'exact.zarr', SOURCE, capture_kws)
     (unrounded,) = materialize(run_to_store(exact))
 
     spec = sweep.analysis.iq_waveform
-    assert sa.dataarrays.output_mantissa_bits(spec, 16) == 18
+    assert sa.dataarrays.output_mantissa_bits(spec, dynamic_range_dB) == keepbits
     stored = sa.load(sweep.sink.path).iq_waveform.values
     np.testing.assert_array_equal(
-        stored, sw.arrays.round_mantissa(unrounded.iq_waveform.values, 18)
+        stored, sw.arrays.round_mantissa(unrounded.iq_waveform.values, keepbits)
     )
     assert not np.array_equal(stored, unrounded.iq_waveform.values)
     assert chunk_bytes(sweep.sink.path, 'iq_waveform') < 7 * stored.size

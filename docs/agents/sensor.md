@@ -369,12 +369,38 @@ complex dtype) in the tail. `sweep_template` raises `ValueError` when 2 measurem
 share such a dimension at different lengths. `analysis/lib/io.py:allocate_store` writes
 the metadata and resizes the arrays. A variable is stored without compression unless the
 measurement is registered with `store_compressed`. `compute/datasets.py:rounded_output_encoding`
-replaces that rule for a measurement with a rounded output (`iq_waveform` from a source
-with a resolution from `specs.structs.source_resolution_bits` and a `resolution_margin`
-that is not None): `sweep_template` returns the Blosc zstd bit-shuffle encoding of
-`io.bitshuffle_encoding` for the variable, so the cleared mantissa bits are not stored.
-The encoding is decided from `sweep.analysis`, without the analysis adjustments of a
-capture. Each `append` writes the arrays of the
+replaces that rule for a measurement with a rounded output (`iq_waveform` with a
+`resolution_margin` that is not None, from a source for which
+`specs.structs.has_dynamic_range` is True): `sweep_template` returns the Blosc zstd
+bit-shuffle encoding of `io.bitshuffle_encoding` for the variable, so the cleared
+mantissa bits are not stored. The encoding is decided from `sweep.analysis`, without the
+analysis adjustments of a capture, and is the same for every capture of the sweep.
+
+The number of mantissa bits kept in a rounded output follows the dynamic range (dB) of
+each acquisition, which is the ratio of the largest sample power to the noise power in
+the capture bandwidth (`analysis_bandwidth` when finite, otherwise `sample_rate`).
+`sa.dataarrays.output_mantissa_bits` returns the smallest bit count with a rounding SNR
+(at least `6.02 * count + 10.79` dB) that exceeds the dynamic range by `resolution_margin`.
+`specs.structs.capture_dynamic_range` returns the dynamic range by the first of 4 rules
+that applies:
+
+- a calibrated Soapy acquisition: the largest value over the receiver ports of the
+  calibrated power at full scale on both the real and the imaginary part (2 times the
+  `power_correction`, in mW), over the noise power computed from the calibrated noise
+  figure in the capture bandwidth
+- a source class that sets `dynamic_range` (dB) and `dynamic_range_bandwidth` (Hz), as
+  the AIR-T specs in `sources/deepwave.py` do: `dynamic_range`, scaled by the ratio of
+  `dynamic_range_bandwidth` to the capture bandwidth
+- a source with a bit count from `specs.structs.source_resolution_bits` (the class value
+  `input_resolution_bits`, or 16 for an `int16` transport): the quantization SNR
+  `6.02 * bits + 1.76` dB of an ideal converter
+- otherwise: None, and the output is not rounded
+
+The controller sets `AcquiredIQ.dynamic_range_dB` from the last 3 rules when the
+acquisition is built, and `sources/soapy.py:_assign_iq_calibration` replaces the value by
+the first rule when the source has a calibration file.
+
+Each `append` writes the arrays of the
 `DelayedDataset` into the chunks it completes (`ZarrSink.max_chunk_bytes` bounds a
 chunk), queues the rest, and adds the attrs that measurement bodies return, dropping a
 key that differs between captures. Store metadata is staged in memory by

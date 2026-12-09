@@ -24,8 +24,8 @@ AsXArray = Literal['delayed', True, False]
 ResolutionMargin = Annotated[
     Union[float, None],
     Meta(
-        'SNR of the mantissa rounding of the output above the quantization SNR of '
-        'the input resolution of the acquisition; None disables the rounding',
+        'SNR of the mantissa rounding of the output above the dynamic range of '
+        'the acquisition; None disables the rounding',
         'dB',
     ),
 ]

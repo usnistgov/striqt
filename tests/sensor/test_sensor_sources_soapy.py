@@ -281,6 +281,7 @@ def test_assign_iq_calibration_without_a_file_leaves_iq_alone(fake_soapy):
     assert iq.power_units == 'FS'
     assert iq.voltage_scale == 1
     assert iq.extra_data == {}
+    assert iq.dynamic_range_dB is None
 
 
 # %% probe_soapy_info (fake device)
@@ -777,7 +778,7 @@ class TestSoapySourceAcquire:
             x=samples,
             capture=capture,
             power_units='FS',
-            input_resolution_bits=None,
+            dynamic_range_dB=None,
             info=ss.specs.AcquisitionInfo(source_id='x'),
             extra_data={},
             source_spec=source.spec,

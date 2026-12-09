@@ -328,7 +328,7 @@ RESOLUTION_CASES = {
     'class_value': (_Int16Source14Bit(**MCR), 14),
     'int16_transport': (_Int16Source(**MCR), 16),
     'float32_transport': (SoapySource(**MCR), None),
-    'air7101b': (Air7101BSource(), 16),
+    'air7101b': (Air7101BSource(), None),
     'function': (ss.specs.FunctionSource(**MCR, num_rx_ports=1), None),
     'mat_file': (ss.specs.MATSource(**MCR, path='iq.mat'), None),
     'tdms_file': (ss.specs.TDMSSource(**MCR, path='iq.tdms'), None),
@@ -341,6 +341,110 @@ RESOLUTION_CASES = {
 )
 def test_source_resolution_bits(source, bits):
     assert ss.specs.structs.source_resolution_bits(source) == bits
+
+
+# %% capture_dynamic_range and has_dynamic_range
+
+
+class _RatedSource(SoapySource, frozen=True, kw_only=True):
+    dynamic_range = 76
+    dynamic_range_bandwidth = 125e6
+
+
+class _RatedInt16Source(_RatedSource, frozen=True, kw_only=True):
+    transport_dtype = 'int16'
+
+
+def _rate_capture(analysis_bandwidth=math.inf):
+    return SoapyCapture(
+        port=0,
+        gain=0,
+        center_frequency=1e9,
+        sample_rate=125e6,
+        duration=1e-3,
+        analysis_bandwidth=analysis_bandwidth,
+    )
+
+
+# 10*log10(125e6) = 80.969 and 10*log10(125) = 20.969
+DYNAMIC_RANGE_CASES = {
+    'class_values_at_the_rated_bandwidth': (_RatedSource(**MCR), math.inf, {}, 76.0),
+    'class_values_in_1_MHz': (_RatedSource(**MCR), 1e6, {}, 76 + 20.969),
+    'class_values_before_the_transport': (_RatedInt16Source(**MCR), 1e6, {}, 96.969),
+    # 74 dB in 100 MHz at 125 MS/s: 74 + 10*log10(100 / 125)
+    'air7101b': (Air7101BSource(), math.inf, {}, 73.031),
+    # 6.02 * 16 + 1.76
+    'int16_transport': (_Int16Source(**MCR), math.inf, {}, 98.08),
+    'int16_transport_in_1_MHz': (_Int16Source(**MCR), 1e6, {}, 98.08),
+    # 6.02 * 14 + 1.76
+    'class_bits': (_Int16Source14Bit(**MCR), math.inf, {}, 86.04),
+    'float32_transport': (SoapySource(**MCR), math.inf, {}, None),
+    # 10*log10(2 * 0.1) + 160 - 80.969
+    'calibrated': (
+        SoapySource(**MCR),
+        math.inf,
+        {'power_scale': 1e-1, 'system_noise': -160.0},
+        72.041,
+    ),
+    # 10*log10(2 * 0.1) + 160 - 60
+    'calibrated_in_1_MHz': (
+        SoapySource(**MCR),
+        1e6,
+        {'power_scale': 1e-1, 'system_noise': -160.0},
+        93.010,
+    ),
+    'calibrated_2_ports': (
+        SoapySource(**MCR),
+        math.inf,
+        {'power_scale': [1e-1, 1.0], 'system_noise': [-160.0, -157.0]},
+        79.041,
+    ),
+    'calibrated_before_the_class_values': (
+        _RatedInt16Source(**MCR),
+        math.inf,
+        {'power_scale': 1e-1, 'system_noise': -160.0},
+        72.041,
+    ),
+    'power_scale_without_noise': (
+        _RatedSource(**MCR),
+        math.inf,
+        {'power_scale': 1e-1},
+        76.0,
+    ),
+}
+
+
+@pytest.mark.parametrize(
+    ('source', 'analysis_bandwidth', 'calibrated', 'expected'),
+    DYNAMIC_RANGE_CASES.values(),
+    ids=list(DYNAMIC_RANGE_CASES),
+)
+def test_capture_dynamic_range(source, analysis_bandwidth, calibrated, expected):
+    capture = _rate_capture(analysis_bandwidth)
+    result = ss.specs.structs.capture_dynamic_range(source, capture, **calibrated)
+    if expected is None:
+        assert result is None
+    else:
+        assert result == pytest.approx(expected, abs=1e-3)
+
+
+HAS_DYNAMIC_RANGE_CASES = {
+    'class_values': (_RatedSource(**MCR), True),
+    'air7101b': (Air7101BSource(), True),
+    'int16_transport': (_Int16Source(**MCR), True),
+    'calibration_path': (SoapySource(**MCR, calibration='cal.nc'), True),
+    'float32_transport': (SoapySource(**MCR), False),
+    'function': (ss.specs.FunctionSource(**MCR, num_rx_ports=1), False),
+}
+
+
+@pytest.mark.parametrize(
+    ('source', 'expected'),
+    HAS_DYNAMIC_RANGE_CASES.values(),
+    ids=list(HAS_DYNAMIC_RANGE_CASES),
+)
+def test_has_dynamic_range(source, expected):
+    assert ss.specs.structs.has_dynamic_range(source) is expected
 
 
 # %% Sink and ZarrSink

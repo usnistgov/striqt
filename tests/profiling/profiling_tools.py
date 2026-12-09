@@ -407,7 +407,7 @@ def build_raw(setup: Setup, xp: ModuleType) -> ss.specs.AcquiredIQ:
         source_spec=setup.source,
         # the air7201b source without a calibration file
         power_units='FS',
-        input_resolution_bits=None,
+        dynamic_range_dB=None,
         resampler=ss.lib.compute.design_resampler(
             setup.capture, setup.source.master_clock_rate
         ),

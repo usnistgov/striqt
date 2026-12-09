@@ -17,7 +17,7 @@ import numpy as np
 import pytest
 from numeric_checks import assert_close, rms, to_numpy
 from soapy_factories import MCR, soapy_capture
-from sweep_strategies import SOURCE
+from sweep_strategies import BOLTZMANN_MW, SOURCE, receiver_gain
 from synthetic_sources import (
     BINDINGS,
     RESAMPLE_FILTER,
@@ -899,12 +899,13 @@ class TestControllerAcquire:
         )
 
     @pytest.mark.parametrize(
-        ('transport_dtype', 'bits'),
-        [('int16', 16), ('float32', None)],
+        ('transport_dtype', 'dynamic_range_dB'),
+        # 6.02 * 16 + 1.76 = 98.08 for an ideal 16-bit converter
+        [('int16', 98.08), ('float32', None)],
         ids=['int16', 'float32'],
     )
-    def test_input_resolution_follows_the_transport(
-        self, fake_soapy_ext, transport_dtype, bits
+    def test_dynamic_range_follows_the_transport(
+        self, fake_soapy_ext, transport_dtype, dynamic_range_dB
     ):
         source_cls = msgspec.defstruct(
             'TransportSource',
@@ -920,7 +921,25 @@ class TestControllerAcquire:
             iq = ctrl.acquire()
 
         assert fake_soapy_ext.FakeSoapySourceSpec.transport_dtype == 'float32'
-        assert iq.input_resolution_bits == bits
+        assert fake_soapy_ext.FakeSoapySourceSpec.dynamic_range is None
+        if dynamic_range_dB is None:
+            assert iq.dynamic_range_dB is None
+        else:
+            assert iq.dynamic_range_dB == pytest.approx(dynamic_range_dB, abs=1e-6)
+
+    def test_dynamic_range_of_a_calibrated_acquisition(
+        self, fake_controller, calibration_nc
+    ):
+        with fake_controller(calibration=calibration_nc) as ctrl:
+            ctrl._arm_spec(soapy_capture(port=(0, 1), gain=(0, -10), duration=1e-3))
+            iq = ctrl.acquire()
+
+        noise_dBm = 8.0 + 10 * np.log10(BOLTZMANN_MW * 290.0 * 40e6)
+        full_scale_dBm = 10 * np.log10(2 / receiver_gain(-10))
+        assert iq.dynamic_range_dB == pytest.approx(
+            full_scale_dBm - noise_dBm, abs=0.01
+        )
+        assert iq.dynamic_range_dB == pytest.approx(52.97, abs=0.01)
 
     def test_stale_first_timestamp_is_a_stream_error(self, fake_soapy, fake_controller):
         with fake_controller(receive_retries=0) as ctrl:
