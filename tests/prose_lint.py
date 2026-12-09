@@ -456,6 +456,56 @@ CLAUSE_JOIN = re.compile(
     r'(?:is|are|has|have|must|can|will|may)\b'
 )
 
+_NOT_SUBJECT = (
+    r'(?!(?:of|in|for|to|by|on|at|with|from|into|over|per|as|than|or|and|not|then'
+    r'|also|the|a|an|that|which|when|where|while|if|because|is|are|was|were|be|has'
+    r'|have|otherwise|so|thus|still|hence)\b)'
+)
+_DETERMINER = (
+    r'(?:the|a|an|each|every|this|that|these|those|no|its|one|all|both|another|any'
+    r'|some|such|either|neither) '
+)
+AND_JOIN = re.compile(
+    r', and (?:only |exactly )?(?:'
+    + _DETERMINER
+    + r'|(?![a-z]+(?:[^s]s §|ed\b|ing\b(?<!thing))))'
+    + _NOT_SUBJECT
+    + r'[\w§-]+(?: and §)?(?: '
+    + _NOT_SUBJECT
+    + r'[\w§-]+){0,3}?'
+    r'(?: (?:of|per|in|at|on|from|for|with|without|outside|above|below|under) (?:'
+    + _DETERMINER
+    + r')?[\w§-]+(?: '
+    + _NOT_SUBJECT
+    + r'[\w§-]+)?)? '
+    r'(?:is|are|was|were|has|have|does|do|must|can|will|may'
+    r'|(?!(?:this|thus|axis|basis|bias|alias|status|analysis)\b)[a-z]{2,}[^s]s\b(?! of\b))\b'
+)
+_SERIES = re.compile(r'[\w§)-]+(?: [\w§()-]+){0,4}, [\w§(-]+(?: [\w§()-]+){0,4}$')
+_PARENTHESIS = re.compile(r' ?\([^()]*\)')
+_LIST_ITEM = re.compile(
+    r'^[ \t]*(?:[-*]|\d+[.)])[ \t].*(?:\n(?![ \t]*$|[ \t]*(?:[-*]|\d+[.)])[ \t]).*)*',
+    re.MULTILINE,
+)
+
+
+def _and_joins(item: Item, prose: str) -> list[str]:
+    if item.kind in ('module', 'class', 'function', 'property'):
+        section = _SECTION.search(prose)
+        if section is not None:
+            prose = prose[: section.start()]
+    elif item.kind not in ('comment', 'paragraph'):
+        return []
+    found = []
+    for sentence in sentences(_LIST_ITEM.sub('', prose)):
+        bare = _PARENTHESIS.sub('', sentence)
+        for match in AND_JOIN.finditer(bare):
+            before = bare[: match.start()]
+            if ':' not in before and not _SERIES.search(before):
+                found.append(sentence)
+                break
+    return found
+
 
 def lint(item: Item, *, public: bool = True) -> list[Finding]:
     """return the findings of every rule that applies to the kind of `item`.
@@ -534,6 +584,9 @@ def lint(item: Item, *, public: bool = True) -> list[Finding]:
             add('semicolons', FLAG, sentence)
         if SOFT_WORDS.search(sentence):
             add('soft-word', FLAG, sentence)
+
+    for sentence in _and_joins(item, prose):
+        add('join-and', FLAG, sentence)
 
     for sentence in sentences(prose):
         clauses = re.split(r'[,;:()]', sentence)

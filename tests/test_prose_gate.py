@@ -462,6 +462,10 @@ def test_normalize_rule_folds_the_docstring_tags_into_contract(rule, normalized)
     assert bench.normalize_rule(rule) == normalized
 
 
+def test_normalize_rule_maps_the_join_and_lint_flag_to_join() -> None:
+    assert bench.normalize_rule('`join-and`') == 'join'
+
+
 @pytest.mark.parametrize(
     'verdict',
     [
@@ -503,6 +507,44 @@ def test_corpus_problems_name_a_planted_entry_that_differs_at_another_sentence()
     problems = bench.corpus_problems(entries)
     assert [p.split(':')[0] for p in problems] == ['c1', 'p1', 'p2']
     assert '[1] differ' in problems[1]
+
+
+SETUP = 'return the gain.\n\nThe gain has 2 parts. The gain is A, and the loss is B.'
+
+
+@pytest.mark.parametrize(
+    ('defect', 'count'),
+    [
+        ({'sentence': 2, 'changed': 1, 'rule': 'join'}, 0),
+        ({'sentence': 2, 'rule': 'join'}, 1),
+        ({'sentence': 1, 'changed': 2, 'rule': 'join'}, 1),
+        ({'sentence': 3, 'changed': 1, 'rule': 'join'}, 1),
+    ],
+)
+def test_corpus_problems_compare_the_parent_at_the_changed_index(
+    defect: dict, count: int
+) -> None:
+    parent = {**CORPUS[0], 'text': SETUP}
+    text = SETUP.replace('has 2 parts', 'is in dB')
+    planted = {**CORPUS[1], 'text': text, 'defect': defect}
+    entries = [bench.entry_from(obj) for obj in (parent, planted)]
+    assert len(bench.corpus_problems(entries)) == count
+
+
+def test_score_judges_detection_at_the_sentence_index_of_the_defect() -> None:
+    parent = {**CORPUS[0], 'text': SETUP}
+    text = SETUP.replace('has 2 parts', 'is in dB')
+    defect = {'sentence': 2, 'changed': 1, 'rule': 'join'}
+    planted = {**CORPUS[1], 'text': text, 'defect': defect}
+    entries = [bench.entry_from(obj) for obj in (parent, planted)]
+    runs = [
+        run_line('low', 0, 'p1', 'none', 'none', 'join-and'),
+        run_line('low', 1, 'p1', 'none', 'scope', 'none'),
+    ]
+    verdicts, _ = bench.collect(runs, {e.id: e for e in entries})
+    found = bench.score(entries, verdicts['base', 'opus', 'low'])
+    assert (found['planted_n'], found['detected_n']) == (2, 1)
+    assert (found['clean_elsewhere'], found['rule_match']) == (0.5, 1.0)
 
 
 def test_score_counts_the_planted_and_the_clean_sentences():

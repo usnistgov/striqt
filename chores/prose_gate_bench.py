@@ -42,6 +42,7 @@ CONTRACT_TAGS = frozenset([
     'args',
     'returns',
 ])
+LINT_FLAG_RULES = {'join-and': 'join'}
 
 Cell = tuple[str, str, str]
 Verdicts = dict[str, dict[int, list[Any]]]
@@ -119,7 +120,7 @@ def path_class(entry: Entry) -> str:
 
 def normalize_rule(rule: object) -> str:
     name = str(rule).replace('`', '').strip().lower()
-    return 'contract' if name in CONTRACT_TAGS else name
+    return 'contract' if name in CONTRACT_TAGS else LINT_FLAG_RULES.get(name, name)
 
 
 def planted_rule(entry: Entry) -> str:
@@ -158,11 +159,16 @@ def corpus_problems(entries: list[Entry]) -> list[str]:
                 f'{entry.id}: {len(own)} sentences, and the parent has {len(theirs)}'
             )
             continue
+        if not 0 <= defect['sentence'] < len(own):
+            problems.append(
+                f'{entry.id}: the text has no sentence {defect["sentence"]}'
+            )
         changed = [k for k, (a, b) in enumerate(zip(own, theirs)) if a != b]
-        if changed != [defect['sentence']]:
+        expected = defect.get('changed', defect['sentence'])
+        if changed != [expected]:
             problems.append(
                 f'{entry.id}: the sentences at {changed} differ from the parent, and '
-                f'the defect is at {defect["sentence"]}'
+                f'the defect changes the sentence at {expected}'
             )
     return problems
 

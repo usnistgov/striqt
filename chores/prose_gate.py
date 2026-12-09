@@ -114,14 +114,28 @@ Procedure:
    AGENTS.md lists them (`noun`, `agent`, `verb-first`, `attach`, `join`, `verdict`,
    `compare`), then the Not-written table, then `scope`, `fit`, and `list` for a
    paragraph, then the Reader-memory rules.
+   For `join`, count the facts of the sentence: each independent clause, appositive,
+   trailing participle, trailing relative clause, and parenthetical with a finite
+   verb. Judge a sentence that states 2 or more facts against the sentences before
+   it in the item, not alone. The sentence passes when a word in it names the
+   relation of each added fact to the fact before it, when an earlier sentence of
+   the item names the things or cases that the facts describe, or when the sentence
+   is one slot of a docstring template. The sentence fails with rule `join` when the
+   facts are joined by "and", a comma, or a carrier clause, and no word in the
+   sentence and no earlier sentence states the relation. Sentence 0 has no earlier
+   sentence.
 4. `evidence` is the output of the test, never a restatement of the verdict:
    - for a pass, name what each noun denotes in the code, and for each factual claim
-     give the `file:line` that implements the claim;
+     give the `file:line` that implements the claim; for a sentence with 2 or more
+     facts, also name the relation and the words that state it ("consequence, by
+     'so'"; "the 2 parts named in sentence 1");
    - for a fail, quote the failing words, name the rule id, and state the test result
      (for example "`agent`: a number cannot 'assume'").
 5. A sentence that restates the name or annotation of the object, duplicates an
    `Args:` entry of another object, narrates mechanism or the change that produced
-   the code, or states no fact a caller can use fails with rule `contract`.
+   the code, or states no fact a caller can use fails with rule `contract`. A first
+   sentence that names the count and kind of the things described is not a
+   `contract` failure when a later sentence of the item depends on it.
 6. Each item lists the flags raised by a deterministic lint. A flag is a question:
    decide the flagged sentence on the rule named by the flag, and say so in the
    evidence of that sentence.
