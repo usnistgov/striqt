@@ -242,7 +242,7 @@ class SoapySource(Source, frozen=True, kw_only=True):
     """
 
     # `SoapyTweaks` is a subclass of the `SourceTweaks` declared on `Source`
-    tweaks: ClassVar[SoapyTweaks] = SoapyTweaks()  # ty: ignore[invalid-mutable-override]
+    tweaks: ClassVar[SoapyTweaks] = SoapyTweaks()  # ty: ignore[incompatible-mutable-override]
 
     calibration: Optional[str] = None
     transport_dtype: types.SoapyTransportDType = 'float32'

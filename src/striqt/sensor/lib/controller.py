@@ -431,7 +431,7 @@ class Controller(Generic[SS, SP, SC, SA, PS, PC]):
         sig = inspect.signature(cls.schema.capture).replace(
             return_annotation=cls.schema.capture
         )
-        cls.arm.__signature__ = sig  # ty: ignore[unresolved-attribute]
+        cls.arm.__signature__ = sig  # ty: ignore[missing-attribute]
         return cls
 
     def _setup(self, spec: SS, config: ControllerConfig) -> Self:

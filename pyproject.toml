@@ -50,7 +50,7 @@ build-backend = "hatchling.build"
 dev = [
     "jupyter",
     "ruff",
-    "ty==0.0.98"
+    "ty==1.0.0"
 ]
 gpu = [
     "cupy >= 12.2",
@@ -160,7 +160,7 @@ keep-runtime-typing = true
 python-version = "3.9"
 
 [tool.ty.rules]
-call-top-callable = "ignore"
+call-to-function-with-unknown-signature = "ignore"
 invalid-type-form = "ignore"
 
 [tool.pyright]

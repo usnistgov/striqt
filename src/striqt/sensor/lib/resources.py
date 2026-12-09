@@ -221,7 +221,7 @@ class ConnectionManager(
 
     # ExitStack is inherited for the callback registry. `with` yields the collected
     # resources rather than the stack
-    def __enter__(self) -> Resources[SS, SP, SC, SA, PS, PC]:  # ty: ignore[invalid-method-override]
+    def __enter__(self) -> Resources[SS, SP, SC, SA, PS, PC]:  # ty: ignore[incompatible-method-override]
         if not self._opened:
             self._opened = True
             _open(self)

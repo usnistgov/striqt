@@ -130,7 +130,7 @@ def unit_roundoff(dtype: DTypeLike) -> float:
     value of that dtype. A complex `dtype` selects the unit roundoff of the real
     component.
     """
-    return float(np.finfo(cast('np.dtype[np.floating[Any]]', np.dtype(dtype))).eps / 2)
+    return float(np.finfo(np.dtype(dtype)).eps / 2)
 
 
 def accum_rms(dtype: DTypeLike, n: int, n_impl: int = 1) -> float:
@@ -298,7 +298,7 @@ def _sliding_window_output_shape(
     else:
         axis = cast(
             'tuple[int, ...]',
-            stride_tricks.normalize_axis_tuple(axis, ndim, allow_duplicate=True),  # ty: ignore[unresolved-attribute]
+            stride_tricks.normalize_axis_tuple(axis, ndim, allow_duplicate=True),  # ty: ignore[missing-attribute]
         )
         if len(window_shape) != len(axis):
             raise ValueError(
@@ -360,7 +360,7 @@ def sliding_window_view(x, window_shape, axis=None, *, subok=False, writeable=Fa
     if axis is None:
         axis = tuple(range(x.ndim))
     else:
-        axis = stride_tricks.normalize_axis_tuple(axis, x.ndim)  # ty: ignore[unresolved-attribute]
+        axis = stride_tricks.normalize_axis_tuple(axis, x.ndim)  # ty: ignore[missing-attribute]
     out_strides = x.strides + tuple(x.strides[ax] for ax in axis)
 
     return xp.lib.stride_tricks.as_strided(x, strides=out_strides, shape=out_shape)
