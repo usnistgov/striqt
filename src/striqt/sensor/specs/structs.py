@@ -179,7 +179,6 @@ class Source(SpecBase, frozen=True, kw_only=True):
     transient_holdoff_time: ClassVar[float] = 0
     stream_all_rx_ports: ClassVar[Union[bool, None]] = False
     transport_dtype: ClassVar[types.TransportDType] = 'float32'
-    input_resolution_bits: ClassVar[Optional[int]] = None
     dynamic_range: ClassVar[Optional[float]] = None
     dynamic_range_bandwidth: ClassVar[Optional[float]] = None
 
@@ -294,31 +293,17 @@ class ZarrIQSource(Source, frozen=True, kw_only=True):
 # %% Sweep metadata - not used in sweep control flow
 
 
-def source_resolution_bits(source: Source) -> Optional[int]:
-    """return the converter resolution (in bits) declared by the class of `source`.
-
-    Returns:
-        the `input_resolution_bits` of the class when set, otherwise 16 for a
-        `transport_dtype` of ``'int16'``, otherwise None
-    """
-    if source.input_resolution_bits is not None:
-        return source.input_resolution_bits
-    if source.transport_dtype == 'int16':
-        return 16
-    return None
-
-
 def has_dynamic_range(source: Source) -> bool:
     """return whether `capture_dynamic_range` can return a value for `source`.
 
     Returns:
         True when the class of `source` sets `dynamic_range` and
-        `dynamic_range_bandwidth`, when `source_resolution_bits` returns a bit
-        count, or when `source` has a `calibration` that is not None
+        `dynamic_range_bandwidth`, when the `transport_dtype` of `source` is
+        ``'int16'``, or when `source` has a `calibration` that is not None
     """
     if source.dynamic_range is not None and source.dynamic_range_bandwidth is not None:
         return True
-    if source_resolution_bits(source) is not None:
+    if source.transport_dtype == 'int16':
         return True
     return getattr(source, 'calibration', None) is not None
 
@@ -343,13 +328,13 @@ def capture_dynamic_range(
     - the class of `source` sets `dynamic_range` and `dynamic_range_bandwidth`:
       `dynamic_range`, scaled by the ratio of `dynamic_range_bandwidth` to the
       capture bandwidth
-    - `source_resolution_bits` returns a bit count: the quantization SNR
-      ``6.02 * bits + 1.76`` of an ideal converter
+    - the `transport_dtype` of `source` is ``'int16'``: 98.08 dB, the quantization
+      SNR ``6.02 * 16 + 1.76`` of an ideal 16-bit converter
     - otherwise: None
 
     Args:
         source: the source spec with the class attributes `dynamic_range`,
-            `dynamic_range_bandwidth`, `input_resolution_bits`, and `transport_dtype`
+            `dynamic_range_bandwidth`, and `transport_dtype`
         capture: the capture with the `sample_rate` and `analysis_bandwidth`
         power_scale: the calibrated power (in mW) of an IQ sample of unit magnitude,
             one value per port or a scalar; None when the source is not calibrated
@@ -375,9 +360,8 @@ def capture_dynamic_range(
         scale = source.dynamic_range_bandwidth / bandwidth
         return source.dynamic_range + 10 * math.log10(scale)
 
-    bits = source_resolution_bits(source)
-    if bits is not None:
-        return 6.02 * bits + 1.76
+    if source.transport_dtype == 'int16':
+        return 6.02 * 16 + 1.76
 
     return None
 

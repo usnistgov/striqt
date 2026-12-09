@@ -391,9 +391,8 @@ that applies:
 - a source class that sets `dynamic_range` (dB) and `dynamic_range_bandwidth` (Hz), as
   the AIR-T specs in `sources/deepwave.py` do: `dynamic_range`, scaled by the ratio of
   `dynamic_range_bandwidth` to the capture bandwidth
-- a source with a bit count from `specs.structs.source_resolution_bits` (the class value
-  `input_resolution_bits`, or 16 for an `int16` transport): the quantization SNR
-  `6.02 * bits + 1.76` dB of an ideal converter
+- a source with an `int16` `transport_dtype`: 98.08 dB, the quantization SNR
+  `6.02 * 16 + 1.76` dB of an ideal 16-bit converter
 - otherwise: None, and the output is not rounded
 
 The controller sets `AcquiredIQ.dynamic_range_dB` from the last 3 rules when the

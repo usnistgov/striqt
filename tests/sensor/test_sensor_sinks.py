@@ -15,7 +15,6 @@ import pytest
 from conftest import FAKE_SOAPY_SPEC
 from sweep_strategies import (
     SOURCE,
-    SOURCE_16_BIT,
     SOURCE_RATED,
     make_cellular_sweep,
 )
@@ -161,9 +160,8 @@ def chunk_bytes(path, name):
 
 
 ROUNDING_CASES = {
-    'declared_resolution': (SOURCE_16_BIT, {}, ('zstd', 1, 'bitshuffle')),
     'class_dynamic_range': (SOURCE_RATED, {}, ('zstd', 1, 'bitshuffle')),
-    'margin_disabled': (SOURCE_16_BIT, {'resolution_margin': None}, None),
+    'margin_disabled': (SOURCE_RATED, {'resolution_margin': None}, None),
     'no_resolution': (SOURCE, {}, None),
 }
 
@@ -186,8 +184,6 @@ def test_zarr_capture_sink_codec_follows_the_output_rounding(
 # (source, capture fields, dynamic range in dB, kept mantissa bits). The kept bits
 # are ceil((dynamic range + 20 - 10.79) / 6.02) at the default 20 dB margin.
 ROUNDED_NOISE_CASES = {
-    # 6.02 * 16 + 1.76 = 98.08 dB, so ceil(17.82)
-    '16_bit': (SOURCE_16_BIT, {}, 98.08, 18),
     'rated_bandwidth': (SOURCE_RATED, {}, 40.0, 9),
     # 40 + 10*log10(15.36 / 3.84) = 46.02 dB, so ceil(9.17)
     'quarter_bandwidth': (SOURCE_RATED, {'analysis_bandwidth': 3.84e6}, 46.02, 10),

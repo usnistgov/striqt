@@ -313,37 +313,11 @@ def test_frequency_bin_range_endpoints_are_inclusive():
     assert points[-1] == pytest.approx(46.08e6)
 
 
-# %% source_resolution_bits
+# %% capture_dynamic_range and has_dynamic_range
 
 
 class _Int16Source(SoapySource, frozen=True, kw_only=True):
     transport_dtype = 'int16'
-
-
-class _Int16Source14Bit(_Int16Source, frozen=True, kw_only=True):
-    input_resolution_bits = 14
-
-
-RESOLUTION_CASES = {
-    'class_value': (_Int16Source14Bit(**MCR), 14),
-    'int16_transport': (_Int16Source(**MCR), 16),
-    'float32_transport': (SoapySource(**MCR), None),
-    'air7101b': (Air7101BSource(), None),
-    'function': (ss.specs.FunctionSource(**MCR, num_rx_ports=1), None),
-    'mat_file': (ss.specs.MATSource(**MCR, path='iq.mat'), None),
-    'tdms_file': (ss.specs.TDMSSource(**MCR, path='iq.tdms'), None),
-    'zarr': (ss.specs.ZarrIQSource(**MCR, path='iq.zarr', center_frequency=1e9), None),
-}
-
-
-@pytest.mark.parametrize(
-    ('source', 'bits'), RESOLUTION_CASES.values(), ids=list(RESOLUTION_CASES)
-)
-def test_source_resolution_bits(source, bits):
-    assert ss.specs.structs.source_resolution_bits(source) == bits
-
-
-# %% capture_dynamic_range and has_dynamic_range
 
 
 class _RatedSource(SoapySource, frozen=True, kw_only=True):
@@ -377,7 +351,6 @@ DYNAMIC_RANGE_CASES = {
     'int16_transport': (_Int16Source(**MCR), math.inf, {}, 98.08),
     'int16_transport_in_1_MHz': (_Int16Source(**MCR), 1e6, {}, 98.08),
     # 6.02 * 14 + 1.76
-    'class_bits': (_Int16Source14Bit(**MCR), math.inf, {}, 86.04),
     'float32_transport': (SoapySource(**MCR), math.inf, {}, None),
     # 10*log10(2 * 0.1) + 160 - 80.969
     'calibrated': (
