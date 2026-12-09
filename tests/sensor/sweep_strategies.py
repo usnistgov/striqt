@@ -16,6 +16,14 @@ import striqt.analysis as sa
 import striqt.sensor as ss
 
 SOURCE = ss.specs.FunctionSource(master_clock_rate=MCR, num_rx_ports=2)
+
+
+class FunctionSource16Bit(ss.specs.FunctionSource, kw_only=True, frozen=True):
+    input_resolution_bits = 16
+
+
+# `SOURCE` with a declared converter resolution of 16 bits
+SOURCE_16_BIT = FunctionSource16Bit(master_clock_rate=MCR, num_rx_ports=2)
 CaptureCls = ss.bindings.single_tone.schema.capture
 SweepCls = ss.bindings.single_tone.sensor.sweep_spec_cls
 

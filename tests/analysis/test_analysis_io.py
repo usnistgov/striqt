@@ -518,6 +518,37 @@ def test_allocate_store_codec_follows_the_registry(tmp_path, compression):
     store.close()
 
 
+def test_bitshuffle_encoding_selects_blosc_zstd_with_a_bit_shuffle(tmp_path):
+    store = stores.staged_metadata_store(
+        sa.lib.io.open_store(tmp_path / 'store.zarr', mode='w')
+    )
+    arrays = sa.lib.io.allocate_store(
+        store,
+        zero_row_template(),
+        rows=ROWS,
+        chunks=TEMPLATE_CHUNKS,
+        encoding={**TIME_ENCODING, 'iq_waveform': sa.lib.io.bitshuffle_encoding()},
+    )
+
+    def settings(codec):
+        names = [getattr(v, 'name', v) for v in (codec.cname, codec.shuffle)]
+        return (names[0], codec.clevel, names[1])
+
+    if ZARR_MAJOR < 3:
+        import numcodecs
+
+        bitshuffle, shuffle = numcodecs.Blosc.BITSHUFFLE, numcodecs.Blosc.SHUFFLE
+    else:
+        bitshuffle, shuffle = 'bitshuffle', 'shuffle'
+    assert settings(codec_of(arrays['iq_waveform'])) == ('zstd', 1, bitshuffle)
+    assert settings(codec_of(arrays['channel_power_time_series'])) == (
+        'zstd',
+        1,
+        shuffle,
+    )
+    store.close()
+
+
 @pytest.mark.parametrize('suffix', ['.zarr', '.zip'])
 def test_allocate_store_region_write_round_trips(tmp_path, suffix):
     path = tmp_path / f'store{suffix}'

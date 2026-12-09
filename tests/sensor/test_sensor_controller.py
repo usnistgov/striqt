@@ -12,6 +12,7 @@ import weakref
 from queue import Full
 from threading import Event
 
+import msgspec
 import numpy as np
 import pytest
 from numeric_checks import assert_close, rms, to_numpy
@@ -896,6 +897,30 @@ class TestControllerAcquire:
         assert dBfs(iq.x) == pytest.approx(
             expected, abs=sw.power_analysis.level_tolerance_dB(sigma, power=True)
         )
+
+    @pytest.mark.parametrize(
+        ('transport_dtype', 'bits'),
+        [('int16', 16), ('float32', None)],
+        ids=['int16', 'float32'],
+    )
+    def test_input_resolution_follows_the_transport(
+        self, fake_soapy_ext, transport_dtype, bits
+    ):
+        source_cls = msgspec.defstruct(
+            'TransportSource',
+            [],
+            bases=(fake_soapy_ext.FakeSoapySourceSpec,),
+            namespace={'transport_dtype': transport_dtype},
+            kw_only=True,
+            frozen=True,
+        )
+        ctrl_cls = ss.lib.bindings.get_controller('fake_soapy')
+        with ctrl_cls.from_source_spec(source_cls(), rx_ports=(0, 1)) as ctrl:
+            ctrl._arm_spec(soapy_capture(port=0, duration=1e-3))
+            iq = ctrl.acquire()
+
+        assert fake_soapy_ext.FakeSoapySourceSpec.transport_dtype == 'float32'
+        assert iq.input_resolution_bits == bits
 
     def test_stale_first_timestamp_is_a_stream_error(self, fake_soapy, fake_controller):
         with fake_controller(receive_retries=0) as ctrl:

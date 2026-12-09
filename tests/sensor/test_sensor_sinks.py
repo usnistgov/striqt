@@ -13,13 +13,15 @@ from pathlib import Path
 import numpy as np
 import pytest
 from conftest import FAKE_SOAPY_SPEC
-from sweep_strategies import make_cellular_sweep
+from sweep_strategies import SOURCE, SOURCE_16_BIT, make_cellular_sweep
 from synthetic_sources import (
     IQ_ONLY,
     ONE_PORT,
     SPECTROGRAM,
     mixed_rate_sweep,
     outer_join,
+    preset_capture,
+    preset_sweep,
     spectrogram_frames,
     tone_capture,
     tone_captures,
@@ -30,6 +32,7 @@ from synthetic_sources import (
 
 import striqt.analysis as sa
 import striqt.sensor as ss
+import striqt.waveform as sw
 from striqt.sensor.lib import compute, sinks
 from striqt.sensor.lib.sources import buffers
 
@@ -115,6 +118,80 @@ def test_zarr_capture_sink_store_equals_the_concatenated_captures(tmp_path):
             else:
                 assert np.array_equal(a, b), name
     assert dict(stored.iq_waveform.attrs) == json_attrs(expected.iq_waveform.attrs)
+
+
+def noise_zarr_sweep(path, source, **iq_kws):
+    analysis = IQ_ONLY.replace(iq_waveform=sa.specs.IQWaveform(**iq_kws))
+    return preset_sweep(
+        'noise',
+        [preset_capture('noise', **ONE_PORT)],
+        analysis=analysis,
+        source=source,
+        sink=ss.specs.ZarrSink(path=str(path)),
+    )
+
+
+def blosc_settings(path, name):
+    import zarr
+
+    array = zarr.open_group(str(path), mode='r')[name]
+    if int(zarr.__version__.split('.')[0]) < 3:
+        codec = array.compressor
+        if codec is None:
+            return None
+        shuffles = {codec.SHUFFLE: 'shuffle', codec.BITSHUFFLE: 'bitshuffle'}
+        return (codec.cname, codec.clevel, shuffles[codec.shuffle])
+    if len(array.compressors) == 0:
+        return None
+    codec = array.compressors[0]
+    cname, shuffle = (getattr(v, 'name', v) for v in (codec.cname, codec.shuffle))
+    return (cname, codec.clevel, shuffle)
+
+
+def chunk_bytes(path, name):
+    files = (p for p in (Path(path) / name).rglob('*') if p.is_file())
+    return sum(
+        p.stat().st_size for p in files if not p.name.startswith(('.z', 'zarr.json'))
+    )
+
+
+ROUNDING_CASES = {
+    'declared_resolution': (SOURCE_16_BIT, {}, ('zstd', 1, 'bitshuffle')),
+    'margin_disabled': (SOURCE_16_BIT, {'resolution_margin': None}, None),
+    'no_resolution': (SOURCE, {}, None),
+}
+
+
+@pytest.mark.parametrize(
+    ('source', 'iq_kws', 'codec'), ROUNDING_CASES.values(), ids=list(ROUNDING_CASES)
+)
+def test_zarr_capture_sink_codec_follows_the_output_rounding(
+    tmp_path, source, iq_kws, codec
+):
+    sweep = noise_zarr_sweep(tmp_path / 'out.zarr', source, **iq_kws)
+    (result,) = materialize(run_to_store(sweep))
+
+    stored = sa.load(sweep.sink.path)
+    assert blosc_settings(sweep.sink.path, 'iq_waveform') == codec
+    assert stored.iq_waveform.dtype == np.complex64
+    np.testing.assert_array_equal(stored.iq_waveform.values, result.iq_waveform.values)
+
+
+def test_zarr_capture_sink_stores_a_rounded_noise_waveform_in_fewer_bytes(tmp_path):
+    sweep = noise_zarr_sweep(tmp_path / 'out.zarr', SOURCE_16_BIT)
+    run_to_store(sweep)
+    exact = noise_zarr_sweep(tmp_path / 'exact.zarr', SOURCE)
+    (unrounded,) = materialize(run_to_store(exact))
+
+    spec = sweep.analysis.iq_waveform
+    assert sa.dataarrays.output_mantissa_bits(spec, 16) == 18
+    stored = sa.load(sweep.sink.path).iq_waveform.values
+    np.testing.assert_array_equal(
+        stored, sw.arrays.round_mantissa(unrounded.iq_waveform.values, 18)
+    )
+    assert not np.array_equal(stored, unrounded.iq_waveform.values)
+    assert chunk_bytes(sweep.sink.path, 'iq_waveform') < 7 * stored.size
+    assert chunk_bytes(exact.sink.path, 'iq_waveform') == 8 * stored.size
 
 
 def test_zarr_capture_sink_allocates_the_store_at_open(tmp_path):

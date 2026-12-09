@@ -13,8 +13,9 @@ import numpy as np
 import pytest
 from numeric_checks import assert_close, elementwise_rtol
 from soapy_factories import soapy_capture
-from sweep_strategies import air_sweep, make_delayed
+from sweep_strategies import SOURCE, SOURCE_16_BIT, air_sweep, make_delayed
 from synthetic_sources import (
+    ANALYSIS,
     IQ_ONLY,
     SCALE_ONLY,
     SPECTROGRAM,
@@ -621,6 +622,31 @@ def test_sweep_template_rejects_a_length_only_dim_shared_at_2_lengths(
         datasets.sweep_template(
             sweep, 'x', ss.specs.AcquisitionInfo, attrs={}, power_units='mW'
         )
+
+
+ROUNDING_CASES = {
+    'declared_resolution': (SOURCE_16_BIT, {}, ['iq_waveform']),
+    'margin_disabled': (SOURCE_16_BIT, {'resolution_margin': None}, []),
+    'no_resolution': (SOURCE, {}, []),
+}
+
+
+@pytest.mark.parametrize(
+    ('source', 'iq_kws', 'encoded'), ROUNDING_CASES.values(), ids=list(ROUNDING_CASES)
+)
+def test_sweep_template_encodes_only_a_rounded_output(source, iq_kws, encoded):
+    analysis = ANALYSIS.replace(iq_waveform=sa.specs.IQWaveform(**iq_kws))
+    capture = preset_capture('single_tone', **SCALE_ONLY)
+    sweep = preset_sweep('single_tone', [capture], analysis=analysis, source=source)
+
+    template, _, encoding, _ = datasets.sweep_template(
+        sweep, 'x', ss.specs.AcquisitionInfo, attrs={}, power_units='mW'
+    )
+
+    assert len(template.data_vars) == 3
+    assert [name for name in encoding if name in template.data_vars] == encoded
+    for name in encoded:
+        assert encoding[name] == sa.lib.io.bitshuffle_encoding()
 
 
 # %% capture_coord_storage

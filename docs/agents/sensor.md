@@ -367,7 +367,14 @@ dimension as `xr.concat(join='outer')` would. A dimension registered with
 the captures, and each capture is written from position 0 with fill (NaN for a float or
 complex dtype) in the tail. `sweep_template` raises `ValueError` when 2 measurements
 share such a dimension at different lengths. `analysis/lib/io.py:allocate_store` writes
-the metadata and resizes the arrays. Each `append` writes the arrays of the
+the metadata and resizes the arrays. A variable is stored without compression unless the
+measurement is registered with `store_compressed`. `compute/datasets.py:rounded_output_encoding`
+replaces that rule for a measurement with a rounded output (`iq_waveform` from a source
+with a resolution from `specs.structs.source_resolution_bits` and a `resolution_margin`
+that is not None): `sweep_template` returns the Blosc zstd bit-shuffle encoding of
+`io.bitshuffle_encoding` for the variable, so the cleared mantissa bits are not stored.
+The encoding is decided from `sweep.analysis`, without the analysis adjustments of a
+capture. Each `append` writes the arrays of the
 `DelayedDataset` into the chunks it completes (`ZarrSink.max_chunk_bytes` bounds a
 chunk), queues the rest, and adds the attrs that measurement bodies return, dropping a
 key that differs between captures. Store metadata is staged in memory by
