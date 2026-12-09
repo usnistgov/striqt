@@ -11,6 +11,7 @@ import types
 from collections import UserDict
 
 import pytest
+from conftest import disk_shelf_getter
 
 from striqt.waveform.lib import util
 
@@ -74,16 +75,53 @@ def test_cache_dir_defaults_to_the_platformdirs_user_cache(monkeypatch):
 
 def test_shelf_path_is_per_python_version_under_cache_dir(monkeypatch, tmp_path):
     """the shelf file is a direct child of the cache directory, named with the python
-    major and minor version"""
+    major and minor version and the ABI flags"""
     monkeypatch.setenv('STRIQT_CACHE_DIR', str(tmp_path))
 
     path = util._cache_shelf_path()
 
     assert isinstance(path, str)  # python 3.9 shelve rejects Path
     assert pathlib.Path(path).parent == tmp_path
+    pyver = f'{sys.version_info.major}.{sys.version_info.minor}'
     assert (
-        f'{sys.version_info.major}.{sys.version_info.minor}' in pathlib.Path(path).name
+        pathlib.Path(path).name == f'calls-py{pyver}{getattr(sys, "abiflags", "")}.db'
     )
+
+
+def test_shelf_path_separates_free_threaded_from_gil_builds(monkeypatch, tmp_path):
+    """a free-threaded build (abiflags 't') and a GIL build of one version name
+    different shelf files"""
+    monkeypatch.setenv('STRIQT_CACHE_DIR', str(tmp_path))
+
+    monkeypatch.setattr(sys, 'abiflags', '', raising=False)
+    gil_path = util._cache_shelf_path()
+    monkeypatch.setattr(sys, 'abiflags', 't', raising=False)
+    ft_path = util._cache_shelf_path()
+
+    assert gil_path != ft_path
+    assert pathlib.Path(ft_path).name.endswith('t.db')
+
+
+def test_get_cache_shelf_opens_once_across_threads(monkeypatch, tmp_path):
+    """concurrent first calls share one shelf: `_open_cache_shelf` runs once"""
+    import concurrent.futures
+
+    # conftest replaces the module attribute with the in-memory shelf at import
+    monkeypatch.setattr(util, '_get_cache_shelf', disk_shelf_getter)
+    monkeypatch.setattr(util, '_cache_shelf', None)
+    opened = []
+
+    def fake_open():
+        opened.append(threading.get_ident())
+        return UserDict(), threading.Lock()
+
+    monkeypatch.setattr(util, '_open_cache_shelf', fake_open)
+
+    with concurrent.futures.ThreadPoolExecutor(8) as pool:
+        results = list(pool.map(lambda _: util._get_cache_shelf(), range(32)))
+
+    assert len(opened) == 1
+    assert all(r is results[0] for r in results)
 
 
 # %% persistent_cache

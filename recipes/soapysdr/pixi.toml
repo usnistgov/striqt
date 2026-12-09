@@ -1,0 +1,10 @@
+# SoapySDR built from the upstream commit that marks the SWIG module free-threading
+# safe (Py_MOD_GIL_NOT_USED). conda-forge has no cp315t build of soapysdr, so the
+# py315t environments build this package on `pixi install`.
+[package]
+name = "soapysdr"
+version = "0.9.0.post1"
+
+[package.build.backend]
+name = "pixi-build-rattler-build"
+channels = ["https://prefix.dev/pixi-build-backends", "https://prefix.dev/conda-forge"]

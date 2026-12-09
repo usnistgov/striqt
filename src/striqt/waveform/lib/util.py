@@ -8,7 +8,7 @@ import sys
 import threading
 from pathlib import Path
 from types import ModuleType
-from typing import TYPE_CHECKING, Any, Callable, cast
+from typing import TYPE_CHECKING, Any, Callable, Optional, cast
 
 _lazy_import_locks = collections.defaultdict(threading.RLock)
 
@@ -194,10 +194,12 @@ def cache_dir() -> Path:
 
 
 def _cache_shelf_path() -> str:
-    # pickles written by one Python version may not load in another, so the cache
-    # file is per version
+    # pickles written by one Python version may not load in another, and a GIL and a
+    # free-threaded process of one version must not write one dbm file, so the cache
+    # file is per version and ABI ('t' on a free-threaded build; unset on Windows)
     pyver = f'{sys.version_info.major}.{sys.version_info.minor}'
-    return str(cache_dir() / f'calls-py{pyver}.db')  # python 3.9 shelve requires str
+    abi = getattr(sys, 'abiflags', '')
+    return str(cache_dir() / f'calls-py{pyver}{abi}.db')  # python 3.9 shelve needs str
 
 
 _cache_shelf_disabled = False
@@ -225,16 +227,34 @@ def _discard_cache_shelf(ex: BaseException) -> None:
     warnings.warn(f'deleted the unusable disk cache {filename!r} after {ex!r}')
 
 
-@functools.cache
-def _get_cache_shelf():
+_cache_shelf: Optional[tuple[Any, threading.Lock]] = None
+_cache_shelf_open_lock = threading.Lock()
+
+
+def _get_cache_shelf() -> tuple[Any, threading.Lock]:
+    """open the disk shelf once per process and return it with its access lock.
+
+    Raises:
+        dbm.error: the shelf file cannot be opened after deleting a file written by
+            another dbm backend
+    """
+    # functools.cache runs concurrent first calls in both threads on a free-threaded
+    # build, and two shelve.open calls on one dbm file corrupt it on macOS, so the memo
+    # is a module global behind a lock
+    global _cache_shelf
+
+    with _cache_shelf_open_lock:
+        if _cache_shelf is None:
+            _cache_shelf = _open_cache_shelf()
+        return _cache_shelf
+
+
+def _open_cache_shelf() -> tuple[Any, threading.Lock]:
     import dbm
     import glob
     import shelve
-    from threading import Lock
 
     filename = _cache_shelf_path()
-
-    cache_lock = Lock()
 
     try:
         shelf = shelve.open(filename, writeback=True)  # noqa: SIM115
@@ -247,7 +267,7 @@ def _get_cache_shelf():
 
     # sync is forced on each operation already
     shelf.__del__ = lambda: None
-    return shelf, cache_lock
+    return shelf, threading.Lock()
 
 
 def _make_lru_key(func, args, kwargs) -> str:

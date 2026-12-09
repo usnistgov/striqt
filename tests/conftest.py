@@ -72,12 +72,13 @@ class _MemoryShelf(UserDict):
 from striqt.waveform.lib import util as _sw_util
 
 _memory_shelf = _MemoryShelf(), Lock()
-_disk_shelf_getter = _sw_util._get_cache_shelf
+disk_shelf_getter = _sw_util._get_cache_shelf
+"""the disk-backed `_get_cache_shelf` that the in-memory shelf replaces"""
 _sw_util._get_cache_shelf = lambda: _memory_shelf
 
 
 def pytest_sessionfinish(session: pytest.Session, exitstatus: int) -> None:
-    _sw_util._get_cache_shelf = _disk_shelf_getter
+    _sw_util._get_cache_shelf = disk_shelf_getter
     if _session_cache_dir is not None:
         shutil.rmtree(_session_cache_dir, ignore_errors=True)
 
@@ -906,11 +907,29 @@ def pytest_configure(config):
         'namespaces(*names): array namespaces to parametrize the xp fixture over '
         "(default 'numpy', 'cupy'; 'dask' may be added)",
     )
+    config.addinivalue_line(
+        'markers',
+        'free_threaded: runs only on a free-threaded interpreter (Py_GIL_DISABLED)',
+    )
+
+
+def gil_disabled() -> bool:
+    """return whether the interpreter is a free-threaded build (`Py_GIL_DISABLED`)."""
+    import sysconfig
+
+    return bool(sysconfig.get_config_var('Py_GIL_DISABLED'))
 
 
 def pytest_collection_modifyitems(config, items):
-    """skip `hardware` tests unless STRIQT_TEST_HARDWARE=1 opts in"""
+    """skip `hardware` tests unless STRIQT_TEST_HARDWARE=1 opts in, and `free_threaded`
+    tests on a GIL build"""
     import os
+
+    if not gil_disabled():
+        skip_ft = pytest.mark.skip(reason='needs a free-threaded interpreter')
+        for item in items:
+            if 'free_threaded' in item.keywords:
+                item.add_marker(skip_ft)
 
     if os.environ.get(HARDWARE_ENV) == '1':
         return

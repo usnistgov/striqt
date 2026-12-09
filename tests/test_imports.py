@@ -5,6 +5,8 @@ import subprocess
 import sys
 import textwrap
 
+import pytest
+
 LAZY_IMPORT_CHECK = textwrap.dedent(
     """
     import json
@@ -16,7 +18,10 @@ LAZY_IMPORT_CHECK = textwrap.dedent(
 
     # zarr is not checked because some pytest plugins reify it
     names = ('scipy', 'xarray', 'pandas', 'ruamel.yaml', 'dask', 'dask.array')
-    print(json.dumps({n: repr(type(sys.modules.get(n))) if n in sys.modules else None for n in names}))
+    types = {n: repr(type(sys.modules.get(n))) if n in sys.modules else None for n in names}
+    # an extension module built without Py_mod_gil re-enables the GIL at import
+    types['gil_enabled'] = getattr(sys, '_is_gil_enabled', lambda: True)()
+    print(json.dumps(types))
     """
 )
 
@@ -67,6 +72,14 @@ def test_lazy_import(subtests):
     types = module_types_in_fresh_interpreter(LAZY_IMPORT_CHECK)
     assert_lazy(subtests, types, ('scipy', 'xarray', 'pandas', 'ruamel.yaml'))
     assert_absent(subtests, types, ('dask', 'dask.array'))
+
+
+@pytest.mark.free_threaded
+def test_gil_stays_disabled_after_import():
+    """on a free-threaded build, importing the four packages leaves the GIL off: every
+    extension module they load declares Py_mod_gil"""
+    types = module_types_in_fresh_interpreter(LAZY_IMPORT_CHECK)
+    assert types['gil_enabled'] is False
 
 
 def test_striqt_figures(subtests):

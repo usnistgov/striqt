@@ -44,9 +44,14 @@ def index_values(datasets, name) -> list[int]:
 
 def burst_sweep(offsets, *, burst, analysis=IQ_ONLY, source=SOURCE, **bursts):
     """return a `single_tone` sweep over `tone_captures(offsets)` with `burst`
-    segments each and the `bursts` policy of `source` replaced by `bursts`"""
-    if bursts:
-        source = source.replace(bursts=ss.specs.BurstOptions(**bursts))
+    segments each and the `bursts` policy of `source` replaced by `bursts`.
+
+    `buffers` defaults to `burst`, so the acquisition queue holds a whole burst. The
+    function source reads instantly, so a shallower queue drops segments whenever the
+    acquisition thread runs ahead of the analysis thread, as it does on a free-threaded
+    interpreter."""
+    bursts.setdefault('buffers', burst)
+    source = source.replace(bursts=ss.specs.BurstOptions(**bursts))
     return preset_sweep(
         'single_tone',
         tone_captures(offsets, burst=burst),

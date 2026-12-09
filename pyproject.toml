@@ -34,7 +34,10 @@ dependencies = [
     "typing-extensions",
     # web frontend
     "fastapi>=0.128.8",
-    "uvicorn[standard]>=0.39.0",
+    # the studio serves on the asyncio loop without reload, so the [standard] extra's
+    # uvloop and watchfiles are unused; websockets carries the studio's websocket routes
+    "uvicorn>=0.39.0",
+    "websockets",
     "plotly>=6.9.0",
 ]
 
@@ -176,7 +179,7 @@ ignore-missing-imports = ["cupy", "cupy.*"]
 [tool.tox]
 # Forces tox to auto-provision the tox-uv plugin if missing
 requires = ["tox-uv"]
-env_list = ["py39", "py315"]
+env_list = ["py39", "py315", "py315t"]
 
 [tool.tox.env_run_base]
 # Dependencies specified JSON-style for TOML compatibility
