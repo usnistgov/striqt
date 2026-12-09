@@ -122,20 +122,30 @@ def _empty_stub(dims, dtype, attrs: dict[str, typing.Any] | None = None):
 
 @util.lru_cache()
 def dataarray_stub(
-    dims: tuple[str, ...] | None,
+    dims: tuple[str, ...],
     coord_factories: tuple[CoordFunc, ...],
     dtype: str,
     expand_dims: tuple[str, ...] | None = None,
 ) -> xr.DataArray:
-    """return an empty array of type `cls`"""
+    """return a `DataArray` with length 0 along each dimension of a measurement.
+
+    Args:
+        dims: the dimension names of the measurement after the port axis
+        coord_factories: the registered coordinate factories, each of which sets
+            the name, dims, dtype, and attrs of one coordinate
+        dtype: numpy dtype name of the data
+        expand_dims: names of leading dimensions inserted before `dims`; None
+            inserts no dimension
+
+    Returns:
+        an array of dims `expand_dims` then `dims`, with a coordinate for each
+        entry of `coord_factories`; the same object is returned for equal arguments
+    """
 
     coord_stubs = {}
     for func in coord_factories:
         info = register.registry.coordinates[func]
         coord_stubs[info.name] = _empty_stub(info.dims, info.dtype, attrs=info.attrs)
-
-    if dims is None or dims == ():
-        dims = _infer_coord_dims(coord_factories)
 
     data_stub = _empty_stub(dims, dtype)
     stub = xr.DataArray(data=data_stub, dims=dims, coords=coord_stubs)
@@ -205,9 +215,7 @@ def measurement_dims(info: register.AnalysisInfo) -> tuple[str, ...]:
         `info.dims` when registered and not empty, otherwise the dimensions declared
         by `info.coord_factories`, each at the first factory that declares it
     """
-    if info.dims is None or info.dims == ():
-        return _infer_coord_dims(info.coord_factories)
-    return info.dims
+    return register.measurement_dims(info)
 
 
 def measurement_attrs(
@@ -343,7 +351,7 @@ def build_dataarray(
     """build an `xarray.DataArray` from an ndarray, capture information, and channel analysis keyword arguments"""
 
     template = dataarray_stub(
-        delayed.info.dims,
+        measurement_dims(delayed.info),
         delayed.info.coord_factories,
         delayed.info.dtype,
         expand_dims=expand_dims,
@@ -411,16 +419,8 @@ def build_dataarray(
     )
 
 
-@util.lru_cache()
-def _infer_coord_dims(coord_factories: tuple[CoordFunc, ...]) -> tuple[str, ...]:
-    return register.coordinate_dims(coord_factories)
-
-
 def _validate_delayed_ndim(delayed: DelayedDataArray) -> None:
-    if delayed.info.dims is None:
-        expect_dims = _infer_coord_dims(delayed.info.coord_factories)
-    else:
-        expect_dims = delayed.info.dims
+    expect_dims = measurement_dims(delayed.info)
 
     if isinstance(delayed.result, dict):
         raise TypeError('could not evaluate number of dimensions for dict return type')
@@ -432,7 +432,8 @@ def _validate_delayed_ndim(delayed: DelayedDataArray) -> None:
         pass
     elif len(expect_dims) + 1 != ndim:
         raise ValueError(
-            f'coordinates of {delayed.info.name!r} indicate {len(expect_dims) + 1} dimensions, but the data has {ndim}'
+            f'measurement {delayed.info.name!r} is registered with {len(expect_dims) + 1} '
+            f'dimensions, but the data has {ndim}'
         )
 
 

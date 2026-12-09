@@ -16,6 +16,7 @@ from figures_datasets import (
     cyclic_mean_dBm,
     cyclic_statistics,
     make_dataset,
+    positional_array,
     predicted_levels_dBm,
 )
 
@@ -119,6 +120,30 @@ def test_histogram_facet_limits_and_noise_lines_are_per_capture() -> None:
         assert len(vertical) == 1, 'one noise line per facet'
 
     plt.close(grid.fig)
+
+
+def test_line_along_a_dimension_without_a_coordinate_is_drawn_against_position() -> (
+    None
+):
+    import matplotlib.pyplot as plt
+
+    opts = specs.SharedPlotOptions(
+        col='port', col_label_format='{port}', suptitle_fmt='title'
+    )
+    backend = mpl_backend.MatplotlibBackend(opts, output_dir=None)
+    data = positional_array()
+
+    grid = backend.line(data, x='sample_index')
+    backend.finish(grid)
+
+    try:
+        assert grid.fig.get_supxlabel() == 'sample index'
+        for port, ax in enumerate(grid.axs.flat):
+            (line,) = ax.lines
+            assert np.array_equal(line.get_xdata(), [0, 1, 2])
+            assert np.array_equal(line.get_ydata(), data.values[port])
+    finally:
+        plt.close(grid.fig)
 
 
 # %% fill_between

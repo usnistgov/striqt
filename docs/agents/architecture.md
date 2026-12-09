@@ -114,6 +114,16 @@ Attrs returned by the measurement body are hand-written bullets after `{attrs}`.
 template and the rules are under **Measurement docstrings** and **Coordinate factory
 docstrings** in `AGENTS.md`.
 
+The dimensions of an output after `port` are selected by the `dims=` keyword of the
+registration. Without `dims=`, the dimensions are those declared by `coord_factories`,
+in order (`register.measurement_dims`). With `dims=`, the registration raises
+`ValueError` unless `dims` contains every dimension declared by a coordinate factory,
+and a dimension in `dims` that no factory declares has no coordinate in the returned
+`DataArray`. `dataarrays.measurement_shape` and the zarr sink grids
+(`sensor/lib/compute/datasets.py` `measurement_grids`) take the length of each
+dimension from its coordinate, so both raise `NotImplementedError` for a dimension
+without a coordinate factory.
+
 A registration names its output with the `standard_name=` keyword (the axis label), its
 title with `long_name=` (the plot or menu title, written in sentence case with acronyms
 such as `IQ` and `5G` upper-cased), and its unit with `units=`; those three are the registered

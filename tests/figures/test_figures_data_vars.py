@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import dataclasses
 import inspect
 from collections.abc import Mapping
 from typing import Any
@@ -17,6 +18,7 @@ from figures_datasets import (
     predicted_levels_dBm,
 )
 
+import striqt.analysis as sa
 import striqt.figures as sf
 from striqt.figures import data_vars, specs
 from striqt.figures.backend import MatplotlibBackend, PlotlyBackend
@@ -87,6 +89,39 @@ def test_data_var_plotters_maps_each_plot_function_name_to_the_module_attribute(
     assert len(expected) > 0
     for name, func in expected.items():
         assert plotters[name] is func
+
+
+# %% _measurement_dims
+
+
+@pytest.mark.parametrize(
+    ('spec_type', 'expected'),
+    [
+        (sa.specs.PowerSpectralDensity, ('time_statistic', 'baseband_frequency')),
+        (
+            sa.specs.Spectrogram,
+            ('spectrogram_time', 'spectrogram_baseband_frequency'),
+        ),
+    ],
+    ids=['power_spectral_density', 'spectrogram'],
+)
+def test_measurement_dims_of_the_built_in_plots_name_the_coordinates(
+    spec_type: type[sa.specs.Analysis], expected: tuple[str, ...]
+) -> None:
+    assert data_vars._measurement_dims(spec_type) == expected
+
+
+def test_measurement_dims_include_a_dimension_without_a_coordinate(
+    isolated_analysis_registry,
+) -> None:
+    registry = isolated_analysis_registry
+    spec_type = sa.specs.PowerSpectralDensity
+    dims = ('time_statistic', 'frequency_bin')
+    registry.measurements[spec_type] = dataclasses.replace(
+        registry.measurements[spec_type], dims=dims
+    )
+
+    assert data_vars._measurement_dims(spec_type) == dims
 
 
 # %% cyclic_channel_power

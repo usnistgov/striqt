@@ -55,6 +55,9 @@ capture construction (`xfailed` 39). Item 58 was retired on 2026-11-17 (branch
 38; 35 to 34 markers); the suite then ran 2615 passed, 279 skipped, 38 xfailed on py39
 and 2624, 274, 38 on py315. Items are listed in priority order, not numeric order.
 
+Item 97 was added on 2026-12-09 (branch `measurement-dims`) with the tests of `dims=`
+on `register.measurement` (`xfailed` 39).
+
 Every strict xfail becomes an unexpected pass when its defect is fixed and must
 have its marker removed in the same change.
 
@@ -130,6 +133,7 @@ item is open.
 | 71 | `TestCaptureRemap::test_multi_key_undecodable_key_is_a_validation_error[text]`, `[int]` | High | D | trivial |
 | 56 | `TestHardwareTimeSync::test_unsupported_source_names_itself` | High | D | trivial |
 | 92 | `TestFilterDesign::test_rect_window_filters_without_overlap` | High | C | design decision |
+| 97 | `test_a_coordinate_named_differently_from_its_dim_is_built` | High | C | small |
 | 91 | `test_unknown_keyword_through_unpack_is_flagged` | High | tool (none on striqt) | `ty` upgrade |
 
 ## Tier B: reachable from plausible YAML or a spec default
@@ -599,6 +603,24 @@ added 2026-09-16, formerly passing tests that pinned the depth-0 result:
   or move the registry check from `SoapySource.__post_init__` to
   `Source.__post_init__`; either way add `KeyError` to the exceptions
   `validation_path` converts. Easy.
+
+### 97. A coordinate named differently from its dim is not built
+
+`tests/analysis/test_analysis_register.py::test_a_coordinate_named_differently_from_its_dim_is_built`
+(added 2026-12-09 with the tests of `dims=` on `register.measurement`)
+
+- **Mechanism.** `register.coordinates` accepts `dims=` and stores the names on
+  `CoordInfo.dims`. `build_dataarray` (`analysis/lib/dataarrays.py`) writes the
+  coordinate values through `coord.indexes[factory_info.dims[0]]`, but xarray
+  creates an index only for a coordinate with the same name as its dim. The
+  lookup raises `KeyError` for a coordinate registered with another dim name or
+  with 2 dims.
+- **Why the test is right.** `register.coordinates` accepts `dims=` that name
+  the dimensions of the coordinate.
+- **Impact.** Every built-in coordinate has the same name as its dim, so the
+  built-in measurements are not affected.
+- **Fix.** Assign the values as a `(dims, values, attrs)` variable in
+  `build_dataarray` instead of writing through an index.
 
 ## Tier D: cosmetic
 
