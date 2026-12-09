@@ -44,6 +44,17 @@ class ToyGroup(sa.specs.AnalysisGroup, frozen=True, kw_only=True, omit_defaults=
     other_toy: Optional[OtherToySpec] = None
 
 
+def toy_dimension(name='toy', size=2):
+    """register a dimension `name` of length `size` without a coordinate, and return
+    the dimension function."""
+
+    def length(capture, spec):
+        return size
+
+    length.__name__ = name
+    return register.dimension(length)
+
+
 def build_registry(validate=None, *, spec_type=ToySpec, calls=None, tolerance=None):
     """register one measurement of `spec_type`, and return the registry and the
     wrapped measurement.
@@ -59,7 +70,7 @@ def build_registry(validate=None, *, spec_type=ToySpec, calls=None, tolerance=No
         dtype='float32',
         standard_name='Toy',
         long_name='Toy',
-        dims=('toy',),
+        coord_factories=[toy_dimension()],
         validate=validate,
         tolerance=tolerance,
     )
@@ -85,7 +96,7 @@ def build_preference_registry(**preferences: bool):
         dtype='complex64',
         standard_name='Toy',
         long_name='Toy',
-        dims=('toy',),
+        coord_factories=[toy_dimension(size=8)],
         **preferences,
     )
     def toy(x, capture, **kwargs):
@@ -254,7 +265,7 @@ def build_group_registry(*validators, tolerances=(None, None)):
         dtype='float32',
         standard_name='Toy',
         long_name='Toy',
-        dims=('toy',),
+        coord_factories=[toy_dimension()],
         validate=toy_validate,
         tolerance=toy_tolerance,
     )
@@ -266,7 +277,7 @@ def build_group_registry(*validators, tolerances=(None, None)):
         dtype='float32',
         standard_name='Other toy',
         long_name='Other toy',
-        dims=('other',),
+        coord_factories=[toy_dimension('other')],
         validate=other_validate,
         tolerance=other_tolerance,
     )
@@ -535,25 +546,16 @@ def measure(spec, as_xarray):
     return info, info.func(iq, CONTRACT_CAPTURE, as_xarray=as_xarray, **spec.to_dict())
 
 
-def registered_dims(info):
-    dims = ['port']
-    for factory in info.coord_factories:
-        for dim in register.registry.coordinates[factory].dims:
-            if dim not in dims:
-                dims.append(dim)
-    return tuple(dims)
-
-
 @pytest.mark.parametrize('spec', CONTRACT_SPECS, ids=SPEC_IDS)
 def test_measurement_dtype_and_dims(spec):
     info, da = measure(spec, as_xarray=True)
 
     assert da.dtype == info.dtype
-    if info.dims is None:
-        assert da.dims == registered_dims(info)
-    else:
-        assert da.dims == ('port',) + info.dims
-    assert set(da.coords) == set(da.dims) - {'port'}
+    assert da.dims == ('port',) + info.dims
+    uncoordinated = {
+        register.registry.dimensions[func].name for func in info.dimension_funcs
+    }
+    assert set(da.coords) == set(info.dims) - uncoordinated
 
 
 @pytest.mark.parametrize('spec', CONTRACT_SPECS, ids=SPEC_IDS)
@@ -641,25 +643,6 @@ def test_measurement_geometry_matches_the_measured_dataarray(spec):
             values, da[name].values, equal_nan=values.dtype.kind in 'fc'
         ), name
         assert attrs == da[name].attrs, name
-
-
-def test_measurement_shape_rejects_a_dim_without_a_coordinate_factory():
-    info = register.AnalysisInfo(
-        name='toy',
-        func=lambda iq, capture, **kwargs: None,
-        coord_factories=(),
-        cache=None,
-        dtype='float32',
-        attrs={},
-        depends=(),
-        store_compressed=True,
-        prefer_filtered=True,
-        prefer_aligned=True,
-        dims=('toy',),
-    )
-
-    with pytest.raises(NotImplementedError, match="'toy'"):
-        dataarrays.measurement_shape(info, CONTRACT_CAPTURE, ToySpec())
 
 
 # the only measurement without a validator: iq_waveform clamps the start/stop bounds
@@ -911,7 +894,7 @@ def test_kwargcache_maxsize_evicts_the_oldest_entry():
 @pytest.mark.usefixtures('isolated_analysis_registry')
 def test_registration_requires_both_names(given):
     with pytest.raises(TypeError):
-        register.measurement(ToySpec, dtype='float32', dims=('toy',), **{given: 'Toy'})  # ty: ignore[missing-argument]
+        register.measurement(ToySpec, dtype='float32', **{given: 'Toy'})  # ty: ignore[missing-argument]
 
 
 @pytest.mark.usefixtures('isolated_analysis_registry')
@@ -921,7 +904,11 @@ def test_registered_attrs_are_the_names_and_units():
     registry = register.registry
 
     @register.measurement(
-        ToySpec, dtype='float32', standard_name='Toy', long_name='Toy', dims=('toy',)
+        ToySpec,
+        dtype='float32',
+        standard_name='Toy',
+        long_name='Toy',
+        coord_factories=[toy_dimension()],
     )
     def toy(iq, capture, **kwargs):
         return np.zeros((1, 2), dtype='float32')
@@ -932,7 +919,7 @@ def test_registered_attrs_are_the_names_and_units():
         standard_name='Other toy',
         long_name='Other toy',
         units=sa.units.DB_POWER,
-        dims=('other',),
+        coord_factories=[toy_dimension('other')],
     )
     def other_toy(iq, capture, **kwargs):
         return np.zeros((1, 2), dtype='float32')
@@ -980,7 +967,7 @@ def test_a_repeated_parameter_name_of_another_type_is_rejected():
         dtype='float32',
         standard_name='Toy',
         long_name='Toy',
-        dims=('toy',),
+        coord_factories=[toy_dimension()],
     )
     def int_scale(iq, capture, **kwargs):
         return np.zeros((1, 2), dtype='float32')
@@ -992,7 +979,7 @@ def test_a_repeated_parameter_name_of_another_type_is_rejected():
             dtype='float32',
             standard_name='Toy',
             long_name='Toy',
-            dims=('toy',),
+            coord_factories=[toy_dimension()],
         )
         def str_scale(iq, capture, **kwargs):
             return np.zeros((1, 2), dtype='float32')
@@ -1012,64 +999,135 @@ def test_coordinate_registration_names_itself_and_keeps_its_units():
         register.coordinates(dtype='float64', standard_name='Again')(toy_lag)
 
 
-# %% dims= on measurement registration
+# %% the output dims declared by coord_factories= on measurement registration
 
 
-EXPLICIT_DIMS_DATA = np.arange(6, dtype='float32').reshape(1, 2, 3)
+DIMS_DATA = np.arange(6, dtype='float32').reshape(1, 2, 3)
 
 
-def register_half_steps():
-    @register.coordinates(dtype='float64', standard_name='Half steps', units='s')
-    def aa(capture, spec):
+def register_half_steps(name='aa', dims=None):
+    """register a coordinate factory `name` along `dims` with the values 0 s and
+    0.5 s, and return the factory."""
+
+    def half_steps(capture, spec):
         return 0.5 * np.arange(2.0)
 
-    return aa
+    half_steps.__name__ = name
+    return register.coordinates(
+        dtype='float64', standard_name='Half steps', units='s', dims=dims
+    )(half_steps)
 
 
-@pytest.mark.parametrize('with_factory', [False, True])
-@pytest.mark.usefixtures('isolated_analysis_registry')
-def test_a_dim_without_a_factory_has_no_coordinate(with_factory):
-    factories = [register_half_steps()] if with_factory else []
+def register_dims_toy(coord_factories, data=DIMS_DATA):
+    """register a `ToySpec` measurement that returns `data`."""
 
     @register.measurement(
         ToySpec,
         dtype='float32',
         standard_name='Toy',
         long_name='Toy',
-        dims=('aa', 'bb'),
-        coord_factories=factories,
+        coord_factories=coord_factories,
     )
     def toy(iq, capture, **kwargs):
-        return EXPLICIT_DIMS_DATA
+        return data
+
+    return toy
+
+
+@pytest.mark.parametrize('order', [('aa', 'bb'), ('bb', 'aa')], ids='_'.join)
+@pytest.mark.usefixtures('isolated_analysis_registry')
+def test_the_output_dims_follow_the_order_of_coord_factories(order):
+    entries = {'aa': register_half_steps(), 'bb': toy_dimension('bb', size=3)}
+    data = DIMS_DATA if order == ('aa', 'bb') else DIMS_DATA.transpose(0, 2, 1)
+    toy = register_dims_toy([entries[name] for name in order], data)
 
     da = toy(np.zeros((1, 100), dtype='complex64'), CAPTURE)
 
-    assert da.dims == ('port', 'aa', 'bb')
-    assert set(da.coords) == ({'aa'} if with_factory else set())
-    if with_factory:
-        assert np.array_equal(da['aa'].values, [0.0, 0.5])
-    assert np.array_equal(da.values, EXPLICIT_DIMS_DATA)
+    assert da.dims == ('port', *order)
+    assert set(da.coords) == {'aa'}
+    assert np.array_equal(da['aa'].values, [0.0, 0.5])
+    assert np.array_equal(da.values, data)
+
+
+@pytest.mark.usefixtures('isolated_analysis_registry')
+def test_registration_rejects_an_unregistered_coord_factories_entry():
+    def unregistered(capture, spec):
+        return 3
+
+    with pytest.raises(TypeError):
+        register_dims_toy([register_half_steps(), unregistered])
 
 
 @pytest.mark.parametrize(
-    'dims',
+    'order',
+    [('alias', 'bb'), ('bb', 'alias'), ('bb', 'bb')],
+    ids=['after a coordinate', 'before a coordinate', 'listed twice'],
+)
+@pytest.mark.usefixtures('isolated_analysis_registry')
+def test_registration_rejects_a_dimension_function_for_a_declared_dim(order):
+    entries = {
+        'alias': register_half_steps('alias', dims='bb'),
+        'bb': toy_dimension('bb'),
+    }
+
+    with pytest.raises(ValueError, match="'bb'"):
+        register_dims_toy([entries[name] for name in order])
+
+
+@pytest.mark.parametrize(
+    ('first', 'second'),
     [
-        pytest.param(('aa', 'aa'), id='repeated name'),
-        pytest.param(('port', 'aa'), id='port'),
-        pytest.param(('bb',), id='omits a factory dim'),
+        (register_half_steps, toy_dimension),
+        (toy_dimension, toy_dimension),
+        (toy_dimension, register_half_steps),
+    ],
+    ids=[
+        'dimension after coordinate',
+        'dimension after dimension',
+        'coordinate after dimension',
     ],
 )
 @pytest.mark.usefixtures('isolated_analysis_registry')
-def test_registration_rejects_inconsistent_dims(dims):
-    with pytest.raises(ValueError, match='dims'):
-        register.measurement(
-            ToySpec,
-            dtype='float32',
-            standard_name='Toy',
-            long_name='Toy',
-            dims=dims,
-            coord_factories=[register_half_steps()],
-        )
+def test_a_coordinate_and_a_dimension_cannot_share_a_name(first, second):
+    first('aa')
+
+    with pytest.raises(KeyError):
+        second('aa')
+
+
+@pytest.mark.usefixtures('isolated_analysis_registry')
+def test_dimension_registration_names_itself_and_returns_the_function():
+    def toy_rows(capture, spec):
+        return 3
+
+    assert register.dimension(toy_rows) is toy_rows
+    assert register.registry.dimensions[toy_rows].name == 'toy_rows'
+
+
+@pytest.mark.usefixtures('isolated_analysis_registry')
+def test_dimension_lengths_come_from_the_capture_and_the_spec():
+    """the length of a dimension without a coordinate is the return value of the
+    dimension function for ``(capture, spec)``."""
+
+    @register.dimension
+    def bb(capture, spec):
+        return spec.nfft + round(capture.duration * capture.sample_rate)
+
+    register_dims_toy([register_half_steps(), bb])
+    info = register.registry.measurements[ToySpec]
+    capture = sa.specs.Capture(duration=4e-6, sample_rate=1e6)
+
+    assert dataarrays.measurement_dim_sizes(info, capture, ToySpec(nfft=3)) == {'bb': 7}
+    assert dataarrays.measurement_shape(info, capture, ToySpec(nfft=3)) == (2, 7)
+    assert dataarrays.measurement_shape(info, capture, ToySpec(nfft=5)) == (2, 9)
+
+
+@pytest.mark.usefixtures('isolated_analysis_registry')
+def test_a_body_that_returns_another_length_along_a_dimension_is_rejected():
+    toy = register_dims_toy([register_half_steps(), toy_dimension('bb', size=4)])
+
+    with pytest.raises(ValueError, match="'bb'"):
+        toy(np.zeros((1, 100), dtype='complex64'), CAPTURE, as_xarray=True)
 
 
 @pytest.mark.xfail(
@@ -1093,7 +1151,7 @@ def test_a_coordinate_named_differently_from_its_dim_is_built():
         coord_factories=[alias],
     )
     def toy(iq, capture, **kwargs):
-        return EXPLICIT_DIMS_DATA[:, :, 0]
+        return DIMS_DATA[:, :, 0]
 
     da = toy(np.zeros((1, 100), dtype='complex64'), CAPTURE)
 
@@ -1140,7 +1198,7 @@ def test_measurement_docstring_fills_dims_and_coords_in_place():
         return np.arange(2.0, dtype='float32')
 
     def toy(iq, capture, **kwargs):
-        return np.zeros((1, 2, 2), dtype='float32')
+        return np.zeros((1, 2, 2, 2), dtype='float32')
 
     toy.__doc__ = MEASUREMENT_DOC_TEMPLATE
     wrapped = register.measurement(
@@ -1149,14 +1207,16 @@ def test_measurement_docstring_fills_dims_and_coords_in_place():
         standard_name='Toy',
         long_name='Toy',
         units=sa.units.DB_POWER,
-        coord_factories=[toy_lag, bare],
+        coord_factories=[toy_lag, toy_dimension('depth'), bare],
     )(toy)
     doc = wrapped.__doc__
 
     for placeholder in ('{dtype}', '{dims}', '{coords}', '{attrs}', '{args}'):
         assert placeholder not in doc
     assert '- Array dtype: float32' in doc
-    assert '- Dimensions: `port`, `toy_lag`, `bare`' in doc
+    assert '- Dimensions: `port`, `toy_lag`, `depth`, `bare`' in doc
+    # a dimension without a coordinate has no item in the coordinate list
+    assert '* `depth`' not in doc
     # the first paragraph of the factory docstring, whitespace collapsed
     assert '* `toy_lag` (float64, s): time from the start, in steps of `period`' in doc
     # a factory without a docstring is rendered as its standard_name, and a power
@@ -1174,7 +1234,7 @@ def test_measurement_docstring_fills_dims_and_coords_in_place():
 
 
 @pytest.mark.usefixtures('isolated_analysis_registry')
-def test_measurement_docstring_with_explicit_dims_and_no_factories():
+def test_measurement_docstring_with_a_dimension_and_no_coordinate_factories():
 
     def toy(iq, capture, **kwargs):
         return np.zeros((1, 2), dtype='float32')
@@ -1184,7 +1244,11 @@ def test_measurement_docstring_with_explicit_dims_and_no_factories():
         '    - Attributes: {attrs}\n'
     )
     wrapped = register.measurement(
-        ToySpec, dtype='float32', standard_name='Toy', long_name='Toy', dims=('toy',)
+        ToySpec,
+        dtype='float32',
+        standard_name='Toy',
+        long_name='Toy',
+        coord_factories=[toy_dimension()],
     )(toy)
 
     assert '- Dimensions: `port`, `toy`' in wrapped.__doc__
@@ -1197,7 +1261,11 @@ def test_measurement_docstring_with_explicit_dims_and_no_factories():
 def test_measurement_without_a_docstring_gets_the_args_section():
 
     @register.measurement(
-        ToySpec, dtype='float32', standard_name='Toy', long_name='Toy', dims=('toy',)
+        ToySpec,
+        dtype='float32',
+        standard_name='Toy',
+        long_name='Toy',
+        coord_factories=[toy_dimension()],
     )
     def toy(iq, capture, **kwargs):
         return np.zeros((1, 2), dtype='float32')
@@ -1242,12 +1310,15 @@ def test_register_decorators_write_to_the_default_registry(
 
 
 def test_the_registry_object_is_not_in_the_public_namespace():
-    """`sa.register` is the module `striqt.analysis.register`. `KwArgCache` and each of
-    the 4 functions of `sa.register` are the objects with the same names in
-    `striqt.analysis.lib.register`, and `sa` has no `registry` attribute."""
     assert sa.register.__name__ == 'striqt.analysis.register'
     assert not hasattr(sa, 'registry')
-    for name in ('measurement', 'coordinates', 'signal_trigger', 'hint_keywords'):
+    for name in (
+        'measurement',
+        'coordinates',
+        'dimension',
+        'signal_trigger',
+        'hint_keywords',
+    ):
         assert getattr(sa.register, name) is getattr(register, name)
         assert getattr(sa.register, name).__name__ == name
     assert sa.register.KwArgCache is register.KwArgCache

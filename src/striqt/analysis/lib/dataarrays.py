@@ -212,10 +212,30 @@ def measurement_dims(info: register.AnalysisInfo) -> tuple[str, ...]:
     """return the dimension names of the measurement `info` after the port axis.
 
     Returns:
-        `info.dims` when registered and not empty, otherwise the dimensions declared
-        by `info.coord_factories`, each at the first factory that declares it
+        the dimensions declared by the `coord_factories` argument of the
+        registration, each at the first entry that declares it
     """
     return register.measurement_dims(info)
+
+
+def measurement_dim_sizes(
+    info: register.AnalysisInfo, capture: specs.Capture, spec: specs.Analysis
+) -> dict[str, int]:
+    """return the lengths of the dimensions of `info` that have no coordinate.
+
+    Args:
+        info: the registration of the measurement
+        capture: the acquisition parameters that set the lengths
+        spec: the measurement parameters that set the lengths
+
+    Returns:
+        the length of each dimension registered with `register.dimension`, keyed
+        by dimension name
+    """
+    sizes = {}
+    for func in info.dimension_funcs:
+        sizes[register.registry.dimensions[func].name] = int(func(capture, spec))
+    return sizes
 
 
 def measurement_attrs(
@@ -315,32 +335,23 @@ def measurement_shape(
 
     Returns:
         one length per dimension of `measurement_dims(info)`, taken from the shape
-        of the coordinate values along that dimension
+        of the coordinate values along that dimension, or from
+        `measurement_dim_sizes` for a dimension without a coordinate
 
     Raises:
-        NotImplementedError: when a dimension of the measurement has no coordinate
-            factory
         TypeError: when a factory returns a tuple that is not ``(values, attrs)``
         ValueError: when the values of a factory cannot be cast to the registered
             coordinate dtype
     """
     coords = measurement_coords(info, capture, spec)
 
-    sizes: dict[str, int] = {}
+    sizes = measurement_dim_sizes(info, capture, spec)
     for factory in info.coord_factories:
         coord_info = register.registry.coordinates[factory]
         values, _ = coords[coord_info.name]
         sizes.update(zip(coord_info.dims, values.shape))
 
-    shape = []
-    for dim in measurement_dims(info):
-        if dim not in sizes:
-            raise NotImplementedError(
-                f'dimension {dim!r} of measurement {info.name!r} has no coordinate factory'
-            )
-        shape.append(sizes[dim])
-
-    return tuple(shape)
+    return tuple(sizes[dim] for dim in measurement_dims(info))
 
 
 def build_dataarray(
@@ -361,6 +372,7 @@ def build_dataarray(
     delayed.spec.validate()
 
     _validate_delayed_ndim(delayed)
+    _validate_delayed_dim_sizes(delayed, data.shape)
 
     # grow from the empty template to bypass initialization overhead
     pad = {dim: (0, data.shape[i]) for i, dim in enumerate(template.dims)}
@@ -417,6 +429,20 @@ def build_dataarray(
             delayed.info, delayed.spec, delayed.attrs, delayed.power_units
         )
     )
+
+
+def _validate_delayed_dim_sizes(
+    delayed: DelayedDataArray, shape: tuple[int, ...]
+) -> None:
+    dims = measurement_dims(delayed.info)
+    sizes = measurement_dim_sizes(delayed.info, delayed.capture, delayed.spec)
+    for dim, size in sizes.items():
+        actual = shape[1 + dims.index(dim)]
+        if actual != size:
+            raise ValueError(
+                f'measurement {delayed.info.name!r} returned {actual} values along '
+                f'{dim!r}, but the dimension is registered with length {size}'
+            )
 
 
 def _validate_delayed_ndim(delayed: DelayedDataArray) -> None:

@@ -32,6 +32,7 @@ if TYPE_CHECKING:
         Array,
         CoordFunc,
         CoordFuncWrapper,
+        DimFunc,
         Iterable,
         Measurement,
         P,
@@ -186,8 +187,8 @@ def coordinates(
     The coordinate is named to match the factory. The factory is
     called as ``func(capture, spec)`` and returns the coordinate values along
     `dims`, or a ``(values, attrs)`` tuple. The attrs in the tuple are added to
-    the registered attrs, and where both set the same key, the value from the
-    tuple is kept.
+    the registered attrs. Where the tuple and the registered attrs have the same
+    key, the value from the tuple is kept.
 
     Args:
         dtype: numpy dtype of the coordinate values
@@ -204,6 +205,7 @@ def coordinates(
     Raises:
         TypeError: from the returned decorator, when the factory has no `__name__`
         KeyError: from the returned decorator, when the name is already registered
+            for a coordinate or a dimension
     """
     attrs = _registered_attrs(standard_name, units)
 
@@ -213,10 +215,9 @@ def coordinates(
         except AttributeError as ex:
             raise TypeError('a coordinate factory must have a __name__') from ex
 
-        if any(info.name == name for info in registry.coordinates.values()):
-            raise KeyError(
-                f'a coordinate has already been registered for coordinate {name!r}'
-            )
+        registered = [*registry.dimensions.values(), *registry.coordinates.values()]
+        if any(info.name == name for info in registered):
+            raise KeyError(f'the name {name!r} is already registered')
 
         if dims is None:
             coord_dims: tuple[str, ...] = (name,)
@@ -232,6 +233,44 @@ def coordinates(
         return func
 
     return wrapper
+
+
+@dataclasses.dataclass(frozen=True, eq=False)
+class DimInfo:
+    name: str
+    """the `__name__` of the decorated function"""
+    func: DimFunc
+
+
+def dimension(func: DimFunc[TC, TM]) -> DimFunc[TC, TM]:
+    """register the decorated function as a dimension without a coordinate.
+
+    The dimension is named to match the function.
+
+    Args:
+        func: called as ``func(capture, spec)``; returns the length (an int) of
+            the dimension
+
+    Returns:
+        `func`, unchanged
+
+    Raises:
+        TypeError: when `func` has no `__name__`
+        KeyError: when the name is already registered for a dimension or a
+            coordinate
+    """
+    try:
+        name = func.__name__
+    except AttributeError as ex:
+        raise TypeError('a dimension function must have a __name__') from ex
+
+    registered = [*registry.dimensions.values(), *registry.coordinates.values()]
+    if any(info.name == name for info in registered):
+        raise KeyError(f'the name {name!r} is already registered')
+
+    registry.dimensions[func] = DimInfo(name=name, func=func)
+
+    return func
 
 
 @dataclasses.dataclass(frozen=True, eq=False)
@@ -350,6 +389,13 @@ class AnalysisInfo:
     func: AnalysisFunc
     """the wrapper returned by the `measurement` decorator"""
     coord_factories: tuple[CoordFunc, ...]
+    """the entries of the `coord_factories` argument of `measurement` that are
+    registered with `coordinates`"""
+    dimension_funcs: tuple[DimFunc, ...]
+    """the entries of the `coord_factories` argument of `measurement` that are
+    registered with `dimension`"""
+    dims: tuple[str, ...]
+    """the dimension names of the output after the port axis"""
     cache: KwArgCache | None
     dtype: str
     attrs: dict
@@ -359,7 +405,6 @@ class AnalysisInfo:
     store_compressed: bool
     prefer_filtered: bool
     prefer_aligned: bool
-    dims: tuple[str, ...] | None = None
     validate: AnalysisValidator | None = None
     tolerance: AnalysisTolerance | None = None
 
@@ -382,6 +427,7 @@ class Registry:
     )
     """the ``caches=`` argument of each measurement, keyed by the measurement wrapper"""
     coordinates: dict[CoordFunc, CoordInfo] = dataclasses.field(default_factory=dict)
+    dimensions: dict[DimFunc, DimInfo] = dataclasses.field(default_factory=dict)
     signal_trigger: dict[str | Callable, SyncInfo] = dataclasses.field(
         default_factory=dict
     )
@@ -406,7 +452,6 @@ def measurement(
     standard_name: str,
     long_name: str,
     units: str | None = None,
-    dims: tuple[str, ...] | str | None = None,
     coord_factories: Iterable[CoordFunc] | CoordFunc | None = None,
     depends: Iterable[Callable] | Callable = (),
     caches: Iterable[KwArgCache] | KwArgCache | None = None,
@@ -420,7 +465,8 @@ def measurement(
 
     The decorated function is called as ``func(x, capture, **spec.to_dict())``
     with `x` an array of shape (port, sample). The function returns an array
-    with a leading port axis followed by `dims`, or an ``(array, attrs)`` tuple.
+    with a leading port axis followed by the dimensions declared by
+    `coord_factories`, or an ``(array, attrs)`` tuple.
 
     The returned wrapper is called as
     ``wrapper(iq, capture, as_xarray=True, **kwargs)`` with the fields of
@@ -444,7 +490,8 @@ def measurement(
       for each field of `spec_type`
     - ``{dtype}``: the name of `dtype`
     - ``{dims}``: the dimension names of the output, ``port`` first
-    - ``{coords}``: one bullet per `coord_factories` entry, or ``none``
+    - ``{coords}``: one bullet per coordinate factory in `coord_factories`, or
+      ``none``
     - ``{attrs}``: one bullet for the `units` attr, when registered
 
     For a decorated function without a docstring, the docstring of the wrapper is
@@ -460,14 +507,11 @@ def measurement(
             menu, stored as the `long_name` attr
         units: the `units` attr of the output, a literal unit or a
             `striqt.waveform.units` power form; None leaves the `units` attr unset
-        dims: the dimension names of the output axes after ``port``, or a single
-            name; None or ``()`` selects the dimensions that `coord_factories`
-            declare, in order
-        coord_factories: functions registered with `coordinates` that produce the
-            coordinate values from ``(capture, spec)``; a dimension in `dims` that
-            is declared by no entry has no coordinate
-        depends: measurements with an intermediate that this measurement reuses,
-            recorded with the registration and not otherwise read
+        coord_factories: functions registered with `coordinates` or `dimension`,
+            or a single function; the output axes after ``port`` are the
+            dimensions that the entries declare, in order
+        depends: the measurements that compute an intermediate reused by this
+            measurement
         caches: one `KwArgCache`, or a list or tuple, enabled during the
             evaluation of each capture; a cache listed by several measurements is
             enabled once
@@ -488,16 +532,13 @@ def measurement(
         a decorator that registers the decorated function and returns the wrapper
 
     Raises:
-        ValueError: when `spec_type` is already registered; when `dims` repeats a
-            name, contains ``'port'``, or omits a dimension declared by an entry of
-            `coord_factories`
-        TypeError: when a `coord_factories` entry is not callable; from the
+        ValueError: when `spec_type` is already registered, or when a `dimension`
+            entry of `coord_factories` names a dimension declared by another entry
+        TypeError: when a `coord_factories` entry is not registered with
+            `coordinates` or `dimension`; from the
             returned decorator, when the function name is already registered or
             when `caches` is not a `KwArgCache` or a list or tuple of `KwArgCache`
     """
-
-    if isinstance(dims, str):
-        dims = (dims,)
 
     info_kws: dict[str, Any] = {
         'name': None,
@@ -510,24 +551,18 @@ def measurement(
         'store_compressed': store_compressed,
         'prefer_filtered': prefer_filtered,
         'prefer_aligned': prefer_aligned,
-        'dims': dims,
         'validate': validate,
         'tolerance': tolerance,
     }
 
+    entries: tuple[Any, ...]
     if coord_factories is None:
-        info_kws['coord_factories'] = ()
+        entries = ()
     elif callable(coord_factories):
-        info_kws['coord_factories'] = (coord_factories,)
+        entries = (coord_factories,)
     else:
-        for entry in coord_factories:
-            if not callable(entry):
-                raise TypeError('coord_factories items must be callable')
-        info_kws['coord_factories'] = tuple(coord_factories)
-
-    if dims:
-        factories: Any = info_kws['coord_factories']
-        _validate_dims(dims, factories)
+        entries = tuple(coord_factories)
+    info_kws.update(_split_factories(entries))
 
     if callable(depends):
         info_kws['depends'] = (depends,)
@@ -964,27 +999,49 @@ def coordinate_dims(coord_factories: Iterable[CoordFunc]) -> tuple[str, ...]:
     return tuple(dims)
 
 
-def _validate_dims(
-    dims: tuple[str, ...], coord_factories: tuple[CoordFunc, ...]
-) -> None:
-    if len(set(dims)) != len(dims):
-        raise ValueError(f'dims {dims!r} repeat a name')
-    if 'port' in dims:
-        raise ValueError("dims name the axes after 'port' and must not contain it")
-    missing = [d for d in coordinate_dims(coord_factories) if d not in dims]
-    if missing:
-        raise ValueError(f'dims {dims!r} omit {missing!r}, declared by coord_factories')
+def _split_factories(entries: tuple[Any, ...]) -> dict[str, tuple[Any, ...]]:
+    """return the `coord_factories`, `dimension_funcs`, and `dims` fields of an
+    `AnalysisInfo` for the `coord_factories` argument of `measurement`.
+    """
+    coord_factories = []
+    dimension_funcs = []
+    dims: dict[str, None] = {}
+
+    for entry in entries:
+        if entry in registry.dimensions:
+            name = registry.dimensions[entry].name
+            if name in dims:
+                raise ValueError(f'dimension {name!r} is declared by 2 entries')
+            dimension_funcs.append(entry)
+            dims[name] = None
+        elif entry in registry.coordinates:
+            coord_factories.append(entry)
+            dims.update(dict.fromkeys(registry.coordinates[entry].dims))
+        else:
+            raise TypeError(
+                'each coord_factories entry must be registered with '
+                'register.coordinates or register.dimension'
+            )
+
+    for func in dimension_funcs:
+        name = registry.dimensions[func].name
+        if name in coordinate_dims(coord_factories):
+            raise ValueError(f'dimension {name!r} is declared by 2 entries')
+
+    return {
+        'coord_factories': tuple(coord_factories),
+        'dimension_funcs': tuple(dimension_funcs),
+        'dims': tuple(dims),
+    }
 
 
 def measurement_dims(info: AnalysisInfo) -> tuple[str, ...]:
     """return the dimension names of the measurement `info` after the port axis.
 
     Returns:
-        `info.dims` when registered and not empty, otherwise the dimensions declared
-        by `info.coord_factories`, each at the first factory that declares it
+        the dimensions declared by the `coord_factories` argument of the
+        registration, each at the first entry that declares it
     """
-    if info.dims is None or info.dims == ():
-        return coordinate_dims(info.coord_factories)
     return info.dims
 
 
