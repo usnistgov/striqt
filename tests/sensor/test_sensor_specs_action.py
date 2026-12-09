@@ -8,11 +8,9 @@ import math
 import re
 from pathlib import Path
 
-import msgspec
 import pytest
 from conftest import SWEEP_DIR
 from sweep_strategies import (
-    RESOLUTION_MSG,
     SOURCE,
     SPG,
     as_sweep,
@@ -24,15 +22,8 @@ import striqt.sensor as ss
 from striqt.analysis.lib import register as sa_register
 from striqt.analysis.specs.helpers import SpecValidationError
 
-Remap = ss.specs.CaptureRemap
-
-
 # %% validate_sweep
 
-BAD_RESOLUTION = Remap(
-    key='frequency_offset',
-    lookup={0.0: {'frequency_resolution': 1e4}, 1e5: {'frequency_resolution': 3e4}},
-)
 IN_TREE_SWEEPS = sorted([
     SWEEP_DIR / 'synthetic.yaml',
     SWEEP_DIR / 'air7101b.yaml',
@@ -45,26 +36,6 @@ DOWNSTREAM_SWEEP = (
     / 'downstream test acquisition'
     / 'basic.yaml'
 )
-
-
-def test_validate_sweep_reports_a_per_source_override():
-    """`source_id` selects an `adjust_captures` block that `Sweep.__post_init__` does
-    not reach. The constructor resolves only the ``'defaults'`` block."""
-    sweep = make_sweep(
-        captures=(make_capture(),),
-        loops=(ss.specs.List(field='frequency_offset', values=(0.0, 1e5)),),
-        adjust_captures={'ab12': {'adjust_analysis': BAD_RESOLUTION}},
-        analysis=SPG,
-    )
-
-    assert ss.specs.action.validate_sweep(sweep) is None
-
-    with pytest.raises(msgspec.ValidationError) as excinfo:
-        ss.specs.action.validate_sweep(sweep, 'ab12')
-
-    message = str(excinfo.value)
-    assert RESOLUTION_MSG in message
-    assert "$.loops: {'frequency_offset': 100000.0} on $.captures[0]" in message
 
 
 def test_validate_sweep_ignores_loops_over_sensor_only_fields(monkeypatch):

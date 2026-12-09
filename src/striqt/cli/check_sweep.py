@@ -32,6 +32,7 @@ def run(path: str) -> None:
     import pandas as pd
 
     import striqt.sensor as ss
+    from striqt.sensor.lib.actions import legacy
     from striqt.sensor.lib.actions.core import output_path
     from striqt.sensor.lib.resources import resident_bytes_bound
 
@@ -130,9 +131,7 @@ def run(path: str) -> None:
         print(f'resident IQ bound: {bound} bytes ({bound / 1e6:.1f} MB)')
 
         print('\n\nUnique capture field coordinates in output:')
-        labels = ss.specs.sequencing.list_capture_adjustments(
-            res['sweep_spec'], source_id
-        )
+        labels = legacy.list_capture_adjustments(res['sweep_spec'], source_id)
 
         if len(labels) == 0:
             return

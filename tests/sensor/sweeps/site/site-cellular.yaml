@@ -44,8 +44,6 @@ loops:
     field: gain
     values: [0, -10]
 
-adjust_captures: !include "../sites/*.yaml"
-
 cell_channels:
   '3750 MHz':
     center_frequency: 3750e6
@@ -73,4 +71,6 @@ analysis:
 
 plot_hint: !include ../fragments/plot/site.yaml
 
-sink: !include [../fragments/sink/zarr.yaml]
+sink:
+  path: "../outputs/{spec_name}_{parent_name}_{start_time}.zarr.zip"
+  max_threads: 1

@@ -12,8 +12,12 @@ A *sensor* is a binding of (source backend, peripherals, spec types, action).
 `sensor/lib/bindings.py:bind_sensor` pairs a `Sensor` (implementation classes) with a
 `Schema` (spec types) and registers a `Controller` subclass under a string key.
 
-Each binding gets one tagged subclass of the action spec type `Schema.action` (default
-`specs.Sweep`). A single `msgspec.defstruct` builds that subclass and re-annotates
+Each binding gets one tagged subclass of the action spec type. The type is
+`Schema.action` when `Schema.action` is not None. `bind_sensor` binds `LegacySweep`
+(`sensor/lib/actions/legacy.py`) when `Schema.action` is None and
+`Sensor.sweep_spec_cls` is `specs.ActionSpec`. None and `specs.ActionSpec` are the
+defaults of those 2 fields.
+One `msgspec.defstruct` call builds that subclass and re-annotates
 `source`, `peripherals`, `captures` (when the action declares that field), and
 `analysis` (when the action is a `Sweep`) with the types of the schema. The tagged
 classes of registered bindings are unioned into the type returned by
@@ -39,8 +43,9 @@ Action specs form a data-only chain in `specs/structs.py`:
 
 - `ActionSpec`: `description`, `source`, `peripherals`, `extensions`, and `sink`. The
   `sink` is a `Sink` with `path`, `log_path`, and `log_level`.
-- `CapturePlan`, a subclass of `ActionSpec`: adds `captures`, `loops`, and
-  `adjust_captures`, with the pure loop checks.
+- `CapturePlan` subclasses `ActionSpec` and adds `captures` and `loops`. Construction
+  rejects a `Repeat` loop that is not the outermost loop, 2 loops over the same field,
+  and a capture loop over a field that the `captures` entries set to different values.
 - `Sweep`, a subclass of `CapturePlan`: adds `plot_hint`, `analysis`, and `options`,
   and narrows `sink` to `ZarrSink`, which adds the zarr store fields. `validate_sweep`
   checks a `Sweep`.
@@ -123,10 +128,31 @@ The Y-factor math is in `actions/yfactor.py`. The lookups that measurement sweep
 are in `lib/compute/cal_lookups.py`. There is no calibration peripheral, derived capture
 class, or toggle loop.
 
-A calibration is bound with
-`bind_sensor(name, ctrl_cls.sensor, dataclasses.replace(ctrl_cls.schema, action=ManualYFactorCalibration))`.
-`bind_manual_yfactor_calibration` (in `lib/bindings.py`, re-exported by
-`striqt.sensor.calibration`) does that and emits a `DeprecationWarning`.
+`bind_sensor(name, ctrl_cls.sensor, dataclasses.replace(ctrl_cls.schema, action=ManualYFactorCalibration))`
+binds the sensor of `ctrl_cls` for a Y-factor calibration.
+`bind_manual_yfactor_calibration` calls `bind_sensor` with the schema of `ctrl_cls`,
+with `action` replaced by `LegacyManualYFactorCalibration`, and emits a
+`DeprecationWarning`.
+`lib/bindings.py` defines `bind_manual_yfactor_calibration`, and
+`striqt.sensor.calibration` re-exports `bind_manual_yfactor_calibration`. In
+`sensor/bindings.py`, the schema of the binding under each built-in `*_calibration` key
+has `action` set to `LegacyManualYFactorCalibration`.
+
+### The `adjust_captures` action specs
+
+`sensor/lib/actions/legacy.py` defines the 2 action specs that declare `adjust_captures`:
+`LegacySweep`, a subclass of `specs.Sweep`, and `LegacyManualYFactorCalibration`, a
+subclass of `specs.ManualYFactorCalibration`. The module does not register a runner. The
+registry lookup walks the MRO, so `SweepRunner` runs a `LegacySweep` and
+`ManualYFactorRunner` runs a `LegacyManualYFactorCalibration`. For a
+`LegacyManualYFactorCalibration`, `bind_sensor` binds `sweep_cls` from `LegacySweep`.
+
+`CapturePlan.capture_adjuster()` returns None, and the `capture_adjuster()` of each of
+the 2 action specs returns a `RemapAdjuster` when `adjust_captures` is not empty.
+`_expand_capture_loops_with_origins` in `specs/sequencing.py` calls
+`updates(capture, source_id)` on that `RemapAdjuster` between the 2 applications of the
+loop point. `specs.paths.get_path_fields` calls `path_fields` on the same
+`RemapAdjuster`.
 
 ## The cellular sweep
 
@@ -171,9 +197,8 @@ the binding from those tables: SCS/2 resolution with the 13/28 and 15/28 OFDM gr
 resource block and 1 subcarrier integration bandwidths, a 10 ms cyclic period, and a 1
 symbol detector period.
 
-The derived `Sweep` keeps the loops and `adjust_captures` of the spec. A loop over
-`center_frequency` is rejected: captures are the innermost iteration, and the channels
-are listed as captures instead.
+`build_cellular_sweep` copies the loops of the spec to the derived `Sweep`. A loop over
+`center_frequency` is rejected, because the channels are listed as captures.
 
 Bind the action with `bind_sensor` and `action=Cellular5GNRSweep`. The built-in keys
 are `air7101b_cellular`, `air7201b_cellular`, and `air8201b_cellular` in
@@ -322,9 +347,10 @@ computes the lag on the first delivered segment of a burst and applies it to the
 `'all'` runs the trigger on every segment. The hardware clock syncs once per burst, on
 segment 0.
 
-Captures are expanded from `captures:` plus `loops:` (`Range`, `List`, `Repeat`,
-`FrequencyBinRange`) by `specs.sequencing.loop_captures`. The per-source overrides from
-`adjust_captures` are then applied.
+`specs.sequencing.loop_captures` expands `captures:` over the `Range`, `List`, and
+`FrequencyBinRange` entries of `loops:`, and `repeat_captures` repeats the expanded
+captures under a leading `Repeat`. For a `LegacySweep`, `loop_captures` sets the values
+from `adjust_captures` on each capture between the 2 applications of the loop point.
 
 Output is written by `ZarrCaptureSink` (`lib/sinks.py`) into a zarr store that the sink
 allocates at `open` from the sweep spec: one row per port per burst segment of every

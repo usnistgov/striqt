@@ -314,13 +314,7 @@ def resident_bytes_bound(
 
 
 def _prepare_sweep(spec: specs.Sweep, callbacks: SweepCallbacks) -> None:
-    """run `callbacks.on_source_opened` after listing the capture adjustments of `spec`.
-
-    The `resident_bytes_bound` of `spec` is logged at INFO on the ``sweep`` logger.
-    """
     source_id = controller.lookup.id(spec.source)
-    specs.sequencing.list_capture_adjustments(spec, source_id=source_id)
-
     bound = resident_bytes_bound(spec, source_id)
     sa.util.get_logger('sweep').info(
         f'resident IQ bound: {bound} bytes ({bound / 1e6:.1f} MB) over '

@@ -421,7 +421,6 @@ def build_cellular_sweep(
         sink=spec.sink,
         captures=captures,
         loops=spec.loops,
-        adjust_captures=spec.adjust_captures,
         plot_hint=spec.plot_hint,
         analysis=analysis,
         options=spec.options,

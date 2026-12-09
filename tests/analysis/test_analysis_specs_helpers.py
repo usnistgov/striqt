@@ -57,6 +57,7 @@ from striqt.analysis.specs.helpers import (
     validation_path,
 )
 from striqt.analysis.specs.types import PerPort
+from striqt.sensor.lib.actions import legacy
 
 VAR_TUPLE_DEPTH_XFAIL = pytest.mark.xfail(
     strict=True,
@@ -226,7 +227,7 @@ def test_freeze_depths_of_real_specs(synthetic_sweep):
         'adjust_analysis': 1,
         'external_lo_frequency': 1,
     }
-    assert inspect_freeze_depths(ss.specs.CaptureRemap) == {'key': 1, 'lookup': 1}
+    assert inspect_freeze_depths(legacy.CaptureRemap) == {'key': 1, 'lookup': 1}
     assert inspect_freeze_depths(type(synthetic_sweep)) == {
         'captures': 1,
         'loops': 1,
@@ -497,17 +498,17 @@ def test_convert_spec_downcasts_to_base_capture():
 
 
 def test_to_dict_without_tuple_keys_does_not_mutate():
-    remap = ss.specs.CaptureRemap(key=('a', 'b'), lookup={(1, 2): 'x'})
+    remap = legacy.CaptureRemap(key=('a', 'b'), lookup={(1, 2): 'x'})
     encoded = remap.to_dict(allow_tuple_keys=False)
     assert encoded['lookup'] == {'[1,2]': 'x'}
     assert remap.lookup == {(1, 2): 'x'}
 
 
 def test_to_dict_without_tuple_keys_roundtrips_string_components():
-    remap = ss.specs.CaptureRemap(key=('lo_shift', 'port'), lookup={('none', 0): 1.0})
+    remap = legacy.CaptureRemap(key=('lo_shift', 'port'), lookup={('none', 0): 1.0})
     encoded = remap.to_dict(allow_tuple_keys=False)
     assert encoded['lookup'] == {'["none",0]': 1.0}
-    assert ss.specs.CaptureRemap.from_dict(encoded) == remap
+    assert legacy.CaptureRemap.from_dict(encoded) == remap
     assert remap.lookup == {('none', 0): 1.0}
 
 

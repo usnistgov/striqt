@@ -1,7 +1,7 @@
 from __future__ import annotations
 
 import dataclasses
-from typing import TYPE_CHECKING, Any, Callable, Generic, Literal, cast
+from typing import TYPE_CHECKING, Any, Callable, Generic, Literal, Optional, cast
 
 import striqt.analysis as sa
 import striqt.waveform as sw
@@ -34,8 +34,10 @@ class Schema(Generic[SS, SP, SC, SA, PS, PC]):
     """a callable with the keyword signature of `capture`, read by the type checker
     alone"""
 
-    action: type[structs.ActionSpec[SS, SP, SA]] = structs.Sweep
-    """the action spec type of the binding"""
+    action: Optional[type[structs.ActionSpec[SS, SP, SA]]] = None
+    """the action spec type of the binding; None selects the `sweep_spec_cls` of the
+    `Sensor` passed to `bind_sensor`, or `LegacySweep` when that `Sensor` is a
+    `SensorBinding` or has `sweep_spec_cls` set to `ActionSpec`"""
     analysis: type[SA] = dataclasses.field(
         default=cast('type[SA]', sa.specs.BuiltinAnalyses)
     )
@@ -45,7 +47,7 @@ class Schema(Generic[SS, SP, SC, SA, PS, PC]):
         assert issubclass(self.source, structs.Source)
         assert issubclass(self.capture, structs.SensorCapture)
         assert issubclass(self.peripherals, structs.Peripherals)
-        assert issubclass(self.action, structs.ActionSpec)
+        assert self.action is None or issubclass(self.action, structs.ActionSpec)
         assert issubclass(self.analysis, sa.specs.AnalysisGroup)
 
 

@@ -25,6 +25,7 @@ from sweep_strategies import (
 
 import striqt.analysis as sa
 import striqt.sensor as ss
+from striqt.sensor.lib.actions import legacy
 from striqt.sensor.lib.io import _decode_spec_tree
 
 FRAGMENTS = SWEEP_DIR / 'fragments'
@@ -260,7 +261,7 @@ def test_store_backend_is_rejected_for_a_calibration_spec():
 
 # %% read_zarr_spec
 
-Remap = ss.specs.CaptureRemap
+Remap = legacy.CaptureRemap
 
 ROUND_TRIP_SWEEPS = {
     'single_port': make_sweep(captures=(make_capture(),)),

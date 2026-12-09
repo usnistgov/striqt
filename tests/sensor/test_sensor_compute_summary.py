@@ -30,6 +30,7 @@ import striqt.analysis as sa
 import striqt.sensor as ss
 from striqt.analysis.lib.register import registry as analysis_registry
 from striqt.analysis.specs.helpers import qualname
+from striqt.sensor.lib.actions import legacy
 from striqt.sensor.lib.compute import summary
 
 AIR = ss.bindings.air7101b
@@ -264,7 +265,7 @@ def test_varying_fields_include_port_when_it_differs_between_captures():
 def test_varying_fields_follow_the_adjustments_of_the_source_id():
     """the ``'beef'`` block sets `gain` from the center frequency of each capture,
     and no `defaults` block is set"""
-    remap = ss.specs.CaptureRemap(key='center_frequency', lookup={1e9: 0.0, 2e9: 10.0})
+    remap = legacy.CaptureRemap(key='center_frequency', lookup={1e9: 0.0, 2e9: 10.0})
     sweep = air_sweep(
         soapy_capture(center_frequency=1e9),
         soapy_capture(center_frequency=2e9),

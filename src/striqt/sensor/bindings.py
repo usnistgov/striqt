@@ -8,6 +8,7 @@ import dataclasses
 
 from . import specs
 from .lib import peripherals, sources
+from .lib.actions import legacy
 from .lib.bindings import (
     Sensor,
     SensorBinding,
@@ -136,7 +137,7 @@ air7101b = bind_sensor(
 air7101b_calibration = bind_sensor(
     'air7101b_calibration',
     air7101b.sensor,
-    dataclasses.replace(air7101b.schema, action=specs.ManualYFactorCalibration),
+    dataclasses.replace(air7101b.schema, action=legacy.LegacyManualYFactorCalibration),
 )
 
 air7101b_cellular = bind_sensor(
@@ -160,7 +161,7 @@ air7201b = bind_sensor(
 air7201b_calibration = bind_sensor(
     'air7201b_calibration',
     air7201b.sensor,
-    dataclasses.replace(air7201b.schema, action=specs.ManualYFactorCalibration),
+    dataclasses.replace(air7201b.schema, action=legacy.LegacyManualYFactorCalibration),
 )
 
 air7201b_cellular = bind_sensor(
@@ -184,7 +185,7 @@ air8201b = bind_sensor(
 air8201b_calibration = bind_sensor(
     'air8201b_calibration',
     air8201b.sensor,
-    dataclasses.replace(air8201b.schema, action=specs.ManualYFactorCalibration),
+    dataclasses.replace(air8201b.schema, action=legacy.LegacyManualYFactorCalibration),
 )
 
 air8201b_cellular = bind_sensor(

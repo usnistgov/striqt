@@ -9,11 +9,9 @@ from __future__ import annotations as __
 import warnings
 from typing import (
     TYPE_CHECKING,
-    Annotated,
     Any,
     ClassVar,
     Generic,
-    Literal,
     Optional,
     Union,
     cast,
@@ -35,12 +33,14 @@ from striqt.analysis.specs import (
     Capture,
     SpecBase,
 )
-from striqt.analysis.specs.helpers import Meta, SpecValidationError, subset_of
+from striqt.analysis.specs.helpers import SpecValidationError, subset_of
 
 from ..lib.typing import SA, SC, SP, SS, TypeVar
 from . import types
 
 if TYPE_CHECKING:
+    from . import sequencing
+
     _T = TypeVar('_T')
     from typing_extensions import Self as _Self
 
@@ -401,7 +401,7 @@ class List(LoopBase, frozen=True, kw_only=True):
     """a loop over an explicit list of values of a field, in the listed order."""
 
     field: str
-    values: tuple[Union[AdjustCapturesType, str, float, int, bool, None], ...]
+    values: tuple[Union[dict[str, Any], str, float, int, bool, None], ...]
 
     def get_points(self) -> list:
         return list(self.values)
@@ -537,45 +537,6 @@ class SweepOptions(SpecBase, frozen=True, kw_only=True):
 SWEEP_TAG_FIELD = 'sensor_binding'
 
 
-class CaptureRemap(SpecBase, frozen=True, kw_only=True):
-    """an entry of the ``adjust_captures`` block: a capture field set by lookup from the value of other capture fields.
-
-    The key names one or more fields of the capture after the loop point is applied,
-    and the lookup maps each key value (a tuple, or its JSON array string in YAML,
-    for several key fields) to the value of the adjusted field. A key value absent
-    from the lookup takes the default when one is set; otherwise the field is left
-    unset for an optional remap, and the spec is rejected for a required one.
-    """
-
-    key: Union[str, tuple[str, ...]]
-    lookup: dict[Union[tuple[Any, ...], Any], Any]
-    required: bool = True
-    default: Any = msgspec.UNSET
-
-    def __post_init__(self):
-        super().__post_init__()
-        if not isinstance(self.key, tuple) or len(self.key) == 1:
-            super().__post_init__()
-            return
-
-        # convert any stringified json array keys into tuples
-        lookup = dict(self.lookup)
-        for k in self.lookup:
-            if not isinstance(k, tuple):
-                new_key = msgspec.json.decode(k, type=tuple)
-                lookup[new_key] = lookup.pop(k)
-        lookup = sa.specs.helpers.freeze(lookup)
-        msgspec.structs.force_setattr(self, 'lookup', lookup)
-        super().__post_init__()
-
-
-_CaptureMapScalarType = Union[float, int, str, bool, None]
-_AdjustSourceCapturesMap = dict[str, Union[CaptureRemap, _CaptureMapScalarType]]
-AdjustCapturesType = dict[
-    Union[types.SourceID, Literal['defaults']], _AdjustSourceCapturesMap
-]
-
-
 def _require_group_fields(
     group: type[AnalysisGroup], names: tuple[str, ...], action: str
 ) -> None:
@@ -646,33 +607,24 @@ class CapturePlan(
     """the spec of an action that runs a sequence of captures expanded from loops.
 
     The `loops` are expanded over `captures` into the sequence of captures run by
-    the action, and the `adjust_captures` values for ``'defaults'`` and for the id
-    of the open source are applied to each expanded capture. Construction rejects a
+    the action. Construction rejects a
     `Repeat` loop that is not the outermost entry, 2 loops over the same field, and
     a capture loop over a field that the `captures` entries set to different values.
     """
 
     captures: tuple[SC, ...] = ()
     loops: tuple[LoopSpec, ...] = ()
-    adjust_captures: Annotated[
-        AdjustCapturesType,
-        Meta(
-            "Remaps of capture fields by source id (or 'defaults'), keyed by the value "
-            'of another capture field; lookup keys are converted to the type of the '
-            'keyed field'
-        ),
-    ] = msgspec.field(default_factory=dict)
 
     def __post_init__(self) -> None:
-        from . import action, sequencing
-
-        # convert the label keys before super().__post_init__ freezes the struct
-        fixed_labels = sequencing._convert_label_lookup_keys(self)
-        msgspec.structs.force_setattr(self, 'adjust_captures', fixed_labels)
+        from . import action
 
         super().__post_init__()
         action._validate_loops(self.loops)
         action._validate_loop_capture_collisions(self.loops, self.captures)
+
+    def capture_adjuster(self) -> Optional[sequencing.CaptureAdjuster]:
+        """return the `CaptureAdjuster` applied to each expanded capture, or None."""
+        return None
 
 
 class Sweep(CapturePlan[SS, SP, SC, SA], frozen=True, kw_only=True):
