@@ -352,11 +352,6 @@ class TestRxStreamSetup:
         stream.setup(soapy_device, ports=(0,))
         assert soapy_device.streams[0].format == 'CS16'
 
-    def test_unsupported_transport_is_rejected(self, soapy_device):
-        stream = _stream(soapy_device, source_spec(transport_dtype='complex64'))
-        with pytest.raises(ValueError, match='unsupported transport type'):
-            stream.setup(soapy_device, ports=(0,))
-
     def test_repeated_setup_with_the_same_ports_is_a_no_op(
         self, soapy_device, soapy_stream
     ):

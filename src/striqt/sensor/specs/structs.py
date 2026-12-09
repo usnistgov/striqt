@@ -225,7 +225,7 @@ class SoapySource(Source, frozen=True, kw_only=True):
     tweaks: ClassVar[SoapyTweaks] = SoapyTweaks()  # ty: ignore[invalid-mutable-override]
 
     calibration: Optional[str] = None
-    transport_dtype: types.TransportDType = 'float32'
+    transport_dtype: types.SoapyTransportDType = 'float32'
     time_source: types.TimeSource = 'host'
     time_sync_at: types.TimeSyncOn = 'acquire'
     clock_source: types.ClockSource = 'internal'
@@ -237,6 +237,9 @@ class SoapySource(Source, frozen=True, kw_only=True):
         from striqt.analysis.lib.register import registry
 
         super().__post_init__()
+
+        if self.transport_dtype not in ('int16', 'float32'):
+            raise ValueError("transport_dtype must be 'int16' or 'float32'")
 
         trigger = self.signal_trigger
         if trigger is None:

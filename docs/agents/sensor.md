@@ -73,9 +73,10 @@ class-level `specs.SourceTweaks` struct: `transient_holdoff_time`,
 `SoapySource.tweaks` is a `specs.SoapyTweaks`, which adds `rx_enable_delay` and
 `shared_internal_rx_lo`. The tweaks are not spec fields, so a sweep file does not set
 them, and the source code reads `source_spec.tweaks.<name>`. `transport_dtype` is not a
-tweak: it is a field of `SoapySource` that a sweep file may set, and a class value on
-the other source specs. With `shared_internal_rx_lo`, `validate_sweep` rejects a
-capture with different `center_frequency` values on its ports. A
+tweak: it is a field of `SoapySource` that a sweep file may set to `'int16'` or
+`'float32'`, and a class value on the other source specs. With
+`shared_internal_rx_lo`, which the AIR-T specs set, `validate_sweep` rejects a capture
+with different `center_frequency` values on its ports. A
 `SoapySource` subclass sets its tweaks with the class decorator
 `@specs.tweak_soapy(...)`, which takes the `SoapyTweaks` fields as keywords, replaces
 the named fields of the parent class's tweaks, and raises `TypeError` for an unknown

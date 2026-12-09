@@ -489,6 +489,9 @@ def test_tweaks_are_not_spec_fields():
 def test_transport_dtype_is_a_field_of_a_soapy_source_only():
     assert SoapySource(**MCR).to_dict()['transport_dtype'] == 'float32'
     assert SoapySource(**MCR, transport_dtype='int16').transport_dtype == 'int16'
+    raises_on_both_paths(
+        SoapySource, ValueError, 'transport_dtype', **MCR, transport_dtype='complex64'
+    )
 
     function = ss.specs.FunctionSource(**MCR, num_rx_ports=1)
     assert function.transport_dtype == 'complex64'
@@ -509,6 +512,7 @@ def test_air_t_specs_declare_the_receiver_tweaks():
             rx_enable_delay=delay,
             transient_holdoff_time=2e-3,
             stream_all_rx_ports=True,
+            shared_internal_rx_lo=True,
             dynamic_range=74,
             dynamic_range_bandwidth=100e6,
         )

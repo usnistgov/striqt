@@ -198,6 +198,10 @@ TransportDType = Annotated[
     Literal['int16', 'float32', 'complex64'],
     Meta('data transfer type to use inside the source'),
 ]
+SoapyTransportDType = Annotated[
+    Literal['int16', 'float32'],
+    Meta('sample format requested from the device: CS16 or CF32'),
+]
 TransientHoldoffTime = Annotated[
     float,
     Meta('time discarded at the start of a stream while the receiver settles', 's'),

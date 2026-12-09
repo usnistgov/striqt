@@ -210,7 +210,9 @@ def test_cast_iq_int16_interleaved_pairs_become_unscaled_complex64():
 def test_cast_iq_copies_only_the_acquired_columns(transport):
     """a receive buffer wider than the read adds nothing to the copy that the
     acquisition keeps. A reused or holdoff-padded buffer is wider than the read."""
-    source = source_spec(transport_dtype=transport)
+    source = (
+        SOURCE if transport == 'complex64' else source_spec(transport_dtype=transport)
+    )
     ports, acquired, width = 2, 300, 500
     if transport == 'int16':
         buffer, expected = int16_receive_buffer(ports, acquired, width)
@@ -231,7 +233,9 @@ def test_cast_iq_copies_only_the_acquired_columns(transport):
 def test_cast_iq_start_skips_the_holdoff(transport):
     """the holdoff ahead of the record is dropped from the host buffer, and the copy
     that the acquisition keeps starts at `start` with no view of the buffer"""
-    source = source_spec(transport_dtype=transport)
+    source = (
+        SOURCE if transport == 'complex64' else source_spec(transport_dtype=transport)
+    )
     ports, start, acquired, width = 2, 37, 300, 500
     if transport == 'int16':
         buffer, expected = int16_receive_buffer(ports, acquired, width, start=start)

@@ -15,6 +15,7 @@ from sweep_strategies import (
     AIR,
     SOURCE,
     SPG,
+    AirSourceIndependentLO,
     as_sweep,
     make_capture,
     make_sweep,
@@ -121,18 +122,13 @@ def test_reuse_iq_rejects_a_capture_burst():
     assert make_sweep(captures=(make_capture(),), loops=loops)
 
 
-@ss.specs.tweak_soapy(shared_internal_rx_lo=True)
-class SharedLOSource(AIR.schema.source, frozen=True, kw_only=True):
-    pass
-
-
 @pytest.mark.parametrize(
     ('source_cls', 'center_frequency', 'accepted'),
     [
-        (SharedLOSource, (3.7e9, 3.8e9), False),
-        (SharedLOSource, (3.7e9, 3.7e9), True),
-        (SharedLOSource, 3.7e9, True),
-        (AIR.schema.source, (3.7e9, 3.8e9), True),
+        (AIR.schema.source, (3.7e9, 3.8e9), False),
+        (AIR.schema.source, (3.7e9, 3.7e9), True),
+        (AIR.schema.source, 3.7e9, True),
+        (AirSourceIndependentLO, (3.7e9, 3.8e9), True),
     ],
     ids=['different', 'equal_tuple', 'scalar', 'no_shared_lo'],
 )
