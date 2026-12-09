@@ -13,6 +13,19 @@ LAZY_IMPORT_CHECK = textwrap.dedent(
     import striqt.waveform
     import striqt.analysis
     import striqt.sensor
+    import numpy as np
+
+    class ToySpec(striqt.analysis.specs.Analysis, frozen=True, kw_only=True):
+        pass
+
+    @striqt.analysis.register.measurement(
+        ToySpec, dtype='float32', standard_name='Toy', long_name='Toy', dims='toy'
+    )
+    def toy(iq, capture, **kwargs):
+        return np.zeros((1, 2), dtype='float32')
+
+    capture = striqt.analysis.specs.Capture(duration=1e-4, sample_rate=1e6)
+    toy(np.zeros((1, 100), dtype='complex64'), capture, as_xarray='delayed')
 
     # zarr is not checked because some pytest plugins reify it
     names = ('scipy', 'xarray', 'pandas', 'ruamel.yaml', 'dask', 'dask.array')

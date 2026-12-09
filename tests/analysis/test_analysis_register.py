@@ -1012,6 +1012,96 @@ def test_coordinate_registration_names_itself_and_keeps_its_units():
         register.coordinates(dtype='float64', standard_name='Again')(toy_lag)
 
 
+# %% dims= on measurement registration
+
+
+EXPLICIT_DIMS_DATA = np.arange(6, dtype='float32').reshape(1, 2, 3)
+
+
+def register_half_steps():
+    @register.coordinates(dtype='float64', standard_name='Half steps', units='s')
+    def aa(capture, spec):
+        return 0.5 * np.arange(2.0)
+
+    return aa
+
+
+@pytest.mark.parametrize('with_factory', [False, True])
+@pytest.mark.usefixtures('isolated_analysis_registry')
+def test_a_dim_without_a_factory_has_no_coordinate(with_factory):
+    factories = [register_half_steps()] if with_factory else []
+
+    @register.measurement(
+        ToySpec,
+        dtype='float32',
+        standard_name='Toy',
+        long_name='Toy',
+        dims=('aa', 'bb'),
+        coord_factories=factories,
+    )
+    def toy(iq, capture, **kwargs):
+        return EXPLICIT_DIMS_DATA
+
+    da = toy(np.zeros((1, 100), dtype='complex64'), CAPTURE)
+
+    assert da.dims == ('port', 'aa', 'bb')
+    assert set(da.coords) == ({'aa'} if with_factory else set())
+    if with_factory:
+        assert np.array_equal(da['aa'].values, [0.0, 0.5])
+    assert np.array_equal(da.values, EXPLICIT_DIMS_DATA)
+
+
+@pytest.mark.parametrize(
+    'dims',
+    [
+        pytest.param(('aa', 'aa'), id='repeated name'),
+        pytest.param(('port', 'aa'), id='port'),
+        pytest.param(('bb',), id='omits a factory dim'),
+    ],
+)
+@pytest.mark.usefixtures('isolated_analysis_registry')
+def test_registration_rejects_inconsistent_dims(dims):
+    with pytest.raises(ValueError, match='dims'):
+        register.measurement(
+            ToySpec,
+            dtype='float32',
+            standard_name='Toy',
+            long_name='Toy',
+            dims=dims,
+            coord_factories=[register_half_steps()],
+        )
+
+
+@pytest.mark.xfail(
+    strict=True,
+    raises=KeyError,
+    reason='build_dataarray writes coordinate values through the index of the first '
+    'dim of the coordinate, and a coordinate named differently from its dim has no '
+    'index (xfail-audit item 97)',
+)
+@pytest.mark.usefixtures('isolated_analysis_registry')
+def test_a_coordinate_named_differently_from_its_dim_is_built():
+    @register.coordinates(dtype='float64', standard_name='Alias', dims='aa')
+    def alias(capture, spec):
+        return 0.5 * np.arange(2.0)
+
+    @register.measurement(
+        ToySpec,
+        dtype='float32',
+        standard_name='Toy',
+        long_name='Toy',
+        coord_factories=[alias],
+    )
+    def toy(iq, capture, **kwargs):
+        return EXPLICIT_DIMS_DATA[:, :, 0]
+
+    da = toy(np.zeros((1, 100), dtype='complex64'), CAPTURE)
+
+    assert da.dims == ('port', 'aa')
+    assert da['alias'].dims == ('aa',)
+    assert np.array_equal(da['alias'].values, [0.0, 0.5])
+
+
 # %% generated docstrings
 
 MEASUREMENT_DOC_TEMPLATE = """summary.

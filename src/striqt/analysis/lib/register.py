@@ -424,8 +424,7 @@ def measurement(
 
     The returned wrapper is called as
     ``wrapper(iq, capture, as_xarray=True, **kwargs)`` with the fields of
-    `spec_type` as keywords, and the wrapper signature is filled
-    from `spec_type`. An array `iq` is passed to the function as `x`. From an
+    `spec_type` as keywords. An array `iq` is passed to the function as `x`. From an
     `AcquiredIQ`, `x` is the waveform that `AcquiredIQ.preprocess` selects for
     `prefer_filtered` and `prefer_aligned`. The wrapper raises
     `specs.helpers.SpecValidationError` when `validate` rejects the combination
@@ -465,7 +464,8 @@ def measurement(
             name; None or ``()`` selects the dimensions that `coord_factories`
             declare, in order
         coord_factories: functions registered with `coordinates` that produce the
-            coordinate values along `dims` from ``(capture, spec)``
+            coordinate values from ``(capture, spec)``; a dimension in `dims` that
+            is declared by no entry has no coordinate
         depends: measurements with an intermediate that this measurement reuses,
             recorded with the registration and not otherwise read
         caches: one `KwArgCache`, or a list or tuple, enabled during the
@@ -488,7 +488,9 @@ def measurement(
         a decorator that registers the decorated function and returns the wrapper
 
     Raises:
-        ValueError: when `spec_type` is already registered
+        ValueError: when `spec_type` is already registered; when `dims` repeats a
+            name, contains ``'port'``, or omits a dimension declared by an entry of
+            `coord_factories`
         TypeError: when a `coord_factories` entry is not callable; from the
             returned decorator, when the function name is already registered or
             when `caches` is not a `KwArgCache` or a list or tuple of `KwArgCache`
@@ -522,6 +524,10 @@ def measurement(
             if not callable(entry):
                 raise TypeError('coord_factories items must be callable')
         info_kws['coord_factories'] = tuple(coord_factories)
+
+    if dims:
+        factories: Any = info_kws['coord_factories']
+        _validate_dims(dims, factories)
 
     if callable(depends):
         info_kws['depends'] = (depends,)
@@ -626,7 +632,7 @@ def measurement(
             args=_make_measurement_docstring(spec_type),
             dtype=_dtype_name(dtype),
             dims=_dims_docstring(
-                ('port',) + _output_dims(registry.measurements[spec_type])
+                ('port',) + measurement_dims(registry.measurements[spec_type])
             ),
             coords=_coords_docstring(info_kws['coord_factories']),
             attrs=_attrs_docstring(registry.measurements[spec_type]),
@@ -958,7 +964,25 @@ def coordinate_dims(coord_factories: Iterable[CoordFunc]) -> tuple[str, ...]:
     return tuple(dims)
 
 
-def _output_dims(info: AnalysisInfo) -> tuple[str, ...]:
+def _validate_dims(
+    dims: tuple[str, ...], coord_factories: tuple[CoordFunc, ...]
+) -> None:
+    if len(set(dims)) != len(dims):
+        raise ValueError(f'dims {dims!r} repeat a name')
+    if 'port' in dims:
+        raise ValueError("dims name the axes after 'port' and must not contain it")
+    missing = [d for d in coordinate_dims(coord_factories) if d not in dims]
+    if missing:
+        raise ValueError(f'dims {dims!r} omit {missing!r}, declared by coord_factories')
+
+
+def measurement_dims(info: AnalysisInfo) -> tuple[str, ...]:
+    """return the dimension names of the measurement `info` after the port axis.
+
+    Returns:
+        `info.dims` when registered and not empty, otherwise the dimensions declared
+        by `info.coord_factories`, each at the first factory that declares it
+    """
     if info.dims is None or info.dims == ():
         return coordinate_dims(info.coord_factories)
     return info.dims
