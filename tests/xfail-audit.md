@@ -629,12 +629,12 @@ strict xfails for the same reason as the defects: the run that gains the fix (he
 a `ty` release) must fail with an xpass so that the marker is removed and the guard
 it was standing in for is enabled.
 
-### 91. ty 0.0.81 accepts unknown keywords through `Unpack[TypedDict]`
+### 91. ty 1.0.0 accepts unknown keywords through `Unpack[TypedDict]`
 
 `tests/test_typing.py::test_unknown_keyword_through_unpack_is_flagged` (the probe
 `tests/ty_probes/xfail_unpack_unknown_keyword.py`)
 
-- **Mechanism.** `ty` 0.0.81 (the `dev` pin) lowers a `**kwargs:
+- **Mechanism.** `ty` 1.0.0 (the `dev` pin) lowers a `**kwargs:
   Unpack[SomeTypedDict]` parameter to `**kwargs: object`: `reveal_type` of
   `sensor/lib/compute/corrections.py:185` `design_resampler` ends in
   `..., window: str = ..., **kwargs: object`, and `sensor/lib/actions/core.py:21`

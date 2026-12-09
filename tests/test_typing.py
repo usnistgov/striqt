@@ -57,7 +57,7 @@ def test_probe_checks_clean(probe: pathlib.Path) -> None:
 
 @pytest.mark.xfail(
     strict=True,
-    reason='ty 0.0.81 lowers **kwargs: Unpack[TypedDict] to **kwargs: object and '
+    reason='ty 1.0.0 lowers **kwargs: Unpack[TypedDict] to **kwargs: object and '
     'accepts unknown keywords',
 )
 def test_unknown_keyword_through_unpack_is_flagged() -> None:
