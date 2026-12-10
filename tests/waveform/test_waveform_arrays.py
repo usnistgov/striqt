@@ -620,6 +620,18 @@ class TestRoundMantissa:
         out = arrays.round_mantissa(as_xp(xp, x_np), 2)
         assert_array_equal(_float32_bits(out), patterns)
 
+    def test_a_complex_value_with_a_part_that_is_not_finite_is_unchanged(self, xp):
+        """`round_mantissa` copies a complex64 element with a NaN or infinite part,
+        but rounds both parts of a finite element."""
+        x_np = np.array(
+            [complex(np.nan, 1.375), complex(1.375, np.inf), 1.125 + 1.375j],
+            dtype='complex64',
+        )
+        out = to_numpy(arrays.round_mantissa(as_xp(xp, x_np), 2))
+
+        assert_array_equal(_float32_bits(out[:2]), _float32_bits(x_np[:2]))
+        assert out[2] == np.complex64(1.0 + 1.5j)
+
     @pytest.mark.parametrize('keepbits', [23, 24, 64])
     def test_every_float32_bit_kept_returns_an_equal_copy(self, xp, keepbits):
         x_np = gaussian_iq((2, 64))
