@@ -384,6 +384,11 @@ AnalysisValidator = Callable[['specs.AnalysisCapture', Any], Any]
 # ratio
 AnalysisTolerance = Callable[..., 'specs.Tolerance']
 
+# func(spec, dynamic_range_dB: float) -> the count of float32 mantissa bits kept in
+# the output of the measurement run with `spec`. A return value of None selects no
+# rounding.
+AnalysisMantissaBits = Callable[[Any, float], typing.Optional[int]]
+
 
 @dataclasses.dataclass(frozen=True, eq=False)
 class AnalysisInfo:
@@ -410,6 +415,9 @@ class AnalysisInfo:
     prefer_aligned: bool
     validate: AnalysisValidator | None = None
     tolerance: AnalysisTolerance | None = None
+    mantissa_bits: AnalysisMantissaBits | None = None
+    """the `mantissa_bits` argument of `measurement`; None when the output is never
+    rounded"""
 
 
 @dataclasses.dataclass
@@ -484,6 +492,7 @@ def measurement(
     prefer_aligned: bool = True,
     validate: AnalysisValidator | None = None,
     tolerance: AnalysisTolerance | None = None,
+    mantissa_bits: AnalysisMantissaBits | None = None,
 ) -> AnalysisFuncWrapper[P]:
     """register the decorated function as the measurement configured by `spec_type`.
 
@@ -502,14 +511,17 @@ def measurement(
 
     - ``True``: an `xarray.DataArray` with a leading ``port`` dimension
     - ``'delayed'``: a `DelayedDataArray`
-    - ``False``: the ``(array, attrs)`` pair
+    - ``False``: the ``(array, attrs)`` tuple
 
     The attrs of the `xarray.DataArray` are merged from the registered attrs, the
     fields of the spec, and then the attrs returned by the function.
 
-    Where `dataarrays.output_mantissa_bits` returns a count for the spec and the
-    `dynamic_range_dB` of `iq`, the wrapper rounds the array to that count of
-    float32 mantissa bits and sets the `mantissa_bits` attr to the count.
+    Where `mantissa_bits` is registered and `iq` is an `AcquiredIQ` with a
+    `dynamic_range_dB` that is not None, the wrapper calls
+    ``mantissa_bits(spec, dynamic_range_dB)``. For a returned count, the wrapper
+    rounds the array to that count of float32 mantissa bits and sets the
+    `mantissa_bits` attr to the count. For a spec that disables the rounding,
+    `mantissa_bits` must return None at every dynamic range.
 
     The docstring of the wrapper is the docstring of the decorated function with
     5 placeholders filled at registration:
@@ -555,6 +567,9 @@ def measurement(
         tolerance: a function of ``(capture, spec, *, array_backend,
             input_error)`` that returns the `specs.Tolerance` of the output
             without reading IQ
+        mantissa_bits: a function of ``(spec, dynamic_range_dB)`` that returns the
+            count of float32 mantissa bits kept in the output, from 1 to 22; a
+            return value of None selects no rounding
 
     Returns:
         a decorator that registers the decorated function and returns the wrapper
@@ -564,8 +579,10 @@ def measurement(
             entry of `coord_factories` names a dimension declared by another entry
         TypeError: when a `coord_factories` entry is not registered with
             `coordinates` or `dimension`; from the
-            returned decorator, when the function name is already registered or
-            when `caches` is not a `KwArgCache` or a list or tuple of `KwArgCache`
+            returned decorator, when the function name is already registered,
+            when a field of `spec_type` is registered by another measurement with
+            another coordinate type, or when `caches` is not a `KwArgCache` or a
+            list or tuple of `KwArgCache`
     """
 
     info_kws: dict[str, Any] = {
@@ -581,6 +598,7 @@ def measurement(
         'prefer_aligned': prefer_aligned,
         'validate': validate,
         'tolerance': tolerance,
+        'mantissa_bits': mantissa_bits,
     }
 
     entries: tuple[Any, ...]
@@ -612,7 +630,7 @@ def measurement(
             *args: P.args,
             **kwargs: P.kwargs,
         ) -> Measurement:
-            from .dataarrays import DelayedDataArray, output_mantissa_bits
+            from .dataarrays import AcquiredIQ, DelayedDataArray
 
             if as_xarray not in ('delayed', True, False):
                 raise ValueError(
@@ -632,7 +650,10 @@ def measurement(
 
             data, more_attrs = normalize_factory_return(ret, name=func.__name__)
 
-            keepbits = output_mantissa_bits(spec, getattr(iq, 'dynamic_range_dB', None))
+            keepbits = None
+            dynamic_range = iq.dynamic_range_dB if isinstance(iq, AcquiredIQ) else None
+            if mantissa_bits is not None and dynamic_range is not None:
+                keepbits = mantissa_bits(spec, dynamic_range)
             if keepbits is not None:
                 data = sw.round_mantissa(data, keepbits)
                 more_attrs = {**more_attrs, 'mantissa_bits': keepbits}
@@ -713,6 +734,15 @@ def measurement(
         return cast('WrappedAnalysis[P, Measurement]', wrapped)
 
     return wrapper
+
+
+def rounds_output(info: AnalysisInfo, spec: specs.Analysis) -> bool:
+    """return whether the measurement of `info` rounds its output when run with `spec`.
+
+    The return value is True when `info.mantissa_bits` is registered and returns a
+    count for `spec` at a dynamic range of 0 dB.
+    """
+    return info.mantissa_bits is not None and info.mantissa_bits(spec, 0.0) is not None
 
 
 def validate_group(capture: specs.Capture, analysis: specs.AnalysisGroup) -> None:

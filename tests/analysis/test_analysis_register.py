@@ -991,7 +991,11 @@ def test_coordinate_registration_names_itself_and_keeps_its_units():
         register.coordinates(dtype='float64', standard_name='Again')(toy_lag)
 
 
-# %% mantissa rounding of the output of a spec with a resolution_margin field
+# %% mantissa rounding of the output by a registered mantissa_bits function
+
+
+class KeepBitsToySpec(sa.specs.Analysis, frozen=True, kw_only=True):
+    keepbits: Optional[int] = 14
 
 
 class MarginToySpec(sa.specs.Analysis, frozen=True, kw_only=True):
@@ -1001,7 +1005,7 @@ class MarginToySpec(sa.specs.Analysis, frozen=True, kw_only=True):
 ROUNDING_X = ((np.arange(8) + 1) / 3 * (1 - 0.7j)).astype('complex64').reshape(1, 8)
 
 
-def build_rounding_toy(spec_type):
+def build_rounding_toy(spec_type, mantissa_bits=None):
     body_attrs = {'extra': 1}
 
     @register.measurement(
@@ -1010,11 +1014,24 @@ def build_rounding_toy(spec_type):
         standard_name='Toy',
         long_name='Toy',
         coord_factories=[toy_dimension(size=8)],
+        mantissa_bits=mantissa_bits,
     )
     def toy(x, capture, **kwargs):
         return x, body_attrs
 
     return toy, body_attrs
+
+
+def recording_policy():
+    """return a `mantissa_bits` function that returns ``spec.keepbits``, and the list
+    of its ``(spec, dynamic_range_dB)`` calls."""
+    calls = []
+
+    def policy(spec, dynamic_range_dB):
+        calls.append((spec, dynamic_range_dB))
+        return spec.keepbits
+
+    return policy, calls
 
 
 def rounding_iq(dynamic_range_dB=74):
@@ -1028,8 +1045,9 @@ def rounding_iq(dynamic_range_dB=74):
 
 @pytest.mark.parametrize('as_xarray', [False, 'delayed', True], ids=repr)
 @pytest.mark.usefixtures('isolated_analysis_registry')
-def test_a_spec_with_a_resolution_margin_rounds_the_output(as_xarray):
-    toy, body_attrs = build_rounding_toy(MarginToySpec)
+def test_a_registered_mantissa_bits_count_rounds_the_output(as_xarray):
+    policy, calls = recording_policy()
+    toy, body_attrs = build_rounding_toy(KeepBitsToySpec, policy)
 
     ret = toy(rounding_iq(), CAPTURE, as_xarray=as_xarray)
 
@@ -1039,6 +1057,7 @@ def test_a_spec_with_a_resolution_margin_rounds_the_output(as_xarray):
         data, attrs = ret.result, ret.attrs
     else:
         data, attrs = ret.values, ret.attrs
+    assert calls == [(KeepBitsToySpec(), 74)]
     assert np.array_equal(data, sw.round_mantissa(ROUNDING_X, 14))
     assert not np.array_equal(data, ROUNDING_X)
     assert attrs['mantissa_bits'] == 14
@@ -1047,24 +1066,69 @@ def test_a_spec_with_a_resolution_margin_rounds_the_output(as_xarray):
 
 
 @pytest.mark.parametrize(
-    ('spec_type', 'dynamic_range_dB', 'kwargs'),
-    [
-        (ToySpec, 74, {}),
-        (MarginToySpec, None, {}),
-        (MarginToySpec, 74, {'resolution_margin': None}),
-    ],
-    ids=['spec_without_the_field', 'no_dynamic_range', 'no_margin'],
+    ('dynamic_range_dB', 'kwargs', 'expected_calls'),
+    [(None, {}, 0), (74, {'keepbits': None}, 1)],
+    ids=['no_dynamic_range', 'the_function_returns_none'],
 )
 @pytest.mark.usefixtures('isolated_analysis_registry')
-def test_the_output_is_not_rounded_without_a_margin_or_a_dynamic_range(
-    spec_type, dynamic_range_dB, kwargs
+def test_the_output_is_not_rounded_without_a_count(
+    dynamic_range_dB, kwargs, expected_calls
 ):
-    toy, _ = build_rounding_toy(spec_type)
+    policy, calls = recording_policy()
+    toy, _ = build_rounding_toy(KeepBitsToySpec, policy)
 
     data, attrs = toy(rounding_iq(dynamic_range_dB), CAPTURE, as_xarray=False, **kwargs)
 
     assert data is ROUNDING_X
     assert attrs == {'extra': 1}
+    assert len(calls) == expected_calls
+
+
+@pytest.mark.usefixtures('isolated_analysis_registry')
+def test_a_bare_array_is_not_rounded():
+    policy, calls = recording_policy()
+    toy, _ = build_rounding_toy(KeepBitsToySpec, policy)
+
+    data, attrs = toy(ROUNDING_X, CAPTURE, as_xarray=False)
+
+    assert data is ROUNDING_X
+    assert attrs == {'extra': 1}
+    assert calls == []
+
+
+@pytest.mark.usefixtures('isolated_analysis_registry')
+def test_a_resolution_margin_field_without_a_registered_function_does_not_round():
+    toy, _ = build_rounding_toy(MarginToySpec)
+
+    data, attrs = toy(rounding_iq(), CAPTURE, as_xarray=False)
+
+    assert data is ROUNDING_X
+    assert attrs == {'extra': 1}
+
+
+@pytest.mark.parametrize(
+    ('registered', 'keepbits', 'expected'),
+    [(True, 14, True), (True, None, False), (False, 14, False)],
+    ids=['a_count', 'the_function_returns_none', 'no_function'],
+)
+@pytest.mark.usefixtures('isolated_analysis_registry')
+def test_rounds_output_follows_the_registered_function_at_0_dB(
+    registered, keepbits, expected
+):
+    policy, calls = recording_policy()
+    build_rounding_toy(KeepBitsToySpec, policy if registered else None)
+    spec = KeepBitsToySpec(keepbits=keepbits)
+    info = register.registry.measurements[KeepBitsToySpec]
+
+    assert register.rounds_output(info, spec) is expected
+    assert calls == ([(spec, 0.0)] if registered else [])
+
+
+def test_iq_waveform_rounds_its_output_unless_the_margin_is_none():
+    info = register.registry.measurements[sa.specs.IQWaveform]
+
+    assert register.rounds_output(info, sa.specs.IQWaveform())
+    assert not register.rounds_output(info, sa.specs.IQWaveform(resolution_margin=None))
 
 
 # %% the output dims declared by coord_factories= on measurement registration

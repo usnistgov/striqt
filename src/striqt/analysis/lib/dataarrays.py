@@ -4,7 +4,6 @@ from __future__ import annotations as __
 
 import collections
 import dataclasses
-import math
 import typing
 import weakref
 
@@ -221,36 +220,6 @@ def measurement_dims(info: register.AnalysisInfo) -> tuple[str, ...]:
         registration, each at the first entry that declares it
     """
     return register.measurement_dims(info)
-
-
-def output_mantissa_bits(
-    spec: specs.Analysis, dynamic_range_dB: float | None
-) -> int | None:
-    """return the number of float32 mantissa bits kept by a measurement run with `spec`.
-
-    The rounding SNR with `count` kept mantissa bits is at least
-    ``6.02 * count + 10.79`` dB. The returned count is the smallest count with a
-    rounding SNR bound that exceeds `dynamic_range_dB` by the `resolution_margin`
-    (in dB) of `spec`. The return value is None when `spec` has no
-    `resolution_margin` field, when the field is None, or when the count is 23 or
-    more.
-
-    Args:
-        spec: the measurement parameters with the `resolution_margin` field
-        dynamic_range_dB: the ratio (dB) of the largest sample power of the
-            acquisition to the noise power in the capture bandwidth; None selects
-            no rounding
-
-    Returns:
-        the kept mantissa bits, from 1 to 22, or None when the values are not rounded
-    """
-    margin = getattr(spec, 'resolution_margin', None)
-    if margin is None or dynamic_range_dB is None:
-        return None
-    keepbits = math.ceil((dynamic_range_dB + margin - 10.79) / 6.02)
-    if keepbits >= 23:
-        return None
-    return max(keepbits, 1)
 
 
 def measurement_dim_sizes(

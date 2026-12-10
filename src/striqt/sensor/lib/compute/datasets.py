@@ -791,14 +791,14 @@ def capture_coords_template(
 
 
 def rounded_output_encoding(sweep: specs.Sweep) -> dict[str, dict[str, Any]]:
-    """return the xarray encoding of each measurement of `sweep` with a rounded output.
+    """return the xarray encoding of each rounded measurement output in `sweep`.
 
-    A measurement has a rounded output when the spec of the measurement in
-    `sweep.analysis` has a `resolution_margin` that is not None and
+    A measurement has a rounded output when 2 conditions hold. The measurement is
+    registered with a `mantissa_bits` function that returns a count, at a dynamic
+    range of 0 dB, for the spec of the measurement in `sweep.analysis`. Further,
     `specs.structs.has_dynamic_range` returns True for `sweep.source`. The analysis
-    adjustments of a capture are not read, so a `resolution_margin` set by an
-    analysis loop does not change the encoding. The encoding is the same for every
-    capture.
+    adjustments of a capture are not read, so a spec field set by an analysis loop
+    does not change the encoding. The encoding is the same for every capture.
 
     Returns:
         the xarray encoding entry that selects Blosc zstd with bit shuffle, keyed by
@@ -811,7 +811,8 @@ def rounded_output_encoding(sweep: specs.Sweep) -> dict[str, dict[str, Any]]:
         if not kws:
             continue
         spec = getattr(sweep.analysis, name)
-        if getattr(spec, 'resolution_margin', None) is not None:
+        info = sa_register.registry.measurements.get(type(spec))
+        if info is not None and sa_register.rounds_output(info, spec):
             encoding[name] = sa.lib.io.bitshuffle_encoding()
     return encoding
 
