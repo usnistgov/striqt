@@ -79,7 +79,6 @@ consequence. No Tier A item is open. A not-planned item has no priority.
 | 88 | An analysis loop over an un-inferable field breaks `from_delayed` | High | C | moderate |
 | 20 | Variable-length tuple fields are not frozen on direct construction | High | C | trivial |
 | 24 | `freeze` does not recurse into an existing `frozendict` | High | C | trivial |
-| 55 | `HardwareTimeSync.__call__` returns `None` | High | C | trivial |
 | 23 | A second extensions directory with the same module name is never imported | High | C | design |
 | 92 | `design_oafilter` gives a rect window a hop of 0 samples | High | C | design decision |
 | 93 | `design_cola_resampler` rounds the LO offset for the window argument but returns `'hann'` | High | C | small |
@@ -272,16 +271,6 @@ and the tests of the freeze depth:
   with lists inside reach it.
 - **Fix.** `isinstance(obj, (dict, frozendict))` in `freeze` and in
   `SpecBase.__post_init__`. Trivial.
-
-### 55. `HardwareTimeSync.__call__` returns `None`
-
-`tests/sensor/test_sensor_sources_soapy.py::TestHardwareTimeSync::test_call_returns_the_sync_time`
-
-- **Mechanism.** `soapy.py:509` is annotated `-> int | None` and both
-  branches assign `self.last_sync_time` without returning it.
-- **Impact.** The two call sites (`SoapySource.setup`, `trigger`) ignore the
-  return value.
-- **Fix.** `return self.last_sync_time`. Trivial.
 
 ### 23. A second extensions directory with the same module name is never imported
 

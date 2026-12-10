@@ -586,11 +586,6 @@ class TestHardwareTimeSync:
             soapy.time.time(), abs=0.05
         )
 
-    @pytest.mark.xfail(
-        strict=True,
-        raises=AssertionError,
-        reason='HardwareTimeSync.__call__ stores the sync time but returns None',
-    )
     def test_call_returns_the_sync_time(self, soapy_device):
         sync = soapy.HardwareTimeSync('host')
         assert sync(soapy_device) == sync.last_sync_time
