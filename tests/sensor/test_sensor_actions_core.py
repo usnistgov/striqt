@@ -18,7 +18,7 @@ import numpy as np
 import pytest
 from conftest import assert_source_released
 from numeric_checks import assert_close, cross_backend
-from sweep_strategies import SOURCE
+from sweep_strategies import SOURCE, make_calibration_sweep
 from synthetic_sources import (
     BINDINGS,
     IQ_ONLY,
@@ -73,10 +73,10 @@ def test_results_follow_the_capture_order(subtests):
 
 @pytest.mark.namespaces('cupy')
 def test_results_follow_the_capture_order_cupy(array_backend, subtests):
-    """the cupy source draws the same generator as numpy. Scale-only correction
+    """the cupy and numpy sources evaluate the same generator. Scale-only correction
     leaves the tone samples as the complex exponential of the generator. The
-    tolerance budgets 4 roundings per backend: the phase product, the cosine, the
-    sine, and the float32 cast."""
+    tolerance is the roundoff of 4 roundings per backend: the phase product, the
+    cosine, the sine, and the float32 cast."""
     captures = tone_captures(TONE_OFFSETS)
     source = SOURCE.replace(array_backend=array_backend)
     datasets = run_in_memory(tone_sweep(TONE_OFFSETS, source=source))
@@ -177,7 +177,7 @@ def test_extra_data_reaches_every_acquisition_and_wins_over_the_peripherals(burs
 
 
 class BlockedPeripherals(TaggingPeripherals):
-    """a peripheral read that returns only after `release` is set"""
+    """a peripherals double with an `acquire` that returns only after `release` is set"""
 
     release: ClassVar[threading.Event] = threading.Event()
 
@@ -206,9 +206,10 @@ class ReleasingSource(BINDINGS['single_tone'].sensor.source_cls):
 def test_a_peripheral_read_may_last_the_whole_burst(
     caplog, monkeypatch, isolated_lookup
 ):
-    """the acquisition thread never waits for the peripheral inside a burst. A read
-    that blocks until the last segment is requested drops no segment under a 1-slot
-    queue, and the peripheral data joins every segment once the read resolves."""
+    """the acquisition thread never waits for the peripheral inside a burst. Under a
+    1-slot queue, no segment is dropped while a peripheral read blocks until the last
+    segment is requested, and the peripheral data joins every segment once the read
+    resolves."""
     burst = 4
     release = threading.Event()
     monkeypatch.setattr(BINDINGS['single_tone'].sensor, 'source_cls', ReleasingSource)
@@ -254,7 +255,7 @@ def test_on_analyzed_sees_each_capture_in_order_before_the_sink():
     sweep = tone_sweep(TONE_OFFSETS)
     events = []
     on_analyzed = lambda dd: events.append(('callback', dd.capture))
-    with ss.open_resources(sweep, None, on_analyzed=on_analyzed) as res:
+    with ss.open_resources(sweep, None).set_callbacks(on_analyzed=on_analyzed) as res:
         sink = RecordingSink(sweep, events)
         results = [r for r in core.iterate_captures(res, sink=sink) if r is not None]
 
@@ -287,15 +288,15 @@ def fail_hook(*args):
 def test_a_hook_exception_ends_the_pipeline(hook):
     sweep = tone_sweep(TONE_OFFSETS)
     with (
-        ss.open_resources(sweep, None, **{hook: fail_hook}) as res,
+        ss.open_resources(sweep, None).set_callbacks(**{hook: fail_hook}) as res,
         pytest.raises(RuntimeError, match='hook failed'),
     ):
         list(core.iterate_captures(res, sink=ss.sinks.NoSink(sweep)))
 
 
 def test_a_shared_indexer_numbers_two_runs_consecutively():
-    """one indexer passed to 2 pipeline runs over the same open resources numbers
-    the captures of the second run after those of the first. The first run leaves
+    """one indexer numbers the captures of 2 pipeline runs over the same open
+    resources consecutively, the second run after the first. The first run leaves
     the last capture armed, and the second run re-arms the first capture."""
     n = len(TONE_OFFSETS)
     sweep = tone_sweep(TONE_OFFSETS)
@@ -443,8 +444,7 @@ def test_peripheral_cancel_interrupts_a_worker_thread_sweep():
     """a peripheral that requests cancellation during the first acquisition stops
     the pipeline at the interrupt check after the yield of the first stage. The
     only item yielded is the leading None. Leaving `share_thread_interrupts` clears
-    the flag. `propagate_thread_interrupts` is a no-op in the main thread, and the
-    sweep is therefore consumed in a worker."""
+    the flag."""
     sweep = tone_sweep(TONE_OFFSETS)
     yielded = []
 
@@ -457,6 +457,7 @@ def test_peripheral_cancel_interrupts_a_worker_thread_sweep():
 
     with util.share_thread_interrupts():
         with ss.open_resources(sweep, None) as res:
+            # propagate_thread_interrupts is a no-op in the main thread
             future = util.threadpool.submit(consume, res)
             with pytest.raises(util.ThreadInterruptRequest):
                 future.result(timeout=30)
@@ -475,7 +476,7 @@ def test_on_cached_fires_once_per_capture_when_the_spectrogram_cache_fills():
     def on_cached(resources, cache, capture, result, **kwargs):
         calls.append((resources, cache.name, capture, result))
 
-    with ss.open_resources(sweep, None, on_sink_cached=on_cached) as res:
+    with ss.open_resources(sweep, None).set_callbacks(on_sink_cached=on_cached) as res:
         sink = ss.sinks.NoSink(sweep)
         results = [r for r in core.iterate_captures(res, sink=sink) if r is not None]
 
@@ -534,8 +535,8 @@ class CountingTrigger(FakeTrigger):
 def test_trigger_on_selects_the_members_that_run_the_trigger(
     trigger_on, calls_per_burst, monkeypatch
 ):
-    """under first the trigger runs on the first segment and the shifts apply to
-    the others; under all it runs on every segment"""
+    """under ``'first'`` the trigger runs on the first segment and the shifts apply to
+    the others. Under ``'all'`` the trigger runs on every segment."""
     trigger = CountingTrigger(0.0)
     monkeypatch.setattr(CountingTrigger, 'calls', 0)
     # the controller reads the package attribute and `analyze` the module global
@@ -607,3 +608,70 @@ def test_indexer_advances_once_per_capture():
     assert [r.burst_index for r in results] == [0, 1, 2, 0, 0]
     starts = [int(r.sweep_start_time.astype(int)) for r in results]
     assert starts == [10, 10, 10, 10, 30]
+
+
+# %% open_capture_sink
+
+
+def test_open_capture_sink_is_a_no_sink_for_a_null_path():
+    sweep = tone_sweep((1e6,))
+    assert sweep.sink.path is None
+    assert isinstance(core.open_capture_sink(sweep, sweep, None), ss.sinks.NoSink)
+
+
+def test_open_capture_sink_forwards_force_and_the_action_spec(monkeypatch):
+    lookup = ss.lib.controller.lookup
+    monkeypatch.setattr(lookup, 'id', lambda spec, timeout=0.5: 'beef')
+    monkeypatch.setattr(lookup, 'power_units', lambda spec, timeout=0.5: 'FS')
+    sweep = tone_sweep((1e6,), sink=ss.specs.ZarrSink(path='out.zarr'))
+    action = sweep.replace(options=sweep.options.replace(reuse_iq=True))
+
+    sink = core.open_capture_sink(sweep, action, None, force=True)
+    assert isinstance(sink, ss.sinks.ZarrCaptureSink)
+    assert sink.force is True
+    assert sink._action_spec is action
+    assert core.open_capture_sink(sweep, action, None).force is False
+
+
+# %% output_path
+
+
+@pytest.mark.parametrize(
+    ('sink', 'expected'),
+    [
+        (ss.specs.ZarrSink(path='out/run'), 'out/run.zarr'),
+        (ss.specs.ZarrSink(path='out/run', store='zip'), 'out/run.zarr.zip'),
+        (ss.specs.ZarrSink(path=None), None),
+    ],
+)
+def test_output_path_of_a_sweep_is_the_store_path(sink, expected):
+    sweep = tone_sweep((1e6,), sink=sink)
+    assert core.output_path(sweep, None) == expected
+
+
+def test_output_path_of_a_calibration_is_the_corrections_file():
+    spec = make_calibration_sweep(sink=ss.specs.Sink(path='cal/corrections.nc'))
+    assert core.output_path(spec, None) == 'cal/corrections.nc'
+
+
+def test_output_path_formats_the_template():
+    sweep = tone_sweep((1e6,), sink=ss.specs.ZarrSink(path='out/{name}'))
+    formatted = core.output_path(sweep, lambda p: p.format(name='run'))
+    assert formatted == 'out/run.zarr'
+
+
+def test_output_path_returns_an_unfilled_template_as_written():
+    sweep = tone_sweep((1e6,), sink=ss.specs.ZarrSink(path='out/{bogus}'))
+    assert core.output_path(sweep, lambda p: p.format(name='run')) == 'out/{bogus}'
+
+
+def test_output_path_resolves_a_relative_result_against_root(tmp_path):
+    sweep = tone_sweep((1e6,), sink=ss.specs.ZarrSink(path='out/run'))
+    assert core.output_path(sweep, None, root=tmp_path) == str(
+        tmp_path / 'out/run.zarr'
+    )
+
+    absolute = tone_sweep((1e6,), sink=ss.specs.ZarrSink(path=str(tmp_path / 'run')))
+    assert core.output_path(absolute, None, root=tmp_path / 'elsewhere') == str(
+        tmp_path / 'run.zarr'
+    )

@@ -25,7 +25,19 @@ if TYPE_CHECKING:
 # %% rounding
 
 
-def isroundmod(value: float | np.ndarray, div, atol=1e-6) -> bool:
+def isroundmod(value: float | np.ndarray, div: float, atol: float = 1e-6) -> bool:
+    """return whether `value` is within `atol` of a whole multiple of `div`.
+
+    Args:
+        value: the quantity tested, a float or a numpy array of floats
+        div: the divisor, in the units of `value`
+        atol: the largest distance of ``value / div`` from the nearest whole number
+            that counts as a multiple
+
+    Returns:
+        a bool for a scalar `value`, or a bool array of the shape of `value` for an
+        array; the result is False for a ratio that is not finite
+    """
     ratio = value / div
     try:
         if not math.isfinite(ratio):
@@ -65,17 +77,16 @@ def dtype_change_float(
 
 
 def float_dtype_like(x: Array, min_dtype: Any | None = None):
-    """returns a floating-point dtype corresponding to x.
-
-    `x` may be complex, in which case the returned data type corresponds to
-    that of the `x.real` or `x.imag`.
+    """return the real floating-point dtype at the precision of `x`.
 
     Args:
-        min_dtype: dtype with the minimum acceptable float size, or None for no minimum
+        x: an array or a Python number
+        min_dtype: a float dtype returned in place of a dtype with a smaller item
+            size; None selects the dtype derived only from `x`
 
     Returns:
-    * If x.dtype is float16/float32/float64: x.dtype.
-    * If x.dtype is complex64/complex128: float32/float64
+        a numpy dtype: the dtype of a float `x`, the dtype of the real component of a
+        complex `x`, and float32 for an `x` with any other dtype
     """
 
     if isinstance(x, (int, float)):
@@ -106,9 +117,9 @@ def float_dtype_like(x: Array, min_dtype: Any | None = None):
 # %% roundoff model
 #
 # Every tolerance in striqt.waveform is a count of the roundings a routine performs
-# times the unit roundoff of the working dtype. A violation then means the routine
-# rounds worse than its model, not worse than a hand-picked number. ROUNDOFF_SAFETY is
-# the margin applied to the elementwise budgets.
+# times the unit roundoff of the working dtype. A violation means the routine rounds
+# worse than its model. ROUNDOFF_SAFETY is the margin applied to the elementwise
+# budgets.
 ROUNDOFF_SAFETY = 2
 
 
@@ -116,37 +127,43 @@ def unit_roundoff(dtype: DTypeLike) -> float:
     """return the unit roundoff of the real dtype underlying `dtype`.
 
     The unit roundoff is half the spacing between 1 and the next representable
-    value of that dtype (half an ulp). A complex `dtype` selects the unit roundoff
-    of the real component.
+    value of that dtype. A complex `dtype` selects the unit roundoff of the real
+    component.
     """
-    return float(np.finfo(cast('np.dtype[np.floating[Any]]', np.dtype(dtype))).eps / 2)
+    return float(np.finfo(np.dtype(dtype)).eps / 2)
 
 
 def accum_rms(dtype: DTypeLike, n: int, n_impl: int = 1) -> float:
     """return the relative rms roundoff of a sum or mean over `n` terms of `dtype`.
 
-    The model applies to a reduction along a contiguous axis; `accum_rtol` bounds a
-    reduction along a strided axis. The result grows with the square root of `n`
-    from a floor of a few unit roundoffs of `dtype`.
+    The roundoff is ``3 * sqrt(n_impl * (1 + n / 50000))`` unit roundoffs of `dtype`
+    for a reduction along a contiguous axis.
 
     Args:
         dtype: the accumulation dtype; a complex dtype selects the real component
         n: the number of terms summed
-        n_impl: the number of independent implementations compared, added in
-            quadrature: 1 against an exact reference, 2 between two backends
+        n_impl: the number of independent implementations compared: 1 for a comparison
+            against an exact reference, and 2 for a comparison between 2
+            implementations
+
+    Returns:
+        the rms roundoff error, as a fraction of the exact sum or mean
     """
     # A reduction over a contiguous axis is not summed in order. numpy sums it pairwise
     # (numpy/_core/src/umath/loops_utils.h.src; before numpy 2.3 per 8192-element
-    # buffer, with the buffers summed in order), and cupy has each thread of a block sum
-    # a strided subset in order before a shared-memory tree
+    # buffer, with the buffers summed in order), while cupy has each thread of a block
+    # sum a strided subset in order before a shared-memory tree
     # (cupy/_core/_reduction.pyx). The sequential runs make the rms error grow as
     # sqrt(n), from a floor of about one roundoff for the tree (Higham, Accuracy and
-    # Stability of Numerical Algorithms, 2nd ed., section 4.2). Measured with
-    # chores/tests/measure_db_accuracy.py as the float32 mean of |x|**2 over n gaussian
-    # samples, rms error in units of u at n = 1e3, 1e4, 1e5, 1e6, 4e6: numpy 1.23 gives
-    # 0.8, 1.5, 1.1, 4.4, 5.7; numpy 2.5 stays near 0.7; cupy 12.3 on a Tegra X2 gives
-    # 1.0, 1.5, 1.1, 1.8, 2.4. `run` fits the numpy 1.23 curve, which is the worst of
-    # the three, and `safety` matches the FFT model's margin.
+    # Stability of Numerical Algorithms, 2nd ed., section 4.2). The rms error of the
+    # float32 mean of |x|**2 over n gaussian samples was measured with
+    # tests/fidelity/measure_db_accuracy.py. The rms errors in units of u at
+    # n = 1e3, 1e4, 1e5, 1e6, 4e6 form 3 sets, one for each library version:
+    # - with numpy 1.23: 0.8, 1.5, 1.1, 4.4, 5.7
+    # - with numpy 2.5: near 0.7 at each n
+    # - with cupy 12.3 on a Tegra X2: 1.0, 1.5, 1.1, 1.8, 2.4
+    # `run` is fitted to the numpy 1.23 errors because those errors are the largest of
+    # the 3 sets at n >= 1e6. `safety` equals `FFT_ROUNDOFF_SAFETY` in the FFT model.
     run = 50_000
     safety = 3
     u = unit_roundoff(dtype)
@@ -156,16 +173,21 @@ def accum_rms(dtype: DTypeLike, n: int, n_impl: int = 1) -> float:
 def accum_rtol(dtype: DTypeLike, n: int, n_impl: int = 1) -> float:
     """bound the relative roundoff of a sum or mean over `n` terms of `dtype`.
 
-    The model applies to a reduction along a strided axis, which is summed in order.
-    The bound grows linearly with `n` in unit roundoffs of `dtype` (measured 1600 u
-    rms and 2000 u max at n = 1e6, against the 2e6 u of this bound).
+    The bound is ``ROUNDOFF_SAFETY * n_impl * n`` unit roundoffs of `dtype` for a
+    reduction along a strided axis.
 
     Args:
         dtype: the accumulation dtype; a complex dtype selects the real component
         n: the number of terms summed
-        n_impl: the number of independent implementations compared: 1 against an
-            exact reference, 2 between two implementations
+        n_impl: the number of independent implementations compared: 1 for a comparison
+            against an exact reference, and 2 for a comparison between 2
+            implementations
+
+    Returns:
+        the bound on the roundoff error, as a fraction of the exact sum or mean
     """
+    # a strided axis is summed in order. Measured at n = 1e6 in float32: 1600 u rms
+    # and 2000 u max, against the 2e6 u of this bound
     return ROUNDOFF_SAFETY * n_impl * n * unit_roundoff(dtype)
 
 
@@ -189,22 +211,23 @@ def binned_mean(
     reject_extrema=False,
     fft=True,
 ) -> Array:
-    """return the mean of `x` over bins of `count` samples along `axis`.
+    """return the mean of `x` over consecutive blocks of `count` elements along `axis`.
+
+    With `truncate` False, `fft` has no effect and the first block starts at index 0.
 
     Args:
-        x: the array to bin; NaN samples are excluded from each mean
-        count: the number of samples per bin
-        axis: the axis to bin, which the result shortens by a factor of `count`
-        truncate: True drops the samples at the edges of `axis` that do not fill a
-            bin; False raises `ValueError` for a length that is not a multiple of
-            `count`
-        reject_extrema: True excludes the minimum and maximum sample of each bin
-        fft: True centers a bin on index ``x.shape[axis] // 2``, the DC bin of an
-            `fftfreq` axis, and drops edge samples symmetrically; False starts the
-            first bin at index 0
+        x: the array to average; NaN elements are excluded from each mean
+        count: the number of elements per block
+        axis: the axis of `x` to average
+        truncate: True drops the elements at the ends of `axis` that fall outside the
+            blocks; False requires ``x.shape[axis]`` to be a multiple of `count`
+        reject_extrema: True excludes the smallest and the largest element in each
+            block from the mean, with NaN sorted as the largest
+        fft: True places index ``x.shape[axis] // 2`` at offset ``count // 2`` in a
+            block; False starts the first block at index 0
 
     Returns:
-        the binned means, in the array namespace of `x`
+        the means, with one mean per block along `axis`, in the array namespace of `x`
 
     Raises:
         ValueError: if `truncate` is False and ``x.shape[axis]`` is not a multiple of
@@ -278,7 +301,7 @@ def _sliding_window_output_shape(
     else:
         axis = cast(
             'tuple[int, ...]',
-            stride_tricks.normalize_axis_tuple(axis, ndim, allow_duplicate=True),  # ty: ignore[unresolved-attribute]
+            stride_tricks.normalize_axis_tuple(axis, ndim, allow_duplicate=True),  # ty: ignore[missing-attribute]
         )
         if len(window_shape) != len(axis):
             raise ValueError(
@@ -296,8 +319,8 @@ def _sliding_window_output_shape(
 def sliding_window_view(x, window_shape, axis=None, *, subok=False, writeable=False):
     """return a read-only view of `x` with a sliding window of `window_shape`.
 
-    The view follows `numpy.lib.stride_tricks.sliding_window_view` and is evaluated
-    in the array namespace of `x`.
+    The view has the layout of `numpy.lib.stride_tricks.sliding_window_view`, in the
+    array namespace of `x`.
 
     Args:
         x: the array to view
@@ -340,27 +363,32 @@ def sliding_window_view(x, window_shape, axis=None, *, subok=False, writeable=Fa
     if axis is None:
         axis = tuple(range(x.ndim))
     else:
-        axis = stride_tricks.normalize_axis_tuple(axis, x.ndim)  # ty: ignore[unresolved-attribute]
+        axis = stride_tricks.normalize_axis_tuple(axis, x.ndim)  # ty: ignore[missing-attribute]
     out_strides = x.strides + tuple(x.strides[ax] for ax in axis)
 
     return xp.lib.stride_tricks.as_strided(x, strides=out_strides, shape=out_shape)
 
 
 def axis_to_blocks(y: Array, size: int, truncate=False, axis=0) -> Array:
-    """Returns a view on y reshaped into blocks along axis `axis`.
+    """return a view of `y` with `axis` split into blocks of `size` elements.
 
     Args:
-        y: an input array of size (N[0], ... N[K-1])
-
-    Raises:
-        TypeError: if not isinstance(size, int)
-
-        IndexError: if y.size == 0
-
-        ValueError: if truncate == False and y.shape[axis] % size != 0
+        y: the array to split
+        size: the number of elements per block
+        truncate: True drops the trailing elements along `axis` that do not fill a
+            block; False requires ``y.shape[axis]`` to be a multiple of `size`
+        axis: the axis of `y` to split
 
     Returns:
-        view on `y` with shape (..., N[axis]//size, size, ..., N[K-1]])
+        an array with the shape of `y`, except that `axis` of length ``n`` is
+        replaced by 2 axes: the block axis of length ``n // size``, then the axis of
+        length `size` for the elements within a block
+
+    Raises:
+        TypeError: if `size` is not an int
+        IndexError: if `y` has no elements
+        ValueError: if `truncate` is False and ``y.shape[axis]`` is not a multiple of
+            `size`
     """
 
     if not isinstance(size, int):
@@ -392,17 +420,23 @@ def axis_to_blocks(y: Array, size: int, truncate=False, axis=0) -> Array:
 def histogram_last_axis(
     x: Array, bins: int | Array, range: tuple | None = None
 ) -> Array:
-    """computes a histogram along the last axis of an input array.
+    """count the values of `x` in each histogram interval along the last axis.
 
-    For reference see https://stackoverflow.com/questions/44152436/calculate-histograms-along-axis
+    A value ``v`` is counted in interval ``i`` when ``edges[i] <= v < edges[i + 1]``.
+    A value equal to the last edge is counted in the last interval, and a value
+    outside the edges is not counted.
 
     Args:
-        x: input data of shape (M[0], ..., M[K-1], N)
-        bins: Number of bins in the histogram, or a vector of bin edges
-        range: Bounds on the histogram bins [lower bound, upper bound] inclusive
+        x: the values, with one histogram for each index on the leading axes
+        bins: the number of equal-width histogram intervals as an int, or a 1-D array
+            of ascending interval edges
+        range: the ``(low, high)`` pair of the first and last edge for an int `bins`;
+            None selects the minimum and maximum of `x`
 
     Returns:
-        np.ndarray of shape (M[0], ..., M[K-1], n_bins)
+        ``(counts, edges)``: the integer counts with shape ``x.shape[:-1] + (n,)``
+        for ``n`` histogram intervals, and the ``n + 1`` interval edges, in the array
+        namespace of `x`
     """
 
     xp = array_namespace(x)
@@ -442,29 +476,42 @@ def histogram_last_axis(
 
 # %% slicing and indexing
 def axis_index(a, index, axis=-1):
-    """Return a boolean-indexed selection on axis `axis' from `a'.
+    """return the elements of `a` selected by `index` along `axis`.
 
-    Arguments:
-    a: numpy.ndarray
-        The array to be sliced.
-    mask: boolean index array of size a.shape[axis]
-    axis : int, optional
-        The axis of `a` to be sliced.
+    Args:
+        a: the array to index
+        index: an int, a slice, or a boolean or integer array, applied to `axis`
+        axis: the axis of `a` indexed by `index`
+
+    Returns:
+        the selected elements, in the array namespace of `a`; `axis` is absent for an
+        int `index`
+
+    Raises:
+        TypeError: if `axis` is not an int
+        ValueError: if `axis` is below ``-a.ndim``
     """
     before, after = _pad_slices_to_dim(a.ndim, axis)
     return a[before + (index,) + after]
 
 
 def axis_slice(a, start, stop=None, step=None, axis=-1):
-    """Return a slice on the array `a` on the axis index `axis`.
+    """return the view ``start:stop:step`` of `a` along `axis`.
 
-    Arguments:
-    a: numpy.ndarray
-        The array to be sliced.
-    start, stop=None, step:
-        The arguments to `slice` on that axis.
-    axis : int, optional
-        The axis of `a` to be sliced.
+    Args:
+        a: the array to slice
+        start: the first index of the slice
+        stop: the index at which the slice ends, exclusive; None extends the slice
+            to the last index in the direction of `step`
+        step: the index increment; None selects 1
+        axis: the axis of `a` to slice
+
+    Returns:
+        a view of `a`, restricted along `axis` to the indexes of the slice
+
+    Raises:
+        TypeError: if `axis` is not an int
+        ValueError: if `axis` is below ``-a.ndim``
     """
 
     before, after = _pad_slices_to_dim(a.ndim, axis)
@@ -559,18 +606,17 @@ def pad_along_axis(
 def pinned_array_as_cupy(
     x: np.ndarray, stream: Any = None, *, out: cupy.ndarray | None = None
 ) -> cupy.ndarray:
-    """return a device copy of the pinned host array `x`, started on `stream`.
+    """copy the pinned host array `x` to the device on `stream`.
 
-    The copy is asynchronous: synchronize `stream` (the current stream when None)
-    before `x` is rewritten or `out` is read. `x` is C-contiguous, or a 2-D array with
-    contiguous rows such as a column slice, which is copied one row at a time. A
-    C-contiguous `x` of the `nbytes` of `out` fills `out`. Otherwise a 2-D `x` requires
-    a 2-D `out` with the same row count, contiguous rows, and a row pitch of at least
-    the row bytes of `x`. The bytes of each row of `x` are written at the head of the
-    row of `out`.
+    The copy is asynchronous, so `stream` must be synchronized before `x` is
+    rewritten or `out` is read. A C-contiguous `x` with the `nbytes` of a
+    C-contiguous `out` is copied in one transfer. Otherwise `out` must be 2-D with
+    the row count of `x`, contiguous rows, and a row pitch of at least the row bytes
+    of `x`. Each row of `x` is then copied to the head of the matching row of `out`.
 
     Args:
-        x: the pinned host array
+        x: the pinned host array, C-contiguous or 2-D with contiguous rows such as
+            a column slice
         stream: the cupy stream of the copy; `None` selects the current stream
         out: the device array to fill; `None` allocates one shaped like `x`
 
@@ -611,6 +657,48 @@ def pinned_array_as_cupy(
     return out
 
 
+def round_mantissa(x: Array, keepbits: int) -> Array:
+    """return a copy of `x` with each float32 component rounded to `keepbits` mantissa bits.
+
+    Each real and imaginary part is rounded to the nearest value with `keepbits`
+    bits after the leading bit of the mantissa, with ties to the even value. A
+    value that is not finite is copied unchanged.
+
+    Args:
+        x: array of dtype float32 or complex64
+        keepbits: the number of mantissa bits kept, at least 1; 23 or more keeps
+            every bit of float32
+
+    Returns:
+        an array with the shape and dtype of `x`; the array namespace follows `x`
+
+    Raises:
+        TypeError: when the dtype of `x` is not float32 or complex64
+        ValueError: when `keepbits` is less than 1
+    """
+    xp = array_namespace(x)
+    if x.dtype not in (xp.float32, xp.complex64):
+        raise TypeError('x must have dtype float32 or complex64')
+    if keepbits < 1:
+        raise ValueError('keepbits must be at least 1')
+
+    out = xp.array(x, order='C', copy=True)
+    if keepbits >= 23:
+        return out
+
+    # the integer arithmetic of numcodecs.BitRound: add half of the dropped quantum,
+    # less 1 when the last kept bit is 0 (ties to even), then clear the dropped bits
+    drop = 23 - keepbits
+    bits = out.view(xp.uint32)
+    half = xp.uint32((1 << (drop - 1)) - 1)
+    bits += ((bits >> xp.uint32(drop)) & xp.uint32(1)) + half
+    bits &= xp.uint32((0xFFFFFFFF >> drop) << drop)
+
+    # the addition changes the exponent bits of a NaN with every mantissa bit set
+    finite = xp.isfinite(x)
+    return xp.where(finite, out, x)
+
+
 def sync_if_cupy(x: Array):
     if is_cupy_array(x) and cp is not None:
         stream = cp.cuda.get_current_stream()
@@ -618,7 +706,14 @@ def sync_if_cupy(x: Array):
 
 
 @functools.cache
-def configure_cupy():
+def configure_cupy() -> None:
+    """set the cupy FFT plan cache size to 0 and disable the pinned-memory pool.
+
+    Both settings are global to the process: the cuFFT plan cache of the current
+    device holds no plans, and each pinned host allocation is made by the CUDA driver
+    rather than reused from a pool. The settings are applied once per process; later
+    calls, and any call without cupy installed, return with no effect.
+    """
     if cp is not None:
         from cupy import fft  # ty: ignore[import-not-found]
 
@@ -641,6 +736,12 @@ def set_cuda_mem_limit(fraction=0.75):
 
 
 def is_cupy_array(x: object) -> TypeIsCupy:
+    """return whether `x` is a `cupy.ndarray`, without importing cupy.
+
+    Returns:
+        True for a cupy array, and False otherwise, including when cupy is not
+        installed; the result narrows the type of `x` for a type checker
+    """
     return array_api_compat.is_cupy_array(x)
 
 
@@ -667,14 +768,27 @@ class NonStreamContext:
 def array_stream(
     obj: Array, null: bool = False, non_blocking: bool = False, ptds: bool = False
 ) -> cupy.cuda.Stream | NonStreamContext:
-    """return a `cupy.cuda.Stream` for a cupy `obj`, otherwise a do-nothing stand-in"""
+    """return a `cupy.cuda.Stream` for a cupy `obj`, otherwise a `NonStreamContext`"""
     if is_cupy_array(obj) and cp is not None:
         return cp.cuda.Stream(null=null, non_blocking=non_blocking, ptds=ptds)
     else:
         return NonStreamContext()
 
 
-def array_namespace(a, use_compat=False) -> ModuleType:
+def array_namespace(a: Array, use_compat: bool = False) -> ModuleType:
+    """return the array API namespace of `a`.
+
+    Args:
+        a: a numpy or cupy array
+        use_compat: True returns the `array_api_compat` wrapper of the namespace;
+            False returns the `numpy` or `cupy` module itself
+
+    Returns:
+        the module that implements the array API for `a`
+
+    Raises:
+        TypeError: if `a` is not an array of a supported library
+    """
     return array_api_compat.array_namespace(a, use_compat=use_compat)
 
 

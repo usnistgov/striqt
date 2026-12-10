@@ -13,6 +13,7 @@ from .lib.arrays import (
     isroundmod,
     mean_atol,
     pinned_array_as_cupy,
+    round_mantissa,
     unit_roundoff,
 )
 
@@ -31,4 +32,5 @@ __all__ = [
     'is_cupy_array',
     'isroundmod',
     'pinned_array_as_cupy',
+    'round_mantissa',
 ]

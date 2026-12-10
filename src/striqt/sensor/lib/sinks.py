@@ -1,7 +1,7 @@
 """sinks that write or collect the analyzed dataset of each acquisition.
 
 Every sink is constructed from a `Sweep` and reads the `sink` block of that sweep.
-A capture with `burst` above 1 reaches the sink once per burst segment.
+A sink receives one dataset per burst segment of a capture with `burst` above 1.
 """
 
 from __future__ import annotations as __
@@ -30,26 +30,6 @@ else:
     shutil = sa.util.lazy_import('shutil')
     zipfile = sa.util.lazy_import('zipfile')
     zarr = sa.util.lazy_import('zarr')
-
-
-class _BatchTracker:
-    """the write batch sizes of a time-append sink, one entry of `captures` per append"""
-
-    size: int
-    total_size: int
-
-    def __init__(self, captures: tuple[specs.SensorCapture, ...], min_size: int):
-        sizes = specs.captures.concat_group_sizes(captures, min_size=min_size)
-        self.total_size = sum(sizes)
-
-        self._cycler = itertools.cycle(sizes)
-        if len(sizes) > 0 and sizes[0] > 0:
-            self.next()
-
-    def next(self) -> int:
-        """step to the next batch size in the cycle"""
-        self.size = next(self._cycler)
-        return self.size
 
 
 class Zipper:
@@ -81,7 +61,7 @@ class Zipper:
         Args:
             input_dir: the ``.zarr`` directory to archive
             out_file: the zip path; None selects `input_dir` with ``.zip`` appended
-            force: if True, overwrite an existing `out_file`
+            force: if True, an existing `out_file` is overwritten
 
         Raises:
             IOError: if `input_dir` does not exist, or if `out_file` exists and
@@ -211,6 +191,8 @@ class SinkBase(Generic[specs.SC]):
 
 
 class NoSink(SinkBase):
+    """a sink that discards the dataset analyzed from each acquisition"""
+
     def open(self):
         pass
 
@@ -218,6 +200,7 @@ class NoSink(SinkBase):
         pass
 
     def flush(self):
+        """log the acquisition count on the ``sink`` logger at INFO"""
         count = self.acquisitions_elapsed
         with util.log_capture_context(
             'sink', capture_index=count - 1, capture_count=count
@@ -225,6 +208,7 @@ class NoSink(SinkBase):
             sa.util.get_logger('sink').info('done')
 
     def append(self, capture_result) -> compute.DelayedDataset:
+        """count the acquisition and return `capture_result` unchanged"""
         self.acquisitions_elapsed += 1
         return capture_result
 
@@ -286,7 +270,7 @@ class ZarrSinkBase(SinkBase):
         if self.store is None:
             raise OSError('store is not open')
 
-        # a staging store wraps the store that owns the path
+        # a staging store wraps the store that holds the path
         for store in (
             self.store,
             getattr(self.store, '_inner', None),
@@ -374,13 +358,12 @@ class ZarrCaptureSink(ZarrSinkBase):
 
     `open` allocates every data variable and coordinate of the store from the sweep
     spec, with one row per port per burst segment of every expanded capture along
-    ``capture`` (`sweep_row_count`), and keeps the metadata in memory until each
-    `append` (directory store) or until `close` (zip store). The power `units` attrs
-    of the allocated variables and coordinates are in the power family of the source
-    (`Controller.power_units`). `append` places the
-    arrays of a `DelayedDataset` on the union grid of the sweep and writes every
-    chunk that the acquisition completes, so each chunk is written once. A burst
-    segment re-acquired after a stream overflow is a further row:
+    ``capture``, and keeps the metadata in memory until each `append` for a
+    directory store or until `close` for a zip store. The power `units` attrs of the
+    allocated variables and coordinates are in the power family of the source.
+    `append` places the arrays of a `DelayedDataset` on the union grid of the sweep
+    and writes every chunk that the acquisition completes. Each chunk is written
+    once. A burst segment re-acquired after a stream overflow is a further row:
     ``(capture_index, burst_index)`` may repeat, with a later ``start_time``. `close`
     writes the partial chunks, trims the store to the rows written, and consolidates
     the metadata.
@@ -397,8 +380,8 @@ class ZarrCaptureSink(ZarrSinkBase):
         super().__init__(sweep_spec, format_path, force=force)
         self._action_spec = sweep_spec if action_spec is None else action_spec
 
-        # in case this is run from `open_resources`, reify imports now before blocking
-        # on radio access for the source id below
+        # the imports are reified before the wait on the source id, which blocks
+        # until the radio opens
         from striqt.analysis.lib import stores  # noqa: F401
         from striqt.analysis.lib.util import pd
 
@@ -441,8 +424,9 @@ class ZarrCaptureSink(ZarrSinkBase):
         from striqt.analysis.lib import stores
 
         super().open()
-        # a zip entry cannot be rewritten, so a zip store sees its metadata at close
-        self._flush_each = not self.get_root_path().lower().endswith('.zip')
+        # a zip entry cannot be rewritten, so the metadata of a zip store is written
+        # at close
+        self._flush_each = not sa.lib.io.is_zip_store(self.get_root_path())
         self.store = stores.staged_metadata_store(self.store)
 
         if self._spec.max_threads is not None:
@@ -531,7 +515,11 @@ class ZarrCaptureSink(ZarrSinkBase):
             self._next_row[name] += n
 
     def _update_attrs(self, name: str, incoming: dict[str, Any]):
-        """add the run-time attrs of one capture, dropping a key that conflicts."""
+        """merge the attrs of one capture into the attrs of the array `name`.
+
+        A key with a value that differs between captures is removed and not added
+        again.
+        """
         array = self._arrays[name]
         dropped = self._dropped_attrs.setdefault(name, set())
         current = dict(array.attrs)
@@ -558,7 +546,8 @@ class ZarrCaptureSink(ZarrSinkBase):
         new = {k: v for k, v in extra.items() if k not in self._arrays}
         if not new:
             return
-        # xarray replaces the root attrs on every write, so the template carries them
+        # xarray replaces the root attrs of the store on every write, so the template
+        # is built with `_root_attrs`
         template = xr.Dataset(attrs=self._root_attrs)
         encoding: dict[str, dict[str, Any]] = {}
         for name, var in new.items():
@@ -574,10 +563,11 @@ class ZarrCaptureSink(ZarrSinkBase):
             cast('StagedMetadataStore', self.store).flush_metadata()
 
     def append(self, capture_result: compute.DelayedDataset) -> compute.DelayedDataset:
-        """queue the rows of `capture_result` and write every queued row that is ready.
+        """queue the rows of `capture_result` for writing.
 
-        A row is ready when the acquisition has no pending peripheral read or the read
-        has completed. The rows behind a pending row wait, so the store keeps the
+        The queued rows are written from the head while the head is ready. A row is
+        ready when the acquisition has no pending peripheral read or the read has
+        completed. The rows behind a pending row wait, so the store keeps the
         acquisition order.
         """
         self._deferred.append(capture_result)
@@ -585,10 +575,10 @@ class ZarrCaptureSink(ZarrSinkBase):
         return capture_result
 
     def _write_ready(self, block: bool) -> None:
-        """write the queued rows from the head while the head is ready, or all with `block`.
+        """write the ready rows from the head of the queue, or every row with `block`.
 
-        A pending read that failed is written without the peripheral entries, with a
-        WARNING on the ``sink`` logger.
+        The rows of an acquisition with a failed peripheral read are written without
+        the peripheral entries, with a WARNING on the ``sink`` logger.
         """
         while self._deferred:
             dd = self._deferred[0]
@@ -628,7 +618,6 @@ class ZarrCaptureSink(ZarrSinkBase):
                 index = compute.datasets.row_index(grid, dd.capture, delayed.spec)
                 result = compute.datasets.scatter_rows(grid, result, index)
             self._push(name, result)
-            # the body attrs carry the power form; the composition resolves it
             self._update_attrs(
                 name,
                 sa.dataarrays.measurement_attrs(
@@ -667,81 +656,3 @@ class ZarrCaptureSink(ZarrSinkBase):
             zarr.consolidate_metadata(self.store)
             cast('StagedMetadataStore', self.store).flush_metadata()
         super().close(*exc_info)
-
-
-class ZarrTimeAppendSink(ZarrSinkBase):
-    """append the spectrogram of each acquisition along the spectrogram time axis.
-
-    The acquisitions of one write batch share one `capture` index, and each batch is
-    appended along `capture`. A batch holds at least `batch_size` acquisitions,
-    counting each burst segment. The store is written without compression.
-
-    Raises:
-        ValueError: if `sweep_spec.analysis` has no `spectrogram`, or if the sink
-            writes a ``.zarr.zip`` file
-    """
-
-    _batch: _BatchTracker
-
-    def __init__(
-        self,
-        sweep_spec: specs.Sweep,
-        format_path: specs.paths.PathFormatter | None = None,
-        *,
-        force: bool = False,
-        batch_size: int | None = None,
-    ):
-        if getattr(sweep_spec.analysis, 'spectrogram', None) is None:
-            raise ValueError(
-                '"analysis" spec must include "spectrogram" to append on spectrogram time axis'
-            )
-        if sweep_spec.sink.store == 'zip' or str(sweep_spec.sink.path).endswith('.zip'):
-            raise ValueError('ZarrTimeAppendSink writes directory stores only')
-
-        super().__init__(sweep_spec, format_path, force=force)
-
-        if batch_size is None:
-            batch_size = sweep_spec.sink.batched_write_count
-        source_id = controller.lookup.id(sweep_spec.source)
-        captures = specs.sequencing.repeat_captures(sweep_spec, source_id)
-        acquisitions = specs.sequencing.expand_bursts(captures)
-        self._batch = _BatchTracker(acquisitions, min_size=batch_size)
-
-    def append(self, capture_result):
-        ret = super().append(capture_result)
-
-        if len(self._pending_data) == self._batch.size:
-            self.flush()
-            self._batch.next()
-        return ret
-
-    def flush(self):
-        self.wait()
-        data_list = self.pop()
-
-        if len(data_list) == 0:
-            return
-
-        self.submit(self._flush_thread, data_list)
-
-    def _flush_thread(self, data_list):
-        with sa.util.stage('build dataset'):
-            by_spectrogram = compute.concat_time_dim(data_list, 'spectrogram_time')
-
-        count = self.acquisitions_elapsed
-        logger = sa.util.get_logger('sink')
-
-        with (
-            util.log_capture_context('sink', capture_index=count - 1),
-            sa.util.stage('sync store'),
-        ):
-            sa.dump(
-                self.store,
-                by_spectrogram,
-                compression=False,
-                max_threads=self._spec.max_threads,
-            )
-
-            for i in range(count - len(data_list), count):
-                with util.log_capture_context('sink', capture_index=i):
-                    logger.info('💾')

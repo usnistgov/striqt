@@ -8,31 +8,30 @@ import math
 import re
 from pathlib import Path
 
-import msgspec
 import pytest
 from conftest import SWEEP_DIR
+from soapy_factories import MCR, soapy_capture
 from sweep_strategies import (
-    RESOLUTION_MSG,
+    AIR,
+    PORT_LOOP,
+    RECORDING_SOURCE,
     SOURCE,
     SPG,
+    AirSourceIndependentLO,
+    RecordingSource,
+    SweepCls,
+    air_sweep,
     as_sweep,
     make_capture,
     make_sweep,
 )
 
-import striqt.analysis as sa
 import striqt.sensor as ss
+from striqt.analysis.lib import register as sa_register
 from striqt.analysis.specs.helpers import SpecValidationError
-
-Remap = ss.specs.CaptureRemap
-
 
 # %% validate_sweep
 
-BAD_RESOLUTION = Remap(
-    key='frequency_offset',
-    lookup={0.0: {'frequency_resolution': 1e4}, 1e5: {'frequency_resolution': 3e4}},
-)
 IN_TREE_SWEEPS = sorted([
     SWEEP_DIR / 'synthetic.yaml',
     SWEEP_DIR / 'air7101b.yaml',
@@ -47,30 +46,11 @@ DOWNSTREAM_SWEEP = (
 )
 
 
-def test_validate_sweep_reports_a_per_source_override():
-    """`source_id` selects an `adjust_captures` block that `Sweep.__post_init__` does
-    not reach. The constructor resolves only the ``'defaults'`` block."""
-    sweep = make_sweep(
-        captures=(make_capture(),),
-        loops=(ss.specs.List(field='frequency_offset', values=(0.0, 1e5)),),
-        adjust_captures={'ab12': {'adjust_analysis': BAD_RESOLUTION}},
-        analysis=SPG,
-    )
-
-    assert ss.specs.action.validate_sweep(sweep) is None
-
-    with pytest.raises(msgspec.ValidationError) as excinfo:
-        ss.specs.action.validate_sweep(sweep, 'ab12')
-
-    message = str(excinfo.value)
-    assert RESOLUTION_MSG in message
-    assert "$.loops: {'frequency_offset': 100000.0} on $.captures[0]" in message
-
-
 def test_validate_sweep_ignores_loops_over_sensor_only_fields(monkeypatch):
-    """`snr` is invisible to the analysis layer. Both captures project onto one
-    `AnalysisCapture`, and the pair is validated once."""
-    # build before patching, since Sweep.__post_init__ validates too and would be counted
+    """`AnalysisCapture` has no `snr` field, so the 2 looped captures convert to the
+    same `AnalysisCapture`, and `validate_sweep` calls `validate_group` once."""
+    # the sweep is built before the patch because `Sweep.__post_init__` also calls
+    # `validate_group`, and the patch would count that call
     sweep = make_sweep(
         captures=(make_capture(),),
         loops=(ss.specs.List(field='snr', values=(10.0, 20.0)),),
@@ -80,7 +60,7 @@ def test_validate_sweep_ignores_loops_over_sensor_only_fields(monkeypatch):
 
     seen = []
     monkeypatch.setattr(
-        sa.registry, 'validate', lambda capture, analysis: seen.append(capture)
+        sa_register, 'validate_group', lambda capture, analysis: seen.append(capture)
     )
 
     ss.specs.action.validate_sweep(sweep)
@@ -93,7 +73,7 @@ def test_validate_sweep_skips_an_empty_analysis(monkeypatch):
 
     seen = []
     monkeypatch.setattr(
-        sa.registry, 'validate', lambda capture, analysis: seen.append(capture)
+        sa_register, 'validate_group', lambda capture, analysis: seen.append(capture)
     )
 
     ss.specs.action.validate_sweep(sweep)
@@ -108,13 +88,27 @@ def test_fir_band_errors_name_the_analysis_bandwidth():
         make_sweep(captures=(capture,))
 
 
-def test_design_resampler_errors_name_the_sample_rate():
+def function_sweep_above_the_clock_rate():
     capture = make_capture(
         host_resample=False, sample_rate=2 * SOURCE.master_clock_rate
     )
+    return make_sweep(captures=(capture,))
+
+
+def shared_lo_sweep_above_the_clock_rate():
+    capture = soapy_capture(port=(0, 1), sample_rate=2 * MCR)
+    return AIR.sensor.sweep_spec_cls(source=AIR.schema.source(), captures=(capture,))
+
+
+@pytest.mark.parametrize(
+    'build',
+    [function_sweep_above_the_clock_rate, shared_lo_sweep_above_the_clock_rate],
+    ids=['function_source', 'shared_lo_soapy_source'],
+)
+def test_design_resampler_errors_name_the_sample_rate(build):
     match = re.escape('$.captures[0].sample_rate: upsampling requires host_resample')
     with pytest.raises(SpecValidationError, match=match):
-        make_sweep(captures=(capture,))
+        build()
 
 
 def test_a_looped_capture_is_located_by_its_loop_point():
@@ -148,13 +142,138 @@ def test_reuse_iq_rejects_a_capture_burst():
 
 
 @pytest.mark.parametrize(
+    ('source_cls', 'center_frequency', 'external_lo_frequency', 'accepted'),
+    [
+        (AIR.schema.source, (7.35e9, 4.03e9), (11.38e9, None), True),
+        (AIR.schema.source, (3.5e9, 3.75e9), None, False),
+        (AIR.schema.source, (7.35e9, 3.75e9), (10.85e9, None), False),
+        (AIR.schema.source, (3.7e9, 3.7e9), None, True),
+        (AIR.schema.source, 3.7e9, None, True),
+        (AirSourceIndependentLO, (3.5e9, 3.75e9), None, True),
+    ],
+    ids=[
+        'converted_to_the_other_port',
+        'different',
+        'converted_to_another_frequency',
+        'equal_tuple',
+        'scalar',
+        'no_shared_lo',
+    ],
+)
+def test_shared_internal_rx_lo_requires_one_radio_frequency(
+    source_cls, center_frequency, external_lo_frequency, accepted
+):
+    capture = soapy_capture(
+        port=(0, 1),
+        center_frequency=center_frequency,
+        external_lo_frequency=external_lo_frequency,
+    )
+
+    def build():
+        return AIR.sensor.sweep_spec_cls(source=source_cls(), captures=(capture,))
+
+    if accepted:
+        assert build()
+    else:
+        match = (
+            re.escape('$.center_frequency: Expected one frequency requested')
+            + '.*'
+            + re.escape('at $.captures[0]')
+        )
+        with pytest.raises(SpecValidationError, match=match):
+            build()
+
+
+def test_shared_internal_rx_lo_skips_a_capture_without_a_center_frequency():
+    capture = make_capture(port=(0, 1))
+    assert 'center_frequency' not in type(capture).__struct_fields__
+    assert AIR.schema.source.tweaks.shared_internal_rx_lo
+    sweep = SweepCls(source=AIR.schema.source(), captures=(capture,))
+    assert sweep.captures == (capture,)
+
+
+ACCEPTED_PORTS = [
+    pytest.param((0, 1), (), id='single_ports_cycling'),
+    pytest.param(((0, 1), (0, 1)), (), id='one_tuple_in_every_capture'),
+    pytest.param(((0,), 1), (), id='tuple_of_1_port_is_single'),
+    pytest.param((0,), (PORT_LOOP,), id='port_loop_over_scalars'),
+]
+REJECTED_PORTS = [
+    pytest.param(((0, 1), 0), (), '$.captures[1]', id='tuple_then_single'),
+    pytest.param((0, (0, 1)), (), '$.captures[1]', id='single_then_tuple'),
+    pytest.param(((0, 1), (1, 0)), (), '$.captures[1]', id='2_different_tuples'),
+    pytest.param(
+        (0, 1, (0, 1)), (), '$.captures[2]', id='tuple_after_cycling_single_ports'
+    ),
+    pytest.param(
+        (0,),
+        (ss.specs.List(field='port', values=(0, (0, 1))),),
+        "$.loops: {'port': (0, 1)} on $.captures[0]",
+        id='port_loop_over_a_single_and_a_tuple',
+    ),
+]
+
+
+def function_port_sweep(ports, loops):
+    captures = [make_capture(port=p, frequency_offset=i) for i, p in enumerate(ports)]
+    return make_sweep(captures=captures, loops=loops)
+
+
+def soapy_port_sweep(ports, loops):
+    captures = [soapy_capture(port=p, gain=float(i)) for i, p in enumerate(ports)]
+    return air_sweep(*captures, loops=loops)
+
+
+PORT_SWEEPS = pytest.mark.parametrize(
+    'build', [function_port_sweep, soapy_port_sweep], ids=['function', 'soapy']
+)
+
+
+@PORT_SWEEPS
+@pytest.mark.parametrize(('ports', 'loops'), ACCEPTED_PORTS)
+def test_single_ports_or_one_port_tuple_are_accepted(build, ports, loops):
+    sweep = build(ports, loops)
+    expanded = ss.specs.sequencing.loop_captures(sweep)
+    assert len(expanded) == len(ports) * (2 if loops else 1)
+
+
+@PORT_SWEEPS
+@pytest.mark.parametrize(('ports', 'loops', 'location'), REJECTED_PORTS)
+def test_a_change_of_port_count_or_port_tuple_is_rejected(
+    build, ports, loops, location
+):
+    match = re.escape('$.port: Expected') + '.*' + re.escape(f'at {location}')
+    with pytest.raises(SpecValidationError, match=match):
+        build(ports, loops)
+
+
+def test_validate_sweep_calls_the_source_hook_last_with_its_arguments():
+    RecordingSource.calls.clear()
+    sweep = make_sweep(captures=(make_capture(),), source=RECORDING_SOURCE)
+    assert RecordingSource.calls == [(sweep, None, None)]
+
+    info = ss.specs.SourceInfo(num_rx_ports=2)
+    ss.specs.action.validate_sweep(sweep, 'beef', info)
+    assert RecordingSource.calls[1:] == [(sweep, 'beef', info)]
+
+    RecordingSource.calls.clear()
+    with pytest.raises(SpecValidationError, match=re.escape('$.port')):
+        make_sweep(
+            captures=(make_capture(port=(0, 1)), make_capture()),
+            source=RECORDING_SOURCE,
+        )
+    assert RecordingSource.calls == []
+
+
+@pytest.mark.parametrize(
     'strobe, accepted',
     [(0.5e-3, True), (0.3e-3, False), (None, True)],
     ids=['divides', 'remainder', 'no_strobe'],
 )
 def test_a_burst_capture_duration_is_a_whole_number_of_strobe_periods(strobe, accepted):
-    """a burst capture with a 1 ms duration passes a 0.5 ms strobe and fails a 0.3 ms
-    strobe, located at the capture; a capture with burst 1 is not checked"""
+    """a burst capture with a 1 ms duration is accepted with a 0.5 ms strobe and
+    rejected with a 0.3 ms strobe, located at the capture. A capture with burst 1 is
+    not checked."""
     source = SOURCE.replace(trigger_strobe=strobe)
     burst = make_capture(burst=3)
     if accepted:
@@ -205,3 +324,17 @@ def test_in_tree_sweeps_still_load(path):
 def test_downstream_sweep_still_loads():
     sweep = ss.read_yaml_spec(DOWNSTREAM_SWEEP)
     assert len(ss.specs.sequencing.loop_captures(as_sweep(sweep))) > 0
+
+
+# %% null_sink
+
+
+def test_null_sink_clears_the_path_and_keeps_the_rest_of_the_spec():
+    spec = make_sweep(
+        captures=(make_capture(),),
+        sink=ss.specs.ZarrSink(path='out/run', store='zip'),
+    )
+    nulled = ss.specs.action.null_sink(spec)
+    assert nulled.sink.path is None
+    assert nulled.sink.store == 'zip'
+    assert nulled.replace(sink=spec.sink) == spec

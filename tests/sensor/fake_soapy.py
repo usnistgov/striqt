@@ -11,8 +11,6 @@ from __future__ import annotations
 
 import dataclasses
 import time
-import types
-from typing import NamedTuple
 
 import numpy as np
 from soapy_factories import MCR
@@ -54,7 +52,8 @@ SAMPLE_RATE_RANGE = (3.9e6, 125e6)
 INT16_FULL_SCALE = 32767
 
 
-class StreamResult(NamedTuple):
+@dataclasses.dataclass(eq=False)
+class StreamResult:
     ret: int
     flags: int = 0
     timeNs: int = 0
@@ -122,7 +121,7 @@ class SignalModel:
 
     def waveform(self, port, start, count, *, gain_dB, lo_frequency, sample_rate, rng):
         """return `count` complex64 samples of `port` from `start` samples after stream
-        activation"""
+        activation."""
         sigma2 = self.noise_variance(port, gain_dB, sample_rate, lo_frequency)
         x = rng.normal(scale=np.sqrt(sigma2 / 2), size=(2, count))
         x = (x[0] + 1j * x[1]).astype('complex64')
@@ -145,11 +144,12 @@ class FakeStream:
     active: bool = False
     activate_time_ns: int = 0
     delivered: int = 0
+    faulted: bool = False
 
 
 class FakeDevice:
     """the subset of the `SoapySDR.Device` interface that `SoapySource` calls, with the
-    capabilities of an Airstack"""
+    capabilities of an Airstack."""
 
     def __init__(self, module: FakeSoapySDR, **kwargs):
         self.module = module
@@ -180,6 +180,10 @@ class FakeDevice:
         # one entry is popped per readStream call; an int is returned as its ret
         self.fault_queue: list = []
         self.max_read: int | None = None
+        # True stamps only the first read after an activation, as AirStack 1.0 does
+        self.stamp_first_read_only = False
+        # samples lost from the stream at each OVERFLOW fault
+        self.overflow_loss = 0
 
     def _record(self, *call):
         self.calls.append(call)
@@ -308,7 +312,7 @@ class FakeDevice:
 
     def setSampleRate(self, direction, channel, value):
         self._record('setSampleRate', direction, channel, value)
-        # one clock drives every RX channel (specs.SoapySource.shared_rx_sample_clock)
+        # the fake stores the same sample rate for every RX channel
         self.sample_rate = value
 
     def setTimeSource(self, source):
@@ -362,6 +366,7 @@ class FakeDevice:
         self._check_stream(stream)
         stream.active = True
         stream.delivered = 0
+        stream.faulted = False
         stream.activate_time_ns = timeNs or self.getHardwareTime('now')
 
     def deactivateStream(self, stream, flags=0, timeNs=0):
@@ -381,7 +386,11 @@ class FakeDevice:
         if self.fault_queue:
             fault = self.fault_queue.pop(0)
             if fault is not None:
-                return StreamResult(fault, 0, self._stream_time(stream))
+                stream.faulted = True
+                result = StreamResult(fault, 0, self._stream_time(stream))
+                if fault == CONSTANTS['SOAPY_SDR_OVERFLOW']:
+                    stream.delivered += self.overflow_loss
+                return result
         if not stream.active:
             return StreamResult(CONSTANTS['SOAPY_SDR_TIMEOUT'], 0, 0)
 
@@ -407,9 +416,13 @@ class FakeDevice:
             else:
                 raise ValueError(f'unsupported stream format {stream.format!r}')
 
+        if self.stamp_first_read_only and (stream.delivered > 0 or stream.faulted):
+            flags, time_ns = 0, 0
+        else:
+            flags = CONSTANTS['SOAPY_SDR_HAS_TIME']
         stream.delivered += count
         mask = sum(1 << ch for ch in stream.channels)
-        return StreamResult(count, CONSTANTS['SOAPY_SDR_HAS_TIME'], time_ns, mask)
+        return StreamResult(count, flags, time_ns, mask)
 
     def _stream_time(self, stream):
         return stream.activate_time_ns + round(
@@ -437,8 +450,6 @@ class FakeSoapySDR:
         self.devices: list[FakeDevice] = []
         for name, value in CONSTANTS.items():
             setattr(self, name, value)
-        # SoapySource.close checks this guard against a torn-down module
-        self._SoapySDR = types.SimpleNamespace(Device_deactivateStream=object())
 
     def Device(self, args=None):
         # the sequence form (SoapySDR issue 472) returns a list of devices

@@ -1,0 +1,235 @@
+# Architecture
+
+## Package layout
+
+Four packages under `src/striqt/` are stacked bottom-up:
+
+1. `striqt.waveform`: array numerics on numpy and cupy
+2. `striqt.analysis`: measurement specs and the measurement registry
+3. `striqt.sensor`: acquisition, sensor bindings, and sweep execution
+4. `striqt.figures`: plotting
+
+Each package depends only on the packages below that package. The command-line entry points in
+`striqt.cli` sit over all four.
+
+The public API of each package is the top-level namespace (`striqt.analysis`,
+`striqt.sensor`, and so on). Everything under a `.lib` subpackage is internal and
+changes without warning.
+
+### Shims over `striqt.waveform.lib`
+
+The top-level modules of `striqt.waveform` re-export names from `striqt.waveform.lib`:
+
+- `striqt.waveform.arrays` re-exports `waveform/lib/arrays.py`.
+- `striqt.waveform.units` re-exports `waveform/lib/units.py`.
+- `striqt.waveform.fourier` and `striqt.waveform.power_analysis` re-export the
+  packages `waveform/lib/fourier` and `waveform/lib/power`.
+- `striqt.waveform.comms_5gnr`, `striqt.waveform.comms_lte`, and
+  `striqt.waveform.comms_802_16` re-export per standard from `waveform/lib/comms`. A
+  name shared by two standards, such as `Phy3GPP`, is exported by both of the shims.
+
+A private helper (`_truncated_buffer`, `_get_3gpp_index_cyclic_prefix`, and so on)
+is imported from the `striqt.waveform.lib` module that defines the helper
+(`striqt.waveform.lib.fourier.stft`, `striqt.waveform.lib.comms.phy_3gpp`).
+`waveform/lib/fourier/__init__.py` imports only the submodules of the package, so
+inside `lib` a name is reached as `fourier.stft.stft` or
+`fourier.windows.get_window`.
+
+A shim is a plain `from .lib.<module> import (...)` block with no `__all__`. The
+import list is the export list. Ruff's F401 is switched off for these files through
+`[tool.ruff.lint.extend-per-file-ignores]` in `pyproject.toml`, so a new shim
+(`sensor/io.py`, `analysis/testing.py`, and so on) also gets a path added there.
+
+`__all__` is written only where the list does a second job:
+
+- `waveform/arrays.py` curates what `from .arrays import *` in
+  `waveform/__init__.py` pulls into the root namespace. The roundoff models stay
+  reachable as `sw.arrays.accum_rms` but out of `sw`.
+- `analysis/measurements/__init__.py` curates `from .measurements import *` in
+  `analysis/__init__.py`, so that the measurement submodules (`cellular`, `power`,
+  `spectrum`, and so on) do not leak into `striqt.analysis`.
+
+## Specs are the schema
+
+Every configurable thing is a frozen, validated `msgspec.Struct` that subclasses
+`specs.SpecBase` (`analysis/specs/structs.py`, `sensor/specs/structs.py`). These
+structs are at once the YAML schema, the JSON schema, the function keyword arguments,
+and the names of the variables, coordinates, and attrs in saved zarr files. Renaming
+a spec field renames the YAML key and the on-disk metadata field.
+
+Field types are semantic aliases in `specs/types.py`, built as
+`Annotated[float, Meta('Standard name', 'Hz')]`. The `Meta` helper
+(`analysis/specs/helpers.py`) feeds `standard_name` and `units` into the xarray
+attrs and into the generated JSON schema. A new field is annotated with `Meta`
+rather than with a bare `float`.
+
+A field with one value per port is `Annotated[PerPort[Scalar], Meta(...)]`
+(`CenterFrequency`, `Gain`, `LOFrequency`, `Port`). `PerPort[T]`
+(`analysis/specs/types.py`) is `Union[T, tuple[T, ...]]` with the `PER_PORT` marker in
+its `Annotated` metadata: a scalar applies to every port, and a tuple has one entry per
+entry of `port`. `is_per_port(hint)` reads the marker through `Annotated` and
+`Optional` wrappers; `parse_type_and_meta` and msgspec ignore it, so the JSON schema
+and the field attrs are those of the union. `sensor/specs/captures.py:split_capture_ports`
+distributes every tuple-valued field whose length equals the port count, marker or
+not, so a downstream capture type with `Union[str, tuple[str, ...], None]` fields splits
+as before.
+
+## The measurement registry
+
+`analysis/lib/register.py` defines the state of the registry and the functions that
+read and write that state. `Registry` is a dataclass with 7 containers and no methods,
+and `registry` is the only instance. `measurements` is keyed by spec type,
+`coordinates` by coordinate factory, and `signal_trigger` by both the measurement
+wrapper and the measurement name. The functions modify the containers of `registry` in
+place, do not take a registry argument, and do not rebind `registry`. A test that
+registers a measurement requests the `isolated_analysis_registry` fixture, which
+restores the containers at teardown.
+
+The decorators are `measurement`, `coordinates`, `dimension`, `signal_trigger`, and
+`hint_keywords`.
+`cache_context`, `validate_group`, `group_tolerances`, and `check_group_registered`
+read the registrations to evaluate a capture or to check an analysis group.
+
+Code reaches the registry through 2 modules. The public module
+`striqt.analysis.register` re-exports the 5 decorators and `KwArgCache`, and every
+measurement module and extension decorates through that module. Code that reads
+`registry` or calls one of the other 4 functions (`striqt.sensor`, `striqt.figures`,
+the tests, the docs generator) imports `striqt.analysis.lib.register`, which is not
+public API.
+
+A measurement is declared by decorating a function with
+`@register.measurement(spec_type=..., dtype=..., coord_factories=[...])`. A
+coordinate factory is declared with `@register.coordinates(...)`, and a dimension
+without a coordinate with `@register.dimension`. The `measurement` decorator
+wraps the function so that the wrapper accepts the fields of the spec as keyword
+arguments, validates the fields, and returns a `DelayedDataArray`
+(`analysis/lib/dataarrays.py`). The `@register.hint_keywords(spec_type)` stacked above the
+registration is an identity at runtime that gives the type checker the fields of the
+spec as keyword parameters. The docstring of the measurement carries three
+placeholders that the decorator fills at registration: `{args}` with the `Meta`
+field metadata of the spec, `{dtype}` with the registered dtype, `{dims}` with the dimension names of the returned
+`DataArray` (`port` first), `{coords}` with one bullet per coordinate factory
+built from the registered dtype and units and the first paragraph of the docstring
+of the factory, and `{attrs}` with the registered attrs other than `standard_name` and
+`long_name`.
+Attrs returned by the measurement body are hand-written bullets after `{attrs}`. The
+template and the rules are under **Measurement docstrings** and **Coordinate factory
+docstrings** in `AGENTS.md`.
+
+The dimensions of an output after `port` are the dimensions declared by the entries
+of `coord_factories`, in list order (`register.measurement_dims`). An entry is a
+function registered with `register.coordinates` or with `register.dimension`, and
+the registration raises `TypeError` for any other entry. A function decorated with
+`@register.dimension` declares a dimension with the name of the function and without
+a coordinate. The function is called as `func(capture, spec)` and returns the length
+of the dimension. The registration raises `ValueError` when the dimension of a
+`register.dimension` entry is declared by another entry, and `register.dimension` and
+`register.coordinates` raise `KeyError` for a name that is already registered with
+either decorator. `dataarrays.measurement_dim_sizes` returns the lengths of the
+dimensions without a coordinate, and `dataarrays.measurement_shape` takes the
+remaining lengths from the coordinate values. `build_dataarray` raises `ValueError`
+when the measurement body returns another length along a `register.dimension`
+dimension. The zarr sink (`sensor/lib/compute/datasets.py` `measurement_grids`)
+allocates a dimension without a coordinate at the longest length over the sweep, and
+writes each capture from position 0.
+
+A registration names its output with the `standard_name=` keyword (the axis label), its
+title with `long_name=` (the plot or menu title, written in sentence case with acronyms
+such as `IQ` and `5G` upper-cased), and its unit with `units=`; those three are the registered
+attrs, and every other attr is returned by the measurement body. `figures.labels.label_axis`
+and the plotly axis titles label by `standard_name`; `quantity_label(short=False)` gives
+the `long_name` form. A power output or power-bin coordinate declares the *form* of its unit
+with one of `striqt.waveform.units.DB_POWER` (`'{dB}'`), `POWER` (`'{P}'`), or
+`AMPLITUDE` (`'√{P}'`), with an optional denominator. `dataarrays.measurement_attrs` and
+`dataarrays.measurement_coords` compose the attrs of an output and resolve the form into
+the family of `AcquiredIQ.power_units` (`'mW'`, `'FS'`, or `'a.u.'`; a bare array is
+`'a.u.'`). `build_dataarray` and the sensor's zarr template (`sensor/lib/compute/datasets.py:
+measurement_grids`) both call those two functions, so the registered attrs, the cached
+coordinate-factory results, and `DelayedDataArray.attrs` keep the form fields and are
+never mutated. A literal unit such as the ratio `'dB'` is left as written.
+
+Materialization to xarray is deferred so that the GPU can queue several measurements
+before anything is pulled back to the CPU. `evaluate_by_spec` runs every measurement
+in the `analysis:` block under a `stage` named for the measurement. The cupy memory pool is not freed
+between captures. The pool reaches its high-water mark on the first capture and
+reuses the blocks after that.
+
+### Analysis groups
+
+`specs.BuiltinAnalyses` (`analysis/specs/structs.py`) is the hand-written struct with
+one `Optional` field per registered measurement, named for the measurement.
+`specs.BuiltinTriggers` is the same struct for the two triggers.
+`striqt.sensor.specs.BundledAnalysis` and `BundledTriggers` are aliases of the two.
+Both set `omit_defaults=True`, so `to_dict` and the saved attrs name only the enabled
+measurements.
+
+The `analysis:` block of a sweep YAML validates against the analysis group of the
+binding, `Schema.analysis`, which defaults to `BuiltinAnalyses`. A binding can
+restrict the block to a subset of the registered measurements, or name a measurement
+that an extension registers with `sa.register.measurement`. `bind_sensor` runs
+`check_group_registered` (`analysis/lib/register.py`) on the group. The check requires:
+
+- every field is an `Optional` registered spec type with default `None`;
+- every field is named by the registered measurement name;
+- the group sets `omit_defaults=True`.
+
+Adding a built-in measurement means registering the measurement in a module that
+`analysis/measurements/__init__.py` imports, and adding a field for the measurement
+to `BuiltinAnalyses`. `check_group_fields` (`analysis/lib/register.py`) runs at the end of that
+`__init__` and fails the import when the registry and the struct disagree.
+
+`Source.signal_trigger` is a trigger name or a `BuiltinTriggers` with exactly one
+field set. The spec in that field then wins over the sweep analysis.
+
+### Registry features in a measurement module
+
+Four registry features matter when reading a measurement module.
+
+- **`caches=`.** `KwArgCache` is a memo of up to `maxsize` (4) results of one
+  function per capture, keyed on the capture plus the listed kwargs, the oldest
+  evicted first. A cache lets several measurements share one expensive intermediate,
+  and measurements with different specs through the same cache (the SSB spectrogram
+  beside the spectrogram family) keep one entry per spec in the same cache, so the
+  field order of the analysis group does not decide whether a shared intermediate
+  survives.
+  Every spectrogram-derived measurement reuses `spectrogram_cache` and
+  `_cached_spectrogram` in `measurements/spectrum.py`, and the PSS and SSS
+  measurements share `ssb_iq_cache`. Caches are scoped by
+  `cache_context(capture)` (`analysis/lib/register.py`), which the sensor wraps
+  around each capture.
+- **`prefer_filtered=` / `prefer_aligned=`.** `register.measurement` records the two
+  keywords on `AnalysisInfo`, and the registry wrapper selects the body input `x`
+  before the call. An array passes through. An `AcquiredIQ` answers through
+  `AcquiredIQ.preprocess`. That cached property returns a `Preprocessor`. The
+  `striqt.analysis` base returns `x` for every preference; the sensor subclass
+  conditions the raw waveform on the first call that needs each stage. The two
+  keywords are preferences: an infinite `analysis_bandwidth` yields the unfiltered
+  waveform, and a source without `signal_trigger` yields the unaligned one. The
+  spectrogram family, the SSB spectrogram, and the resource-grid histogram register
+  `prefer_filtered=False` and truncate in the frequency domain instead. The PSS and
+  SSS sync detectors and correlations register both False, and the cyclic
+  autocorrelation registers `prefer_aligned=False`. The power measurements and
+  `iq_waveform` take the defaults. A `signal_trigger` measurement must register
+  `prefer_aligned=False`; `register.signal_trigger` rejects a `prefer_aligned=True`
+  registration at import.
+  `KwArgCache` keys each entry on the identity of the selected array as well as the
+  capture and kwargs. Measurements that share an intermediate through a cache must
+  register the same preferences.
+- **Mantissa rounding (`resolution_margin`).** The registry wrapper rounds the output
+  of a measurement to a limited number of float32 mantissa bits when the spec has a
+  `resolution_margin` field (in dB) that is not None and `iq` is an `AcquiredIQ`
+  with an `AcquiredIQ.dynamic_range_dB` that is not None. `dynamic_range_dB` is the
+  ratio (in dB) of the largest sample power to the noise power in the capture
+  bandwidth. `dataarrays.output_mantissa_bits` returns the kept bit count,
+  `ceil((dynamic_range_dB + resolution_margin - 10.79) / 6.02)`, at least 1, because
+  the rounding SNR with `count` kept bits is at least `6.02 * count + 10.79` dB. A
+  count of 23 or more selects no rounding. `sw.round_mantissa` rounds the array for
+  all 3 `as_xarray` modes, and the wrapper sets the `mantissa_bits` attr to the
+  count. `specs.IQWaveform` is the only builtin spec with the field, so the stored
+  `iq_waveform` compresses on disk and the other measurements are not rounded. A
+  bare array, or an `AcquiredIQ` with a `dynamic_range_dB` of None, is not rounded.
+- **`register.signal_trigger`.** The decorator registers
+  a measurement as a start-of-waveform detector. `Trigger` runs the measurement
+  with `as_xarray=False`. The sensor uses the returned lags to align captures when a
+  source spec sets `signal_trigger:` (`cellular_5g_pss_sync`,
+  `cellular_5g_sss_sync`).

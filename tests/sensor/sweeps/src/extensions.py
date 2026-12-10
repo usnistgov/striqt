@@ -10,10 +10,11 @@ from __future__ import annotations
 
 import dataclasses
 from math import nan
-from typing import Annotated, Optional, Union
+from typing import Annotated, Optional
 
 import striqt.analysis as sa
 from striqt.sensor import bindings, peripherals, sources, specs
+from striqt.sensor.lib.actions import legacy
 
 RADIO_ID = '48b02d17a587'
 
@@ -23,7 +24,7 @@ Elevation = Annotated[
 ]
 Azimuth = Annotated[float, specs.Meta('Azimuth pointing angle', 'deg', ge=-180, le=180)]
 SwitchInput = Annotated[int, specs.Meta('RF input switch index', ge=0, le=1)]
-Label = Union[str, tuple[str, ...], None]
+Label = Optional[specs.types.PerPort[str]]
 
 
 class SiteCapture(specs.SingleToneCapture, frozen=True, kw_only=True):
@@ -43,7 +44,7 @@ class SiteCapture(specs.SingleToneCapture, frozen=True, kw_only=True):
     antenna_name: Label = ''
     antenna_model: Label = ''
     antenna_polarization: Label = ''
-    antenna_index: Union[int, tuple[int, ...], None] = None
+    antenna_index: Optional[specs.types.PerPort[int]] = None
 
     def __post_init__(self):
         super().__post_init__()
@@ -94,7 +95,9 @@ site_survey = bindings.bind_sensor(
 site_single_tone_calibration = bindings.bind_sensor(
     'site_single_tone_calibration',
     _site_sensor,
-    dataclasses.replace(_schema(SiteCapture), action=specs.ManualYFactorCalibration),
+    dataclasses.replace(
+        _schema(SiteCapture), action=legacy.LegacyManualYFactorCalibration
+    ),
 )
 
 site_cellular = bindings.bind_sensor(
@@ -108,7 +111,7 @@ class SiteQuickAnalyses(
     specs.AnalysisGroup, frozen=True, kw_only=True, omit_defaults=True
 ):
     """the analysis group of the measurements in ``fragments/analysis/quick.yaml``, and
-    no others"""
+    no others."""
 
     spectrogram: Optional[sa.specs.Spectrogram] = None
     power_spectral_density: Optional[sa.specs.PowerSpectralDensity] = None

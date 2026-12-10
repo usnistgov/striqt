@@ -1,9 +1,4 @@
-"""validation of an action spec after construction.
-
-A spec is validated at the end of `__post_init__`, and a constructed spec is
-therefore a validated one. Each error is a `SpecValidationError` located at the
-failing field of the spec, with the loop point for an expanded capture.
-"""
+"""validation of action specs and of the loops, captures, and analysis of a `Sweep`"""
 
 from __future__ import annotations as __
 
@@ -15,9 +10,10 @@ from typing import TYPE_CHECKING, Any, Callable
 
 import striqt.analysis as sa
 import striqt.waveform as sw
+from striqt.analysis.lib import register as sa_register
 from striqt.analysis.specs.helpers import SpecValidationError, validation_path
 
-from . import sequencing, structs, types
+from . import captures, sequencing, structs, types
 
 if TYPE_CHECKING:
     from ..lib.typing import SC
@@ -26,7 +22,7 @@ if TYPE_CHECKING:
 def validate_action(spec: structs.ActionSpec[Any, Any, Any]) -> None:
     """check that the action runner for `spec` derives a `Sweep` from `spec`.
 
-    An unbound spec, or a spec type with no runner, passes without a check.
+    An unbound spec, or a spec type with no runner, is not checked.
 
     Raises:
         msgspec.ValidationError: if a field of `spec` is rejected when the `Sweep` is
@@ -43,6 +39,13 @@ def validate_action(spec: structs.ActionSpec[Any, Any, Any]) -> None:
     except TypeError:
         return
     _ = runner_cls(spec).sweep
+
+
+def null_sink(
+    spec: structs.ActionSpec[Any, Any, Any],
+) -> structs.ActionSpec[Any, Any, Any]:
+    """return `spec` with ``sink.path`` None, so that a run of the spec writes no store."""
+    return spec.replace(sink=spec.sink.replace(path=None))
 
 
 def analysis_group_type(
@@ -62,10 +65,11 @@ def analysis_group_type(
 def validate_sweep(
     sweep: structs.Sweep[Any, Any, SC, Any],
     source_id: types.SourceID | None = None,
+    info: structs.SourceInfo | None = None,
 ) -> None:
     """validate the loops, measurement names, analysis, and signal path of `sweep`.
 
-    The checks, in order:
+    The function runs 8 checks in order and raises at the first rejected item:
 
     * the `loops` entries: a `repeat` only outermost, and at most one loop per field;
     * a loop over a field that the `captures` entries set to different values;
@@ -73,30 +77,36 @@ def validate_sweep(
     * `options.reuse_iq` together with a capture `burst` above 1, and a capture
       `burst` above 1 with a `duration` that is not a whole number of
       `source.trigger_strobe` periods;
+    * the ports of the captures: every capture has one port, or every capture has
+      the same tuple of several ports;
     * each unique (capture, analysis) combination against the registered
       measurements;
-    * each unique capture against the conditioning signal path: trigger lookup,
-      resampler design, analysis filter, and LO shift.
+    * the conditioning signal path: the signal trigger of the sweep, and the
+      resampler design, analysis filter, and LO shift of each unique capture;
+    * the rules of the source type, through `sweep.source.check_sweep`.
 
-    The captures checked are those that `loop_captures` expands for `source_id`.
+    The last 5 checks read the captures that `loop_captures` expands for
+    `source_id`.
 
     Args:
-        sweep: the sweep to check
-        source_id: hex id of the open source, selecting the `adjust_captures` block
-            of that source. `None` resolves `adjust_captures` through the
-            ``'defaults'`` block alone, and the per-source remaps are not checked.
+        sweep: the sweep with the `source`, `loops`, `captures`, `analysis`, and
+            `options` to validate
+        source_id: hex id of the open source, which selects the `adjust_captures`
+            block applied after ``'defaults'``; None applies only ``'defaults'``
+        info: the device information of the open source, passed to
+            `sweep.source.check_sweep`; None before the source is open
 
     Raises:
-        SpecValidationError: (a `msgspec.ValidationError`) at the offending path. A
-            capture is located by the `sweep.captures` entry and the loop point that
-            produced the capture.
+        SpecValidationError: when a check rejects an item, at the path of the item
     """
     _validate_loops(sweep.loops)
     _validate_loop_capture_collisions(sweep.loops, sweep.captures)
     _validate_measurement_names(sweep)
     _validate_bursts(sweep, source_id)
+    _validate_port_sequence(sweep, source_id)
     _validate_sweep_analysis(sweep, source_id)
     _validate_sweep_corrections(sweep, source_id)
+    sweep.source.check_sweep(sweep, source_id, info)
 
 
 @sa.util.lru_cache()
@@ -104,8 +114,8 @@ def _validate_loops(loops: tuple[structs.LoopSpec, ...]) -> None:
     if len(loops) == 0:
         return
 
-    # an outermost repeat is legal, so index the rest of the list against the
-    # position the user wrote rather than against the slice
+    # an outermost repeat is legal, so the offset reports the index in the sweep
+    # rather than in the slice
     offset = 1 if loops[0].field is None else 0
     fields = [l.field for l in loops[offset:]]
 
@@ -143,11 +153,12 @@ def _validate_loop_capture_collisions(
 ) -> None:
     """reject a loop over a field that the `captures:` entries set to different values.
 
-    A loop over a field that the capture class lacks is not rejected here.
+    Analysis loops and a loop over a field that the capture class lacks are not
+    rejected.
 
     Raises:
-        SpecValidationError: at the loop, locating the first two `captures:` entries
-            that differ in the looped field
+        SpecValidationError: at the loop, locating ``captures[0]`` and the first
+            later entry with a different value in the looped field
     """
     if len(captures) < 2:
         return
@@ -174,7 +185,7 @@ def _validate_loop_capture_collisions(
 def _validate_measurement_names(sweep: structs.Sweep) -> None:
     """reject a measurement named like a capture field.
 
-    A sweep with neither `captures` nor a sensor binding passes.
+    A sweep with neither `captures` nor a sensor binding is not checked.
 
     Raises:
         SpecValidationError: at ``$.analysis``, for the first such measurement
@@ -201,12 +212,11 @@ def _validate_bursts(
 ) -> None:
     """check each expanded capture with `burst` above 1 against the sweep.
 
-    The rules, each located at the first capture that fails:
+    The rules, each located at the first capture that violates the rule:
 
-    * `options.reuse_iq` must be false: the reuse cache holds one acquisition;
+    * `options.reuse_iq` must be false;
     * with a `source.trigger_strobe`, `duration` must be a whole number of strobe
-      periods: every segment starts on the strobe grid, so a shorter remainder would
-      leave a gap between segments.
+      periods.
 
     Raises:
         SpecValidationError: at ``$.options.reuse_iq`` or at the `duration` of the
@@ -233,18 +243,96 @@ def _validate_bursts(
             )
 
 
+def _validate_port_sequence(
+    sweep: structs.Sweep[Any, Any, SC, Any],
+    source_id: types.SourceID | None = None,
+) -> None:
+    """check that the expanded captures of `sweep` have the same port pattern.
+
+    The pattern is that of the first capture: one port, where every other capture
+    must have one port, or a tuple of several ports, where every other capture must
+    have the same tuple. A tuple of 1 port is one port.
+
+    Raises:
+        SpecValidationError: at the `port` of the first capture that departs from
+            the pattern
+    """
+    first: tuple[int, ...] | None = None
+    for capture, origin in sequencing.loop_capture_origins(sweep, source_id).items():
+        ports = captures.ensure_tuple(capture.port)
+        if first is None:
+            first = ports
+            continue
+        if len(first) == 1 and len(ports) == 1:
+            continue
+        if ports == first:
+            continue
+        locations = sequencing.describe_capture_origin(sweep.loops, capture, origin)
+        if len(first) == 1:
+            expected = 'one port, as in the first capture'
+        else:
+            expected = f'the ports {first!r} of the first capture'
+        raise SpecValidationError(
+            f'Expected {expected}, since a sweep cycles between single ports or '
+            f'acquires the same ports in every capture',
+            ('.port',),
+            locations,
+        )
+
+
+def check_soapy_sweep(
+    sweep: structs.Sweep[Any, Any, Any, Any],
+    source_id: types.SourceID | None = None,
+    info: structs.SourceInfo | None = None,
+) -> None:
+    """check the expanded captures of `sweep` against the tweaks of its SoapySDR source.
+
+    With the `shared_internal_rx_lo` tweak, the frequency requested from the radio
+    (`compute.radio_frequencies`) must be the same for every receiver port of a
+    capture. A capture that is not a `SoapyCapture` is not checked.
+
+    Args:
+        sweep: the sweep with a `SoapySource` source
+        source_id: selects the `adjust_captures` block applied to the captures, by
+            the hex id of the open source; None selects only ``'defaults'``
+        info: the device information of the open source; has no effect
+
+    Raises:
+        SpecValidationError: at the `center_frequency` of the first capture with
+            different requested frequencies on its receiver ports
+    """
+    from ..lib import compute
+
+    if not sweep.source.tweaks.shared_internal_rx_lo:
+        return
+    mcr = sweep.source.master_clock_rate
+    for capture, origin in sequencing.loop_capture_origins(sweep, source_id).items():
+        if not isinstance(capture, structs.SoapyCapture):
+            continue
+        frequencies = compute.radio_frequencies(capture, mcr)
+        if len({round(f, 3) for f in frequencies}) <= 1:
+            continue
+        locations = sequencing.describe_capture_origin(sweep.loops, capture, origin)
+        raise SpecValidationError(
+            f'Expected one frequency requested from the radio for all ports, after '
+            f'`external_lo_frequency`, since one internal local oscillator tunes '
+            f'every receiver port of the source; got {frequencies!r} Hz',
+            ('.center_frequency',),
+            locations,
+        )
+
+
 def _validate_sweep_analysis(
     sweep: structs.Sweep[Any, Any, SC, Any],
     source_id: types.SourceID | None = None,
 ) -> None:
-    """validate each unique (capture, analysis) combination that `sweep` runs.
+    """validate each unique (capture, analysis) combination run by `sweep`.
 
-    A sweep with no measurement enabled in `analysis` passes without expanding.
+    A sweep with no measurement enabled in `analysis` is not expanded or checked.
 
     Raises:
-        SpecValidationError: for the first capture that a measurement rejects,
-            located by the `sweep.captures` entry and the loop point that produced
-            the capture
+        SpecValidationError: for the first capture rejected by a measurement,
+            located by the `sweep.captures` entry and the loop point of the capture
     """
 
     if len(sweep.analysis.to_dict()) == 0:
@@ -255,19 +343,19 @@ def _validate_sweep_analysis(
     )
     for capture, analysis, origin in origins:
         with _located_in_sweep(sweep.loops, capture, origin):
-            sa.registry.validate(capture, analysis)
+            sa_register.validate_group(capture, analysis)
 
 
 def _validate_sweep_corrections(
     sweep: structs.Sweep[Any, Any, SC, Any],
     source_id: types.SourceID | None = None,
 ) -> None:
-    """reject each unique capture that the conditioning stages could not process for `sweep`.
+    """reject each unique capture of `sweep` that conditioning cannot process.
 
     The checks are the trigger lookup, the analysis filter band of each capture
     with a finite `analysis_bandwidth`, the resampler design, and the LO shift of
-    the overlap-add resampler when `USE_OARESAMPLE` is set. A `FileCapture` skips
-    the resampler and LO shift checks.
+    the overlap-add resampler when `USE_OARESAMPLE` is set. The resampler and LO
+    shift checks are not run on a `FileCapture`.
 
     Raises:
         SpecValidationError: at ``$.source.signal_trigger`` when `sweep.analysis`
@@ -315,14 +403,15 @@ def _unique_capture_origins(
     """iterate the distinct ``(key(capture), analysis)`` combinations of `sweep`.
 
     The analysis is `sweep.analysis` with the `adjust_analysis` of the capture
-    applied. A sweep with neither `captures` nor a sensor binding yields nothing.
+    applied. Nothing is yielded for a sweep with neither `captures` nor a sensor
+    binding.
 
     Yields:
         ``(capture, analysis, origin)`` for the first capture of each combination,
         in expansion order, until the captures are exhausted
     """
     if len(sweep.captures) == 0 and sweep.sensor is None:
-        # loop_captures refuses this combination; leave such a sweep constructible
+        # loop_captures rejects this combination, and such a sweep stays constructible
         return
 
     seen = set()
@@ -344,9 +433,9 @@ def _located_in_sweep(
     capture: structs.SensorCapture,
     origin: sequencing.CaptureOrigin,
 ) -> Generator[None, None, None]:
-    """re-raise a validation failure at the entry and loop points that made `capture`.
+    """re-raise a validation failure at the origin entry and loop point of `capture`.
 
-    Only `SpecValidationError` is intercepted; any other exception propagates as is.
+    An exception other than `SpecValidationError` propagates unchanged.
 
     Raises:
         SpecValidationError: the caught error with the locations from
@@ -363,7 +452,7 @@ def _located_in_sweep(
 def _capture_field_path(
     origin: sequencing.CaptureOrigin, field: str
 ) -> tuple[str, ...]:
-    """locate `field` in the `captures:` entry behind `origin`, as path parts.
+    """locate `field` in the `captures:` entry of `origin`, as path parts.
 
     The path is empty for a capture built from loops alone.
     """

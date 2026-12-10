@@ -24,27 +24,23 @@ if TYPE_CHECKING:
     from .typing import ZarrStore
 
 
-def open_store(
+def resolve_store_path(
     spec: specs.ZarrSink,
     *,
     format_path: specs.paths.PathFormatter | None = None,
-    force=False,
-) -> ZarrStore:
-    """open a new zarr store at `spec.path` for writing.
+) -> Path:
+    """return the path of the zarr store that `open_store` opens for `spec`.
 
-    A path ending in ``.zip``, or any path when `spec.store` is ``'zip'``, opens a
-    zip store at a ``.zarr.zip`` path; any other path opens a directory store at a
-    ``.zarr`` path. Missing parent directories are created.
+    The path ends in ``.zarr.zip`` when `spec.path` ends in ``.zip`` or `spec.store`
+    is ``'zip'``, and otherwise in ``.zarr``.
 
     Args:
         spec: the sink block with the `path` and `store` type
         format_path: expands the ``{fields}`` of `spec.path`; None leaves the path
             as is
-        force: if True, remove a store already at the path; if False, refuse one
 
     Raises:
         ValueError: if `spec.path` is None
-        FileExistsError: if a non-empty store is at the path and `force` is False
     """
     if spec.path is None:
         raise ValueError('sink.path is null, but a zarr store needs a path')
@@ -58,18 +54,39 @@ def open_store(
 
     if spec.store == 'zip' or name.endswith('.zip'):
         if name.endswith('.zarr.zip'):
-            fixed_path = spec_path
-        elif name.endswith('.zip'):
-            fixed_path = spec_path.with_name(
-                spec_path.name[: -len('.zip')] + '.zarr.zip'
-            )
-        else:
-            fixed_path = spec_path.with_name(spec_path.name + '.zarr.zip')
-    elif name.endswith('.zarr'):
-        fixed_path = spec_path
-    else:
-        fixed_path = spec_path.with_name(spec_path.name + '.zarr')
+            return spec_path
+        if name.endswith('.zip'):
+            return spec_path.with_name(spec_path.name[: -len('.zip')] + '.zarr.zip')
+        return spec_path.with_name(spec_path.name + '.zarr.zip')
+    if name.endswith('.zarr'):
+        return spec_path
+    return spec_path.with_name(spec_path.name + '.zarr')
 
+
+def open_store(
+    spec: specs.ZarrSink,
+    *,
+    format_path: specs.paths.PathFormatter | None = None,
+    force=False,
+) -> ZarrStore:
+    """open a new zarr store at `spec.path` for writing.
+
+    A zip store is opened at a ``.zarr.zip`` path when `spec.path` ends in ``.zip``
+    or `spec.store` is ``'zip'``. Otherwise a directory store is opened at a
+    ``.zarr`` path. Missing parent directories are created.
+
+    Args:
+        spec: the sink block with the `path` and `store` type
+        format_path: expands the ``{fields}`` of `spec.path`; None leaves the path
+            as is
+        force: if True, a store already at the path is removed; if False, an
+            occupied path is rejected
+
+    Raises:
+        ValueError: if `spec.path` is None
+        FileExistsError: if a non-empty store is at the path and `force` is False
+    """
+    fixed_path = resolve_store_path(spec, format_path=format_path)
     fixed_path.parent.mkdir(parents=True, exist_ok=True)
     occupied = fixed_path.is_file() or (
         fixed_path.is_dir() and any(fixed_path.iterdir())
@@ -166,6 +183,47 @@ def read_json_spec(
     )
 
 
+def read_spec(
+    path: str | Path,
+    *,
+    type: type[specs.ActionSpec] | None = None,
+    output_path: Optional[str] = None,
+    store_backend: Optional[str] = None,
+) -> specs.ActionSpec:
+    """decode the action spec in the yaml or json file at `path` by its suffix.
+
+    A ``.yaml`` or ``.yml`` suffix selects `read_yaml_spec`, and ``.json`` selects
+    `read_json_spec`. The suffix comparison ignores case.
+
+    Args:
+        path: the yaml or json file
+        type: the action spec type to decode into, or None to select the type
+            bound under the ``sensor_binding`` tag
+        output_path: replaces `sink.path` in the returned spec when given
+        store_backend: replaces `sink.store` of a `Sweep` spec when given
+
+    Returns:
+        an instance of `type`, or of the bound class when `type` is None
+
+    Raises:
+        ValueError: if the suffix of `path` is none of ``.yaml``, ``.yml``, or
+            ``.json``
+        msgspec.ValidationError: if the file does not validate as the spec class, or
+            if the tag names no registered binding
+        TypeError: if `store_backend` is given and the `sink` of the spec is not a
+            `ZarrSink`
+        FileNotFoundError: if `extensions.import_path` does not exist
+    """
+    suffix = Path(path).suffix
+    if suffix.lower() in ('.yaml', '.yml'):
+        reader = read_yaml_spec
+    elif suffix.lower() == '.json':
+        reader = read_json_spec
+    else:
+        raise ValueError(f'expected a .yaml, .yml, or .json spec file, not {suffix!r}')
+    return reader(path, type=type, output_path=output_path, store_backend=store_backend)
+
+
 def read_zarr_spec(
     path: str | Path,
     *,
@@ -226,8 +284,8 @@ def read_zarr_spec(
 def _drop_removed_extension_sink(attrs: dict[str, Any]) -> dict[str, Any]:
     """return `attrs` without the ``extensions.sink`` key.
 
-    A `DeprecationWarning` is emitted when the key is present. The sink class the
-    key named is not applied.
+    A `DeprecationWarning` is emitted when the key is present. The sink class that
+    the key names is not applied.
     """
     extensions = attrs.get('extensions')
     if not isinstance(extensions, dict) or 'sink' not in extensions:
@@ -268,7 +326,7 @@ def _resolve_sweep_cls(
 ) -> type[specs.ActionSpec] | None:
     """return the spec class of `tree` after importing the `extensions` block of `tree`.
 
-    A binding registered by the imported extension module is found. A
+    The tag of `tree` is looked up in the registry after the import. A
     ``mock_source`` entry with a registered tag selects the mock class of that
     binding, rewrites ``tree['sensor_binding']`` in place to the mock class name,
     and overrides `type`. Otherwise `type` is returned when given, and None when the
@@ -291,7 +349,8 @@ def _resolve_sweep_cls(
         bound_cls = None
     elif mock_source is not None:
         bound_cls = get_controller(tag, mock_source).sensor.sweep_spec_cls
-        # msgspec rejects a tagged struct whose tag field does not match the class
+        # msgspec decodes `tree` as `bound_cls` only when the tag field of `tree`
+        # equals the class name
         tree[specs.structs.SWEEP_TAG_FIELD] = bound_cls.__name__
         return bound_cls
     else:
@@ -376,11 +435,27 @@ def read_calibration(
 def read_calibration(
     path: str | Path | None, format_path: specs.paths.PathFormatter | None = None
 ) -> xr.Dataset | None:
+    """read the Y-factor corrections dataset at `path` into memory.
+
+    The dataset is loaded and the file handle is closed before return. Repeated
+    calls with equal arguments return the cached dataset.
+
+    Args:
+        path: the netCDF file written by `save_calibration`, or None
+        format_path: the formatter of the ``{field}`` templates in `path`, or None to
+            open `path` as written
+
+    Returns:
+        the loaded `Dataset`, or None when `path` is None
+
+    Raises:
+        FileNotFoundError: if the formatted path does not exist
+    """
     if path is None:
         return None
 
-    # `format_path` blocks on the source id until the radio opens; the modules that
-    # the read needs load during that wait
+    # `format_path` blocks on the source id until the radio opens, so the modules
+    # that the read needs are loaded during that wait
     _ = xr.__version__
     with contextlib.suppress(ImportError):
         import netCDF4  # noqa: F401

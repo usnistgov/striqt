@@ -10,7 +10,7 @@ from striqt.analysis.lib.util import xr
 from ... import specs
 from .. import compute
 from ..resources import Resources
-from ..sinks import NoSink, SinkBase, ZarrCaptureSink
+from ..sinks import SinkBase
 from ..typing import PC, PS, SA, SC, SP, SS
 from . import core
 from .registry import registry
@@ -18,11 +18,7 @@ from .registry import registry
 
 @registry.runner(spec_type=specs.Sweep)
 class SweepRunner(Generic[SS, SP, SC, SA, PS, PC]):
-    """the runner of a `Sweep`.
-
-    `sweep` is `spec` itself. The sink is a `ZarrCaptureSink` at ``sweep.sink.path``,
-    or a `NoSink` when the path is None.
-    """
+    """the runner of a `Sweep`."""
 
     spec: specs.Sweep[SS, SP, SC, SA]
 
@@ -31,12 +27,14 @@ class SweepRunner(Generic[SS, SP, SC, SA, PS, PC]):
 
     @property
     def sweep(self) -> specs.Sweep[SS, SP, SC, SA]:
+        """`spec` itself."""
         return self.spec
 
-    def open_sink(self, format_path: specs.paths.PathFormatter | None) -> SinkBase[SC]:
-        if self.sweep.sink.path is None:
-            return NoSink(self.sweep)
-        return ZarrCaptureSink(self.sweep, format_path, action_spec=self.spec)
+    def open_sink(
+        self, format_path: specs.paths.PathFormatter | None, *, force: bool = False
+    ) -> SinkBase[SC]:
+        """return the `open_capture_sink` of `sweep` and `spec`."""
+        return core.open_capture_sink(self.sweep, self.spec, format_path, force=force)
 
     def iterate(
         self,

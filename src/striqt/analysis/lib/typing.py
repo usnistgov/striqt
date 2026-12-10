@@ -57,7 +57,7 @@ if TYPE_CHECKING:
         # zarr 2.x
         ZarrStore: TypeAlias = zarr.storage.Store
     elif hasattr(zarr, 'abc'):
-        # zarr 3.x; the `hasattr` checks let ty resolve each branch under both the
+        # zarr 3.x. The `hasattr` checks let ty resolve each branch under both the
         # zarr 2 and zarr 3 stubs. `Any` applies where neither layout resolves.
         ZarrStore: TypeAlias = zarr.abc.store.Store
     else:
@@ -68,7 +68,7 @@ if TYPE_CHECKING:
     # %% register.py
     Measurement: TypeAlias = Union[Array, tuple[Array, dict[str, Any]]]
 
-    class ToleranceKws(TypedDict, total=False):
+    class ToleranceKws(TypedDict, total=False, closed=True):
         array_backend: ArrayBackend
         input_error: float
 
@@ -80,6 +80,7 @@ if TYPE_CHECKING:
         def __call__(
             self,
             x: Array,
+            /,
             capture: specs.Capture,
             *args: P.args,
             **kwargs: P.kwargs,
@@ -139,3 +140,5 @@ if TYPE_CHECKING:
         def __call__(self, capture: TC, spec: TM, /) -> R: ...
 
     CoordFuncWrapper: TypeAlias = Callable[[CoordFunc[TC, TM, R]], CoordFunc[TC, TM, R]]
+
+    DimFunc: TypeAlias = CoordFunc[TC, TM, int]

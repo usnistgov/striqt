@@ -4,6 +4,7 @@ import contextlib
 import dataclasses
 import functools
 import inspect
+import logging
 import weakref
 from collections import defaultdict, deque
 from collections.abc import Generator
@@ -39,7 +40,7 @@ else:
 class lookup:
     """lookup of the controller, source ID, and readiness of a source spec.
 
-    Each lookup blocks until a controller is registered for the spec. `TimeoutError`
+    Each call blocks until a controller is registered for the spec. `TimeoutError`
     is raised when none is registered within `timeout` seconds.
     """
 
@@ -52,8 +53,8 @@ class lookup:
     def _get(cls, spec: specs.Source) -> PendingController:
         """return the controller, pending event, or stored exception for `spec`.
 
-        The registry references controllers weakly. A dead reference is cleared. The
-        pending event that replaces the reference is returned.
+        The slot of `spec` holds a weak reference to the controller. A dead reference
+        is cleared, and the pending event that replaces the reference is returned.
         """
         obj = cls._obj[spec]
         if isinstance(obj, weakref.ref):
@@ -106,9 +107,9 @@ class lookup:
     def power_units(cls, spec: specs.Source, timeout=0.5) -> sw.units.PowerUnits:
         """return the power units of the controller registered for `spec`.
 
-        The call blocks until the backend of the controller is constructed, which is
-        when the source id is set. `TimeoutError` is raised when no controller is
-        registered within `timeout` seconds.
+        The call blocks until the controller has constructed its backend and set the
+        source id. `TimeoutError` is raised when no controller is registered within
+        `timeout` seconds.
         """
         controller = cls.instance(spec, timeout)
         cls._wait_id(spec)
@@ -116,7 +117,11 @@ class lookup:
 
     @classmethod
     def _wait_id(cls, spec: specs.Source) -> str:
-        """return the source id of the registered controller, waiting for it to be set"""
+        """return the source id of the registered controller after the id is set.
+
+        Raises:
+            RuntimeError: if the controller closes before an id is set
+        """
         obj: Event | str | BaseException = cls._id[spec]
         if isinstance(obj, BaseException):
             util.propagate_thread_interrupts()
@@ -235,8 +240,11 @@ def read_retries(source: Controller) -> Generator[None]:
         return
 
     def prepare_retrigger(*args, **kws):
+        # a stream error ends the continuity of the stream and of its time stamps
+        source.backend.prepare_retrigger()
         source._buffers.clear()
         source._buffers.skip_next_buffer_swap()
+        source._retry_count += 1
 
     initial = source.read_iq
     retry = util.retry(EXC_TYPES, tries=max_count + 1, exception_func=prepare_retrigger)
@@ -249,7 +257,12 @@ def read_retries(source: Controller) -> Generator[None]:
 
 
 def _put_waiting(queue: AcquisitionQueue, iq: specs.AcquiredIQ) -> None:
-    """put `iq`, waiting for a free slot and checking for a thread interrupt."""
+    """put `iq` on `queue` when a slot is free.
+
+    Raises:
+        ThreadInterruptRequest: in a worker thread, when `cancel_threads` has been
+            called while the queue is full
+    """
     while True:
         try:
             queue.put(iq, timeout=0.1)
@@ -263,8 +276,7 @@ class AcquisitionQueue(_QueueBase):
     """the bounded hand-off of acquisitions from the acquisition thread to analysis.
 
     The items are `AcquiredIQ` objects and the sentinel or exception objects that the
-    producer puts to end the iteration. `maxsize` is the `buffers` count given at
-    construction.
+    producer puts to end the iteration.
     """
 
     nbytes: int
@@ -341,6 +353,10 @@ def bind_controller(
     return cls
 
 
+def _close_backend(backend: SourceBackend[Any, Any]) -> None:
+    backend.close()
+
+
 class Controller(Generic[SS, SP, SC, SA, PS, PC]):
     """Open the source backend for control and acquisition."""
 
@@ -348,6 +364,7 @@ class Controller(Generic[SS, SP, SC, SA, PS, PC]):
     __setup__: SS
     _capture: SC | None
     _buffers: buffers.ReceiveBuffers
+    _finalizer: weakref.finalize
     _timeout: float = 10
     _closed: bool = False
     _prev_iq: specs.AcquiredIQ | None = None
@@ -414,7 +431,7 @@ class Controller(Generic[SS, SP, SC, SA, PS, PC]):
         sig = inspect.signature(cls.schema.capture).replace(
             return_annotation=cls.schema.capture
         )
-        cls.arm.__signature__ = sig  # ty: ignore[unresolved-attribute]
+        cls.arm.__signature__ = sig  # ty: ignore[missing-attribute]
         return cls
 
     def _setup(self, spec: SS, config: ControllerConfig) -> Self:
@@ -428,7 +445,14 @@ class Controller(Generic[SS, SP, SC, SA, PS, PC]):
             if not hasattr(self, 'sensor'):
                 raise TypeError('access controller from a binding')
             self._buffers = buffers.ReceiveBuffers(self)
+            self._retry_count = 0
             self.backend = self.sensor.source_cls(spec)
+            # weakref.finalize calls _close_backend at garbage collection of the
+            # controller and at interpreter exit, before CPython clears the module
+            # globals. The finalizer references the backend alone, because a
+            # reference to the controller, or to _buffers, which holds the
+            # controller, would keep the controller alive
+            self._finalizer = weakref.finalize(self, _close_backend, self.backend)
             lookup._set_id(spec, self.source_id)
         except BaseException as ex:
             try:
@@ -455,8 +479,17 @@ class Controller(Generic[SS, SP, SC, SA, PS, PC]):
     ) -> Controller[SS, SP, SC, SA, PS, PC]:
         self = cast(Controller[SS, SP, SC, SA, PS, PC], object.__new__(cls))
 
+        # the stream is opened on every receiver port in the captures of the sweep,
+        # because `setupStream` takes seconds on some devices
+        ports = {
+            port
+            for capture in specs.sequencing.loop_captures(spec)
+            for port in specs.captures.ensure_tuple(capture.port)
+        }
+        init_rx_ports = tuple(sorted(ports)) if ports else None
+
         config = ControllerConfig(
-            init_rx_ports=specs.captures.get_unique_ports(spec.captures, spec.loops),
+            init_rx_ports=init_rx_ports,
             reuse_iq=spec.options.reuse_iq,
             analysis=spec.analysis,
             format_path=format_path,
@@ -508,6 +541,7 @@ class Controller(Generic[SS, SP, SC, SA, PS, PC]):
 
         # a carryover belongs to the burst of the armed capture alone
         self._buffers.clear()
+        self._retry_count = 0
 
         if spec == self._capture and self._capture is not None:
             return
@@ -518,8 +552,8 @@ class Controller(Generic[SS, SP, SC, SA, PS, PC]):
         """return whether the backend of this instance is open.
 
         Args:
-            wait: if True, block up to the controller timeout for an open in
-                progress; if False, report the state at the time of the call
+            wait: if True, the call blocks up to the controller timeout for an open
+                in progress; if False, the state at the time of the call is returned
 
         Returns:
             False once `close` has run on this instance, even if another controller
@@ -530,6 +564,13 @@ class Controller(Generic[SS, SP, SC, SA, PS, PC]):
         return lookup.is_ready(self.__setup__, self._timeout, wait=wait)
 
     def close(self) -> None:
+        """close the backend and release the slot of the source spec.
+
+        The first call closes the backend, and later calls return without effect.
+        When `close` is never called, the finalizer closes the backend at garbage
+        collection of the controller or at interpreter exit. The carryover held by
+        the receive buffers is dropped.
+        """
         if self._closed:
             return
         self._closed = True
@@ -542,15 +583,13 @@ class Controller(Generic[SS, SP, SC, SA, PS, PC]):
             lookup._clear(self.__setup__)
 
         try:
-            backend = getattr(self, 'backend', None)
-            if backend is not None:
-                backend.close()
+            # _finalizer is unset when source_cls raised in _setup
+            finalizer = getattr(self, '_finalizer', None)
+            if finalizer is not None:
+                finalizer()
         finally:
             if hasattr(self, '_buffers'):
                 self._buffers.clear()
-
-    def __del__(self):
-        self.close()
 
     def __enter__(self) -> Self:
         return self
@@ -559,7 +598,15 @@ class Controller(Generic[SS, SP, SC, SA, PS, PC]):
         self.close()
 
     def target_analysis(self, analysis: specs.AnalysisGroup | None):
-        """sets or disables an analysis target to auto-select acquisition overlap"""
+        """set the analysis group read by `acquire` in calls without `overlaps`.
+
+        Args:
+            analysis: the group with the measurement spec of the signal trigger
+                named by the source; None clears the group
+
+        Raises:
+            TypeError: if `analysis` is neither None nor an `AnalysisGroup`
+        """
 
         if analysis is None:
             pass
@@ -619,24 +666,25 @@ class Controller(Generic[SS, SP, SC, SA, PS, PC]):
     ) -> tuple[Array, int | None]:
         """read the IQ of one burst segment of the armed capture.
 
-        Segment 0, and a segment read with `resume`, triggers the backend and applies
-        the transient holdoff. A later segment continues the enabled stream from the
-        samples carried over after the previous segment. The carryover is kept for
-        the next segment and cleared after the last segment of the burst.
+        The read of segment 0, or of a segment with `resume`, triggers the backend
+        and applies the transient holdoff. The read of a later segment continues the
+        enabled stream from the samples carried over after the previous segment. The
+        carryover is kept for the next segment and cleared after the last segment of
+        the burst.
 
         Args:
             overlaps: the ``(lead, tail)`` overlap in source samples around the
                 record
             burst_index: the index of the segment within the burst of the armed
                 capture, from 0 to ``capture.burst - 1``
-            resume: True reads segment `burst_index` as the first segment after a
-                stream error, with no carryover
+            resume: if True, segment `burst_index` is read as the first segment after
+                a stream error, with no carryover
 
         Returns:
             ``(samples, start_time_ns)``: the samples as a C-contiguous complex64
             array with shape (ports, count) in the namespace of the source
-            `array_backend`, and the time of the first record sample or None
-            without a time stamp
+            `array_backend`, and the time (in ns) of the first record sample, or
+            None when the record is filled from the carryover without a backend read
 
         Raises:
             ValueError: if `overlaps` is not 2 non-negative integers
@@ -680,7 +728,6 @@ class Controller(Generic[SS, SP, SC, SA, PS, PC]):
             overlap=sum(overlaps),
         )
 
-        # the total number of samples to acquire per channel
         # a segment that continues the stream consumes no holdoff, so the read, the
         # copy, and the queued memory are bounded by the record and overlaps
         buffer_count = buffers.get_read_count(
@@ -720,12 +767,12 @@ class Controller(Generic[SS, SP, SC, SA, PS, PC]):
                     f'overfilled receive buffer by {(this_count + received_count) - samples.size}'
                 )
 
-            if stream_time_ns is None:
-                # after the first stream read, subsequent reads are treated as
-                # contiguous unless TimeoutError is raised
+            if stream_time_ns is None and this_count > 0:
+                # an overflow tolerated before any sample carries no stamp of the
+                # samples that follow; later reads are treated as contiguous
                 stream_time_ns = ret_time_ns
 
-            if missing_start_time:
+            if missing_start_time and stream_time_ns is not None:
                 included_holdoff = buffers.find_trigger_holdoff(
                     self.source_spec,
                     self.capture_spec,
@@ -737,6 +784,9 @@ class Controller(Generic[SS, SP, SC, SA, PS, PC]):
 
                 start_ns = stream_time_ns + round(included_holdoff * 1e9 / fs)
                 missing_start_time = False
+                self._log_record_start(
+                    burst_index, resume, stream_time_ns, included_holdoff, start_ns
+                )
 
             remaining = remaining - this_count
             received_count += this_count
@@ -764,6 +814,46 @@ class Controller(Generic[SS, SP, SC, SA, PS, PC]):
 
         return samples, start_ns
 
+    def _log_record_start(
+        self,
+        burst_index: int,
+        resume: bool,
+        stream_time_ns: int,
+        holdoff: int,
+        start_ns: int,
+    ) -> None:
+        """log the record start of a segment on the ``source`` logger.
+
+        A DEBUG record carries `burst_index`, `resumed`, `retry_count` (the stream
+        re-triggers since the capture was armed), `stream_time_ns`,
+        `holdoff_samples`, `start_time_ns`, and `strobe_residual_ns`, the distance
+        (in ns) of the record start from the nearest `trigger_strobe` edge, 0 without
+        a strobe. The record is a WARNING when that distance exceeds one source
+        sample period.
+        """
+        strobe = self.source_spec.trigger_strobe
+        residual_ns = 0
+        msg = f'segment {burst_index} starts after a holdoff of {holdoff} samples'
+        if strobe:
+            strobe_ns = round(strobe * 1e9)
+            residual_ns = start_ns % strobe_ns
+            residual_ns = min(residual_ns, strobe_ns - residual_ns)
+            msg += f', {residual_ns} ns from the strobe edge'
+        sample_ns = 1e9 / self.get_resampler()['fs_sdr']
+        level = logging.WARNING if residual_ns > sample_ns else logging.DEBUG
+        util.log_record(
+            'source',
+            level,
+            msg,
+            burst_index=burst_index,
+            resumed=resume,
+            retry_count=self._retry_count,
+            stream_time_ns=stream_time_ns,
+            holdoff_samples=holdoff,
+            start_time_ns=start_ns,
+            strobe_residual_ns=residual_ns,
+        )
+
     @sa.util.stage('acquire')
     def acquire(
         self,
@@ -776,19 +866,19 @@ class Controller(Generic[SS, SP, SC, SA, PS, PC]):
 
         The read of segment 0, or of a segment with `resume`, is repeated up to
         ``source_info.retries`` times on a stream error or overflow. A stream error
-        during a later segment is raised to the caller, which manages the burst.
+        during a later segment is raised.
 
         Args:
             overlaps: the ``(lead, tail)`` overlap in source samples, or None to
                 derive the overlap from the capture and the analysis target
             burst_index: the index of the segment within the burst, stamped on
                 ``info.burst_index``
-            resume: True reads segment `burst_index` as the first segment after a
-                stream error
+            resume: if True, segment `burst_index` is read as the first segment after
+                a stream error
 
         Returns:
             the acquisition, with `x` of shape ``(ports, lead + record + tail)`` at
-            the source rate; the `reuse_iq` copy of the previous acquisition when
+            the source rate, or the `reuse_iq` copy of the previous acquisition when
             the armed capture is reusable
 
         Raises:
@@ -840,6 +930,9 @@ class Controller(Generic[SS, SP, SC, SA, PS, PC]):
                 x=samples,
                 capture=self.capture_spec,
                 power_units=self.backend.power_units(),
+                dynamic_range_dB=specs.structs.capture_dynamic_range(
+                    self.source_spec, self.capture_spec
+                ),
                 info=info,
                 extra_data={},
                 source_spec=self.source_spec,
@@ -872,17 +965,18 @@ class Controller(Generic[SS, SP, SC, SA, PS, PC]):
     ) -> list[specs.AcquiredIQ]:
         """acquire the ``capture.burst`` segments of the armed capture.
 
-        The segments are read back to back with the stream enabled. A stream error
-        or overflow during segment `k` is retried up to ``source_info.retries`` times in
-        total per burst, after `prepare_retrigger` on the backend: under
-        ``bursts.on_gap='skip'`` segment `k` is read again as a first segment; under
-        ``'except'`` the segments of the burst still in `queue` are removed and the
-        burst restarts from segment 0. With no retries the error is raised.
+        The segments are read back to back with the stream enabled. After a stream
+        error or overflow during segment `k`, the backend runs `prepare_retrigger`
+        and the read is repeated, up to ``source_info.retries`` times per burst.
+        Under ``bursts.on_gap='skip'``, segment `k` is read again as a first segment.
+        Under ``'except'``, the segments of the burst still in `queue` are removed
+        and the burst restarts from segment 0.
 
-        Each segment passes through `finalize` before it is queued or returned. A
-        segment that finds `queue` full is dropped with a WARNING on the ``source``
-        logger under ``'skip'``, and raises under ``'except'``. The acquisition of a
-        capture with `burst` 1 waits for a free slot instead.
+        Each segment passes through `finalize` before it is queued or returned. When
+        `queue` is full, the put of a segment of a capture with `burst` above 1 is
+        skipped with a WARNING on the ``source`` logger under ``'skip'`` and raises
+        under ``'except'``. The put of a capture with `burst` 1 waits for a free
+        slot.
 
         Args:
             overlaps: the ``(lead, tail)`` overlap in source samples, or None to
@@ -930,6 +1024,7 @@ class Controller(Generic[SS, SP, SC, SA, PS, PC]):
                 self.backend.prepare_retrigger()
                 self._buffers.clear()
                 self._buffers.skip_next_buffer_swap()
+                self._retry_count += 1
                 if bursts.on_gap == 'skip':
                     resume = True
                 else:

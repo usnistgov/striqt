@@ -8,13 +8,14 @@ index 0. The presets keep every acquisition under 5e4 samples per port.
 
 from __future__ import annotations
 
+import dataclasses
 import math
 from collections.abc import Iterable
 from fractions import Fraction
-from typing import NamedTuple
+from typing import Optional
 
 import numpy as np
-from sweep_strategies import SOURCE
+from sweep_strategies import SOURCE, make_capture
 
 import striqt.analysis as sa
 import striqt.sensor as ss
@@ -114,7 +115,7 @@ NO_SINK = ss.specs.ZarrSink(path=None)
 
 def preset_capture(binding: str, **kws):
     """return the capture spec of `binding` built from `RESAMPLE_FILTER` updated with
-    `kws`"""
+    `kws`."""
     return BINDINGS[binding].schema.capture(**{**RESAMPLE_FILTER, **kws})
 
 
@@ -128,7 +129,7 @@ def preset_sweep(
     **replace,
 ):
     """return a sweep spec bound to `binding` with `NO_SINK` unless `replace` gives
-    `sink`"""
+    `sink`."""
     cls = BINDINGS[binding].sensor.sweep_spec_cls
     replace.setdefault('sink', NO_SINK)
     return cls(
@@ -142,11 +143,7 @@ def preset_sweep(
 
 def tone_capture(preset: dict, **kws) -> ss.specs.SingleToneCapture:
     """return a `single_tone` capture from `preset` at a 1 MHz offset with no added
-    noise, with `kws` overriding both.
-
-    A result attributed to the wrong capture disagrees with the generator oracle of
-    that capture.
-    """
+    noise, with `kws` overriding both."""
     fields = {**preset, 'frequency_offset': 1e6, 'snr': None, **kws}
     return preset_capture('single_tone', **fields)
 
@@ -174,7 +171,7 @@ def fs_sdr(capture, source=SOURCE) -> float:
 
 def spectrogram_frames(capture, spec) -> tuple[int, float]:
     """return the frame count and hop period (s) of the spectrogram of `capture` under
-    `spec`"""
+    `spec`."""
     nfft = round(capture.sample_rate / spec.frequency_resolution)
     hop = nfft - round(Fraction(spec.fractional_overlap) * nfft)
     count = round(capture.duration * capture.sample_rate)
@@ -183,7 +180,7 @@ def spectrogram_frames(capture, spec) -> tuple[int, float]:
 
 def source_count(capture, source=SOURCE) -> int:
     """return the source-rate sample count of `capture.duration`, from the exact
-    rational resampler ratio with a half sample rounded up"""
+    rational resampler ratio with a half sample rounded up."""
     design = ss.lib.compute.design_resampler(capture, source.master_clock_rate)
     samples_out = round(capture.duration * capture.sample_rate)
     exact = Fraction(samples_out * design['nfft'], design['nfft_out'])
@@ -208,8 +205,8 @@ def expected_raw(
         source: the function source spec
         overlaps: the (lead, tail) overlap sample counts at `fs_sdr`; `None` selects
             the correction overlaps of `capture` under `source`
-        burst_index: the burst segment; the generator starts
-            ``burst_index * source_count`` samples after segment 0
+        burst_index: the burst segment, starting ``burst_index * source_count``
+            samples after segment 0
         xp: the array namespace of the result
 
     Returns:
@@ -233,6 +230,7 @@ def build_acquired_iq(x, capture, source=SOURCE, *, info=None, power_units='mW')
         x=x,
         capture=capture,
         power_units=power_units,
+        dynamic_range_dB=None,
         info=ss.specs.AcquisitionInfo() if info is None else info,
         extra_data={},
         source_spec=source,
@@ -240,14 +238,17 @@ def build_acquired_iq(x, capture, source=SOURCE, *, info=None, power_units='mW')
     )
 
 
-class Stages(NamedTuple):
-    """the acquisition of one capture and the same acquisition set up for conditioning"""
+@dataclasses.dataclass(frozen=True, eq=False)
+class Stages:
+    """the acquisition of one capture, without and with the conditioning attached"""
 
     raw: ss.specs.AcquiredIQ
-    """``[lead overlap | round(duration*fs_sdr) | tail overlap]`` at `fs_sdr`"""
+    """the acquired samples,
+    ``[lead overlap | round(duration*fs_sdr) | tail overlap]`` at `fs_sdr`"""
     corrected: ss.specs.AcquiredIQ
-    """`raw` with the trigger and `overwrite_x` attached; `unfiltered`, `filtered`,
-    and `aligned` select the conditioned waveforms at `capture.sample_rate`"""
+    """the acquisition returned by `attach_corrections` for `raw`, from which
+    `unfiltered`, `filtered`, and `aligned` return a conditioned waveform at
+    `capture.sample_rate`"""
     overlaps: tuple[int, int]
     """lead and tail overlap sample counts at `fs_sdr`"""
     resampler: dict
@@ -293,7 +294,7 @@ def acquire_corrected(
 
 def unfiltered(iq: sa.AcquiredIQ) -> sw.typing.Array:
     """return the resampled waveform before the analysis filter, trigger-shifted when
-    a trigger is set"""
+    a trigger is set."""
     return iq.preprocess(prefer_filtered=False, prefer_aligned=True)
 
 
@@ -329,8 +330,7 @@ def expected_corrected(binding: str, capture, *, count=None, xp=np):
     """return the corrected waveform of `capture` under the uniform time origin: the
     generator at `capture.sample_rate` from index 0.
 
-    The return is None for the noise binding. The source draws noise at `fs_sdr`, and
-    only the noise power survives resampling.
+    The return is None for the noise binding.
     """
     if binding == 'noise':
         return None
@@ -346,12 +346,12 @@ def expected_corrected(binding: str, capture, *, count=None, xp=np):
     )
 
 
-def run_in_memory(sweep, *, loop=False, take=None, **replace) -> list:
+def run_in_memory(sweep, *, loop=False, take=None, delayed=False, **replace) -> list:
     """run `sweep` through `open_resources` and `iterate_sweep` with a `NoSink`.
 
     Returns:
-        one `xarray.Dataset` per capture, truncated to the first `take` when `take`
-        is set
+        one `xarray.Dataset` per capture, or the `DelayedDataset` of each when
+        `delayed` is True, truncated to the first `take` when `take` is set
     """
     datasets = []
     with ss.open_resources(sweep, None) as resources:
@@ -361,7 +361,7 @@ def run_in_memory(sweep, *, loop=False, take=None, **replace) -> list:
         for dd in results:
             if dd is None:
                 continue
-            datasets.append(ss.lib.compute.from_delayed(dd))
+            datasets.append(dd if delayed else ss.lib.compute.from_delayed(dd))
             if take is not None and len(datasets) >= take:
                 break
     return datasets
@@ -418,8 +418,8 @@ def cupy_sweep(captures, *, analysis=IQ_ONLY, loops=(), **kws):
 
 
 def mixed_rate_sweep(path=None, **sink_kws):
-    """return a sweep of 2 single-tone captures at 2 sample rates and bandwidths, so
-    that the PSD frequency grids and the IQ time axes differ between the captures.
+    """return a sweep of 2 single-tone captures at 2 sample rates and bandwidths. The
+    PSD frequency grids and the IQ time axes differ between the captures.
 
     With `path`, the sink is a `ZarrSink` at `path` with `sink_kws`; otherwise the
     preset sink.
@@ -432,3 +432,115 @@ def mixed_rate_sweep(path=None, **sink_kws):
     if path is None:
         return sweep
     return sweep.replace(sink=ss.specs.ZarrSink(path=str(path), **sink_kws))
+
+
+def outer_join(datasets):
+    """return the per-capture `datasets` concatenated along `capture`.
+
+    A dimension with a coordinate is outer-joined by value. A dimension without a
+    coordinate is padded with NaN after the last position to the longest length
+    over `datasets`.
+    """
+    # `xarray.concat` raises when a dimension without an index has different sizes
+    # in 2 of `datasets`
+    import xarray as xr
+
+    lengths: dict = {}
+    for ds in datasets:
+        for dim, size in ds.sizes.items():
+            if dim not in ds.coords:
+                lengths[dim] = max(size, lengths.get(dim, 0))
+
+    padded = []
+    for ds in datasets:
+        pad = {d: (0, n - ds.sizes[d]) for d, n in lengths.items() if d in ds.sizes}
+        pad = {d: widths for d, widths in pad.items() if widths[1] > 0}
+        padded.append(ds.pad(pad) if pad else ds)
+
+    return xr.concat(padded, 'capture', join='outer', combine_attrs='drop_conflicts')
+
+
+class ToyRows(sa.specs.Analysis, frozen=True, kw_only=True):
+    rate: float = 3000.0
+
+
+class ToyTwin(sa.specs.Analysis, frozen=True, kw_only=True):
+    rate: float = 3000.0
+
+
+TOY_PORTS = (0, 1)
+
+
+def toy_rows_sweep(durations, *, twin_rate=None, sink=None):
+    """return a sweep that runs `toy_rows`, and `toy_twin` when `twin_rate` is given."""
+
+    @sa.register.coordinates('int32', standard_name='Toy bin')
+    def toy_bin(capture: sa.specs.Capture, spec: sa.specs.Analysis) -> np.ndarray:
+        """0 and the capture `duration` in ms"""
+        return np.array([0, round(capture.duration * 1e3)], dtype='int32')
+
+    @sa.register.dimension
+    def toy_sample(capture: sa.specs.Capture, spec: sa.specs.Analysis) -> int:
+        return round(capture.duration * spec.rate)  # ty: ignore[missing-attribute]
+
+    def body(x: np.ndarray, capture: sa.specs.Capture, rate: float) -> np.ndarray:
+        return toy_rows_values(round(capture.duration * rate))
+
+    @sa.register.measurement(
+        ToyRows,
+        dtype='float32',
+        standard_name='Toy rows',
+        long_name='Toy rows',
+        coord_factories=[toy_bin, toy_sample],
+    )
+    def toy_rows(
+        x: np.ndarray, capture: sa.specs.Capture, rate: float = 3000.0
+    ) -> np.ndarray:
+        return body(x, capture, rate)
+
+    @sa.register.measurement(
+        ToyTwin,
+        dtype='float32',
+        standard_name='Toy twin',
+        long_name='Toy twin',
+        coord_factories=[toy_sample],
+    )
+    def toy_twin(
+        x: np.ndarray, capture: sa.specs.Capture, rate: float = 3000.0
+    ) -> np.ndarray:
+        return body(x, capture, rate)[:, 0]
+
+    class ToyAnalyses(
+        sa.specs.AnalysisGroup, frozen=True, kw_only=True, omit_defaults=True
+    ):
+        toy_rows: Optional[ToyRows] = None
+        toy_twin: Optional[ToyTwin] = None
+
+    tone = ss.bindings.single_tone
+    ctrl = ss.bindings.bind_sensor(
+        'toy_rows', tone.sensor, dataclasses.replace(tone.schema, analysis=ToyAnalyses)
+    )
+    twin = None if twin_rate is None else ToyTwin(rate=twin_rate)
+    return ctrl.sensor.sweep_spec_cls(
+        source=SOURCE,
+        captures=tuple(make_capture(port=TOY_PORTS, duration=d) for d in durations),
+        analysis=ToyAnalyses(toy_rows=ToyRows(), toy_twin=twin),
+        sink=ss.specs.ZarrSink(path=None) if sink is None else sink,
+    )
+
+
+def toy_rows_values(length: int) -> np.ndarray:
+    """return the `toy_rows` output of shape ``(2 ports, 2 bins, length)``.
+
+    Each value is ``100 * port + 10 * bin + sample``.
+    """
+    port, bin_, sample = np.indices((len(TOY_PORTS), 2, length))
+    return (100 * port + 10 * bin_ + sample).astype('float32')
+
+
+def toy_rows_reference(duration_ms: int, shape: tuple[int, ...]) -> np.ndarray:
+    values = toy_rows_values(3 * duration_ms)
+    block = np.full((len(TOY_PORTS), *shape), np.nan, dtype='float32')
+    block[:, 0, : values.shape[2]] = values[:, 0]
+    block[:, duration_ms, : values.shape[2]] = values[:, 1]
+    return block

@@ -1,4 +1,4 @@
-"""decide whether a sweep puts work on the GPU"""
+"""decide whether any stage of a sweep runs on the GPU"""
 
 from __future__ import annotations as __
 
@@ -10,7 +10,18 @@ from ... import specs
 
 
 def sweep_touches_gpu(sweep: specs.Sweep) -> bool:
-    """returns True if the specified sweep uses the GPU"""
+    """return whether a stage of `sweep` runs on the GPU.
+
+    The return value is False for the ``'numpy'`` array backend. For another backend,
+    the return value is False only when 4 conditions hold:
+
+    - ``sweep.source.calibration`` is None;
+    - `iq_waveform` is the 1 key in ``sweep.analysis.to_dict()``;
+    - `host_resample` is false and `analysis_bandwidth` is not finite in every
+      entry of `sweep.captures`;
+    - the points of every loop with `isin` other than ``'analysis'`` include neither
+      True for `host_resample` nor a finite value for `analysis_bandwidth`.
+    """
 
     if sweep.source.array_backend == 'numpy':
         return False

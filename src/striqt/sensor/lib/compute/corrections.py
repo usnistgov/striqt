@@ -33,8 +33,8 @@ if IGNORE_HIGHSIDE_LO:
         '(shell STRIQT_IGNORE_HIGHSIDE_LO=1)'
     )
 
-# 1 resamples and low-passes in one STFT pass; 0 selects the whole-record FFT
-# resampler followed by the FIR
+# 1 selects resampling and low-pass in one STFT pass. 0 selects the whole-record FFT
+# resampler followed by the FIR.
 USE_OARESAMPLE = int(os.environ.get('STRIQT_USE_OARESAMPLE', '1'))
 if not USE_OARESAMPLE:
     warnings.warn(
@@ -56,10 +56,10 @@ def attach_corrections(
     The copy has a `Preprocessor` of its own with every stage empty.
 
     Args:
-        signal_trigger: the trigger that `preprocess` runs for alignment; None
-            selects `iq.info.signal_trigger`
-        overwrite_x: True to let the resampling stage consume `iq.x` in place; `x`
-            of the copy is a `ConsumedBuffer` when the stage returns another array
+        signal_trigger: the trigger run by `preprocess` for alignment, or None
+            for `iq.info.signal_trigger`
+        overwrite_x: True lets the resampling stage consume `iq.x` in place and
+            replace `x` of the copy with a `ConsumedBuffer`
 
     Raises:
         TypeError: if `iq.capture` is not a `SensorCapture`
@@ -81,8 +81,8 @@ class ConsumedBuffer:
     """the stand-in for `x` of an acquisition after the resampling stage has consumed
     the buffer under `overwrite_x`.
 
-    The size attributes of the buffer stay readable. Every read of the samples raises
-    `RuntimeError`.
+    `shape`, `dtype`, `nbytes`, `ndim`, and `size` are readable. Every read of the
+    samples raises `RuntimeError`.
     """
 
     shape: tuple[int, ...]
@@ -124,9 +124,9 @@ def consumed_buffer(x: Array) -> ConsumedBuffer:
 class Preprocessor(sa.Preprocessor):
     """the sensor signal path of one acquisition, memoized stage by stage.
 
-    An instance refers to the acquisition weakly and memoizes the stages of that
-    acquisition alone. Each stage runs on the first call that needs the stage, and
-    `x` of the acquisition must not change after that call.
+    An instance holds a weak reference to the acquisition and memoizes the stages of
+    only that acquisition. Each stage runs only on the first call that needs the
+    stage, so `x` of the acquisition must not change after that call.
     """
 
     def __init__(self, iq: specs.AcquiredIQ) -> None:
@@ -140,40 +140,52 @@ class Preprocessor(sa.Preprocessor):
 
     @property
     def iq(self) -> specs.AcquiredIQ:
-        """the sensor acquisition that owns this preprocessor.
+        """the sensor acquisition that the preprocessor conditions.
 
         Raises:
-            RuntimeError: when the acquisition has been garbage collected
+            RuntimeError: if the acquisition has been garbage collected
         """
         return cast('specs.AcquiredIQ', super().iq)
 
     def __call__(
         self, *, prefer_filtered: bool = True, prefer_aligned: bool = True
     ) -> Array:
-        """return `x` of the acquisition conditioned as the preferences allow.
+        """return the waveform conditioned from `x` of the acquisition.
 
-        The stages, in order: resample to `capture.sample_rate`, conjugate the ports
-        in `conjugate`, low-pass to `capture.analysis_bandwidth`, trim to
-        `capture.duration`, and shift by the trigger lags.
+        The waveform is `x` of the acquisition multiplied by `voltage_scale`,
+        resampled to `capture.sample_rate` when `capture.host_resample` is set, and
+        conjugated at the receiver ports in `conjugate`. The resampled waveform is
+        low-passed to a finite `capture.analysis_bandwidth` for either value of
+        `prefer_filtered` when 2 conditions hold: `needs_resample` returns True for
+        the capture, and the environment variable ``STRIQT_USE_OARESAMPLE`` is not 0.
+
+        2 calls that select the same waveform return the same array object.
 
         Args:
-            prefer_filtered: True selects the waveform low-passed to
-                `capture.analysis_bandwidth`; the unfiltered waveform is returned
-                when `needs_analysis_filter` is false
-            prefer_aligned: True selects the waveform shifted by the trigger lags; the
-                unaligned waveform is returned when no trigger is set
+            prefer_filtered: True selects the FIR low-pass to
+                `capture.analysis_bandwidth` when `needs_analysis_filter` returns
+                True for the acquisition
+            prefer_aligned: True selects the span that starts at the trigger shift of
+                each receiver port when the acquisition has a trigger; otherwise the
+                span starts at the first IQ sample after the lead overlap
 
         Returns:
-            shape (port, sample) array of ``round(duration * sample_rate)`` samples
-            per port at `capture.sample_rate`, in the namespace of `x`. Repeated calls
-            with the same effective conditioning return the same object.
+            shape (receiver port, IQ sample) array of
+            ``round(capture.duration * capture.sample_rate)`` IQ samples per receiver
+            port, in the units of `x` multiplied by `voltage_scale` and in the
+            namespace of `x`
 
         Raises:
-            TypeError: if `capture` is not a `SensorCapture`
-            RuntimeError: if called with `prefer_aligned` True from inside the trigger
-                measurement, or if the acquisition has been garbage collected
-            ValueError: if the acquisition is shorter than the resampler or the
-                trigger shifts require
+            TypeError: if `capture` of the acquisition is not a `SensorCapture`
+            RuntimeError: if the trigger measurement calls the preprocessor with
+                `prefer_aligned` True during alignment, or if the acquisition has
+                been garbage collected
+            ValueError: if `x` has fewer IQ samples than the STFT resampler requires
+                for the capture and the overlaps, if the whole-record resampler reads
+                a record that does not resample to a whole number of IQ samples or an
+                LO offset that is not a whole number of DFT bins of the record, or if
+                the resampled waveform has fewer IQ samples than the largest trigger
+                shift plus the returned span
         """
         iq = self.iq
         capture = _sensor_capture(iq)
@@ -206,9 +218,8 @@ class Preprocessor(sa.Preprocessor):
 def needs_analysis_filter(iq: specs.AcquiredIQ) -> bool:
     """return whether `preprocess` low-passes `iq` to `analysis_bandwidth` with the FIR.
 
-    The filter runs when `analysis_bandwidth` is finite, except on the oaresample
-    path, where the resampler applies the low-pass as a response on the STFT bins
-    with the band edges of the FIR.
+    The FIR runs when `analysis_bandwidth` is finite, except when the oaresample path
+    resamples the capture.
     """
     capture = _sensor_capture(iq)
     if not isfinite(capture.analysis_bandwidth):
@@ -229,13 +240,13 @@ def _trigger_of(iq: specs.AcquiredIQ) -> sa.Trigger | None:
 
 
 def _resampled_stage(pp: Preprocessor) -> tuple[Array, int | None]:
-    """return ``(y, lead)``: `x` scaled, resampled, and conjugated, and the lead pad in
-    output samples.
+    """return the resampled `x` and the lead pad in output samples.
 
-    No other stage reads `x` of the acquisition. When `overwrite_x` of the
-    acquisition is set, the stage consumes that `x` in place, and when the output is
-    another array than `x` the stage replaces `x` of the acquisition with a
-    `ConsumedBuffer`.
+    The waveform is `x` scaled by the voltage scale, resampled to
+    `capture.sample_rate`, and conjugated at the ports in `conjugate`. No other stage
+    reads `x` of the acquisition. Under `overwrite_x`, the stage consumes `x` in
+    place. When the output is an array other than `x`, the stage then replaces `x` of
+    the acquisition with a `ConsumedBuffer`.
     """
     if pp.resampled is not None:
         return pp.resampled
@@ -259,8 +270,9 @@ def _resampled_stage(pp: Preprocessor) -> tuple[Array, int | None]:
             y, offs = _resample(iq, **resample_kws)
 
         if iq.conjugate and not IGNORE_HIGHSIDE_LO:
-            # the scale-only path returns the acquisition buffer itself when there
-            # is nothing to scale, so conjugate in place only on a fresh array
+            # _scale_only returns the acquisition buffer itself when there is nothing
+            # to scale, so the conjugate runs in place only on a fresh array or under
+            # overwrite_x
             y = _apply_conj(
                 y, iq.conjugate, overwrite_x=iq.overwrite_x or y is not iq.x
             )
@@ -285,9 +297,8 @@ def _unfiltered_stage(pp: Preprocessor) -> Array:
 def _filtered_stage(pp: Preprocessor) -> Array:
     """return the low-passed waveform from the lead offset, with the tail overlap.
 
-    The FIR runs on the full resampled record, and the transient falls in the lead
-    overlap. When `needs_analysis_filter` is false, the return value is the
-    unfiltered stage object.
+    When `needs_analysis_filter` returns False for the acquisition, the return value
+    is the array returned by `_unfiltered_stage`.
     """
     if pp.filtered is not None:
         return pp.filtered
@@ -316,10 +327,10 @@ def _filtered_stage(pp: Preprocessor) -> Array:
 
 
 def trigger_shifts(iq: specs.AcquiredIQ) -> Array:
-    """return the per-port alignment shift of `iq`, in samples at the capture rate.
+    """return the alignment shift of `iq` at each receiver port, in output samples.
 
-    `iq.trigger_shifts` is returned when set. Otherwise the trigger of the
-    acquisition runs on `iq.preprocess`, and the result is memoized there.
+    `iq.trigger_shifts` is returned when set. Otherwise the return value is the shift
+    memoized by `iq.preprocess` from the trigger of the acquisition.
 
     Raises:
         TypeError: if `iq.capture` is not a `SensorCapture`
@@ -335,7 +346,7 @@ def trigger_shifts(iq: specs.AcquiredIQ) -> Array:
 def _trigger_shifts(pp: Preprocessor) -> Array:
     """return the per-port shift, in samples, from the trigger of the acquisition.
 
-    `trigger_shifts` of the acquisition is returned when set. `aligning` is set
+    `trigger_shifts` of the acquisition is returned when set. `pp.aligning` is True
     while the trigger measurement runs on the acquisition.
     """
     if pp.shifts is not None:
@@ -368,11 +379,10 @@ def get_correction_overlaps(
 ) -> tuple[int, int]:
     """return the ``(lead, tail)`` acquisition overlap of `capture` in source samples.
 
-    The lead absorbs the transient of the analysis FIR, which `AcquiredIQ.preprocess`
-    applies at `capture.sample_rate` after resampling. The tail absorbs that
+    The lead covers the transient of the conditioning filters. The tail covers that
     transient and the largest lag of the trigger named by ``setup.signal_trigger``.
-    The lead and tail pad the record of `source_record_size` samples to a whole
-    number of resampler FFTs.
+    The padded record is a whole number of resampler FFTs on the whole-record path
+    and a whole number of STFT hops on the oaresample path.
 
     Args:
         capture: the capture with the `duration`, `sample_rate`, and
@@ -417,6 +427,51 @@ def _get_resampler_overlaps(
         return _get_oaresample_overlaps(capture, setup.master_clock_rate, min_overlap)
     else:
         return _get_resample_overlap(capture, setup, min_overlap)
+
+
+def radio_frequency_offsets(
+    capture: specs.SoapyCapture, master_clock_rate: float
+) -> tuple[float, ...]:
+    """return the signed frequency (Hz) from each port's RF band to its external LO.
+
+    The value for a port is ``lo - (center_frequency - lo_offset)``. `lo` is the
+    `external_lo_frequency` of the port, or 0 for None, and `lo_offset` is the
+    `lo_offset` of the resampler design. The value is positive for an
+    `external_lo_frequency` above ``center_frequency - lo_offset``.
+
+    Args:
+        capture: the capture with the per-port `center_frequency` and
+            `external_lo_frequency`
+        master_clock_rate: the master clock rate (S/s) of the source, an input of
+            the resampler design
+
+    Returns:
+        one value per port, in the order of `capture.port`
+    """
+    lo_offset = design_resampler(capture, master_clock_rate)['lo_offset']
+    return tuple(
+        cast(float, c.external_lo_frequency or 0.0)
+        - (cast(float, c.center_frequency) - lo_offset)
+        for c in specs.captures.split_capture_ports(capture)
+    )
+
+
+def radio_frequencies(
+    capture: specs.SoapyCapture, master_clock_rate: float
+) -> tuple[float, ...]:
+    """return the frequency (Hz) requested from the radio for each port of `capture`.
+
+    Args:
+        capture: the capture with the per-port `center_frequency` and
+            `external_lo_frequency`
+        master_clock_rate: the master clock rate (S/s) of the source, an input of
+            the resampler design
+
+    Returns:
+        the magnitude of each `radio_frequency_offsets` value, in the order of
+        `capture.port`
+    """
+    return tuple(abs(f) for f in radio_frequency_offsets(capture, master_clock_rate))
 
 
 def needs_resample(
@@ -542,7 +597,7 @@ def validate_fir_band(capture: specs.SensorCapture) -> None:
 def validate_oaresample_shift(design: sw.ResamplerDesign) -> None:
     """raise unless `striqt.waveform.oaresample` accepts the ``lo_offset`` of `design`.
 
-    A zero ``lo_offset`` always passes.
+    A zero ``lo_offset`` is accepted.
 
     Raises:
         ValueError: if ``lo_offset`` is nonzero while upsampling, is not a multiple
@@ -578,7 +633,7 @@ def _apply_trigger_shifts(x: Array, shifts: Array, size_out: int) -> Array:
         raise ValueError('waveform is too short to align')
 
     if shifts.shape[0] == 1 or len(set(shifts.tolist())) == 1:
-        # fast path: a view when there is only one offset
+        # one shared offset selects a view instead of a copy
         return x[:, shifts[0] : shifts[0] + size_out]
 
     else:
@@ -640,17 +695,18 @@ def _scale_only(
 def _resample(
     iq: specs.AcquiredIQ, overwrite_x: bool, min_overlap: int, axis: int
 ) -> tuple[Array, int | None]:
-    """return ``(y, lead)``: `iq.x` resampled to `capture.sample_rate` and the lead pad.
+    """return `iq.x` resampled to `capture.sample_rate`, with the lead pad.
 
-    `y` begins with the lead pad and ends with the resampled tail pad, and `lead` is
-    the lead pad in output samples.
+    The resampled waveform is shifted in frequency by the `lo_offset` of
+    `iq.resampler`. `iq.x` is consumed in place when `overwrite_x` is set.
 
-    The `lo_offset` of the resampler design is shifted to 0 Hz. `iq.x` is consumed
-    in place when `overwrite_x` is set.
+    Returns:
+        the resampled waveform and the lead pad of that waveform (in output samples)
 
     Raises:
-        ValueError: if the record does not resample to a whole number of output
-            samples, or the LO offset is not a whole number of bins of the record
+        ValueError: if `iq.x` does not resample to a whole number of output samples,
+            or the `lo_offset` of `iq.resampler` is not a whole number of DFT bins
+            of `iq.x` at the source sample rate
     """
     x = iq.x
     source_spec = iq.source_spec
@@ -689,10 +745,9 @@ def _oaresample(
 
     The returned waveform begins with the lead pad and ends with the resampled tail
     pad, at `capture.sample_rate`. The waveform is low-passed to `analysis_bandwidth`
-    when finite and shifted by the `lo_offset` of the resampler design. `iq.x` is
-    consumed in place when `overwrite_x` is set, and the returned waveform is then a
-    view of the buffer of `iq.x` when the design downsamples and `iq.x` is
-    C-contiguous.
+    when finite and shifted by the `lo_offset` of the resampler design. Under
+    `overwrite_x`, `iq.x` is consumed in place. The returned waveform is then a view
+    of the buffer of `iq.x` when the design downsamples and `iq.x` is C-contiguous.
 
     Raises:
         ValueError: if the acquisition is shorter than the capture plus the pads of
@@ -740,7 +795,7 @@ def _oaresample(
 def _get_filter_overlap(capture: specs.SensorCapture) -> int:
     """return the output-rate sample count of the analysis FIR transient at each end.
 
-    The count is 0 when `analysis_bandwidth` is infinite and no filter runs.
+    The count is 0 when `analysis_bandwidth` is infinite.
     """
     if isfinite(capture.analysis_bandwidth):
         return FILTER_SIZE // 2 + 1
@@ -764,22 +819,20 @@ def _get_max_trigger_lag(
 def _get_oaresample_overlaps(
     capture: specs.SensorCapture, master_clock_rate: float, min_overlap: int = 0
 ) -> tuple[int, int]:
-    """return the (lead, tail) pads, in source samples, that `_oaresample` needs.
+    """return the (lead, tail) pads, in source samples, required by `_oaresample`.
 
     Each pad covers one STFT overlap: the span at either end of the `sw.oaresample`
-    output that fewer than the full count of COLA windows reach. The low-pass of that
-    path is a response on the bins of each STFT block. No pad is reserved for a
-    filter transient. The lead resamples to a whole number of output samples. The
-    tail adds `min_overlap` trigger-lag samples (in source samples) and is extended
-    until the padded acquisition is a whole number of the STFT hops that
-    `sw.oaresample` requires.
+    output reached by fewer than the full count of COLA windows. No pad is reserved
+    for a filter transient. The lead is a whole number of output samples after
+    resampling. The tail includes `min_overlap` source samples for the trigger lag,
+    plus the samples that make the padded acquisition a whole number of STFT hops.
     """
     design = design_resampler(capture, master_clock_rate)
     nfft = design['nfft']
     nfft_out = design['nfft_out']
 
-    # only the COLA overlap fraction is needed here; the size argument sizes the
-    # padding internal to design_oafilter
+    # only the COLA overlap fraction is read from design_oafilter. The array_size
+    # argument sets only the zero pad, so nfft is passed in place of the record size
     overlap_scale = sw.fourier.design_oafilter(
         nfft, window=design['window'], nfft_out=nfft_out, nfft=nfft, extend=True
     )[2]
@@ -806,8 +859,8 @@ def source_record_size(capture: specs.SensorCapture, design: sw.ResamplerDesign)
     """
     samples_out = round(capture.duration * capture.sample_rate)
     nfft, nfft_out = design['nfft'], design['nfft_out']
-    # integer round-half-up: the float product duration * fs_sdr falls below the half
-    # sample when both factors are inexact, and round() would then round down
+    # integer round-half-up, because the float product duration * fs_sdr falls below
+    # the half sample when both factors are inexact and round() then rounds down
     return (2 * samples_out * nfft + nfft_out) // (2 * nfft_out)
 
 
@@ -817,14 +870,15 @@ def _get_resample_overlap(
 ) -> tuple[int, int]:
     """return the (lead, tail) source-rate pad around the record of `capture`.
 
-    The padded record is a whole number of resampler FFTs, and that number is a fast
-    FFT length for `setup.array_backend`. The lead is a multiple of the reduced
-    denominator of the ``nfft / nfft_out`` ratio of the resampler. The FIR transient
-    is counted at `capture.sample_rate` and converted to source-rate samples through
-    that ratio.
+    The padded record is a whole number of blocks, with a block count that is a fast
+    FFT length for `setup.array_backend`. A block is a whole number of resampler
+    FFTs. The lead is a whole number of output
+    samples after resampling. The FIR transient is counted at `capture.sample_rate`
+    and converted to source-rate samples through the ``nfft / nfft_out`` ratio of
+    the resampler.
 
     Args:
-        min_overlap: tail (in source-rate samples) reserved beyond the filter
+        min_overlap: tail (in source-rate samples) reserved beyond the FIR
             transient for a trigger shift
 
     Returns:
@@ -841,7 +895,8 @@ def _get_resample_overlap(
     tail_min = filter_pad + min_overlap
 
     block_size = nfft * max(1, sw.util.ceildiv(filter_pad, nfft))
-    # a lead that is a multiple of q resamples to a whole number of output samples
+    # a lead that is a multiple of q is a whole number of output samples after
+    # resampling
     q = nfft // gcd(nfft, nfft_out)
 
     min_blocks = sw.util.ceildiv(analysis_size + lead_min + tail_min, block_size)
@@ -857,8 +912,8 @@ def _get_resample_overlap(
         if tail >= tail_min:
             return (lead, tail)
 
-        # rounding the lead to a multiple of q left the tail short; one more block
-        # adds at least q
+        # rounding the lead up to a multiple of q leaves the tail short by less than
+        # q samples, but one more block adds at least q samples
         min_blocks = pad_blocks + 1
 
 

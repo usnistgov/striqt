@@ -1,11 +1,20 @@
 """striqt.analysis.specs.helpers: frozendict, freezing, Meta, conversion hooks,
-json_schema, and coordinate inference"""
+json_schema, and coordinate inference."""
 
 from __future__ import annotations
 
 import fractions
 import pickle
-from typing import Annotated, Any, Optional, Union
+from typing import (
+    Annotated,
+    Any,
+    Literal,
+    Optional,
+    TypeVar,
+    Union,
+    get_args,
+    get_origin,
+)
 
 import msgspec
 import pytest
@@ -29,26 +38,26 @@ from striqt.analysis.specs.helpers import (
     convert_dict,
     convert_spec,
     convert_spec_cached,
+    field_owners,
     freeze,
     frozendict,
     get_capture_type_attrs,
     infer_coord_info,
     inspect_freeze_depths,
+    is_union_origin,
     json_schema,
     lru_cache_on_converted,
     narrow_analysis_group,
+    qualname,
+    resolve_hint,
     spec_subset,
     subset_of,
     to_analysis_capture,
     unfreeze,
     validation_path,
 )
-
-VAR_TUPLE_DEPTH_XFAIL = pytest.mark.xfail(
-    strict=True,
-    reason='_inspect_container_depth (analysis/specs/helpers.py:341) handles '
-    'TupleType but not VarTupleType, so tuple[T, ...] fields get depth 0',
-)
+from striqt.analysis.specs.types import PerPort
+from striqt.sensor.lib.actions import legacy
 
 # the 4 `json_trees` properties cost 0.8 s at the default 100 examples; 25 examples
 # still reach every container type at depth 4
@@ -149,11 +158,6 @@ class TestFreeze:
         # untouched
         assert has_mutable_below(result) == has_mutable_below(tree, max(max_depth, 1))
 
-    @pytest.mark.xfail(
-        strict=True,
-        reason='freeze recurses into dict but not frozendict, so mutable values '
-        'inside an existing frozendict survive; unfreeze handles both',
-    )
     def test_recurses_into_frozendict(self):
         frozen = freeze({'x': frozendict({'y': [1]})})
         assert frozen['x']['y'] == (1,)
@@ -192,7 +196,6 @@ class DepthProbe(msgspec.Struct):
     i: fractions.Fraction
 
 
-@VAR_TUPLE_DEPTH_XFAIL
 def test_freeze_depths_count_dict_list_and_tuple_nesting():
     # sets and scalars contribute no depth, and freeze() does not convert sets
     assert inspect_freeze_depths(DepthProbe) == {
@@ -205,14 +208,13 @@ def test_freeze_depths_count_dict_list_and_tuple_nesting():
     }
 
 
-@VAR_TUPLE_DEPTH_XFAIL
 def test_freeze_depths_of_real_specs(synthetic_sweep):
     assert inspect_freeze_depths(ss.specs.SingleToneCapture) == {
         'port': 1,
         'adjust_analysis': 1,
         'external_lo_frequency': 1,
     }
-    assert inspect_freeze_depths(ss.specs.CaptureRemap) == {'key': 1, 'lookup': 1}
+    assert inspect_freeze_depths(legacy.CaptureRemap) == {'key': 1, 'lookup': 1}
     assert inspect_freeze_depths(type(synthetic_sweep)) == {
         'captures': 1,
         'loops': 1,
@@ -246,6 +248,127 @@ def test_capture_type_attrs():
     # the Optional[...] alias of a field must reach the attrs
     assert attrs['backend_sample_rate']['units'] == 'S/s'
     assert 'standard_name' in attrs['snr']
+
+
+def test_capture_type_attrs_of_a_per_port_field_come_from_the_outer_meta():
+    """`CenterFrequency` wraps `PerPort[CenterFrequencyScalar]` in a second `Meta`,
+    and the attrs of the field are those of that outer `Meta`"""
+    attrs = get_capture_type_attrs(ss.specs.SoapyCapture)
+    assert attrs['center_frequency'] == {
+        'standard_name': 'Center frequency for each port',
+        'units': 'Hz',
+    }
+
+
+# %% resolve_hint
+
+
+OUTER = Meta('outer', 'Hz')
+INNER = Meta('inner', 's', gt=0)
+_B = TypeVar('_B', bound=float)
+_U = TypeVar('_U')
+
+
+def test_resolve_hint_of_a_per_port_optional_scalar():
+    r = resolve_hint(Optional[PerPort[Annotated[float, INNER]]])
+    assert r.members == (float,)
+    assert r.optional
+    assert r.per_port
+    assert r.metas == (INNER,)
+
+
+def test_resolve_hint_keeps_the_variadic_tuple_without_a_scalar_member():
+    r = resolve_hint(Optional[tuple[str, ...]])
+    assert r.members == (tuple[str, ...],)
+    assert r.optional
+    assert not r.per_port
+
+
+def test_resolve_hint_of_a_literal_keeps_declaration_order():
+    hint = Annotated[Literal['left', 'right', 'none'], OUTER]
+    (member,) = resolve_hint(hint).members
+    assert get_args(member) == ('left', 'right', 'none')
+
+
+def test_resolve_hint_of_a_bool_literal_union():
+    r = resolve_hint(Union[bool, Literal['half']])
+    assert r.members == (bool, Literal['half'])
+    assert not r.optional
+    assert r.metas == ()
+
+
+@pytest.mark.parametrize(
+    'hint, bounds, expected',
+    [
+        (_B, None, float),
+        (_U, None, Any),
+        (_U, {'_U': int}, int),
+        (_B, {'_B': int}, int),
+        (Optional[_B], {'_B': str}, str),
+    ],
+    ids=['bound', 'unbound', 'bounds_arg', 'bounds_over_bound', 'optional'],
+)
+def test_resolve_hint_replaces_a_typevar(hint, bounds, expected):
+    r = resolve_hint(hint, bounds=bounds)
+    assert r.members == (expected,)
+
+
+def test_resolve_hint_metas_are_outermost_first():
+    """`typing` flattens nested `Annotated` with the innermost metadata first"""
+    hint = Annotated[Annotated[float, INNER], OUTER]
+    assert get_args(hint)[1:] == (INNER, OUTER)
+    assert resolve_hint(hint).metas == (OUTER, INNER)
+
+    nested = Annotated[Optional[Annotated[float, INNER]], OUTER]
+    assert resolve_hint(nested).metas == (OUTER, INNER)
+
+
+def test_resolve_hint_is_frozen():
+    r = resolve_hint(float)
+    with pytest.raises(AttributeError):
+        r.optional = True
+
+
+@pytest.mark.parametrize(
+    'hint, expected',
+    [(Union[int, str], True), (Optional[int], True), (list[int], False), (int, False)],
+    ids=str,
+)
+def test_is_union_origin(hint, expected):
+    assert is_union_origin(get_origin(hint)) is expected
+
+
+# %% field_owners and qualname
+
+
+class OwnerBase(msgspec.Struct):
+    a: int = 0
+
+
+class OwnerDerived(OwnerBase):
+    b: int = 0
+    a: int = 1
+
+
+def test_field_owners_of_soapy_capture():
+    owners = field_owners(ss.specs.SoapyCapture)
+    assert owners['duration'] is sa.specs.structs.Capture
+    assert owners['port'] is ss.specs.SensorCapture
+    assert owners['gain'] is ss.specs.SoapyCapture
+    assert list(owners) == list(ss.specs.SoapyCapture.__struct_fields__)
+
+
+def test_field_owners_keeps_a_redeclared_field_with_its_first_declaring_class():
+    assert field_owners(OwnerDerived) == {'a': OwnerBase, 'b': OwnerDerived}
+
+
+def test_field_owners_is_cached():
+    assert field_owners(OwnerDerived) is field_owners(OwnerDerived)
+
+
+def test_qualname():
+    assert qualname(OwnerBase) == f'{__name__}.OwnerBase'
+    assert qualname(ss.specs.SoapyCapture) == 'striqt.sensor.specs.SoapyCapture'
 
 
 # %% json_schema
@@ -330,21 +453,15 @@ class DictField(sa.specs.SpecBase, frozen=True):
     d: dict[str, Any] = msgspec.field(default_factory=dict)
 
 
-def test_spec_dict_fields_are_frozen_to_their_depth(construct):
+def test_spec_dict_fields_are_frozen_below_the_annotated_depth(construct):
     spec = construct(DictField, d={'a': [1, {'b': 2}]})
     assert isinstance(spec.d, frozendict)
     assert type(spec.d['a']) is tuple
-    # the freeze depth of the field is 1, so the dict inside the tuple stays a dict
     assert spec.d == {'a': (1, {'b': 2})}
-    assert type(spec.d['a'][1]) is dict
-    hash(construct(DictField, d={'a': [1]}))
+    assert type(spec.d['a'][1]) is frozendict
+    hash(spec)
 
 
-@pytest.mark.xfail(
-    strict=True,
-    reason='SpecBase.__post_init__ (analysis/specs/structs.py:82-86) freezes a '
-    'dict[str, Any] field to depth 2, so a list nested 3 deep stays a list',
-)
 def test_three_deep_adjust_analysis_is_hashable():
     spec = ss.specs.SingleToneCapture(
         port=0, adjust_analysis={'spectrogram': {'window': ['kaiser', 8]}}
@@ -362,17 +479,17 @@ def test_convert_spec_downcasts_to_base_capture():
 
 
 def test_to_dict_without_tuple_keys_does_not_mutate():
-    remap = ss.specs.CaptureRemap(key=('a', 'b'), lookup={(1, 2): 'x'})
+    remap = legacy.CaptureRemap(key=('a', 'b'), lookup={(1, 2): 'x'})
     encoded = remap.to_dict(allow_tuple_keys=False)
     assert encoded['lookup'] == {'[1,2]': 'x'}
     assert remap.lookup == {(1, 2): 'x'}
 
 
 def test_to_dict_without_tuple_keys_roundtrips_string_components():
-    remap = ss.specs.CaptureRemap(key=('lo_shift', 'port'), lookup={('none', 0): 1.0})
+    remap = legacy.CaptureRemap(key=('lo_shift', 'port'), lookup={('none', 0): 1.0})
     encoded = remap.to_dict(allow_tuple_keys=False)
     assert encoded['lookup'] == {'["none",0]': 1.0}
-    assert ss.specs.CaptureRemap.from_dict(encoded) == remap
+    assert legacy.CaptureRemap.from_dict(encoded) == remap
     assert remap.lookup == {('none', 0): 1.0}
 
 
@@ -496,7 +613,7 @@ def test_to_analysis_capture_defaults_absent_center_frequency_to_none():
 
 def test_to_analysis_capture_collapses_fields_the_analysis_layer_ignores():
     """a sweep looping over a sensor-only field maps to one projected capture, so the
-    validator cache has one key for the whole loop"""
+    validator cache has one key for the whole loop."""
     kws = {'port': 0, 'center_frequency': 3.5e9, 'duration': 1e-3, 'sample_rate': 1e6}
     low = to_analysis_capture(ss.specs.SoapyCapture(gain=0.0, **kws))
     high = to_analysis_capture(ss.specs.SoapyCapture(gain=30.0, **kws))
@@ -587,9 +704,7 @@ def test_a_projected_argument_passed_by_keyword_raises():
 )
 def test_the_cache_is_reachable_through_the_wrapper(clear):
     """`functools.wraps` does not copy `cache_clear` or `cache_info` off an
-    `lru_cache` wrapper, so the decorator re-exposes both. Without those attributes
-    the cache of a decorated function cannot be reset between measurements and is
-    missing from the `sw.util.cache_info()` report."""
+    `lru_cache` wrapper, so the decorator re-exposes both."""
     calls = []
 
     @lru_cache_on_converted(ss.specs.SensorCapture)
@@ -700,7 +815,7 @@ def test_spec_validation_error_renders_the_path_then_the_locations(case):
 
 def test_spec_validation_error_at_and_prepend_are_independent():
     """`at` and `prepend` commute, so a validator may interleave the 2 calls while
-    unwinding"""
+    unwinding."""
     exc = SpecValidationError('bad value', ('.spectrogram',))
     interleaved = exc.prepend('.analysis').at(".loops: {'repeat': 0}")
     interleaved = interleaved.prepend('.nfft').at('.captures[0]')
@@ -923,3 +1038,29 @@ def test_narrow_analysis_group_keeps_the_named_fields_at_their_values(names):
 def test_narrow_analysis_group_rejects_a_name_that_is_not_enabled(names, match):
     with pytest.raises(KeyError, match=match):
         narrow_analysis_group(THREE_MEASUREMENTS, names)
+
+
+# %% pointers_of
+
+
+@pytest.mark.parametrize(
+    ('path', 'pointer'),
+    [
+        ('.captures[0].gain', '/captures/0/gain'),
+        ('.loops[2]', '/loops/2'),
+        (".loops: {'repeat': 0, 'snr': 60.0}", '/loops'),
+        ('', ''),
+    ],
+)
+def test_json_pointer_of_path_reads_the_leading_tokens(path, pointer):
+    assert sa.specs.helpers.json_pointer_of_path(path) == pointer
+
+
+def test_pointers_of_a_spec_validation_error():
+    error = sa.specs.helpers.SpecValidationError(
+        'too long', ('.analysis', '.spectrogram'), ('.captures[0]', ".loops: {'a': 1}")
+    )
+    assert sa.specs.helpers.pointers_of(error) == (
+        '/analysis/spectrogram',
+        ['/captures/0', '/loops'],
+    )

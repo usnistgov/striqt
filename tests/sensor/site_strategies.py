@@ -1,8 +1,7 @@
 """factories for the site-style binding defined in ``sweeps/src/extensions.py``.
 
 Importing this module registers the binding by reading a site sweep through
-`striqt.sensor.read_yaml_spec`. That is the path of the ``sensor-sweep`` CLI for an
-out-of-tree extension module.
+`striqt.sensor.read_yaml_spec`.
 """
 
 from __future__ import annotations
@@ -13,6 +12,7 @@ from conftest import SITE_SPEC
 from sweep_strategies import SOURCE
 
 import striqt.sensor as ss
+from striqt.sensor.lib.actions import legacy
 
 if 'site_single_tone' not in ss.lib.bindings.registry:
     ss.read_yaml_spec(SITE_SPEC)
@@ -27,7 +27,7 @@ SiteSweepCls = EXT.site_single_tone.sensor.sweep_spec_cls
 SurveySweepCls = EXT.site_survey.sensor.sweep_spec_cls
 SiteCalCaptureCls = EXT.site_single_tone_calibration.schema.capture
 
-Remap = ss.specs.CaptureRemap
+Remap = legacy.CaptureRemap
 
 CHANNEL_NAMES = {3750e6: '3750 MHz', 3829.8e6: '3830 MHz', 3900e6: '3900 MHz'}
 ANTENNA_MODELS = {'Omni': 'OmniModel', '1x32': 'PanelModel'}

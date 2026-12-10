@@ -13,20 +13,29 @@ from pathlib import Path
 import numpy as np
 import pytest
 from conftest import FAKE_SOAPY_SPEC
-from sweep_strategies import make_cellular_sweep
+from sweep_strategies import (
+    SOURCE,
+    SOURCE_RATED,
+    make_cellular_sweep,
+)
 from synthetic_sources import (
     IQ_ONLY,
     ONE_PORT,
     SPECTROGRAM,
     mixed_rate_sweep,
-    spectrogram_frames,
+    outer_join,
+    preset_capture,
+    preset_sweep,
     tone_capture,
     tone_captures,
     tone_sweep,
+    toy_rows_reference,
+    toy_rows_sweep,
 )
 
 import striqt.analysis as sa
 import striqt.sensor as ss
+import striqt.waveform as sw
 from striqt.sensor.lib import compute, sinks
 from striqt.sensor.lib.sources import buffers
 
@@ -46,33 +55,23 @@ def run_to_store(sweep):
         return [ds for ds in ss.iterate_sweep(res) if ds is not None]
 
 
-# %% _BatchTracker
-
-
-def test_batch_tracker_counts_each_burst_segment():
-    """the segments of a burst are appended one at a time, so 2 captures of `burst=2`
-    expanded by `expand_bursts` batch as 4 acquisitions in 2 groups of 2"""
-    captures = tone_captures((1e6,) * 2, burst=2)
-    expanded = ss.specs.sequencing.expand_bursts(captures)
-    tracker = sinks._BatchTracker(expanded, min_size=2)
-    assert tracker.total_size == 4
-    assert tracker.size == 2
-    assert tracker.next() == 2
-
-
 # %% sweep_row_count
 
 
-def test_sweep_row_count_sums_ports_times_burst():
-    """one row per port per burst segment: a 1-port capture, a 1-port `burst=3`
-    capture, and a 2-port `burst=2` capture give 1 + 3 + 4 rows"""
-    captures = (
-        *tone_captures((1e6,)),
-        *tone_captures((2e6,), burst=3),
-        tone_capture({**ONE_PORT, 'port': (0, 1)}, burst=2),
-    )
+TWO_PORT = {**ONE_PORT, 'port': (0, 1)}
+
+
+@pytest.mark.parametrize(
+    ('captures', 'rows'),
+    [
+        ((*tone_captures((1e6,)), *tone_captures((2e6,), burst=3)), 1 + 3),
+        ((tone_capture(TWO_PORT), tone_capture(TWO_PORT, burst=2)), 2 + 4),
+    ],
+    ids=['1_port', '2_ports'],
+)
+def test_sweep_row_count_sums_ports_times_burst(captures, rows):
     sweep = tone_sweep((1e6,), analysis=IQ_ONLY).replace(captures=captures)
-    assert compute.datasets.sweep_row_count(sweep, 'x') == 1 + 3 + 4
+    assert compute.datasets.sweep_row_count(sweep, 'x') == rows
 
 
 # %% ZarrCaptureSink
@@ -81,12 +80,6 @@ def test_sweep_row_count_sums_ports_times_burst():
 def materialize(delayed):
     """return the `xr.Dataset` of each `DelayedDataset` that the sink returned"""
     return [compute.from_delayed(dd) for dd in delayed]
-
-
-def outer_join(datasets):
-    import xarray as xr
-
-    return xr.concat(datasets, 'capture', join='outer', combine_attrs='drop_conflicts')
 
 
 def json_attrs(attrs):
@@ -120,6 +113,96 @@ def test_zarr_capture_sink_store_equals_the_concatenated_captures(tmp_path):
     assert dict(stored.iq_waveform.attrs) == json_attrs(expected.iq_waveform.attrs)
 
 
+def noise_zarr_sweep(path, source, capture_kws=(), **iq_kws):
+    analysis = IQ_ONLY.replace(iq_waveform=sa.specs.IQWaveform(**iq_kws))
+    return preset_sweep(
+        'noise',
+        [preset_capture('noise', **{**ONE_PORT, **dict(capture_kws)})],
+        analysis=analysis,
+        source=source,
+        sink=ss.specs.ZarrSink(path=str(path)),
+    )
+
+
+def blosc_settings(path, name):
+    import zarr
+
+    array = zarr.open_group(str(path), mode='r')[name]
+    if int(zarr.__version__.split('.')[0]) < 3:
+        codec = array.compressor
+        if codec is None:
+            return None
+        shuffles = {codec.SHUFFLE: 'shuffle', codec.BITSHUFFLE: 'bitshuffle'}
+        return (codec.cname, codec.clevel, shuffles[codec.shuffle])
+    if len(array.compressors) == 0:
+        return None
+    codec = array.compressors[0]
+    cname, shuffle = (getattr(v, 'name', v) for v in (codec.cname, codec.shuffle))
+    return (cname, codec.clevel, shuffle)
+
+
+def chunk_bytes(path, name):
+    files = (p for p in (Path(path) / name).rglob('*') if p.is_file())
+    return sum(
+        p.stat().st_size for p in files if not p.name.startswith(('.z', 'zarr.json'))
+    )
+
+
+ROUNDING_CASES = {
+    'class_dynamic_range': (SOURCE_RATED, {}, ('zstd', 1, 'bitshuffle')),
+    'margin_disabled': (SOURCE_RATED, {'resolution_margin': None}, None),
+    'no_resolution': (SOURCE, {}, None),
+}
+
+
+@pytest.mark.parametrize(
+    ('source', 'iq_kws', 'codec'), ROUNDING_CASES.values(), ids=list(ROUNDING_CASES)
+)
+def test_zarr_capture_sink_codec_follows_the_output_rounding(
+    tmp_path, source, iq_kws, codec
+):
+    sweep = noise_zarr_sweep(tmp_path / 'out.zarr', source, **iq_kws)
+    (result,) = materialize(run_to_store(sweep))
+
+    stored = sa.load(sweep.sink.path)
+    assert blosc_settings(sweep.sink.path, 'iq_waveform') == codec
+    assert stored.iq_waveform.dtype == np.complex64
+    np.testing.assert_array_equal(stored.iq_waveform.values, result.iq_waveform.values)
+
+
+# (source, capture fields, dynamic range in dB, kept mantissa bits). The kept bits
+# are ceil((dynamic range + 20 - 10.79) / 6.02) at the default 20 dB margin.
+ROUNDED_NOISE_CASES = {
+    'rated_bandwidth': (SOURCE_RATED, {}, 40.0, 9),
+    # 40 + 10*log10(15.36 / 3.84) = 46.02 dB, so ceil(9.17)
+    'quarter_bandwidth': (SOURCE_RATED, {'analysis_bandwidth': 3.84e6}, 46.02, 10),
+}
+
+
+@pytest.mark.parametrize(
+    ('source', 'capture_kws', 'dynamic_range_dB', 'keepbits'),
+    ROUNDED_NOISE_CASES.values(),
+    ids=list(ROUNDED_NOISE_CASES),
+)
+def test_zarr_capture_sink_stores_a_rounded_noise_waveform_in_fewer_bytes(
+    tmp_path, source, capture_kws, dynamic_range_dB, keepbits
+):
+    sweep = noise_zarr_sweep(tmp_path / 'out.zarr', source, capture_kws)
+    run_to_store(sweep)
+    exact = noise_zarr_sweep(tmp_path / 'exact.zarr', SOURCE, capture_kws)
+    (unrounded,) = materialize(run_to_store(exact))
+
+    spec = sweep.analysis.iq_waveform
+    assert sa.dataarrays.output_mantissa_bits(spec, dynamic_range_dB) == keepbits
+    stored = sa.load(sweep.sink.path).iq_waveform.values
+    np.testing.assert_array_equal(
+        stored, sw.arrays.round_mantissa(unrounded.iq_waveform.values, keepbits)
+    )
+    assert not np.array_equal(stored, unrounded.iq_waveform.values)
+    assert chunk_bytes(sweep.sink.path, 'iq_waveform') < 7 * stored.size
+    assert chunk_bytes(exact.sink.path, 'iq_waveform') == 8 * stored.size
+
+
 def test_zarr_capture_sink_allocates_the_store_at_open(tmp_path):
     """before any append the store has every variable and coordinate at the full
     row count of the sweep, and no data chunk"""
@@ -135,7 +218,7 @@ def test_zarr_capture_sink_allocates_the_store_at_open(tmp_path):
             assert set(stored.data_vars) == set(sweep.analysis.to_dict())
             assert stored.iq_waveform.dtype == np.complex64
             assert {'capture_index', 'port', 'source_id'} <= set(stored.coords)
-            # the fixed coordinates are written at open; no row of a variable is
+            # the fixed coordinates are written at open, and no row of a variable is
             chunk_files = [
                 p
                 for name in stored.data_vars
@@ -150,9 +233,9 @@ def test_zarr_capture_sink_allocates_the_store_at_open(tmp_path):
 def test_zarr_capture_sink_waits_for_the_backend_of_a_pending_source(
     tmp_path, isolated_lookup, monkeypatch
 ):
-    """a sink constructed while the source is between registration and backend
-    construction reads the power units of the backend once it exists, also when
-    `lookup.id` is replaced by a stub that does not wait (as the test fixtures do)"""
+    """the sink waits for the backend of a source that is registered but not yet
+    constructed, and reads the power units once the backend exists. A `lookup.id`
+    stub that does not wait does not change that."""
     from threading import Event, Thread
 
     sweep = tone_sweep((1e6,), sink=ss.specs.ZarrSink(path=str(tmp_path / 'p.zarr')))
@@ -270,6 +353,36 @@ def test_zarr_capture_sink_unions_mixed_grids_like_outer_join(tmp_path):
     )
     assert dict(stored.attrs) == json_attrs(expected.attrs)
 
+    # `iq_index` has no coordinate, so each capture starts at position 0
+    assert 'iq_index' not in stored.coords
+    lengths = [result.sizes['iq_index'] for result in results]
+    assert len(set(lengths)) == 2
+    assert stored.sizes['iq_index'] == max(lengths)
+    row = 0
+    for result, length in zip(results, lengths):
+        values = result.iq_waveform.values
+        block = stored.iq_waveform.values[row : row + values.shape[0]]
+        assert np.array_equal(block[:, :length], values)
+        assert np.isnan(block[:, length:]).all()
+        row += values.shape[0]
+    assert row == stored.sizes['capture']
+
+
+def test_zarr_capture_sink_fills_the_tail_of_a_length_only_dim(
+    isolated_analysis_registry, isolated_bindings, tmp_path
+):
+    path = tmp_path / 'toy.zarr'
+    sweep = toy_rows_sweep((1e-3, 2e-3), sink=ss.specs.ZarrSink(path=str(path)))
+    run_to_store(sweep)
+    stored = sa.load(path)
+
+    assert stored.toy_rows.dims == ('capture', 'toy_bin', 'toy_sample')
+    assert 'toy_sample' not in stored.variables
+    assert stored.toy_bin.values.tolist() == [0, 1, 2]
+    expected = [toy_rows_reference(ms, (3, 6)) for ms in (1, 2)]
+    np.testing.assert_array_equal(stored.toy_rows.values, np.concatenate(expected))
+    assert stored.toy_rows.dtype == np.dtype('float32')
+
 
 def test_zarr_capture_sink_writes_extra_data_variables(tmp_path):
     """peripheral data appears as variables with the dims `from_delayed` gives them"""
@@ -348,7 +461,7 @@ def pending(dd, **override):
 
 def test_zarr_capture_sink_defers_rows_behind_a_pending_peripheral_read(tmp_path):
     """rows wait in acquisition order until the peripheral read of the head
-    resolves; the peripheral dict then joins the rows under the override"""
+    resolves. The peripheral dict then joins the rows under the override."""
     burst = 3
     unsunk = tone_sweep((1e6,))
     (dd,) = [dd for dd in run_to_store(unsunk) if dd is not None]
@@ -491,41 +604,6 @@ def test_zarr_zip_path_is_written_directly_and_readable(tmp_path):
     assert np.array_equal(
         stored.iq_waveform.values, outer_join(results).iq_waveform.values
     )
-
-
-# %% ZarrTimeAppendSink
-
-
-def test_time_append_sink_requires_a_spectrogram():
-    sweep = zarr_sweep('unused.zarr', (1e6,))
-    with pytest.raises(ValueError, match='spectrogram'):
-        ss.sinks.ZarrTimeAppendSink(sweep)
-
-
-def test_time_append_sink_concatenates_the_frames(tmp_path):
-    """2 captures written as 1 batch form 1 row with the frames of both captures back
-    to back. The time grid of the join is tested at `concat_time_dim`."""
-    sweep = zarr_sweep(tmp_path / 'spg.zarr', OFFSETS, analysis=SPECTROGRAM)
-    frames, _ = spectrogram_frames(sweep.captures[0], SPECTROGRAM.spectrogram)
-
-    # the ZarrCaptureSink of the runner would open the same store if the opened sweep
-    # kept the path. A zarr sink looks up the source id in its constructor, which
-    # requires the source to be open first
-    unsunk = sweep.replace(sink=sweep.sink.replace(path=None))
-    with (
-        ss.open_resources(unsunk, None) as res,
-        ss.sinks.ZarrTimeAppendSink(sweep, batch_size=2) as sink,
-    ):
-        results = [ds for ds in ss.iterate_sweep(res, sink=sink) if ds is not None]
-
-    stored = sa.load(sweep.sink.path)
-    assert stored.sizes['capture'] == 1
-    assert stored.sizes['spectrogram_time'] == 2 * frames
-    for i, ds in enumerate(results):
-        half = slice(i * frames, (i + 1) * frames)
-        assert np.array_equal(
-            stored.spectrogram.values[0, half], ds.spectrogram.values[0]
-        )
 
 
 # %% runner sink selection

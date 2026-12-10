@@ -9,15 +9,19 @@ from typing import Callable
 
 import striqt.analysis as sa
 
-from . import sequencing, structs
+from . import structs
 
 
 @sa.util.lru_cache()
 def get_format_fields(s: str, exclude: tuple[str, ...] = ()) -> list[str]:
     """list the field names of a `str.format` template in order of use.
 
-    An auto-numbered ``{}`` appears as ``''``, a repeated field appears once per use,
-    and names in `exclude` are skipped.
+    An auto-numbered ``{}`` is listed as ``''``. A repeated field is listed once per
+    use.
+
+    Args:
+        s: the template, in `str.format` syntax
+        exclude: field names omitted from the list
     """
     formatter = string.Formatter()
     return [
@@ -36,20 +40,26 @@ def get_path_fields(
 ) -> dict[str, str]:
     """return the ``{field_name}`` values for sink and calibration path templates.
 
+    The return value has the keys in these 5 list items:
+
+    - ``start_time``: the time of the first call with equal arguments, formatted as
+      ``%Y%m%d-%Hh%Mm%S``;
+    - ``sensor_binding``: the type name of `sweep`;
+    - ``source_id``: the hex id of the source;
+    - ``spec_name`` and ``parent_name``: the stem of `spec_path` and the name of the
+      directory of `spec_path`, when `spec_path` is given;
+    - the keys returned by `path_fields`, when `sweep` is a `CapturePlan` with a
+      `CaptureAdjuster`. `path_fields` is called on that `CaptureAdjuster` with the
+      hex id of the source. Where `path_fields` returns a key from an earlier item,
+      the key is set to the value from `path_fields`.
+
     Args:
-        sweep: the action spec; the type name and `adjust_captures` of `sweep`
-            supply the fields
         source_id: hex id of the open source, or a callable that returns the id
-        spec_path: the path of the file that defined `sweep`, or None for a spec
-            constructed in code
+        spec_path: the path of the file from which `sweep` was decoded; None
+            selects a return value without ``spec_name`` and ``parent_name``
 
     Returns:
-        ``start_time`` (``%Y%m%d-%Hh%Mm%S`` at the time of the call),
-        ``sensor_binding`` (the type name of `sweep`), ``source_id``, and when
-        `spec_path` is given ``spec_name`` and ``parent_name``. When `sweep` is a
-        `CapturePlan`, each fixed string value in the `adjust_captures` block of
-        `sweep` for `source_id`, falling back to ``'defaults'``, is added under the
-        field name.
+        a dict of the string value of each path field, keyed by field name
     """
 
     assert isinstance(sweep, structs.ActionSpec)
@@ -68,8 +78,9 @@ def get_path_fields(
     fields['source_id'] = id_
 
     if isinstance(sweep, structs.CapturePlan):
-        labels = sequencing._get_source_capture_adjustments(sweep.adjust_captures, id_)
-        fields.update(labels)
+        adjuster = sweep.capture_adjuster()
+        if adjuster is not None:
+            fields.update(adjuster.path_fields(id_))
 
     return fields
 

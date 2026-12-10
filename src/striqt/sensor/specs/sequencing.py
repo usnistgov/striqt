@@ -1,19 +1,12 @@
-"""expansion of a sweep specification into the captures that the sweep runs.
-
-Loops nest over the listed captures, the `adjust_captures` remaps for the open source
-apply on top, and the loop point is applied last. A looped field wins over an
-adjustment. Each expanded capture is paired with the entry and loop point that
-produced the capture.
-"""
+"""expansion of a sweep specification into the captures run by the sweep"""
 
 from __future__ import annotations as __
 
 import dataclasses
 import itertools
 import math
-from collections import ChainMap, defaultdict
-from collections.abc import Hashable, Iterable, Mapping
-from typing import TYPE_CHECKING, Any, NamedTuple, Optional, cast
+from collections.abc import Iterable, Mapping
+from typing import TYPE_CHECKING, Any, Optional, Protocol, cast
 
 import msgspec
 
@@ -35,8 +28,34 @@ if TYPE_CHECKING:
 # %% loop expansion
 
 
-class CaptureOrigin(NamedTuple):
-    """the place in a sweep specification that produced an expanded capture."""
+class CaptureAdjuster(Protocol):
+    """a hashable object that computes field values to set on a capture."""
+
+    def __hash__(self) -> int: ...
+
+    def updates(
+        self, capture: Mapping[str, Any], source_id: types.SourceID | None
+    ) -> dict[str, Any]:
+        """return the field values to set on `capture`.
+
+        Args:
+            capture: the field values of one capture, keyed by field name
+            source_id: the hex id of the source for which the values are computed;
+                None selects the values common to every source
+
+        Returns:
+            a dict of the values to set, keyed by capture field name
+        """
+        ...
+
+    def path_fields(self, source_id: types.SourceID | None) -> dict[str, str]:
+        """return the string values set on every capture, keyed by field name."""
+        ...
+
+
+@dataclasses.dataclass(frozen=True)
+class CaptureOrigin:
+    """the `sweep.captures` entry and the loop point of one expanded capture."""
 
     capture_index: int
     """position in the expanded capture tuple"""
@@ -45,7 +64,7 @@ class CaptureOrigin(NamedTuple):
     """index into `sweep.captures`, or None when the sweep lists no captures"""
 
     loop_points: frozendict
-    """the loop point that produced the capture, keyed by ``(isin, field)``"""
+    """the loop value of each looped field, keyed by ``(isin, field)``"""
 
 
 def loop_captures(
@@ -55,54 +74,64 @@ def loop_captures(
     only_fields: tuple[str, ...] | None = None,
     limit: int | None = None,
 ) -> tuple[SC, ...]:
-    """expand `sweep.loops` into the flat tuple of captures that the sweep runs.
+    """expand `sweep.loops` over `sweep.captures` into a flat tuple of captures.
 
     The loops are nested in declaration order, outermost first, with `sweep.captures`
-    innermost: 2 captures under a 3-point loop give 6 captures ordered
+    innermost. For example, 2 captures under a 3-point loop give 6 captures ordered
     ``(point0, capture0), (point0, capture1), (point1, capture0), ...``. A leading
-    `Repeat` is not expanded. When `sweep.captures` is empty, each loop point builds
-    a new capture, and the loops must then supply every field the capture class
-    requires.
+    `Repeat` is not expanded.
 
-    Each capture is assembled in three passes, the later ones winning:
+    The capture class is that of `sweep.captures[0]`, or `schema.capture` of the
+    sensor binding when `sweep.captures` is empty. The points of a capture loop are
+    coerced to the type of the looped field in the capture class.
+
+    Each capture is assembled in 3 passes. A field set in several passes is set to
+    the value from the last of those passes:
 
     1. the entry from `sweep.captures`, with the loop point applied;
-    2. `adjust_captures` for `source_id`, evaluated against the result of pass 1. A
-       `CaptureRemap` may key on a looped field;
-    3. the loop point again. A looped field overrides an adjustment.
+    2. the values that the `CaptureAdjuster` from `sweep.capture_adjuster()` returns
+       for the output of pass 1 and `source_id`. Pass 2 is omitted when
+       `sweep.capture_adjuster()` returns None;
+    3. the loop point again.
 
-    Loops with ``isin='analysis'`` name a measurement parameter rather than a capture
-    field. The points of such loops are merged into the `adjust_analysis` mapping of
-    the capture. Loop points are coerced to the type of the capture field. A sweep
-    decoded from YAML strings expands to the same captures as the numeric equivalent.
+    When `sweep.captures` is empty, pass 1 starts from the loop point in place of an
+    entry. Passes 1 and 2 must then set every required field of the capture class.
 
-    Repeated calls with equal `sweep.captures`, `sweep.loops`,
-    `sweep.adjust_captures`, and keyword arguments return the identical tuple.
+    A loop with ``isin='analysis'`` names a measurement parameter. The points of the
+    analysis loops are merged into the `adjust_analysis` mapping of the capture for
+    every value of `only_fields`.
+
+    The tuple is a function of 8 inputs: `sweep.captures`, `sweep.loops`,
+    `sweep.capture_adjuster()`, ``sweep.options.loop_only_nyquist``, the capture class,
+    `source_id`, `only_fields`, and `limit`. A repeated call with equal inputs
+    returns the identical tuple while the earlier expansion is among the 128 most
+    recently used expansions.
+
+    The tuple is empty when the sweep has neither captures nor loop points. The
+    tuple is also empty when `loop_only_nyquist` is set and every expanded capture
+    has a finite `analysis_bandwidth` above the `sample_rate` of that capture.
 
     Args:
-        sweep: the sweep to expand. The capture class is that of `sweep.captures[0]`,
-            or `schema.capture` of the sensor binding when no captures are listed.
-        source_id: hex id of the open source, selecting which `adjust_captures` block
-            applies on top of the ``'defaults'`` block. `None` uses ``'defaults'``
-            alone, and the per-source remaps are not applied.
-        only_fields: keep only the capture loops naming one of these fields, dropping
-            the rest. Analysis loops are unaffected.
-        limit: the maximum number of expanded captures; the `loop_only_nyquist`
-            filter applies after the limit and may remove more
+        sweep: the sweep with the `captures` and `loops` to expand, and with the
+            ``options.loop_only_nyquist`` flag
+        source_id: the hex id of the source for which pass 2 computes the values;
+            None selects the values common to every source
+        only_fields: the field names of the capture loops to keep; None selects
+            every capture loop
+        limit: the maximum number of expanded captures before the
+            `loop_only_nyquist` filter; None selects every expanded capture
 
     Returns:
-        the expanded captures, as instances of the capture class of the sweep. Empty
-        when the sweep has neither captures nor loops, or when `loop_only_nyquist` is
-        set and every point has a finite `analysis_bandwidth` above the `sample_rate`
-        of the point.
+        the expanded captures in expansion order, as instances of the capture class
+        of the sweep
 
     Raises:
-        msgspec.ValidationError: if a loop names a field the capture class does not
-            declare; if the sweep has neither explicit captures nor a sensor
-            binding; if a loop point does not convert to the type of the capture
-            field; if an expanded capture violates a `Meta` bound or a
-            `Capture.__post_init__` rule that no single input violates alone; or if
-            the loops left a required capture field unset
+        msgspec.ValidationError: if a capture loop names a field that the capture
+            class does not declare, if the sweep has neither captures nor a sensor
+            binding, if a loop point does not convert to the type of the capture
+            field, or if an expanded capture does not convert to the capture class
+            (a `Meta` bound, a `Capture.__post_init__` rule, or a required field
+            left unset)
     """
 
     args, kws = _expansion_args(
@@ -143,11 +172,11 @@ def count_acquisitions(
     *,
     loop: bool = False,
 ) -> int:
-    """return the number of acquisitions that one run of `sweep` produces.
+    """return the number of acquisitions produced by one run of `sweep`.
 
-    Each capture of `repeat_captures` contributes `burst` acquisitions. A segment
-    dropped at run time under ``bursts.on_gap='skip'`` is still counted, so the
-    result is the upper bound of the acquisitions delivered.
+    Each capture returned by `repeat_captures` contributes `burst` acquisitions. A
+    segment dropped at run time under ``bursts.on_gap='skip'`` is counted, so the
+    count is an upper bound on the number of acquisitions delivered.
 
     Args:
         sweep: the sweep to expand, as `loop_captures`
@@ -174,30 +203,24 @@ def loop_capture_origins(
     only_fields: tuple[str, ...] | None = None,
     limit: int | None = None,
 ) -> frozendict[SC, CaptureOrigin]:
-    """map each capture of `loop_captures` to the origin of the capture in the sweep.
+    """map each capture returned by `loop_captures` to the origin of the capture.
 
     The arguments are those of `loop_captures`.
-
-    Captures that compare equal collapse onto the first origin. Equal captures arise
-    when a `List` repeats a value, when two loop points coerce to one value
-    (``'1e6'`` and ``1e6`` are one point), and when an `adjust_captures` fixed value
-    flattens the field that distinguished two `sweep.captures` entries.
 
     Returns:
         a `frozendict` from each distinct capture to the `CaptureOrigin` of the first
         occurrence of the capture, keyed in expansion order
 
     Raises:
-        msgspec.ValidationError: as `loop_captures`
-        TypeError: if an analysis loop point is unhashable after freezing
+        msgspec.ValidationError: if `loop_captures` raises for the same arguments
     """
     args, kws = _expansion_args(
         sweep, source_id, only_fields, limit, sweep.options.loop_only_nyquist
     )
     captures, origins = _expand_capture_loops_with_origins(*args, **kws)
 
-    # not frozendict(zip(...)), which keeps the last value for a repeated key; the
-    # first origin is the one to report
+    # setdefault keeps the first origin of a repeated capture, where
+    # frozendict(zip(...)) would keep the last
     first: dict[SC, CaptureOrigin] = {}
     for capture, origin in zip(captures, origins):
         first.setdefault(capture, origin)
@@ -211,7 +234,10 @@ def max_by_frequency(
     sweep_captures: tuple[structs.SoapyCapture, ...],
     loops: tuple[structs.LoopSpec, ...] = (),
 ) -> dict[types.Port, dict[types.CenterFrequency, Any]]:
-    """get the maximum value of a field across looped captures by center frequency"""
+    """return the maximum of `field` over the expanded captures.
+
+    The maximum is taken per port and center frequency.
+    """
 
     map = {}
     looped_captures = _expand_capture_loops_with_origins(
@@ -281,24 +307,11 @@ def _expansion_args(
     limit: int | None,
     loop_only_nyquist: bool,
 ) -> tuple[tuple, dict]:
-    """marshal `plan` into the arguments of `_expand_capture_loops_with_origins`.
+    """marshal `plan` into the arguments of `_expand_capture_loops_with_origins`."""
 
-    Args:
-        plan: the spec with the `captures`, `loops`, and `adjust_captures` to expand
-        source_id: as `loop_captures`
-        only_fields: as `loop_captures`
-        limit: as `loop_captures`
-        loop_only_nyquist: True drops each expanded capture with a finite
-            `analysis_bandwidth` above the capture `sample_rate`
-
-    Returns:
-        ``(args, kws)`` to splat into `_expand_capture_loops_with_origins`, with the
-        keys of `kws` in one fixed order
-    """
-
-    args = (plan.captures, plan.loops, plan.adjust_captures)
-    # lru_cache keys on keyword insertion order; one fixed order here keeps equal
-    # plans on one cache entry, so expanded captures stay identical, not just equal
+    args = (plan.captures, plan.loops, plan.capture_adjuster())
+    # lru_cache keys on keyword insertion order, so one fixed order maps equal plans
+    # to one cache entry and the expanded captures are identical, not just equal
     kws = {
         'source_id': source_id,
         'cls': _resolve_capture_cls(plan),
@@ -313,7 +326,7 @@ def _expansion_args(
 def _expand_capture_loops_with_origins(
     captures: tuple[SC, ...],
     loops: tuple[structs.LoopSpec, ...],
-    adjust: structs.AdjustCapturesType | None = None,
+    adjust: CaptureAdjuster | None = None,
     *,
     source_id: types.SourceID | None = None,
     cls: type[SC] | None = None,
@@ -323,15 +336,17 @@ def _expand_capture_loops_with_origins(
 ) -> tuple[tuple[SC, ...], tuple[CaptureOrigin, ...]]:
     """expand `loops` over `captures` into captures paired with the origin of each.
 
-    The precedence rules and the arguments are those of `loop_captures`. `cls` is
-    the capture class to instantiate, required when `captures` is empty.
+    The precedence rules and the other arguments are those of `loop_captures`.
+
+    Args:
+        cls: the capture class to instantiate; required when `captures` is empty
 
     Returns:
-        ``(captures, origins)`` of equal length, with each `CaptureOrigin.capture_index`
-        the position in the returned tuple after the `loop_only_nyquist` filter
+        ``(captures, origins)`` of equal length, in expansion order after the
+        `loop_only_nyquist` filter
 
     Raises:
-        SpecValidationError: as `loop_captures`
+        msgspec.ValidationError: as `loop_captures`
     """
     if len(captures) == 0 and len(loops) == 0:
         return (), ()
@@ -343,7 +358,7 @@ def _expand_capture_loops_with_origins(
     loop_points = _build_loop_points_dict(loops, cls, only_fields)
 
     if len(captures) == 0 and len(loop_points) == 0:
-        # no captures and no loop points: do not build a default capture
+        # a capture of field defaults is not built without captures or loop points
         return (), ()
 
     loop_starts = {k: v[0] for k, v in loop_points.items() if len(v) > 0}
@@ -365,24 +380,21 @@ def _expand_capture_loops_with_origins(
         loop_point = _merge_analysis_loops(point)
 
         if len(cdicts) > 0:
-            # merge into the specified captures, if any
             new = (_merge_capture_updates(defaults, c, loop_point) for c in cdicts)
         else:
-            # otherwise, instances are new captures
             new = [_merge_capture_updates(defaults, loop_point)]
 
         if adjust is not None:
-            # adjust_captures keys on the looped capture, so the loop point is
-            # applied before it; applying the loop point again last keeps a loop
-            # ahead of any adjustment
+            # `adjust.updates` reads the fields of the looped capture, so the loop
+            # point is applied before the updates. The loop point is applied again
+            # after the updates, so a field named in both a loop and an update is
+            # set to the loop value
             new = (
-                _merge_capture_updates(
-                    c, adjust_captures(c, adjust, source_id), loop_point
-                )
+                _merge_capture_updates(c, adjust.updates(c, source_id), loop_point)
                 for c in new
             )
 
-        # analysis loop points skip the coercion in _build_loop_points_dict and may
+        # analysis loop points are not coerced in _build_loop_points_dict and may
         # still be an unhashable list or dict from yaml
         frozen_point = frozendict({
             k: sa.specs.helpers.freeze(v) for k, v in point.items()
@@ -398,7 +410,6 @@ def _expand_capture_loops_with_origins(
         origins = origins[:limit]
 
     if len(result) == 0:
-        # there were no loops
         return (), ()
     else:
         try:
@@ -419,7 +430,9 @@ def _expand_capture_loops_with_origins(
         origins = [o for _, o in keep]
 
     # the position in the returned tuple is known only after the nyquist filter
-    numbered = tuple(o._replace(capture_index=i) for i, o in enumerate(origins))
+    numbered = tuple(
+        CaptureOrigin(i, o.spec_index, o.loop_points) for i, o in enumerate(origins)
+    )
 
     return expanded, numbered
 
@@ -430,18 +443,24 @@ def _build_loop_points_dict(
     capture_cls: type[SC],
     only_fields: tuple[str, ...] | None = None,
 ) -> _LoopPointsDict:
-    """map ``(isin, field)`` to the loop points, keeping only `only_fields` if given.
+    """map ``(isin, field)`` to the points of each loop in `loops`.
 
-    Capture loop points are coerced to the capture field type, and analysis loop
-    points are left as decoded. `only_fields` drops capture loops only.
+    Capture loop points are coerced to the capture field type, while analysis loop
+    points are left as decoded.
+
+    Args:
+        loops: the loops of the sweep, in declaration order
+        capture_cls: the capture class that declares the looped capture fields
+        only_fields: the field names of the capture loops to keep, beside every
+            analysis loop; None selects every capture loop
 
     Returns:
         the points of each loop with a `field`, in `loops` order, keyed by
         ``(loop.isin, loop.field)``; `repeat` loops are omitted
 
     Raises:
-        SpecValidationError: at ``$.loops`` for a capture loop over a field that
-            `capture_cls` does not declare, or at ``$.loops[i]`` for a point that
+        SpecValidationError: at ``$.loops`` for a capture loop over a field not
+            declared by `capture_cls`, or at ``$.loops[i]`` for a point that
             does not convert to the type of the field
     """
     loop_points: _LoopPointsDict = {}
@@ -489,11 +508,11 @@ def _build_loop_points_dict(
 def _locate_conversion_failure(
     values: Iterable[Any], element_type: Any
 ) -> tuple[int, msgspec.ValidationError] | None:
-    """find which element of a failed bulk `msgspec.convert` fails alone.
+    """return the first element of `values` not convertible to `element_type` alone.
 
     Returns:
-        ``(index, error)`` of the first element that fails to convert to
-        `element_type`, or None when no single element reproduces the failure
+        ``(index, error)`` of the first element that does not convert, or None when
+        no single element reproduces the failure of the bulk conversion
     """
     for index, value in enumerate(values):
         try:
@@ -514,9 +533,9 @@ def _loop_point_error(
     """build the error for the loop at ``$.loops[index]`` with unconvertible points.
 
     Returns:
-        a `SpecValidationError` for the first point that fails alone and the field
-        `name`, or one with the message of `ex` when no single point reproduces the
-        failure
+        a `SpecValidationError` naming the first point that does not convert alone
+        and the field `name`, or one with the message of `ex` when no single point
+        reproduces the failure
     """
     path = ('.loops', f'[{index}]')
     located = _locate_conversion_failure(points, field_type)
@@ -542,8 +561,8 @@ def _expanded_capture_error(
 
     Returns:
         a `SpecValidationError` at the locations `describe_capture_origin` gives for
-        the first capture that fails alone, or `ex` unchanged when no single
-        capture reproduces the failure
+        the first capture that does not convert alone, or `ex` unchanged when no
+        single capture reproduces the failure
     """
     located = _locate_conversion_failure(captures, capture_cls)
 
@@ -595,308 +614,6 @@ def _to_builtins(obj: Any) -> Any:
     return msgspec.to_builtins(obj, enc_hook=sa.specs.helpers._enc_hook)
 
 
-# %% adjust_captures
-
-
-def adjust_captures(
-    capture: Mapping[str, Any],
-    adjust_spec: structs.AdjustCapturesType,
-    source_id: types.SourceID | None,
-) -> dict[str, Any]:
-    """evaluate the field values"""
-
-    if not isinstance(capture, (dict, frozendict)):
-        raise TypeError(
-            f'Expected `capture` as a mapping, got `{type(capture).__name__}`'
-        )
-
-    fields = _get_capture_adjust_fields(adjust_spec, source_id)
-
-    ret = {}
-    key_lookup = ChainMap(ret, capture)  # type: ignore
-
-    def get_key(fields: str | tuple[str, ...], name: str):
-        if not isinstance(fields, tuple):
-            field = fields
-        elif len(fields) == 1:
-            field = fields[0]
-        else:
-            # a tuple key in lookup_spec
-            values = [get_key(f, name) for f in fields]
-            size = max(len(obj) if isinstance(obj, tuple) else 1 for obj in values)
-            values = (captures.ensure_tuple(v, size) for v in values)
-            return tuple(zip(*values))
-        try:
-            value = key_lookup.get(field)
-        except KeyError:
-            raise KeyError(f'no such key {field!r} for field {name!r}')
-        return value
-
-    def do_lookup(
-        lookup_spec: structs.CaptureRemap,
-        key,
-        field_default: str | structs.CaptureRemap | None,
-    ):
-        def lookup_one(k: Hashable) -> Any:
-            try:
-                return lookup_spec.lookup[k]
-            except KeyError:
-                if lookup_spec.default != msgspec.UNSET:
-                    return lookup_spec.default
-
-                if isinstance(field_default, structs.CaptureRemap):
-                    default = field_default.default
-                    required = field_default.required
-                else:
-                    default = msgspec.UNSET
-                    required = False
-
-                if default != msgspec.UNSET:
-                    return default
-                elif not lookup_spec.required or required:
-                    return msgspec.UNSET
-                else:
-                    raise SpecValidationError(
-                        f'Object missing a lookup entry for key `{k!r}`',
-                        (
-                            '.adjust_captures',
-                            f'[{source_id!r}]',
-                            f'.{field}',
-                            '.lookup',
-                        ),
-                    )
-
-        if isinstance(key, tuple) and len(key) > 1:
-            # per-port value in the capture: the field is a full-length tuple or
-            # absent, so an optional miss on any port omits the whole field
-            values = tuple(lookup_one(k) for k in key)
-            if any(v == msgspec.UNSET for v in values):
-                return msgspec.UNSET
-            return values
-        return lookup_one(key[0] if isinstance(key, tuple) else key)
-
-    defaults = adjust_spec.get('defaults', {})
-    default_fields = {
-        k: v for k, v in defaults.items() if isinstance(v, structs.CaptureRemap)
-    }
-    for field, lookup_spec in fields.items():
-        if not isinstance(lookup_spec, structs.CaptureRemap):
-            # no lookup - use value
-            ret[field] = lookup_spec
-            continue
-
-        key = get_key(lookup_spec.key, field)
-        v = do_lookup(lookup_spec, key, field_default=default_fields.get(field, None))
-        if v != msgspec.UNSET:
-            ret[field] = v
-
-    return ret
-
-
-@sa.util.lru_cache()
-def list_capture_adjustments(
-    sweep: structs.Sweep[Any, Any, SC, Any], source_id: str
-) -> dict[str, tuple[Any, ...]]:
-    """list the unique values of each adjusted capture field across the sweep.
-
-    The values are those of the expanded captures. A loop over an adjusted field
-    wins over the adjustment (see `loop_captures`), and the listing shows the loop
-    values in loop order. A `CaptureRemap` miss that leaves the field unset
-    contributes nothing for that capture.
-
-    Args:
-        sweep: the sweep with the `adjust_captures` block to list
-        source_id: hex id of the source; the block of that source applies on top of
-            ``'defaults'``
-
-    Returns:
-        the unique values of each adjusted field in first-seen order, keyed by
-        field name. Empty when `adjust_captures` touches no fields.
-    """
-    adjust = sweep.adjust_captures
-    adjusted_fields = tuple(_get_capture_adjust_fields(adjust, source_id))
-    lookup_fields = _list_capture_adjustments(adjust, source_id=source_id)
-    only_fields = adjusted_fields + lookup_fields
-
-    captures = loop_captures(sweep, only_fields=only_fields, source_id=source_id)
-    cdicts = cast(tuple[dict[str, Any], ...], _to_builtins(captures))
-    result: defaultdict[str, dict[Any, None]] = defaultdict(dict)
-
-    for capture, cdict in zip(captures, cdicts):
-        # `adjust_captures` decides which remaps resolved; the value itself comes
-        # from the capture so that a loop over the same field is reported correctly
-        resolved = adjust_captures(cdict, adjust, source_id=source_id)
-        for name in resolved:
-            result[name][getattr(capture, name)] = None
-
-    return {name: tuple(v.keys()) for name, v in result.items()}
-
-
-def _convert_label_lookup_keys(
-    sweep: structs.CapturePlan,
-) -> structs.AdjustCapturesType:
-    """coerce the `adjust_captures` lookup keys of `sweep` to the keyed field types.
-
-    Raises:
-        SpecValidationError: if a source key is neither ``'defaults'`` nor a hex id,
-            if a block is not a mapping, if a field is reserved or unknown for the
-            capture type, or if a lookup key does not convert to the type of the
-            keyed field
-    """
-
-    result = {}
-    capture_cls = captures.get_capture_type(type(sweep))
-
-    field_types = sa.specs.helpers.get_capture_field_types(capture_cls)
-    adjust_map = sweep.adjust_captures
-
-    cls_repr = sa.util.qualified_name(capture_cls)
-
-    for source_id, lookup_map in adjust_map.items():
-        at_source = ('.adjust_captures', f'[{source_id!r}]')
-
-        if not isinstance(lookup_map, (dict, frozendict)):
-            raise SpecValidationError(
-                'Expected `object` mapping capture field names to values', at_source
-            )
-
-        if source_id != 'defaults':
-            try:
-                bytes.fromhex(source_id)
-            except ValueError:
-                raise SpecValidationError(
-                    'Expected `defaults` or a hex source id', at_source
-                )
-
-        result[source_id] = {}
-        lookup_types = dict(field_types)
-        for field, v in lookup_map.items():
-            if field == 'port' or field in structs.Capture.__struct_fields__:
-                raise SpecValidationError(
-                    f'Object contains reserved capture field `{field}`', at_source
-                )
-            if field not in field_types:
-                raise SpecValidationError(
-                    f'Object contains unknown field `{field}` for capture type '
-                    f'`{cls_repr}`',
-                    at_source,
-                )
-            elif not isinstance(v, structs.CaptureRemap):
-                # defines a fixed value
-                result[source_id][field] = v
-                lookup_types[field] = str
-                continue
-            elif not isinstance(v.key, tuple):
-                # defines lookup on a single field
-                if v.key not in lookup_types:
-                    # prune refs with invalid lookups
-                    continue
-                    raise msgspec.ValidationError(
-                        f'no metadata capture lookup with key {v.key!r} in source {source_id!r}'
-                    )
-                key_type = lookup_types[v.key]
-            elif len(v.key) == 1:
-                key_type = lookup_types[v.key[0]]
-            elif all(kc in lookup_types for kc in v.key):
-                key_type = tuple[tuple(lookup_types[kc] for kc in v.key)]
-            else:
-                # prune refs with invalid lookups
-                continue
-                invalid = set(v.key) - set(lookup_types) - set(field_types)
-                raise msgspec.ValidationError(
-                    f'no such capture fields {invalid!r} for metadata field {field!r}'
-                )
-            lookup = {}
-            try:
-                for k, value in v.lookup.items():
-                    lookup_key = msgspec.convert(k, key_type, strict=False)
-                    lookup[lookup_key] = value
-            except msgspec.ValidationError as ex:
-                keys = captures.ensure_tuple(v.key)
-                names = ', '.join(f'`{k}`' for k in keys)
-                plural = 'fields' if len(keys) > 1 else 'field'
-                raise SpecValidationError(
-                    f'Expected lookup keys matching the type of capture '
-                    f'{plural} {names}',
-                    at_source + (f'.{field}', '.lookup'),
-                ) from ex
-
-            result[source_id][field] = structs.CaptureRemap(
-                key=v.key, lookup=lookup, default=v.default, required=v.required
-            )
-            lookup_types[field] = str
-
-    depth = sa.specs.helpers.inspect_freeze_depths(type(sweep))['adjust_captures']
-    fixed = msgspec.convert(result, structs.AdjustCapturesType, strict=False)
-    return sa.specs.helpers.freeze(fixed, depth)  # ty: ignore[invalid-return-type]
-
-
-@sa.util.lru_cache()
-def _get_capture_adjust_fields(
-    spec: structs.AdjustCapturesType, source_id: str | None
-) -> dict[str, str | structs.CaptureRemap | float | None]:
-    fields = {}
-    map = spec
-
-    # the globals spec may use the source-specific spec
-    for name, value in map.get('defaults', {}).items():
-        if name not in fields:
-            fields[name] = value
-
-    if isinstance(source_id, str):
-        source_fields = map.get(source_id, {})
-        fields.update(source_fields)
-
-    return fields
-
-
-@sa.util.lru_cache()
-def _get_capture_adjust_dependencies(
-    spec: structs.AdjustCapturesType, source_id: str | None
-) -> dict[str, str]:
-    adjust_specs = _get_capture_adjust_fields(spec, source_id)
-    deps = {}
-    for name, s in adjust_specs.items():
-        if not isinstance(s, structs.CaptureRemap):
-            continue
-        for k in captures.ensure_tuple(s.key):
-            deps.setdefault(k, name)
-    return deps
-
-
-def _get_source_capture_adjustments(
-    spec: structs.AdjustCapturesType,
-    source_id: str | None,
-) -> dict[str, Any]:
-    """get a map of capture adjustments that do not require lookups"""
-
-    ret = {}
-    fields = _get_capture_adjust_fields(spec, source_id)
-
-    for field, lookup_spec in fields.items():
-        if isinstance(lookup_spec, str):
-            ret[field] = lookup_spec
-
-    return ret
-
-
-@sa.util.lru_cache()
-def _list_capture_adjustments(
-    spec: structs.AdjustCapturesType, source_id: str | None
-) -> tuple[str, ...]:
-    ret = set()
-    fields = _get_capture_adjust_fields(spec, source_id)
-    for lookup_spec in fields.values():
-        if not isinstance(lookup_spec, structs.CaptureRemap):
-            continue
-
-        for name in captures.ensure_tuple(lookup_spec.key):
-            if name not in fields:
-                ret.add(name)
-
-    return tuple(ret)
-
-
 # %% describing captures
 
 
@@ -905,20 +622,12 @@ def describe_capture(
     capture: structs.Capture,
     fields: tuple[str, ...],
     *,
-    adjust_spec: structs.AdjustCapturesType | None = None,
-    source_id: structs.types.SourceID | None,
     join: str = ', ',
 ) -> str:
-    """generate a description of a capture"""
+    """return the `fields` of `capture` as ``name: value`` text joined by `join`."""
     diffs = []
 
-    if adjust_spec is not None:
-        deps = _get_capture_adjust_dependencies(adjust_spec, source_id)
-        use_fields = [deps.get(name, name) for name in fields]
-    else:
-        use_fields = fields
-
-    for name in use_fields:
+    for name in fields:
         desc = sa.labels.describe_field(capture, name, sep=': ')
         diffs.append(desc)
 
@@ -930,7 +639,7 @@ class LoopChoices:
     """the values of one loop of a sweep, with a text label for each value."""
 
     field: str
-    """the capture field or measurement parameter that the loop steps"""
+    """the capture field or measurement parameter that the loop varies"""
 
     isin: types.IsIn
     """``'capture'`` when `field` is a capture field, ``'analysis'`` when `field`
@@ -964,8 +673,8 @@ def plan_choices(
 ) -> PlanChoices:
     """list the capture entries and loop values of `sweep` as labeled choices.
 
-    The loop values are read from the origins that `loop_capture_origins` returns,
-    in expansion order. A loop that contributes no point to the expanded plan is
+    The loop values are read in expansion order from the origins returned by
+    `loop_capture_origins`. A loop that contributes no point to the expanded plan is
     listed with empty `values` and `labels`.
 
     Args:
@@ -1020,8 +729,8 @@ def select_plan(
         source_id: as `loop_captures`
         capture: the index into `sweep.captures` of the entry to keep; `None` keeps
             every entry
-        loops: the value to keep for each loop, keyed by ``(isin, field)``; a loop
-            absent from the mapping keeps every value, as does `None`
+        loops: the value to keep for each loop, keyed by ``(isin, field)``; every
+            value is kept for a loop absent from the mapping, and for `None`
 
     Returns:
         the matching captures of `loop_capture_origins`, in expansion order, or
@@ -1056,29 +765,34 @@ def describe_capture_origin(
     capture: structs.SensorCapture | Mapping[str, Any],
     origin: CaptureOrigin,
 ) -> tuple[str, ...]:
-    """locate an expanded capture in the sweep, as sibling paths for an error message.
+    """return the locations of an expanded capture in the sweep spec.
 
-    The loop point is rendered as one mapping in `loops` declaration order. A
-    `repeat` is rendered as the tag of the loop at pass 0. Capture field values are
-    those of `capture`, after coercion. Two loops that name the same field in
-    different `isin` blocks collapse onto one entry.
+    The return value has up to 2 location strings, in this order:
+
+    - ``'.loops: {...}'`` with the repr of the loop point dict, when the dict is not
+      empty;
+    - ``'.captures[i]'``, when `origin.spec_index` is the integer ``i``.
+
+    When `loops` holds a `Repeat`, the loop point dict has 1 entry with the loop tag
+    as the key and 0 as the value. The dict has 1 entry per loop with a point in
+    `origin`, with the field name as the key. The value for a capture loop is the
+    value of the field in `capture`, and the value for an analysis loop is the point
+    in `origin`. The entries are in `loops` order.
 
     Args:
         loops: the `loops` of the sweep, in declaration order
-        capture: the expanded capture, or the mapping the expansion assembled for a
-            capture that failed to convert to the capture class
-        origin: the origin `loop_capture_origins` recorded for `capture`
+        capture: the expanded capture, or the mapping assembled by the expansion
+            for a capture that failed to convert to the capture class
+        origin: the `CaptureOrigin` at the position of `capture` in the expansion
 
     Returns:
-        up to two locations for `SpecValidationError.at`: ``'.loops: {...}'`` when
-        any loop point survives in `origin`, then ``'.captures[i]'`` when the
-        capture came from a `captures:` entry
+        a tuple of 0, 1, or 2 location strings
     """
     points = {}
 
     for loop in loops:
         if loop.field is None:
-            # a Repeat is not expanded here, so only its first pass is ever validated
+            # a Repeat is not expanded here, so only the first pass is validated
             points[type(loop).__struct_config__.tag] = 0
         elif (loop.isin, loop.field) not in origin.loop_points:
             # dropped by only_fields

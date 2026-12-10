@@ -12,34 +12,49 @@ else:
     psutil = util.lazy_import('psutil')
 
 
+# `dynamic_range` (dB) is estimated from lab tests of the receiver
+@specs.tweak_soapy(
+    rx_enable_delay=0.35,
+    transient_holdoff_time=2e-3,
+    shared_internal_rx_lo=True,
+    share_stream_across_ports=True,
+    dynamic_range=74,
+    dynamic_range_bandwidth=100e6,
+)
 class Air7101BSourceSpec(specs.SoapySource, kw_only=True, frozen=True):
     master_clock_rate: specs.types.MasterClockRate = 125e6
     array_backend: specs.types.ArrayBackend = 'cupy'
     receive_retries: specs.types.ReceiveRetries = 3
 
-    rx_enable_delay = 0.35
-    transient_holdoff_time = 2e-3
-    stream_all_rx_ports = True
 
-
+# `dynamic_range` (dB) is estimated from lab tests of the receiver
+@specs.tweak_soapy(
+    rx_enable_delay=0.35,
+    transient_holdoff_time=2e-3,
+    shared_internal_rx_lo=True,
+    share_stream_across_ports=True,
+    dynamic_range=74,
+    dynamic_range_bandwidth=100e6,
+)
 class Air7201BSourceSpec(specs.SoapySource, kw_only=True, frozen=True):
     master_clock_rate: specs.types.MasterClockRate = 125e6
     array_backend: specs.types.ArrayBackend = 'cupy'
     receive_retries: specs.types.ReceiveRetries = 3
 
-    rx_enable_delay = 0.35
-    transient_holdoff_time = 2e-3
-    stream_all_rx_ports = True
 
-
+# `dynamic_range` (dB) is estimated from lab tests of the receiver
+@specs.tweak_soapy(
+    rx_enable_delay=1.4,
+    transient_holdoff_time=2e-3,
+    shared_internal_rx_lo=True,
+    share_stream_across_ports=True,
+    dynamic_range=74,
+    dynamic_range_bandwidth=100e6,
+)
 class Air8201BSourceSpec(specs.SoapySource, kw_only=True, frozen=True):
     master_clock_rate: specs.types.MasterClockRate = 125e6
     array_backend: specs.types.ArrayBackend = 'cupy'
     receive_retries: specs.types.ReceiveRetries = 3
-
-    rx_enable_delay = 1.4
-    transient_holdoff_time = 2e-3
-    stream_all_rx_ports = True
 
 
 class Airstack1Source(soapy.SoapySource):
@@ -59,11 +74,14 @@ class Airstack1Source(soapy.SoapySource):
     def _set_jesd_sysref_delay(self, value: int):
         """set the SYSREF delay of the FPGA JESD204B SYSREF handling register.
 
-        `value` is the delay (in core_clk cycles, 0 to 15) of the SYSREF
-        re-alignment of the LMFC counter, written to bits 11:8 of the register at
-        address ``0x0004_0010``. A nonzero delay moves the re-alignment away from the
-        LMFC rollover. The register must be written before the JESD204B bus is
+        A nonzero delay moves the re-alignment of the LMFC counter away from the LMFC
+        rollover. The register must be written before the JESD204B bus is
         synchronized.
+
+        Args:
+            value: the delay (in core_clk cycles, 0 to 15) of the SYSREF
+                re-alignment, written to bits 11:8 of the register at address
+                ``0x0004_0010``
 
         References:
             https://docs.deepwavedigital.com/Tutorials/8_triggered_signal_stream/#maintaining-fixed-delay-between-calibrations
@@ -102,7 +120,7 @@ class Airstack1Source(soapy.SoapySource):
         return eth0_mac
 
     def read_peripherals(self) -> dict[str, float]:
-        """returns the transceiver temperature in Celsius"""
+        """return the transceiver temperature (in °C), keyed by ``'transceiver'``"""
         assert self.device is not None
 
         return {'transceiver': self.device.readSensorFloat('xcvr_temp')}

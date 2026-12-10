@@ -13,15 +13,24 @@ import numpy as np
 import pytest
 from numeric_checks import assert_close, elementwise_rtol
 from soapy_factories import soapy_capture
-from sweep_strategies import air_sweep, make_delayed
+from sweep_strategies import (
+    SOURCE,
+    SOURCE_RATED,
+    air_sweep,
+    make_delayed,
+)
 from synthetic_sources import (
+    ANALYSIS,
     IQ_ONLY,
     SCALE_ONLY,
     SPECTROGRAM,
     mixed_rate_sweep,
+    outer_join,
     preset_capture,
     preset_sweep,
     spectrogram_frames,
+    toy_rows_reference,
+    toy_rows_sweep,
 )
 
 import striqt.analysis as sa
@@ -96,7 +105,7 @@ def test_from_delayed_one_row_per_port_with_split_fields():
 def test_from_delayed_attrs_hold_the_sweep_but_not_the_coordinates():
     ds = compute.from_delayed(two_port_run()[0])
     assert ds.attrs['sensor_binding'] == 'single_tone'
-    assert ds.attrs['loops'] == tuple(loop.to_dict() for loop in LOOPS)
+    assert ds.attrs['loops'] == [loop.to_dict() for loop in LOOPS]
     assert set(ds.attrs).isdisjoint(ds.coords)
 
 
@@ -167,7 +176,6 @@ def test_from_delayed_leaves_the_signal_trigger_out_of_the_coordinates():
     trigger = sa.Trigger(
         'cellular_5g_pss_sync',
         sa.specs.Cellular5GNPSSSync(subcarrier_spacing=30e3),
-        sa.registry,
     )
     info = ss.specs.AcquisitionInfo(signal_trigger=trigger, sweep_index=3)
     ds = compute.from_delayed(dataclasses.replace(two_port_run()[0], extra_coords=info))
@@ -192,8 +200,8 @@ def test_build_capture_coords_splits_tuple_fields_per_port():
 
 def test_build_capture_coords_carries_burst_and_burst_index():
     """`burst` is a capture field and `burst_index` an acquisition info field, so both
-    are ``capture`` coordinates. `burst` takes the `Meta` description of the field as
-    its ``standard_name``; `burst_index` has no `Meta` and no attrs."""
+    are ``capture`` coordinates. The ``standard_name`` attr of `burst` is the `Meta`
+    description of the field. `burst_index` has no `Meta` and no attrs."""
     capture = two_port_captures(burst=3)[0]
     info = ss.specs.AcquisitionInfo(burst_index=2)
     coords = datasets.build_capture_coords(capture, info, ())
@@ -215,7 +223,7 @@ def test_build_capture_coords_adds_an_analysis_loop_coordinate():
 @pytest.mark.xfail(
     strict=True,
     raises=AttributeError,
-    reason='AnalysisRegistry stores parameter_fields[name] = None when '
+    reason='the registration stores parameter_fields[name] = None when '
     'infer_coord_info rejects the field type (analysis/lib/register.py:401), and '
     '_coords_template then calls make_var(None) for an analysis loop over it '
     '(datasets.py:327)',
@@ -246,8 +254,8 @@ def test_concat_time_dim_places_the_frames_back_to_back():
     )
     assert first.sizes['spectrogram_time'] == frames
     assert first.sizes['capture'] == 2, 'one capture row per port'
-    # the synthetic tone is the same on both ports; offset the second row so that a
-    # join of the first row alone is distinguishable
+    # the synthetic tone is the same on both ports, so a join of the first row alone
+    # is distinguishable only with the second row offset
     first['spectrogram'].values[1] += 1
     second['spectrogram'].values[1] += 2
 
@@ -293,9 +301,9 @@ def burst_dataset(burst: int, segments=None):
 
 
 def test_get_looped_coords_adds_burst_index_only_with_bursts():
-    """a dataset of `burst=1` rows lists the loop fields alone; a dataset with any
-    `burst` above 1 appends `burst_index`, so the index over the loop fields and
-    `port` stays unique"""
+    """for a dataset of `burst=1` rows, the looped coords are the loop fields alone.
+    With any `burst` above 1, `burst_index` is appended, so the index over the loop
+    fields and `port` stays unique."""
     assert compute.get_looped_coords(burst_dataset(1)) == ['snr']
     assert compute.get_looped_coords(burst_dataset(2)) == ['snr', 'burst_index']
     assert compute.get_looped_coords(burst_dataset(2), include_repeats=True) == [
@@ -336,6 +344,20 @@ def test_unstack_dataset_forms_the_2x2_grid():
     assert unstacked.port.values.tolist() == [0, 1]
     # row 3 of the flat dataset is (capture 1, port 1)
     cell = unstacked.iq_waveform.sel(frequency_offset=OFFSETS[1], port=1)
+    assert np.array_equal(cell.values, ds.iq_waveform.values[3])
+
+
+def test_unstack_dataset_drops_the_sweep_index_from_the_capture_coordinates():
+    """an acquisition from a function source carries `sweep_index` and no
+    `sweep_start_time`, so `sweep_index` is the only sweep dimension of the dataset.
+    The data keep that dimension and the capture coordinates span the loop
+    dimensions alone."""
+    ds = full_run()
+    dims = ['sweep_index', 'frequency_offset', 'port']
+    unstacked = compute.unstack_dataset(ds, dims)
+    assert [unstacked.sizes[d] for d in dims] == [1, 2, 2]
+    assert unstacked.snr.dims == ('frequency_offset', 'port')
+    cell = unstacked.iq_waveform.sel(sweep_index=0, frequency_offset=OFFSETS[1], port=1)
     assert np.array_equal(cell.values, ds.iq_waveform.values[3])
 
 
@@ -384,7 +406,8 @@ def test_check_coord_indexes_warns_on_old_xarray(monkeypatch, caplog):
 
 def test_drop_conflicts_keeps_agreeing_keys_and_drops_differing_ones():
     """the ``combine_attrs='drop_conflicts'`` rule of `xarray.concat`: a key in one
-    mapping is kept, equal values are kept, differing values are dropped for good"""
+    mapping is kept, equal values are kept, differing values are dropped and stay
+    dropped"""
     merged = datasets.drop_conflicts([
         {'a': 1, 'b': [1, 2], 'c': 'x'},
         {'a': 1, 'b': [1, 2], 'd': 4},
@@ -396,16 +419,14 @@ def test_drop_conflicts_keeps_agreeing_keys_and_drops_differing_ones():
 @functools.lru_cache
 def mixed_rate_reference():
     """the outer-join concatenation that the production sink writes for `mixed_rate_sweep`"""
-    import xarray as xr
-
     sweep = mixed_rate_sweep()
-    results = [compute.from_delayed(dd) for dd in delayed_results(sweep)]
-    return xr.concat(results, 'capture', join='outer', combine_attrs='drop_conflicts')
+    return outer_join([compute.from_delayed(dd) for dd in delayed_results(sweep)])
 
 
 def test_sweep_template_matches_the_outer_join_geometry(subtests):
-    """without IQ, the template has the union grids, coordinate values and attrs, and
-    the spec attrs of `xarray.concat(join='outer', combine_attrs='drop_conflicts')`"""
+    """before any acquisition, the template has the union grids, coordinate values and
+    attrs, and the spec attrs of
+    ``xarray.concat(join='outer', combine_attrs='drop_conflicts')``"""
     sweep = mixed_rate_sweep()
     ref = mixed_rate_reference()
     delayed = delayed_results(sweep)
@@ -422,6 +443,9 @@ def test_sweep_template_matches_the_outer_join_geometry(subtests):
             assert template[name].shape[1:] == ref[name].shape[1:]
             assert template[name].dtype == ref[name].dtype
             for dim in ref[name].dims[1:]:
+                assert (dim in template.coords) == (dim in ref.coords)
+                if dim not in ref.coords:
+                    continue
                 assert np.array_equal(template[dim].values, ref[dim].values)
                 assert dict(template[dim].attrs) == dict(ref[dim].attrs)
             # the attrs that a measurement body returns are known only with data
@@ -473,8 +497,8 @@ def test_sweep_template_attrs_hold_the_shared_capture_fields_and_the_given_attrs
 
 
 def test_sweep_template_power_units_follow_the_source():
-    """a full-scale source labels the template in the FS family: the dB and amplitude
-    forms are kept, and non-power units are untouched"""
+    """with a full-scale source, the power units of the template are in the FS family:
+    the dB and amplitude forms follow, and non-power units are unchanged"""
     template, *_ = datasets.sweep_template(
         mixed_rate_sweep(), 'x', ss.specs.AcquisitionInfo, attrs={}, power_units='FS'
     )
@@ -485,8 +509,7 @@ def test_sweep_template_power_units_follow_the_source():
 
 
 def test_sweep_template_requires_the_power_units():
-    """a template allocated without the family of the source would label an
-    uncalibrated sweep in mW"""
+    """`power_units` is a required keyword of `sweep_template`"""
     with pytest.raises(TypeError):
         datasets.sweep_template(
             mixed_rate_sweep(), 'x', ss.specs.AcquisitionInfo, attrs={}
@@ -494,8 +517,8 @@ def test_sweep_template_requires_the_power_units():
 
 
 def test_row_index_and_scatter_rows_reproduce_the_outer_join_fill():
-    """a capture's rows land where `xarray.align(join='outer')` puts them, with NaN
-    where the capture has no value"""
+    """the rows of a capture fall at the positions of ``xarray.align(join='outer')``,
+    with NaN where the capture has no value"""
     sweep = mixed_rate_sweep()
     ref = mixed_rate_reference()
     _, grids, *_ = datasets.sweep_template(
@@ -544,6 +567,88 @@ def test_row_index_rejects_a_value_off_the_grid():
     capture = sweep.captures[0]
     with pytest.raises(ValueError):
         datasets.row_index(off_grid, capture, sweep.analysis.power_spectral_density)
+
+
+@pytest.mark.parametrize(
+    ('durations', 'mixed', 'bins', 'length'),
+    [((1e-3, 1e-3), False, [0, 1], 3), ((1e-3, 2e-3), True, [0, 1, 2], 6)],
+    ids=['equal_lengths', 'differing_lengths'],
+)
+def test_sweep_template_gives_a_length_only_dim_the_longest_length(
+    isolated_analysis_registry, isolated_bindings, durations, mixed, bins, length
+):
+    sweep = toy_rows_sweep(durations)
+    template, grids, *_ = datasets.sweep_template(
+        sweep, 'x', ss.specs.AcquisitionInfo, attrs={}, power_units='mW'
+    )
+    grid = grids['toy_rows']
+
+    assert grid.mixed is mixed
+    assert grid.dims == ('toy_bin', 'toy_sample')
+    assert grid.shape == (len(bins), length)
+    assert set(grid.coords) == set(grid.coord_attrs) == {'toy_bin'}
+    assert grid.dtype == np.dtype('float32')
+    assert template.toy_rows.dims == ('capture', 'toy_bin', 'toy_sample')
+    assert template.toy_rows.shape == (0, len(bins), length)
+    assert template.toy_bin.values.tolist() == bins
+    assert 'toy_sample' not in template.variables
+
+
+def test_row_index_and_scatter_rows_fill_the_tail_of_a_length_only_dim(
+    isolated_analysis_registry, isolated_bindings
+):
+    sweep = toy_rows_sweep((1e-3, 2e-3))
+    _, grids, *_ = datasets.sweep_template(
+        sweep, 'x', ss.specs.AcquisitionInfo, attrs={}, power_units='mW'
+    )
+    grid = grids['toy_rows']
+
+    for duration_ms, dd in zip((1, 2), delayed_results(sweep)):
+        index = datasets.row_index(grid, dd.capture, sweep.analysis.toy_rows)
+        block = datasets.scatter_rows(grid, dd.delayed['toy_rows'].result, index)
+        np.testing.assert_array_equal(
+            block, toy_rows_reference(duration_ms, grid.shape)
+        )
+    assert isinstance(index[1], slice)
+
+
+def test_sweep_template_rejects_a_length_only_dim_shared_at_2_lengths(
+    isolated_analysis_registry, isolated_bindings
+):
+    sweep = toy_rows_sweep((1e-3,), twin_rate=4000.0)
+    with pytest.raises(ValueError, match='toy_sample'):
+        datasets.sweep_template(
+            sweep, 'x', ss.specs.AcquisitionInfo, attrs={}, power_units='mW'
+        )
+
+
+ROUNDING_CASES = {
+    'class_dynamic_range': (SOURCE_RATED, {}, ['iq_waveform']),
+    'class_dynamic_range_margin_disabled': (
+        SOURCE_RATED,
+        {'resolution_margin': None},
+        [],
+    ),
+    'no_resolution': (SOURCE, {}, []),
+}
+
+
+@pytest.mark.parametrize(
+    ('source', 'iq_kws', 'encoded'), ROUNDING_CASES.values(), ids=list(ROUNDING_CASES)
+)
+def test_sweep_template_encodes_only_a_rounded_output(source, iq_kws, encoded):
+    analysis = ANALYSIS.replace(iq_waveform=sa.specs.IQWaveform(**iq_kws))
+    capture = preset_capture('single_tone', **SCALE_ONLY)
+    sweep = preset_sweep('single_tone', [capture], analysis=analysis, source=source)
+
+    template, _, encoding, _ = datasets.sweep_template(
+        sweep, 'x', ss.specs.AcquisitionInfo, attrs={}, power_units='mW'
+    )
+
+    assert len(template.data_vars) == 3
+    assert [name for name in encoding if name in template.data_vars] == encoded
+    for name in encoded:
+        assert encoding[name] == sa.lib.io.bitshuffle_encoding()
 
 
 # %% capture_coord_storage

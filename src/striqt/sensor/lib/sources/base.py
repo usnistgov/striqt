@@ -23,14 +23,14 @@ class ReceiveStreamError(IOError):
 
 
 class AcquisitionOverrunError(RuntimeError):
-    """a burst segment had no free slot in the acquisition queue under
+    """the acquisition queue has no free slot for a burst segment under
     ``bursts.on_gap='except'``."""
 
 
 def acquisition_info_cls(
     source_cls: type[SourceBackend[Any, Any]] | None,
 ) -> type[specs.AcquisitionInfo]:
-    """return the `AcquisitionInfo` subclass that `source_cls` produces.
+    """return the `AcquisitionInfo` subclass produced by `source_cls`.
 
     Args:
         source_cls: a source backend class, or `None`
@@ -106,15 +106,15 @@ class NoSource(SourceBackend[specs.NoSource, specs.SensorCapture]):
 class VirtualSource(SourceBackend[SS, SC]):
     """a source that reads samples from `get_waveform` on a synthetic time base.
 
-    The time base is 0 at the first `arm`, and `_sync_time_ns` is the time of
-    corrected sample 0 of the armed capture. A re-arm continues the time base: the
-    first sample read after `arm` is stamped at the end time of the samples read
-    before the re-arm.
+    The time base is 0 at corrected sample 0 of the first armed capture. A re-arm
+    continues the time base: the first sample read after `arm` is stamped at the end
+    time of the samples read before the re-arm.
     """
 
     setup_spec: SS
     _samples_elapsed = 0
     _sync_time_ns = 0
+    """the time (in ns) of corrected sample 0 of the armed capture"""
     _stream_end_ns = 0
     _origin_pending = False
     _overlaps: tuple[int, int] = (0, 0)
@@ -143,8 +143,8 @@ class VirtualSource(SourceBackend[SS, SC]):
         """return `count` samples of `port` starting at source sample `start_index`.
 
         Index 0 is the first sample of the corrected capture, and negative indices
-        are the lead-overlap pre-roll that conditioning trims. A source with no
-        samples before index 0 fills the pre-roll with zeros.
+        are in the lead-overlap pre-roll. A source with no samples before index 0
+        fills the pre-roll with zeros.
 
         Args:
             count: the number of samples, at the source sample rate

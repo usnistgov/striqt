@@ -49,11 +49,25 @@ def share_thread_interrupts():
         _cancel_threads.clear()
 
 
-def cancel_threads():
+def cancel_threads() -> None:
+    """request that each worker thread stop at its next interrupt check.
+
+    `propagate_thread_interrupts` does not raise in the main thread, so the request
+    does not end a sweep iterated in the main thread. The request is cleared on exit
+    from the enclosing `share_thread_interrupts` context.
+    """
     _cancel_threads.set()
 
 
-def propagate_thread_interrupts():
+def propagate_thread_interrupts() -> None:
+    """raise `ThreadInterruptRequest` in a worker thread after `cancel_threads`.
+
+    A call in the main thread returns without raising.
+
+    Raises:
+        ThreadInterruptRequest: in a worker thread, while a request from
+            `cancel_threads` is set
+    """
     if threading.current_thread() == threading.main_thread():
         return
 
@@ -75,8 +89,8 @@ class ExceptionStack:
     """context manager that collects the exceptions raised in `defer` blocks.
 
     The collected exceptions are raised by `handle`, on exit from the context, and
-    on garbage collection. With `cancel_on_except`, an exception in a `defer` block
-    also calls `cancel_threads`.
+    on garbage collection. With `cancel_on_except`, `cancel_threads` runs on each
+    exception in a `defer` block.
     """
 
     def __init__(self, group_label: str | None = None, cancel_on_except: bool = False):
@@ -318,6 +332,21 @@ def log_verbosity(verbose: int = 0):
         sa.util.show_messages(sa.util.PERFORMANCE_DETAIL, logger_names=names)
     else:
         sa.util.show_messages(logging.DEBUG, logger_names=names)
+
+
+def log_record(name_suffix: str, level: int, msg: str, **fields: Any) -> None:
+    """log `msg` at `level` on the ``striqt.<name_suffix>`` logger with `fields` as
+    attributes of the record.
+
+    The capture fields of the logger adapter (`capture_index`, `capture_progress`)
+    stay on the record. Nothing is logged when `level` is disabled.
+    """
+    logger = sa.util.get_logger(name_suffix)
+    if not logger.isEnabledFor(level):
+        return
+    extra = dict(logger.extra) if isinstance(logger.extra, dict) else {}
+    extra.update(fields)
+    logger.logger.log(level, msg, extra=extra)
 
 
 @contextlib.contextmanager

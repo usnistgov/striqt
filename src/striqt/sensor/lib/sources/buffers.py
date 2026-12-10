@@ -27,13 +27,11 @@ class ReceiveBuffers(typing.Generic[SC]):
     carryover_samples: np.ndarray | None
     start_time_ns: int | None
     buffers: list
-    extra: np.ndarray | None
     _hold_buffer_swap = False
 
     def __init__(self, controller: Controller):
         self.controller = controller
         self.buffers = [None, None]
-        self.extra = None
         self.clear()
 
     def apply(self, samples: np.ndarray) -> tuple[int | None, int]:
@@ -47,7 +45,7 @@ class ReceiveBuffers(typing.Generic[SC]):
             and the number of carried-over samples, 0 without a stash
 
         Raises:
-            ValueError: a stash is present without its timestamp
+            ValueError: if a stash is present without its timestamp
         """
         if self.start_time_ns is None and self.carryover_samples is not None:
             raise ValueError(
@@ -70,31 +68,37 @@ class ReceiveBuffers(typing.Generic[SC]):
         *,
         include_holdoff: bool = True,
     ) -> tuple[np.ndarray, list[np.ndarray]]:
-        """swap the buffers and return the next one, reallocated when too small.
+        """return the receive buffer for the next read of `capture`.
+
+        The 2 buffers are swapped unless `skip_next_buffer_swap` was called after the
+        previous call. After the swap, the first buffer is returned when it has one
+        row per port of `capture` and at least the read count of columns. Otherwise
+        a buffer is allocated.
 
         Args:
-            capture: the armed capture, which sets the port count and the read count
-            overlaps: the ``(lead, tail)`` overlap in source samples
-            include_holdoff: True sizes the buffer for the transient and strobe
-                holdoff ahead of the record; False sizes it for the record and
-                overlaps alone, as a burst segment that continues the stream reads
+            capture: the armed capture, with one buffer row per entry of `port`
+            overlaps: ``(lead, tail)`` source samples added to the read count
+            include_holdoff: with True, the transient and strobe holdoff are added
+                to the read count
 
         Returns:
-            the buffer with shape (ports, count) and the per-port stream views
+            the complex64 buffer with one row per port and at least the read count
+            of columns, and a list with one view of each row in the transport
+            dtype, in the order of ``capture.port``
         """
 
         if not self._hold_buffer_swap:
             self.buffers = [self.buffers[1], self.buffers[0]]
-        self.buffers[0], ret, self.extra = _alloc_empty_iq(
+        samples, stream_buffers = _alloc_empty_iq(
             self.controller,
             capture,
             self.buffers[0],
             overlaps=overlaps,
             include_holdoff=include_holdoff,
-            prior_extra=self.extra,
         )
+        self.buffers[0] = samples
         self._hold_buffer_swap = False
-        return ret
+        return samples, stream_buffers
 
     def skip_next_buffer_swap(self):
         self._hold_buffer_swap = True
@@ -145,7 +149,6 @@ class ReceiveBuffers(typing.Generic[SC]):
     def __del__(self):
         self.clear()
         self.buffers = [None, None]
-        self.extra = None
 
 
 def get_array_namespace(array_backend: specs.types.ArrayBackend) -> types.ModuleType:
@@ -194,7 +197,7 @@ def get_read_count(
 
     if include_holdoff:
         # pad the buffer for triggering and transient holdoff
-        tholdoff = setup.transient_holdoff_time or 0
+        tholdoff = setup.tweaks.transient_holdoff_time or 0
         tstrobe = 2 * (setup.trigger_strobe or 0)
         samples_in += ceil(sample_rate * (tholdoff + tstrobe))
 
@@ -209,23 +212,22 @@ def _alloc_empty_iq(
     overlaps: tuple[int, int] = (0, 0),
     *,
     include_holdoff: bool = True,
-    prior_extra: np.ndarray | None = None,
-) -> tuple[np.ndarray, tuple[np.ndarray, list[np.ndarray]], np.ndarray | None]:
-    """allocate a buffer of IQ return values, or reuse `prior` when it is large enough.
+) -> tuple[np.ndarray, list[np.ndarray]]:
+    """return a receive buffer for `capture`.
 
     Args:
         controller: the controller with the armed capture and the source spec
-        capture: the capture that sets the port rows
-        prior: a buffer to reuse when it has one row per port and at least the read
-            count of columns
-        overlaps: the ``(lead, tail)`` overlap in source samples
-        include_holdoff: True adds the transient and strobe holdoff to the read count
-        prior_extra: a throwaway buffer to reuse for the RX ports outside the capture
-            when it is at least the read count in the transport dtype
+        capture: the capture with one buffer row per entry of `port`
+        prior: a buffer that is returned when it has one row per port and at least
+            the read count of columns; None selects a new buffer
+        overlaps: ``(lead, tail)`` source samples added to the read count
+        include_holdoff: with True, the transient and strobe holdoff are added to
+            the read count
 
     Returns:
-        The buffer, the ``(samples, buffers)`` pair for streaming, and the throwaway
-        buffer for the RX ports outside the capture (None when none is streamed).
+        the complex64 buffer with one row per port and at least the read count of
+        columns, and a list with one view of each row in the transport dtype, in
+        the order of ``capture.port``
     """
     count = get_read_count(
         controller.capture_spec,
@@ -245,53 +247,18 @@ def _alloc_empty_iq(
         empty = np.empty
 
     buf_dtype = np.dtype(controller.source_spec.transport_dtype)
-
-    # fast reinterpretation between dtypes requires the waveform to be in the last axis
-    # ports = capture.port
-    if isinstance(capture.port, tuple):
-        ports = tuple(capture.port)
-    else:
-        ports = (capture.port,)
+    ports = specs.captures.ensure_tuple(capture.port)
 
     # every row of a reused buffer is returned, but only a slice of its columns
     if prior is None or prior.shape[0] != len(ports) or prior.shape[1] < count:
-        all_samples = empty((len(ports), count), dtype=np.complex64)
-        samples = all_samples
+        samples = empty((len(ports), count), dtype=np.complex64)
     else:
-        samples = all_samples = prior
+        samples = prior
 
-    # the channel buffers that the stream fills. Under `stream_all_rx_ports`, ports
-    # outside the capture point at a throwaway buffer
-    num_rx_ports = controller.source_info.min_port_count(len(ports))
-    if controller.source_spec.stream_all_rx_ports and len(ports) != num_rx_ports:
-        if controller.source_spec.transport_dtype == 'complex64':
-            # a throwaway buffer for samples that won't be returned
-            extra_count = count
-        else:
-            extra_count = 2 * count
+    # `ndarray.view` with another itemsize requires the IQ samples along the last axis
+    buffers = [cast(np.ndarray, row.view(buf_dtype)) for row in samples]
 
-        if (
-            prior_extra is None
-            or prior_extra.dtype != buf_dtype
-            or prior_extra.size < extra_count
-        ):
-            extra = empty(extra_count, dtype=buf_dtype)
-        else:
-            extra = prior_extra
-    else:
-        extra = None
-
-    buffers = []
-    i = 0
-    for channel in range(num_rx_ports):
-        if channel in ports:
-            buffers.append(cast(np.ndarray, samples[i].view(buf_dtype)))
-            i += 1
-        elif controller.source_spec.stream_all_rx_ports:
-            assert extra is not None
-            buffers.append(extra)
-
-    return all_samples, (samples, buffers), extra
+    return samples, buffers
 
 
 def find_trigger_holdoff(
@@ -310,7 +277,7 @@ def find_trigger_holdoff(
     # a rearm leaves no carryover samples and requires the transient holdoff
     if buffers.start_time_ns is None:
         min_holdoff = min_holdoff + round(
-            source_spec.transient_holdoff_time * sample_rate
+            source_spec.tweaks.transient_holdoff_time * sample_rate
         )
 
     trigger_strobe = source_spec.trigger_strobe
@@ -336,19 +303,19 @@ def find_trigger_holdoff(
 def cast_iq(
     spec: specs.Source, buffer: Array, acquired_count: int, *, start: int = 0
 ) -> Array:
-    """return `acquired_count` samples per port of `buffer` from column `start` as complex64.
+    """copy `acquired_count` complex64 samples per port from sample `start` of `buffer`.
 
-    The result is a copy, and the receive buffer is free for the next read when the
-    call returns. The columns of `buffer` outside the span contribute nothing to the
-    copy.
+    The return value is a copy, so the receive buffer is free for the next read when
+    the call returns.
 
     Args:
-        spec: the source spec, for `transport_dtype` and `array_backend`
+        spec: the source spec; `transport_dtype` selects the int16 cast and
+            `array_backend` selects the namespace of the return value
         buffer: the receive buffer with shape (ports, width) of complex64 slots;
             under an int16 transport the interleaved (I, Q) pairs occupy the head
             of each row
         acquired_count: the number of complex samples per port to keep
-        start: the first complex sample of each port to keep
+        start: the index of the first complex sample kept from each port
 
     Returns:
         a C-contiguous complex64 array with shape (ports, acquired_count) in the
@@ -378,8 +345,8 @@ def cast_iq(
         assert xp is not None, ImportError('cupy is not installed')
         out = xp.empty((ports, acquired_count), dtype='complex64')
         sw.arrays.pinned_array_as_cupy(src, out=out)
-        # the H2D copy is asynchronous, and the next segment of a burst reads into
-        # the same pinned buffer 2 acquisitions later
+        # the asynchronous H2D copy must complete before a later read fills the same
+        # pinned buffer
         xp.cuda.get_current_stream().synchronize()
         if dtype_in.kind == 'i':
             # the int16 pairs are at the head of each row of `out`, and the widening

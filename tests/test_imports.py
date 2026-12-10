@@ -13,9 +13,30 @@ LAZY_IMPORT_CHECK = textwrap.dedent(
     import striqt.waveform
     import striqt.analysis
     import striqt.sensor
+    import numpy as np
+
+    class ToySpec(striqt.analysis.specs.Analysis, frozen=True, kw_only=True):
+        pass
+
+    @striqt.analysis.register.dimension
+    def toy_dim(capture, spec):
+        return 2
+
+    @striqt.analysis.register.measurement(
+        ToySpec,
+        dtype='float32',
+        standard_name='Toy',
+        long_name='Toy',
+        coord_factories=[toy_dim],
+    )
+    def toy(iq, capture, **kwargs):
+        return np.zeros((1, 2), dtype='float32')
+
+    capture = striqt.analysis.specs.Capture(duration=1e-4, sample_rate=1e6)
+    toy(np.zeros((1, 100), dtype='complex64'), capture, as_xarray='delayed')
 
     # zarr is not checked because some pytest plugins reify it
-    names = ('scipy', 'xarray', 'pandas', 'dask', 'dask.array')
+    names = ('scipy', 'xarray', 'pandas', 'ruamel.yaml', 'dask', 'dask.array')
     print(json.dumps({n: repr(type(sys.modules.get(n))) if n in sys.modules else None for n in names}))
     """
 )
@@ -65,7 +86,7 @@ def assert_absent(subtests, types: dict, names):
 
 def test_lazy_import(subtests):
     types = module_types_in_fresh_interpreter(LAZY_IMPORT_CHECK)
-    assert_lazy(subtests, types, ('scipy', 'xarray', 'pandas'))
+    assert_lazy(subtests, types, ('scipy', 'xarray', 'pandas', 'ruamel.yaml'))
     assert_absent(subtests, types, ('dask', 'dask.array'))
 
 

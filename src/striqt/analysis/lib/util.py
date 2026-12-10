@@ -93,14 +93,17 @@ def show_messages(
     colors: bool | None = None,
     logger_names: tuple[str, ...] | Literal['all'] = 'all',
 ):
-    """filters logging messages displayed to the console by importance
+    """set the level of each striqt logger and write its records to `sys.stderr`.
 
-    Arguments:
-        minimum_level: logging level threshold for display (or None to disable)
-        colors: whether to colorize the message output, or None to select automatically
+    Each call removes the stream handler that an earlier call attached to the logger.
 
-    Returns:
-        None
+    Args:
+        level: the lowest `logging` level written to the stream; None selects a
+            logger level of `logging.CRITICAL` without a stream handler
+        colors: True selects ANSI color codes in the output; None selects color codes
+            when `sys.stderr` is a terminal
+        logger_names: the name of each logger after the ``striqt.`` prefix; ``'all'``
+            selects every `StriqtLogger` instance
     """
 
     if logger_names == 'all':
@@ -148,7 +151,7 @@ class StageRecord:
     """the timing of one pass through a `stage` block"""
 
     name: str
-    """the `stage` name"""
+    """the label given to the `stage` block at construction"""
     start: float
     """the `time.perf_counter` reading (in s) at entry"""
     elapsed: float
@@ -459,13 +462,14 @@ def elementwise_atol(tolerance: specs.Tolerance, expected_dB: ArrayLike) -> np.n
 
     The tolerance of an element grows with the depth of the element below the peak
     of `expected_dB`. At the peak the tolerance is `tolerance.on_peak.peak`. Below
-    the peak the tolerance follows `sw.power_analysis.off_peak_dB_tolerance` and
-    reaches +inf at a depth of `off_peak_dBc.peak`. Without `off_peak_dBc`, the
-    tolerance is `on_peak.peak` at every element.
+    the peak the tolerance follows
+    `striqt.waveform.power_analysis.off_peak_dB_tolerance` and reaches +inf at a
+    depth of `off_peak_dBc.peak`. Without `off_peak_dBc`, the tolerance is
+    `on_peak.peak` at every element.
 
     Args:
-        tolerance: the budget; `on_peak.peak` and `off_peak_dBc` are read
-        expected_dB: the expected output values, in dB; the nanmax is the peak
+        tolerance: the budget, of which `on_peak.peak` and `off_peak_dBc` are read
+        expected_dB: the expected output values, in dB, with the nanmax as the peak
 
     Returns:
         a float64 numpy array of the shape of `expected_dB`, in dB: no element is

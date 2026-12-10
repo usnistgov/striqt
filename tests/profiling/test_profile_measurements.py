@@ -32,6 +32,7 @@ from profiling_tools import (
 
 import striqt.analysis as sa
 import striqt.sensor as ss
+from striqt.analysis.lib import register
 
 pytestmark = pytest.mark.benchmark(group='measurements', timer=sync_perf_counter)
 
@@ -56,10 +57,8 @@ def evaluate(
     iq = ss.lib.compute.attach_corrections(
         raw, signal_trigger=setup.trigger, overwrite_x=True
     )
-    options = sa.EvaluationOptions(
-        as_xarray='delayed', registry=sa.registry, block_each=True
-    )
-    with sa.registry.cache_context(setup.capture, None):
+    options = sa.EvaluationOptions(as_xarray='delayed', block_each=True)
+    with register.cache_context(setup.capture, None):
         results = sa.analyze_by_spec(iq, analysis, setup.capture, options)
     device_synchronize()
     return dict(results)

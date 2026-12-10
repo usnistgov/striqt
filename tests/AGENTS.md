@@ -40,6 +40,10 @@ repository.
   or "whose", no `striqt.<pkg>.lib` path in a public docstring) and the registry
   docstring checks (sentence-case `long_name`, the `Output:` section, a docstring on
   every coordinate factory) by `tests/test_docstrings.py`, which has no baseline.
+- **The documentation site** is gated by `tests/test_cli_help.py` (every console script
+  carries a description) and `tests/test_gen_api.py` (the committed `docs/api/**/*.md`
+  pages equal the output of `docs/gen_api.py`, so a public name added to a namespace
+  fails until `pixi run -e doc docs-api` is rerun).
 - The downstream project's patterns are reproduced by `tests/sensor/sweeps/src/extensions.py`
   and the `site*` sweep directories; the papers the cyclic-power and sync tests derive their
   expectations from are under `_training_material/papers/` (untracked; locate with a search).
@@ -189,10 +193,17 @@ the other three duplicate `parametrize`, `subtests` and `monkeypatch`.
 `tests/xfail-audit.md` is the registry of strict xfails. An entry gives the node id, the
 mechanism with file and line, why the test's expectation is the right one, the impact tier,
 and the fix with its difficulty; its numbered items are stable identifiers, and a suite-state
-paragraph records the `passed/skipped/xfailed` counts of each pass. `reason=` names the
+paragraph records the `passed/skipped/xfailed` counts of the latest pass. The record of a
+fixed item is the commit that removed its marker, and the ledger keeps no entry for it. `reason=` names the
 mechanism and stays verbatim once written. A fix turns the xfail into an unexpected pass:
 remove the marker and retire the item in the same change, and update the item when a rename
 or fold changes a node id it names. A run with any xpass is a failed run.
+
+An item whose code is scheduled for removal has the disposition "not planned": it keeps its
+strict xfail and its section, is listed in the ledger's "Not planned" table and section in
+place of the priority ranking, and is retired by the commit that removes the code, not by a
+fix. Do not fix a not-planned item or propose its fix; the `adjust_captures` remap items in
+`tests/sensor/test_sensor_actions_legacy.py` are the current set.
 
 ## Verifying a test change
 

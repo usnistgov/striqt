@@ -2,7 +2,7 @@
 
 Each binding is a `Controller` subclass paired with a tagged action spec class that
 `msgspec.defstruct` builds. The registry of bindings and the tagged union of the
-bound spec classes are module-global. A registered key binds once per process.
+bound spec classes are module-global. A key is registered once per process.
 """
 
 from __future__ import annotations as __
@@ -21,7 +21,6 @@ from typing import (
 
 import msgspec
 
-import striqt.analysis as sa
 from striqt.analysis.lib.register import check_group_registered
 
 from .. import specs
@@ -44,9 +43,9 @@ class Sensor(Generic[SS, SP, SC]):
 
     source_cls: type[SourceBackend[SS, SC]]
     """the source backend class instantiated from the `source` block of a spec"""
-    sweep_spec_cls: type[specs.ActionSpec[SS, SP, Any]] = specs.Sweep
-    """the action spec type to bind; at the default of `specs.Sweep`, `Schema.action`
-    selects the type"""
+    sweep_spec_cls: type[specs.ActionSpec[SS, SP, Any]] = specs.ActionSpec
+    """the action spec type to bind; the default `specs.ActionSpec` selects
+    `Schema.action`, or `LegacySweep` when `Schema.action` is None"""
     peripherals_cls: type[Peripherals[SP, SC] | NoPeripherals[SP, SC]] = NoPeripherals
     """the peripherals class instantiated from a `Sweep`; `NoPeripherals` opens
     nothing"""
@@ -71,22 +70,35 @@ class SensorBinding(Sensor[SS, SP, SC]):
 def _resolve_action_type(
     sensor: Sensor[Any, Any, Any], schema: specs.Schema[Any, Any, Any, Any, Any, Any]
 ) -> type[specs.ActionSpec[Any, Any, Any]]:
-    """return the action spec type from `schema.action` or `sensor.sweep_spec_cls`.
+    """return the action spec type selected by `sensor.sweep_spec_cls` and `schema.action`.
 
-    The `sweep_spec_cls` of a `SensorBinding` is disregarded.
+    The `sweep_spec_cls` of a `SensorBinding` is read as `specs.ActionSpec`. The
+    return value is selected by 3 rules:
+
+    - `sensor.sweep_spec_cls` is `specs.ActionSpec` and `schema.action` is None:
+      `LegacySweep`;
+    - `sensor.sweep_spec_cls` is `specs.ActionSpec` and `schema.action` is a type:
+      `schema.action`;
+    - `sensor.sweep_spec_cls` is another type, and `schema.action` is None or that
+      type: `sensor.sweep_spec_cls`.
 
     Raises:
-        TypeError: if both name a type other than `specs.Sweep` and the types differ
+        TypeError: if `sensor.sweep_spec_cls` is not `specs.ActionSpec`, and
+            `schema.action` is a type other than `sensor.sweep_spec_cls`
     """
+    # `lib.actions` is still initializing when this module loads, so `legacy` is
+    # imported in the function body
+    from .actions import legacy
+
     if isinstance(sensor, SensorBinding):
-        from_sensor = specs.Sweep
+        from_sensor = specs.ActionSpec
     else:
         from_sensor = sensor.sweep_spec_cls
     from_schema = schema.action
 
-    if from_sensor is specs.Sweep:
-        return from_schema
-    if from_schema is specs.Sweep or from_schema is from_sensor:
+    if from_sensor is specs.ActionSpec:
+        return legacy.LegacySweep if from_schema is None else from_schema
+    if from_schema is None or from_schema is from_sensor:
         return from_sensor
 
     raise TypeError(
@@ -105,34 +117,40 @@ def bind_sensor(
 ) -> type[Controller[SS, SP, SC, SA, PS, PC]]:
     """bind the implementation classes of a sensor to spec types under `key`.
 
-    The returned `Controller` subclass has the class attributes `sensor` (a
-    `SensorBinding`) and `schema`. Its `sensor.sweep_spec_cls` is a subclass of the
-    action spec type, tagged with `key` in the ``sensor_binding`` field. In that
-    subclass, `source`, `peripherals`, `captures` (when the action declares the
-    field), and `analysis` (when the action is a `Sweep`) are annotated with the
-    types in `schema`. A sweep file with ``sensor_binding`` equal to `key` decodes to
-    an instance of that subclass. The tagged subclass has the class attributes
-    `sensor`, `schema`, `controller` (the returned class), and `sweep_cls` (the
-    bound `Sweep` class with the same spec types, or the tagged subclass when the
-    action is a `Sweep`). The tagged subclass of an unregistered binding is decoded
-    only by explicit type.
+    `bind_sensor` creates a tagged subclass of the action spec type, with `key` as
+    the tag in the ``sensor_binding`` field.
+
+    The tagged subclass has 4 class attributes:
+
+    - `sensor`: the `SensorBinding` with the tagged subclass as `sweep_spec_cls`
+    - `schema`: the `schema` argument
+    - `controller`: the returned class
+    - `sweep_cls`: the bound `Sweep` class with the same spec types, or the tagged
+      subclass when the action spec type is a `Sweep` subclass
 
     Args:
         key: the ``sensor_binding`` value of sweep files, and the registry key
-        sensor: the implementation classes; the `sensor` of an existing controller
-            binds the same hardware for the action in `schema`
-        schema: the spec types; `schema.action` selects the action spec type and
-            `schema.analysis` the analysis group
-        register: if True, make the binding available by `key` to `get_controller`
-            and the tagged subclass an arm of the union from `get_tagged_sweep_type`
-        module: the `__module__` of the returned class; the module of the caller
-            when None
+        sensor: the source backend class and the peripherals class of the binding
+        schema: the spec types of the source, the peripherals, the captures, and
+            the analysis group
+        register: if True, the binding is registered under `key` for
+            `get_controller`, and the tagged subclass is added to the union
+            returned by `get_tagged_sweep_type`
+        module: the `__module__` of the returned class; None selects the module of
+            the caller
+
+    Returns:
+        a `Controller` subclass with the `sensor` and `schema` class attributes of
+        the tagged subclass
 
     Raises:
-        TypeError: if `sensor` or `schema` has the wrong type, if `key` is already
-            registered, if `sensor.sweep_spec_cls` and `schema.action` name
-            different non-default types, if the `check_schema` of the action type
-            rejects `schema`, or if a field of `schema.analysis` is not a
+        TypeError: if `sensor` is not a `Sensor` or `schema` is not a `Schema`
+        TypeError: if `register` is True and `key` is already registered
+        TypeError: if `sensor` is not a `SensorBinding`, `sensor.sweep_spec_cls` is
+            not `specs.ActionSpec`, and `schema.action` is a type other than
+            `sensor.sweep_spec_cls`
+        TypeError: if the `check_schema` of the action spec type rejects `schema`
+        TypeError: if the spec type of a field in `schema.analysis` has no
             registered measurement
     """
     if not isinstance(sensor, Sensor):
@@ -146,7 +164,7 @@ def bind_sensor(
 
     action_type = _resolve_action_type(sensor, schema)
     action_type.check_schema(schema)
-    check_group_registered(schema.analysis, sa.registry)
+    check_group_registered(schema.analysis)
 
     binding = SensorBinding(
         source_cls=cast(type[SourceBackend[SS, SC]], sensor.source_cls),
@@ -161,11 +179,14 @@ def bind_sensor(
     if issubclass(action_type, specs.Sweep):
         sweep_cls = tagged_cls
     else:
-        sweep_cls = _bind_spec_class(f'{key}.sweep', specs.Sweep, schema, binding)
+        from .actions import legacy
+
+        sweep_base = legacy.sweep_type_for(action_type)
+        sweep_cls = _bind_spec_class(f'{key}.sweep', sweep_base, schema, binding)
     _set_class_attrs(tagged_cls, sweep_cls, sweep_cls=sweep_cls)
 
-    # assigned in place: the bound spec classes and the controller reference this
-    # same `SensorBinding` object
+    # assigned in place because the bound spec classes and the controller reference
+    # this same `SensorBinding` object
     binding.sweep_spec_cls = tagged_cls
 
     cls = bind_controller(binding, schema)
@@ -190,12 +211,14 @@ def bind_sensor(
 def bind_manual_yfactor_calibration(
     name: str, ctrl_cls: type[Controller[SS, SP, Any, SA, PS, PC]]
 ) -> type[Controller[SS, SP, Any, SA, PS, PC]]:
-    """bind the sensor of `ctrl_cls` for `ManualYFactorCalibration` under `name`.
+    """bind the sensor of `ctrl_cls` under `name` for a Y-factor calibration.
 
-    Deprecated in favor of `bind_sensor` with `ctrl_cls.sensor` and
+    The action spec type is `LegacyManualYFactorCalibration`.
+
+    The function is deprecated and emits a `DeprecationWarning` on each call. The
+    replacement is `bind_sensor` with `ctrl_cls.sensor` and
     ``dataclasses.replace(ctrl_cls.schema, action=specs.ManualYFactorCalibration)``.
-    A `DeprecationWarning` is emitted on each call. The `__module__` of the returned
-    class is the module of the caller.
+    The `__module__` of the returned class is the module of the caller.
     """
     warnings.warn(
         'bind_manual_yfactor_calibration is deprecated; call bind_sensor with '
@@ -203,7 +226,11 @@ def bind_manual_yfactor_calibration(
         DeprecationWarning,
         stacklevel=2,
     )
-    schema = dataclasses.replace(ctrl_cls.schema, action=specs.ManualYFactorCalibration)
+    from .actions import legacy
+
+    schema = dataclasses.replace(
+        ctrl_cls.schema, action=legacy.LegacyManualYFactorCalibration
+    )
 
     return bind_sensor(
         name,
@@ -225,14 +252,15 @@ def mock_binding(
 ) -> type[Controller[Any, Any, Any, Any, Any, Any]]:
     """bind the spec types of `origin` to the implementation classes of `target`.
 
-    The returned controller decodes the sweep files of `origin` and opens the source
-    and peripherals of `target`. Repeated calls with equal arguments return the
-    cached class.
+    The tagged spec class of the returned controller is a subclass of the spec
+    class of `origin`, while the controller opens the source and peripherals of
+    `target`. Repeated calls with equal arguments return the cached class.
 
     Args:
         origin: the controller with the sweep, capture, and peripherals spec types
         target: the registry key or controller class with the source backend
-        register: if True, register the binding under ``mock_<target>_<sweep class>``
+        register: if True, the binding is registered under
+            ``mock_<target>_<sweep class>``
     """
     mock_name = f'mock_{target}_{origin.sensor.sweep_spec_cls.__name__}'
 

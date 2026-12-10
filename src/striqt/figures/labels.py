@@ -37,8 +37,9 @@ def label_by_coord(
     """return `fmt` formatted once per value of `coord_or_dim` in `data`.
 
     The fields of `fmt` are the coordinates on the dimension of `coord_or_dim` and
-    `extra_fields`. A coordinate field takes precedence over an extra field of the
-    same name.
+    `extra_fields`. The coordinate value is used when a coordinate and an extra
+    field share a name. The xarray plot unit label format is changed process-wide
+    to ``'Label (units)'``.
 
     Args:
         data: the array with the coordinates
@@ -58,11 +59,13 @@ def label_by_coord(
 
 @dataclasses.dataclass(frozen=True)
 class _FacetValue:
-    """a numeric coordinate value that is formatted in its units by a template field.
+    """a numeric coordinate value formatted in its units by a `str.format` field.
 
-    The format spec ``''`` or ``'auto'`` applies `shared`; a spec that is one SI
-    prefix symbol (``'M'``, ``'G'``, ``'k'``, ``'u'``) forces that prefix; any other
-    spec formats the bare number through `format`.
+    The format spec selects the prefix:
+
+    * ``''`` or ``'auto'``: `shared`;
+    * one SI prefix symbol (``'M'``, ``'G'``, ``'k'``, ``'u'``): that prefix;
+    * any other spec: the bare number through `format`, without units.
     """
 
     value: typing.Union[int, float]
@@ -88,7 +91,10 @@ def _python_scalar(value: typing.Any) -> typing.Any:
 
 
 def _numbers(values: typing.Iterable[typing.Any]) -> list[float]:
-    """return the finite numbers among `values` and the members of its tuples."""
+    """return the ints and floats in `values` and its nested tuples, as floats.
+
+    A bool is skipped.
+    """
     out = []
     for v in values:
         if isinstance(v, tuple):
@@ -134,6 +140,20 @@ def _coords_to_dicts(
     return result
 
 
+def _measurand(
+    target: typing.Union[xr.DataArray, xr.Dataset],
+) -> sa.labels.Measurand:
+    """return the `Measurand` named by the attrs and the name of `target`.
+
+    The name of the `Measurand` is the name of `target` with each ``_`` replaced by
+    a space, or ``''`` for a `Dataset`.
+    """
+    name = getattr(target, 'name', None)
+    if name is not None:
+        name = str(name).replace('_', ' ')
+    return sa.labels.measurand_from_attrs(target.attrs, name)
+
+
 def _get_fig_center_x(fig: matplotlib.figure.Figure) -> float:
     left = math.inf
     right = -math.inf
@@ -173,33 +193,34 @@ def label_axis(
 ) -> None:
     """label an axis with the quantity and units named by the attrs of `ax_data`.
 
-    The label text is `striqt.analysis.labels.quantity_label` of the attrs. With a
-    `units` attr, each target axis gets an `EngFormatter` with one SI prefix, frozen
-    from the extent of the finite values as `si_prefix` selects it for a sequence
-    (the magnitude of the largest value, lowered to the span by at most one prefix).
-    The prefixed units appear in
-    every tick label (`tick_units` True) or once in the axis label (`tick_units`
-    False), never in both. A label is set with or without finite values.
+    The label text is `striqt.analysis.labels.quantity_label` of the attrs. An array
+    without a `standard_name` or `long_name` attr is labeled by its name with each
+    ``_`` replaced by a space. With a `units` attr, an `EngFormatter` with one SI
+    prefix is set on each target axis. The prefix is
+    `striqt.waveform.units.si_prefix` of the extent of the finite values, and is
+    fixed for the axis. A label is set with or without finite values. The xarray
+    plot unit label format is changed process-wide to ``'Label (units)'``.
 
     Args:
-        which_axis: ``'x'``, ``'y'``, or ``'colorbar'``; the colorbar axis is the
-            first colorbar of the figure
+        which_axis: ``'x'``, ``'y'``, or ``'colorbar'``; with `ax` None, the
+            colorbar axis is the first colorbar of the figure
         ax_data: the array with the attrs that name the quantity and the values that
             select the prefix
-        coord_name: a coordinate of `ax_data` that supplies the attrs and values
-            instead, or None
-        tick_units: True places the prefixed units in each tick label and False in
-            the axis label; ``'auto'`` is True for a `units` attr of 1 or 2 characters
-        short: True labels with `standard_name`; False labels with `long_name`, the
-            title of the quantity, when the attrs carry one
-        ax: the axes, or list of axes, to label; None labels the current axes, or
+        coord_name: a coordinate of `ax_data` that supplies the attrs and the
+            values; None selects `ax_data`
+        tick_units: with True, the prefixed units are in each tick label, and with
+            False, in the axis label; ``'auto'`` selects True for a `units` attr
+            of 1 or 2 characters
+        short: with True, the label is the `standard_name` attr when set, and with
+            False, the `long_name` attr when set
+        ax: the axes, or list of axes, to label; None selects the current axes, or
             every axes of `fig` when `fig` is given
-        fig: when given with `ax` None, an x or y label is set once as a figure
-            super-label and the per-axes labels are hidden
+        fig: when given, an x or y label is set once as a figure super-label and
+            the per-axes labels are hidden
 
     Raises:
-        ValueError: if `which_axis` is not one of the 3 values, if a colorbar is
-            requested and the figure has none, or if there are no axes to label
+        ValueError: if `which_axis` is not one of the 3 values, or if a colorbar
+            is requested with `ax` None and the figure has none
     """
 
     import matplotlib.pyplot as plt
@@ -212,7 +233,7 @@ def label_axis(
         raise ValueError("which_axis must be one of 'x', 'y', 'colorbar'")
 
     target = ax_data if coord_name is None else ax_data[coord_name]
-    m = sa.labels.measurand_from_attrs(target.attrs, getattr(target, 'name', None))
+    m = _measurand(target)
 
     if tick_units == 'auto':
         tick_units = len(m.units or '') in (1, 2)
@@ -260,7 +281,7 @@ def label_axis(
         if finite.size:
             extent = (float(finite.min()), float(finite.max()))
     # the extent selects the prefix as a sequence does, so a 3.69 to 3.71 GHz axis
-    # reads in MHz, and the ticks keep the prefix through a zoom
+    # is labeled in MHz, and the ticks keep the prefix through a zoom
     p = sw.units.si_prefix(extent, m.units)
 
     if m.units is not None:
@@ -298,16 +319,16 @@ def label_legend(
 ) -> matplotlib.legend.Legend:
     """add a legend with one entry per value of `data` and a title naming the quantity.
 
-    Numeric entries share one SI prefix. With `tick_units` True each entry ends with
-    the prefixed units and the title has none; with False each entry is a bare
-    mantissa and the title ends with the prefixed units in parentheses. A string value
-    is written as is.
+    Numeric entries share one SI prefix. A string value is written as is. The xarray
+    plot unit label format is changed process-wide to ``'Label (units)'``.
 
     Args:
         data: the array or dataset with the attrs and values that label the legend
         coord_name: a coordinate of `data` that supplies the attrs and values, or
             None for `data` itself
-        tick_units: True puts the units in each entry, False in the title
+        tick_units: True ends each entry with the prefixed units; False ends the
+            title with the prefixed units in parentheses and leaves each entry a
+            bare mantissa
         ax: the axes that receives the legend; None uses the current axes
 
     Returns:

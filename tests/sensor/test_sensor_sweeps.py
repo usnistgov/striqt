@@ -4,16 +4,16 @@ under sweeps/, and in-memory sweeps checked against the generators the sources c
 The PSD oracle is the spectrum of the window: a unit tone at fine bin k0 puts
 ``|W(k - k0)|**2 / (nfft * sum(w**2))`` of its power in fine bin k (Parseval), and a
 reported bin integrates the fine bins it spans. For a bin-centered tone with no
-integration this is the ``-10*log10(enbw_bins)`` of tests/analysis. With the 24-bin
-integration of quick.yaml the oracle is the in-block fraction of the kaiser window,
-about -0.002 dB, and the remaining -33 dB spills into the neighboring block.
+integration, the fraction in the tone bin is the ``-10*log10(enbw_bins)`` of
+tests/analysis. With the 24-bin integration of ``fragments/analysis/quick.yaml`` the
+oracle is the in-block fraction of the kaiser window, about -0.002 dB, and the
+remaining -33 dB spills into the neighboring block.
 """
 
 from __future__ import annotations
 
 import ast
 import math
-import os
 import re
 from fractions import Fraction
 
@@ -40,7 +40,7 @@ from synthetic_sources import (
 import striqt.analysis as sa
 import striqt.sensor as ss
 import striqt.waveform as sw
-from striqt.cli import check_sweep, sensor_sweep
+from striqt.cli import check_sweep, convert_spec, sensor_sweep
 from striqt.sensor.lib.compute import capture_tolerances, correction_error
 from striqt.waveform import fourier
 from striqt.waveform.fourier import off_peak_floor_dBc, on_peak_roundoff
@@ -55,10 +55,17 @@ def tone_bin_powers(window, nfft, nzero, tone_bin, bin_centers, half_width):
     """return the fraction of the power of a unit tone that each reported PSD bin
     receives.
 
-    `tone_bin`, `bin_centers`, and `half_width` are in units of fine (nfft) bins. A
-    reported bin integrates the fine bins within `half_width` of the bin center. The
-    window is ``nfft - nzero`` samples long and zero-padded to `nfft`, as
-    `sw.spectrogram` does for ``window_fill < 1``.
+    Args:
+        window: the window name or ``(name, parameter)`` of `sw.get_window`
+        nfft: the fine-bin count of the zero-padded window
+        nzero: the zero-padded samples, as `sw.spectrogram` adds for
+            ``window_fill < 1``
+        tone_bin: the tone position, in fine bins
+        bin_centers: the center of each reported bin, in fine bins
+        half_width: the half-width of a reported bin, in fine bins
+
+    Returns:
+        the power fraction of each entry of `bin_centers`, as a float64 array
     """
     w = np.zeros(nfft)
     w[: nfft - nzero] = np.asarray(sw.get_window(window, nfft - nzero), dtype='float64')
@@ -174,8 +181,6 @@ CLI_SWEEPS = {
 @pytest.mark.parametrize('name', list(CLI_SWEEPS), ids=list(CLI_SWEEPS))
 def test_cli_run(name, tmp_path, monkeypatch, subtests):
     path = CLI_SWEEPS[name]
-    # open_resources chdirs into the spec directory and does not change back
-    monkeypatch.chdir(os.getcwd())
     out_path = tmp_path / 'out.zarr.zip'
 
     sensor_sweep.run(str(path), output_path=str(out_path))
@@ -217,8 +222,6 @@ def test_check_sweep_prints_the_error_budget(monkeypatch, capsys):
     """one row per measurement with a registered tolerance: rtol, then the on-peak
     and off-peak rms and peak bounds, each finite"""
     path = SWEEP_DIR / 'synthetic.yaml'
-    # open_resources chdirs into the spec directory and does not change back
-    monkeypatch.chdir(os.getcwd())
 
     check_sweep.run(str(path))
 
@@ -260,8 +263,6 @@ def test_check_sweep_formats_the_default_sink_path(write_yaml, monkeypatch, caps
           iq_waveform: {}
         """,
     )
-    # open_resources chdirs into the spec directory and does not change back
-    monkeypatch.chdir(os.getcwd())
 
     check_sweep.run(str(path))
 
@@ -303,14 +304,66 @@ def test_check_sweep_lists_the_looped_field_over_its_adjustment(
           path: out.zarr.zip
         """,
     )
-    # open_resources chdirs into the spec directory and does not change back
-    monkeypatch.chdir(os.getcwd())
 
     check_sweep.run(str(path))
 
     out = capsys.readouterr().out
     assert "'host_resample': (True, False)" in out
     assert "'snr': (5.0,)" in out
+
+
+SINK_SPEC = """
+sensor_binding: single_tone
+source:
+  master_clock_rate: 125e6
+  num_rx_ports: 1
+  array_backend: numpy
+captures:
+  - port: 0
+    sample_rate: 6.144e6
+    duration: 1e-3
+    analysis_bandwidth: 5e6
+analysis:
+  iq_waveform: {}
+sink:
+  path: out/run.zip
+"""
+
+
+def sink_output(out: str) -> str:
+    """return the ``sink output:`` path of a ``check-sweep`` report"""
+    line = re.search(r'^sink output:\n +(.*)$', out, re.MULTILINE)
+    assert line is not None, out
+    return ast.literal_eval(line[1])
+
+
+def test_check_sweep_reports_the_sink_output_under_the_spec_directory(
+    write_yaml, monkeypatch, capsys
+):
+    """the store path is the resolved zip store beside the spec, and the check
+    writes no store"""
+    path = write_yaml('sink-output.yaml', SINK_SPEC)
+
+    check_sweep.run(str(path))
+
+    assert sink_output(capsys.readouterr().out) == str(
+        path.parent / 'out' / 'run.zarr.zip'
+    )
+    assert not (path.parent / 'out').exists()
+
+
+def test_check_sweep_reads_the_json_written_by_convert_spec(
+    write_yaml, monkeypatch, capsys
+):
+    path = write_yaml('sink-output.yaml', SINK_SPEC)
+    json_path = convert_spec.run(str(path), yaml=False)
+    assert json_path.suffix == '.json'
+
+    check_sweep.run(str(json_path))
+
+    assert sink_output(capsys.readouterr().out) == str(
+        path.parent / 'out' / 'run.zarr.zip'
+    )
 
 
 # %% cellular sweeps: the Sweep that the runner derives from a Cellular5GNRSweep
@@ -341,8 +394,6 @@ def test_check_sweep_budgets_the_derived_cellular_analysis(
     `analysis:` section of the document, budgeted as the derived measurement. The
     cellular blocks register no tolerance of their own."""
     path = SITE_CELLULAR_SPEC
-    # open_resources chdirs into the spec directory and does not change back
-    monkeypatch.chdir(os.getcwd())
 
     check_sweep.run(str(path))
 
@@ -364,8 +415,6 @@ def test_cli_run_cellular(fake_soapy, tmp_path, monkeypatch):
     derived measurements, the `cell_channels` of the document as an attr, and attrs
     that rebuild the document."""
     path = FAKE_SOAPY_CELLULAR_SPEC
-    # open_resources chdirs into the spec directory and does not change back
-    monkeypatch.chdir(os.getcwd())
     out_path = tmp_path / 'out.zarr.zip'
 
     sensor_sweep.run(str(path), output_path=str(out_path))
@@ -378,8 +427,8 @@ def test_cli_run_cellular(fake_soapy, tmp_path, monkeypatch):
     rates = derived_sample_rates(spec)
     assert sorted(set(rates)) == [53.76e6, 107.52e6]
     assert ds.sample_rate.values.tolist() == rates
-    assert ds.analysis_bandwidth.values.tolist() == [100e6, 100e6, 40e6]
-    assert ds.port.values.tolist() == [0, 1, 0]
+    assert ds.analysis_bandwidth.values.tolist() == [100e6, 100e6, 40e6, 40e6]
+    assert ds.port.values.tolist() == [0, 1, 0, 1]
     assert set(ds.attrs['cell_channels']) == {'3750 MHz', '3960 MHz'}
 
     enabled = {k for k, v in spec.analysis.to_dict().items() if v is not None}
@@ -600,8 +649,6 @@ def test_mixed_analysis_bandwidth_store_resolves_bandwidth_per_capture(
     from the coordinates: the finite `analysis_bandwidth`, else the `sample_rate`."""
     from striqt.figures import util as figures_util
 
-    # open_resources chdirs into the spec directory and does not change back
-    monkeypatch.chdir(os.getcwd())
     captures = (tone_capture(ONE_PORT), tone_capture(ONE_PORT, analysis_bandwidth=5e6))
     path = tmp_path / 'out.zarr'
     sweep = preset_sweep(

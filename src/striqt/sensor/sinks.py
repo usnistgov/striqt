@@ -4,7 +4,6 @@ from .lib.sinks import (
     SinkBase,
     ZarrCaptureSink,
     ZarrSinkBase,
-    ZarrTimeAppendSink,
 )
 
 for obj in list(locals().values()):

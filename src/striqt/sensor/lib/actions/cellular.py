@@ -14,19 +14,21 @@ import msgspec
 
 import striqt.analysis as sa
 import striqt.waveform as sw
+from striqt.analysis.lib import register as sa_register
 from striqt.analysis.lib.util import xr
 from striqt.analysis.specs.helpers import SpecValidationError, spec_subset
 
 from ... import specs
 from .. import compute
 from ..resources import Resources
-from ..sinks import NoSink, SinkBase, ZarrCaptureSink
+from ..sinks import SinkBase
 from ..typing import PC, PS, SA, SC, SP, SS
 from . import core
 from .registry import registry
 
-# the OFDM symbol grid of a normal cyclic prefix slot: 14 symbols per slot; at SCS/2
-# resolution the STFT windows overlap by 13/28 and fill 15/28 of each hop
+# the OFDM symbol grid of a normal cyclic prefix slot has 14 symbols per slot. At SCS/2
+# resolution the STFT windows overlap by 13/28 and the weighting fills 15/28 of each
+# window, so one hop is one symbol with its cyclic prefix
 SYMBOL_FRACTIONAL_OVERLAP = Fraction(13, 28)
 SYMBOL_WINDOW_FILL = Fraction(15, 28)
 FRAME_PERIOD = 10e-3
@@ -37,8 +39,8 @@ PSS_SYNC_TRIGGER = 'cellular_5g_pss_sync'
 def symbol_period(subcarrier_spacing: float) -> Fraction:
     """return the duration (in s) of one OFDM symbol at `subcarrier_spacing` (Hz).
 
-    The symbol has the normal cyclic prefix, 14 symbols per slot (3GPP TS 38.211
-    §4.3.2).
+    The duration is the slot period divided by the 14 symbols of a normal cyclic prefix
+    slot (3GPP TS 38.211 §4.3.2).
     """
     slots_per_frame = round(10 * subcarrier_spacing / 15e3)
     return Fraction(1, 100 * slots_per_frame * SYMBOLS_PER_SLOT)
@@ -65,8 +67,9 @@ def match_channel(
     Args:
         capture: a capture with a `center_frequency` field, scalar or one value per
             port
-        cell_channels: the `cell_channels` table of the spec
-        index: the position of `capture` in `spec.captures`, for the error location
+        cell_channels: the channels, keyed by label
+        index: the position of `capture` among the captures of the spec, reported in
+            the location of a raised error
 
     Raises:
         SpecValidationError: if `capture` has no `center_frequency`, if the ports
@@ -104,19 +107,21 @@ def resolve_capture(
 ) -> SC:
     """return `capture` with the radio and analysis settings of `channel`.
 
-    `sample_rate` is `nr_sample_rate` of the channel, and `analysis_bandwidth` is the
-    channel bandwidth. The `frequency_offset`, `guard_bandwidths`, `frame_slots`,
-    `special_symbols`, `subcarrier_spacing`, and `symbol_indexes` of the channel are
-    written into `adjust_analysis`. A key that the capture already sets in
-    `adjust_analysis` keeps the value of the capture.
+    `sample_rate` is the `nr_sample_rate` of the channel bandwidth, subcarrier spacing,
+    and `min_sample_rate`, and `analysis_bandwidth` is the channel bandwidth. The
+    `frequency_offset`, `guard_bandwidths`, `frame_slots`, `special_symbols`,
+    `subcarrier_spacing`, and `symbol_indexes` entries of `adjust_analysis` are set from
+    the channel. A key that the capture already sets in `adjust_analysis` keeps the
+    value of the capture.
 
     Args:
-        capture: a capture of the spec, with `sample_rate` and `analysis_bandwidth`
-            at the class defaults
+        capture: a capture with `sample_rate` and `analysis_bandwidth` at the class
+            default or the derived value
         channel: the matched `CellChannel`
-        index: the position of `capture` in `spec.captures`, for the error location
-        consumed_keys: the parameter names of the enabled measurements; a generated
-            key outside the set is dropped. None keeps every key.
+        index: the position of `capture` among the captures of the spec, reported in
+            the location of a raised error
+        consumed_keys: the keys kept among the generated `adjust_analysis` entries, or
+            None to keep every key
 
     Raises:
         SpecValidationError: if the capture sets a `sample_rate` or
@@ -212,7 +217,7 @@ _GRID: dict[str, Callable[[float], Any]] = {
     'window_fill': lambda scs: SYMBOL_WINDOW_FILL,
 }
 
-# measurement parameters that the subcarrier spacing fixes, by measurement name; the
+# measurement parameters that the subcarrier spacing fixes, by measurement name. The
 # block struct of the same name omits these fields. A resource block is 12
 # subcarriers (3GPP TS 38.211 §4.4.4.1).
 FIXED: dict[str, dict[str, Callable[[float], Any]]] = {
@@ -254,14 +259,12 @@ def _optional_inner(field: msgspec.structs.FieldInfo) -> type[msgspec.Struct]:
 def check_block_fields(
     block_type: type[msgspec.Struct], spec_type: type[msgspec.Struct], name: str
 ) -> None:
-    """raise unless `block_type` matches the `FIXED`, `PER_CAPTURE`, and `DEFAULTED`
-    tables for `name`.
+    """raise unless `block_type` matches the derivation tables for `name`.
 
     `block_type` must be declared with `subset_of` on `spec_type`. Every key of
     ``FIXED[name]``, and every `PER_CAPTURE` name that is a field of `spec_type`,
     must be among the omitted fields. The Optional fields must be exactly the keys of
-    ``DEFAULTED[name]``. An omitted field in neither table keeps the measurement
-    default.
+    ``DEFAULTED[name]``.
 
     Raises:
         TypeError: if `block_type` is not a `subset_of` `spec_type`, if a fixed or
@@ -302,8 +305,8 @@ def check_all_blocks() -> None:
     """run `check_block_fields` for every block of `Cellular5GNRAnalysis`.
 
     Raises:
-        TypeError: if a field of `Cellular5GNRAnalysis` is not a measurement name, or
-            from `check_block_fields`
+        TypeError: if a field name of `Cellular5GNRAnalysis` is not a field of
+            `BuiltinAnalyses`, or if `check_block_fields` rejects a block
     """
     measurement_types = {
         f.name: _optional_inner(f)
@@ -323,21 +326,21 @@ check_all_blocks()
 def cellular_analysis(
     spec: specs.Cellular5GNRSweep[Any, Any, Any, Any], subcarrier_spacing: float
 ) -> specs.AnalysisGroup:
-    """return the `Sweep` analysis that `spec.analysis` and `subcarrier_spacing` select.
+    """return the `Sweep` analysis group expanded from the blocks of `spec.analysis`.
 
-    The result is an instance of the analysis group of the binding of `spec`. Each
-    enabled block becomes the measurement of the same name, with the exposed
-    parameters copied, the `FIXED` parameters computed from the spacing, and a None
-    `DEFAULTED` parameter replaced by the derived value. A struct-form
-    `signal_trigger` is accepted with or without the block of the same name.
+    Each enabled block becomes the measurement spec with the same name as the block.
+    A string `signal_trigger` requires the enabled block of the trigger measurement,
+    but a struct-form `signal_trigger` does not require a block.
 
     Args:
-        subcarrier_spacing: the one subcarrier spacing (Hz) of the channels
+        spec: the cellular sweep spec with the blocks to expand
+        subcarrier_spacing: the subcarrier spacing (Hz) from which the derived
+            measurement parameters are computed
 
     Raises:
-        SpecValidationError: if `spec.source.signal_trigger` is a string other than
-            `PSS_SYNC_TRIGGER`, or is `PSS_SYNC_TRIGGER` while the block of that
-            name is None
+        SpecValidationError: if `spec.source.signal_trigger` is a string that is not
+            a registered trigger, or a registered trigger without an enabled block
+            for its measurement
     """
     scs = subcarrier_spacing
     result: dict[str, dict[str, Any]] = {}
@@ -352,21 +355,32 @@ def cellular_analysis(
         kws.update({key: fn(scs) for key, fn in FIXED.get(name, {}).items()})
         result[name] = kws
 
-    # a string trigger reads its measurement spec from the sweep analysis, which must
-    # enable that measurement; a struct-form signal_trigger includes the spec
+    # the trigger measurement named by a string reads its spec from the sweep analysis,
+    # so the analysis must enable that measurement. A struct-form signal_trigger
+    # includes the spec
     trigger = spec.source.signal_trigger
-    if isinstance(trigger, str) and trigger not in result:
-        if trigger == PSS_SYNC_TRIGGER:
-            raise SpecValidationError(
-                f'Expected a `{PSS_SYNC_TRIGGER}` block, since the source triggers '
-                f'on {PSS_SYNC_TRIGGER!r}',
-                ('.analysis', f'.{PSS_SYNC_TRIGGER}'),
+    if isinstance(trigger, str):
+        if trigger not in sa_register.registry.signal_trigger:
+            names = sorted(
+                k for k in sa_register.registry.signal_trigger if isinstance(k, str)
             )
-        raise SpecValidationError(
-            f'Expected {PSS_SYNC_TRIGGER!r}, the trigger the cellular analysis '
-            f'generates, or the struct form of signal_trigger, got {trigger!r}',
-            ('.source', '.signal_trigger'),
-        )
+            raise SpecValidationError(
+                f'Expected one of the registered triggers {names!r}, or the struct '
+                f'form of signal_trigger, got {trigger!r}',
+                ('.source', '.signal_trigger'),
+            )
+        block = sa_register.get_signal_trigger_measurement_name(trigger)
+        if block not in specs.Cellular5GNRAnalysis.__struct_fields__:
+            raise SpecValidationError(
+                f'The cellular analysis has no `{block}` block for the trigger '
+                f'{trigger!r}; use the struct form of signal_trigger',
+                ('.source', '.signal_trigger'),
+            )
+        if block not in result:
+            raise SpecValidationError(
+                f'Expected a `{block}` block, since the source triggers on {trigger!r}',
+                ('.analysis', f'.{block}'),
+            )
 
     return specs.action.analysis_group_type(spec).from_dict(result)
 
@@ -378,9 +392,9 @@ def build_cellular_sweep(
     """return the `Sweep` derived from a `Cellular5GNRSweep`.
 
     The captures of `spec` are resolved against `cell_channels` by `resolve_capture`.
-    The loops and `adjust_captures` are copied, and the analysis is
-    `cellular_analysis`. The result is an instance of the `sweep_cls` of the spec
-    class and is memoized by `spec`.
+    The analysis is the `cellular_analysis` of `spec` at the one subcarrier spacing of
+    the channels. The other fields of `spec` are copied. The result is an instance of
+    the `sweep_cls` of the spec class and is memoized by `spec`.
 
     Raises:
         TypeError: if the class of `spec` is not bound to a sensor
@@ -418,7 +432,6 @@ def build_cellular_sweep(
         sink=spec.sink,
         captures=captures,
         loops=spec.loops,
-        adjust_captures=spec.adjust_captures,
         plot_hint=spec.plot_hint,
         analysis=analysis,
         options=spec.options,
@@ -427,11 +440,7 @@ def build_cellular_sweep(
 
 @registry.runner(spec_type=specs.Cellular5GNRSweep)
 class Cellular5GNRSweepRunner(Generic[SS, SP, SC, SA, PS, PC]):
-    """the runner of a `Cellular5GNRSweep`.
-
-    `sweep` is `build_cellular_sweep` of `spec`. The sink is a `ZarrCaptureSink` at
-    ``sweep.sink.path``, or a `NoSink` when the path is None.
-    """
+    """the runner of a `Cellular5GNRSweep`."""
 
     spec: specs.Cellular5GNRSweep[SS, SP, SC, SA]
 
@@ -444,15 +453,16 @@ class Cellular5GNRSweepRunner(Generic[SS, SP, SC, SA, PS, PC]):
 
         Raises:
             TypeError: if the class of `spec` is not bound to a sensor
-            SpecValidationError: if the captures, loops, or channels of `spec` fail
-                the checks of `build_cellular_sweep`
+            SpecValidationError: if `build_cellular_sweep` rejects the captures,
+                loops, or channels of `spec`
         """
         return build_cellular_sweep(self.spec)
 
-    def open_sink(self, format_path: specs.paths.PathFormatter | None) -> SinkBase[SC]:
-        if self.sweep.sink.path is None:
-            return NoSink(self.sweep)
-        return ZarrCaptureSink(self.sweep, format_path, action_spec=self.spec)
+    def open_sink(
+        self, format_path: specs.paths.PathFormatter | None, *, force: bool = False
+    ) -> SinkBase[SC]:
+        """return the `open_capture_sink` of `sweep` and `spec`."""
+        return core.open_capture_sink(self.sweep, self.spec, format_path, force=force)
 
     def iterate(
         self,

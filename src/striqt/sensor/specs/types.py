@@ -16,7 +16,13 @@ AliasMatch = Annotated[
     Meta('key: alias field value, value: a list of match conditions for that value'),
 ]
 AmbientTemperature = Annotated[
-    float, Meta(standard_name='Ambient temperature', units='K')
+    float,
+    Meta(
+        standard_name='Ambient temperature',
+        units='K',
+        description='Physical temperature of the noise source during the calibration',
+        gt=0,
+    ),
 ]
 AnalysisAdjustments = Annotated[
     dict[str, Any],
@@ -43,7 +49,7 @@ SSBFrequencyOffset = Annotated[
 MinSampleRate = Annotated[
     float,
     Meta(
-        'lower bound on the sample rate derived for the channel; None applies no bound',
+        'lower bound on the sample rate derived for the channel, or None for no bound',
         'S/s',
         gt=0,
     ),
@@ -60,7 +66,24 @@ ContinuousTrigger = Annotated[
     Meta('Whether to trigger immediately after each call to acquire() when armed'),
 ]
 StartDelay = Annotated[float, Meta('Delay in acquisition start time', 's', gt=0)]
-ENR = Annotated[float, Meta(standard_name='Excess noise ratio', units='dB')]
+ENR = Annotated[
+    float,
+    Meta(
+        'Excess noise ratio',
+        'dB',
+        description=(
+            'Excess noise ratio: the diode-on minus the diode-off noise temperature '
+            'of the noise source, over 290 K'
+        ),
+    ),
+]
+ImpliedLoops = Annotated[
+    tuple[str, ...],
+    Meta(
+        'Capture fields varied by hand between captures; the saved corrections are '
+        'indexed by these fields ahead of the loop fields'
+    ),
+]
 ExtensionPath = Annotated[
     str,
     Meta('path to append to sys.path before extension imports'),
@@ -77,10 +100,7 @@ Format = Annotated[
 ]
 FrequencyOffset = Annotated[float, Meta('Baseband frequency offset', 'Hz')]
 GainScalar = Annotated[float, Meta('Gain setting', 'dB')]
-Gain = Annotated[
-    Union[GainScalar, tuple[GainScalar, ...]],
-    Meta('Gain setting for each channel', 'dB'),
-]
+Gain = Annotated[PerPort[GainScalar], Meta('Gain setting for each channel', 'dB')]
 ImpliedLoops = Annotated[
     tuple[str, ...],
     Meta(standard_name='List of looped fields embedded in the capture list'),
@@ -95,8 +115,7 @@ LOFrequencyScalar = Annotated[
     Meta('LO frequency of external frequency converter'),
 ]
 LOFrequency = Annotated[
-    Union[LOFrequencyScalar, tuple[LOFrequencyScalar, ...]],
-    Meta('LO frequency of external frequency converter'),
+    PerPort[LOFrequencyScalar], Meta('LO frequency of external frequency converter')
 ]
 LOShift = Annotated[Literal['left', 'right', 'none'], Meta('LO shift direction')]
 MockSource = Annotated[
@@ -109,10 +128,7 @@ ModuleName = Annotated[
 ]
 OnOverflow = Literal['ignore', 'except', 'log']
 PortScalar = Annotated[int, Meta('Input port index', ge=0)]
-Port = Annotated[
-    Union[PortScalar, tuple[PortScalar, ...]],
-    Meta('Input port indices'),
-]
+Port = Annotated[PerPort[PortScalar], Meta('Input port indices')]
 PSD = Annotated[float, Meta('noise total channel power', 'mW/Hz', ge=0)]
 Power = Annotated[float, Meta('peak power level', 'dBm')]
 PowerUnits = Annotated[
@@ -127,7 +143,12 @@ ReceiveRetries = Annotated[
     int, Meta('number of acquisition retry attempts on stream error', ge=0)
 ]
 SNR = Annotated[
-    float, Meta('Add circular white gaussian noise to achieve this SNR', 'dB')
+    float,
+    Meta(
+        'ratio of the tone power to the power of the added circular white Gaussian '
+        'noise; None adds no noise',
+        'dB',
+    ),
 ]
 SourceID = Annotated[str, Meta('Source UUID string')]
 StartTime = Annotated[
@@ -146,9 +167,7 @@ ChunkBytes = Annotated[
         'Upper bound on the uncompressed size of one chunk of each variable', 'B', gt=0
     ),
 ]
-BatchedWriteCount = Annotated[
-    int, Meta('Ignored; accepted for compatibility until the next release')
-]
+BatchedWriteCount = Annotated[int, Meta('ignored, with no effect on the sink')]
 BurstCount = Annotated[
     int,
     Meta(
@@ -163,7 +182,7 @@ BurstBuffers = Annotated[
 OnGap = Annotated[
     Literal['skip', 'except'],
     Meta(
-        "whether a burst tolerates a timing gap: 'skip' drops a segment when the "
+        "the response to a timing gap in a burst: 'skip' drops a segment when the "
         "queue is full and resumes after a stream overflow; 'except' raises on a "
         'full queue and restarts the burst after a stream overflow'
     ),
@@ -172,7 +191,7 @@ TriggerOn = Annotated[
     Literal['first', 'all'],
     Meta(
         "'first' runs the signal trigger on the first delivered segment of a burst "
-        "and applies that lag to the rest; 'all' runs it on every segment"
+        "and applies that lag to the rest; 'all' runs the trigger on every segment"
     ),
 ]
 SweepStartTime = Annotated['pd.Timestamp', Meta('Capture acquisition start time')]
@@ -192,6 +211,48 @@ TimeSyncOn = Annotated[
 TransportDType = Annotated[
     Literal['int16', 'float32', 'complex64'],
     Meta('data transfer type to use inside the source'),
+]
+SoapyTransportDType = Annotated[
+    Literal['int16', 'float32'],
+    Meta('sample format requested from the device: CS16 or CF32'),
+]
+TransientHoldoffTime = Annotated[
+    float,
+    Meta('time discarded at the start of a stream while the receiver settles', 's'),
+]
+DynamicRange = Annotated[
+    Optional[float],
+    Meta(
+        'ratio of full-scale power to noise power in `dynamic_range_bandwidth`; '
+        'None when not known',
+        'dB',
+    ),
+]
+DynamicRangeBandwidth = Annotated[
+    Optional[float],
+    Meta('bandwidth of the noise power in `dynamic_range`; None when not known', 'Hz'),
+]
+RxEnableDelay = Annotated[
+    Optional[float],
+    Meta(
+        'delay from the stream activation request to the first sample; None '
+        'activates the stream without a start time',
+        's',
+    ),
+]
+ShareStreamAcrossPorts = Annotated[
+    bool,
+    Meta(
+        'True opens one stream on every receiver port used by the captures of a '
+        'sweep; False opens the stream on the receiver ports of each capture'
+    ),
+]
+SharedRxLO = Annotated[
+    bool,
+    Meta(
+        'True when one internal local oscillator tunes every receiver port of the '
+        'device'
+    ),
 ]
 ADCOverloadLimit = Optional[
     Annotated[

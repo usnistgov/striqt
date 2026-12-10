@@ -5,22 +5,20 @@ import functools
 import importlib
 import math
 import re
-import threading
 import typing
 import warnings
 from collections import defaultdict
 from collections.abc import Mapping
 from pathlib import Path
 
-from yaml import SequenceNode
-
-from .. import specs
 from . import dataarrays, register, util
 from .util import np, pd, xr
 
+# re-exported: `striqt.sensor.lib.io` and `striqt.sensor.io` import the decoder from here
+from .yaml import decode_from_yaml_file as decode_from_yaml_file
+
 if typing.TYPE_CHECKING:
     import numcodecs
-    import yaml
     import zarr
     from typing_extensions import TypeIs
 
@@ -29,30 +27,39 @@ if typing.TYPE_CHECKING:
 else:
     numcodecs = util.lazy_import('numcodecs')
     zarr = util.lazy_import('zarr')
-    yaml = util.lazy_import('yaml')
 
 warnings.filterwarnings(
     'ignore', '.*removed in a Zarr-Python version 3.*', FutureWarning
 )
 
 
+def is_zip_store(path: str | Path) -> bool:
+    """return True when `path` ends in ``.zip`` in any letter case, the suffix of a
+    zarr zip store."""
+    return str(path).lower().endswith('.zip')
+
+
 def open_store(target: str | Path, *, mode: typing.Literal['r', 'w', 'a']) -> ZarrStore:
     """return the zarr store at `target`.
 
-    `mode` applies to a ``.zip`` path: ``'r'`` opens the archive read-only, ``'w'``
-    replaces the archive, and ``'a'`` creates or extends the archive. A directory store
-    opens read-write in every mode. A store passed as `target` is returned unchanged.
+    `mode` applies to a ``.zip`` path: with ``'r'`` the archive is opened read-only,
+    with ``'w'`` the archive is replaced, and with ``'a'`` the archive is created or
+    extended. A directory path is opened read-write in every mode. With a URL that
+    contains ``simplecache``, `open_store` creates ``~/.cache/fsspec`` when absent
+    and sets that directory as the cache storage of the fsspec filesystem.
 
     Args:
-        target: a directory path, a path ending in ``.zip``, an fsspec URL, or an open store
+        target: a directory path, a path ending in ``.zip``, an fsspec URL, or an
+            open store
         mode: the access mode of a ``.zip`` path
 
     Returns:
-        a `ZipStore` for a ``.zip`` path, an fsspec mapper for a URL, and otherwise
-        a directory store (`DirectoryStore` on zarr 2, `LocalStore` on zarr 3)
+        a `ZipStore` for a ``.zip`` path, an fsspec mapper for a URL, `target` for
+        a store, and otherwise a directory store (`DirectoryStore` on zarr 2,
+        `LocalStore` on zarr 3)
 
     Raises:
-        ValueError: if `target` is not a string, `Path`, or store
+        ValueError: when `target` is not a string, `Path`, or store
     """
     # the zarr 2 and zarr 3 stubs each lack the names of the other version
     storage: typing.Any = importlib.import_module('zarr.storage')
@@ -78,7 +85,7 @@ def open_store(target: str | Path, *, mode: typing.Literal['r', 'w', 'a']) -> Za
             kws = {}
         fs, _ = fsspec.url_to_fs(target, asynchronous=True, **kws)
         return fs.get_mapper('')
-    elif str(target).endswith('.zip'):
+    elif is_zip_store(target):
         store = storage.ZipStore(target, mode=mode, compression=0)
     else:
         store = DirectoryStore(target)
@@ -106,17 +113,15 @@ def dump(
     # prefer the variable-length string dtype from numpy 2, if available
     string_dtype = getattr(np.dtype, 'StrDType', 'str')
 
-    from .register import registry
-
     for name in dict(data.coords):
         if data[name].size == 0:
             continue
 
         if isinstance(data[name].data[0], pd.Timestamp):
-            # ensure nanosecond resolution
             target_dtype = 'datetime64[ns]'
         elif _xarray_version() < (2025, 7, 1) and isinstance(data[name].data[0], str):
-            # avoid potential truncation bug due to fixed-length strings
+            # `string_dtype` replaces a fixed-length string dtype, which may truncate
+            # the longer strings of a later append; no test reproduces the truncation
             target_dtype = string_dtype
         else:
             continue
@@ -131,7 +136,7 @@ def dump(
         kws['append_dim'] = append_dim
 
     else:
-        # establish the chunking and encodings for this and any subsequent writes
+        # the first write sets the chunking and encodings of every later append
         kws['mode'] = 'w'
 
         if isinstance(chunk_bytes, int):
@@ -143,13 +148,9 @@ def dump(
             raise TypeError(f'invalid chunk_bytes argument {chunk_bytes!r}')
 
         if _zarr_version() >= (3, 0, 0):
-            kws['encoding'] = _build_encodings_zarr_v3(
-                data, registry=registry, compression=compression
-            )
+            kws['encoding'] = _build_encodings_zarr_v3(data, compression=compression)
         else:
-            kws['encoding'] = _build_encodings_zarr_v2(
-                data, registry=registry, compression=compression
-            )
+            kws['encoding'] = _build_encodings_zarr_v2(data, compression=compression)
 
     with warnings.catch_warnings():
         warnings.simplefilter('ignore', xr.SerializationWarning)
@@ -166,45 +167,36 @@ def allocate_store(
     chunks: Mapping[str, tuple[int, ...]],
     encoding: Mapping[str, Mapping[str, typing.Any]] = {},
     compression: bool = True,
-    registry: register.AnalysisRegistry | None = None,
 ) -> dict[str, typing.Any]:
     """create the arrays of `template` in `store` with `rows` along the `capture` dimension.
 
-    The write is metadata only along `capture`: no chunk of a variable with the
-    `capture` dimension is written, and the coordinates without that dimension are
-    written in full. A variable already in `store` is replaced. A second call adds new
-    variables to the group. A returned array writes a chunk equal to its fill value
-    instead of deleting the chunk.
+    Default compression, when enabled, is to apply Blosc zstd at clevel 1 to
+    variables output by measurements registered with ``store_compressed``.
 
     Args:
         store: the open store of the group
-        template: a dataset with ``sizes['capture'] == 0`` and the other coordinates populated
+        template: a dataset with ``sizes['capture'] == 0`` and the other coordinates
+            populated
         rows: the length of the `capture` dimension in the allocated arrays
         chunks: the chunk shape of each variable, keyed by name, in dimension order
-        encoding: xarray encoding entries per variable, applied over the compression and chunk entries
-        compression: `False` to store every variable uncompressed; `True` compresses the measurements registered with ``store_compressed`` using Blosc zstd (clevel 1)
-        registry: the measurement registry that selects the compressed variables; `None` selects the live registry
+        encoding: xarray encoding entries per variable, applied over the compression
+            and chunk entries
+        compression: True to apply light default compression
 
     Returns:
         the zarr array of each variable with the `capture` dimension, keyed by name
 
     Raises:
-        ValueError: if `template` has no `capture` dimension or a nonzero length along it
+        ValueError: when `template` has no `capture` dimension or a nonzero length
+            along it
     """
     if template.sizes.get('capture', None) != 0:
         raise ValueError('template must have length 0 along the capture dimension')
 
-    if registry is None:
-        registry = register.registry
-
     if _zarr_version() >= (3, 0, 0):
-        encodings = _build_encodings_zarr_v3(
-            template, registry=registry, compression=compression
-        )
+        encodings = _build_encodings_zarr_v3(template, compression=compression)
     else:
-        encodings = _build_encodings_zarr_v2(
-            template, registry=registry, compression=compression
-        )
+        encodings = _build_encodings_zarr_v2(template, compression=compression)
 
     for name, shape in chunks.items():
         encodings[name]['chunks'] = tuple(shape)
@@ -236,6 +228,21 @@ def allocate_store(
             arrays[str(name)] = array
 
     return arrays
+
+
+def bitshuffle_encoding() -> dict[str, typing.Any]:
+    """return the xarray encoding entry that selects Blosc zstd at clevel 1 with bit shuffle.
+
+    Returns:
+        ``{'compressor': codec}`` with a `numcodecs.Blosc` under zarr 2, or
+        ``{'compressors': [codec]}`` with a `zarr.codecs.BloscCodec` under zarr 3
+    """
+    if _zarr_version() >= (3, 0, 0):
+        codecs: typing.Any = importlib.import_module('zarr.codecs')
+        codec = codecs.BloscCodec(cname='zstd', clevel=1, shuffle='bitshuffle')
+        return {'compressors': [codec]}
+    codec = numcodecs.Blosc(cname='zstd', clevel=1, shuffle=numcodecs.Blosc.BITSHUFFLE)
+    return {'compressor': codec}
 
 
 def _write_empty_chunks() -> typing.ContextManager[typing.Any]:
@@ -302,35 +309,32 @@ def _owner_noise_bandwidth(data: xr.Dataset, coord_name: str) -> float | None:
 
 
 def repair_legacy_attrs(data: xr.Dataset) -> xr.Dataset:
-    """return `data` with the bandwidth attrs in the current convention.
+    """return `data` with the power-unit and bandwidth attrs rewritten by the rules below.
 
-    The attrs are rewritten in place; data values and other attrs are unchanged. In
-    the current convention `units` is the unit of the stored values, `noise_bandwidth`
-    is the noise bandwidth in Hz, and `long_name` and `standard_name` are noun phrases
-    without units. The rewrite applies to every variable and coordinate that matches
-    one of these conditions:
+    The attrs are rewritten in place. The data values are unchanged. The rewrite
+    applies to every variable and coordinate that matches one of these conditions:
 
     * `channel_power_time_series`, `channel_power_histogram`, `cyclic_channel_power`,
       `iq_waveform`, and the `channel_power_bin` coordinate: `noise_bandwidth` is
-      removed, and `long_name` is removed when it ends in ``' (<unit>/<bandwidth>)'``.
-      The noise bandwidth of these outputs is the `analysis_bandwidth` of the capture.
+      removed, and `long_name` is removed when the text ends in
+      ``' (<unit>/<bandwidth>)'``.
     * `long_name` or `standard_name` ending in ``' (<unit>/<bandwidth>)'``: the
       suffix is removed.
-    * A variable with `units` starting in ``'√mW'`` and equal `noise_bandwidth` and
-      `sample_rate` attrs: `noise_bandwidth` is set to the `subcarrier_spacing` attr of
-      the variable.
+    * A variable with `units` starting in ``'√mW'``, a `subcarrier_spacing` attr, and
+      equal `noise_bandwidth` and `sample_rate` attrs: `noise_bandwidth` is set to
+      the `subcarrier_spacing` attr of the variable.
     * A ``*_power_bin`` coordinate without `noise_bandwidth` and with `units` not
       starting in ``'dB/'``: `noise_bandwidth` is copied from a data variable on the
       dimension of the coordinate.
-    * `units` of the form ``'<unit>/<bandwidth>'`` other than ``'dBm/Hz'``: `units`
-      is set to ``'<unit>'``.
-    * A data variable on a ``*_power_bin`` dimension with a coordinate in `units` of
-      dB: `noise_bandwidth` is removed.
+    * `units` of the form ``'<unit>/<bandwidth>'`` with ``<unit>`` one of ``dBm``,
+      ``dB``, or ``√mW`` and ``<bandwidth>`` other than ``Hz``: `units` is set to
+      ``'<unit>'``.
+    * A data variable on a ``*_power_bin`` dimension, where the coordinate of the
+      dimension has `units` equal to ``'dB'``: `noise_bandwidth` is removed.
     * `system_noise` without `standard_name`: `standard_name` is set to
       ``'System noise'``.
 
-    A dataset in the current convention matches none of the conditions and is
-    returned unchanged.
+    A dataset that matches none of the conditions is returned unchanged.
 
     Returns:
         the same dataset object
@@ -374,7 +378,7 @@ def repair_legacy_attrs(data: xr.Dataset) -> xr.Dataset:
     for var in data.variables.values():
         match = _BANDWIDTH_UNITS.match(str(var.attrs.get('units', '')))
         if match is None or match.group(2) == 'Hz':
-            # 'dBm/Hz' denotes a spectral density and keeps its units
+            # a unit per Hz denotes a spectral density and is kept
             continue
         var.attrs['units'] = match.group(1)
 
@@ -397,53 +401,6 @@ def load_attrs(path: str | Path) -> dict[str, typing.Any]:
     with open_store(path, mode='r') as store:
         array = zarr.open(store)
         return array.attrs.asdict()
-
-
-_S = typing.TypeVar('_S', bound=specs.SpecBase)
-
-
-@typing.overload
-def decode_from_yaml_file(
-    path: str | Path, *, type: type[dict] = ...
-) -> dict[str, typing.Any]: ...
-
-
-@typing.overload
-def decode_from_yaml_file(path: str | Path, *, type: type[_S]) -> _S: ...
-
-
-def decode_from_yaml_file(
-    path: str | Path, *, type: type[specs.SpecBase | dict] = dict
-) -> dict[str, typing.Any] | specs.SpecBase:
-    """decode a YAML file into a dict or a spec struct.
-
-    ``!include`` tags are expanded relative to the directory of the file that
-    contains the tag, and YAML sequences decode as tuples.
-
-    Args:
-        path: the YAML file
-        type: `dict` for the mapping as decoded, or a `specs.SpecBase` subclass to
-            convert the mapping into
-
-    Returns:
-        the decoded dict, or an instance of `type`
-
-    Raises:
-        TypeError: when `type` is neither `dict` nor a `specs.SpecBase` subclass
-        FileNotFoundError: when `path` or an ``!include`` pattern matches no file
-        yaml.YAMLError: when the document is malformed
-        msgspec.ValidationError: when the document does not match `type`
-    """
-
-    with open(path) as f, _YAMLIncludeConstructor(path):
-        obj = yaml.load(f, _YAMLFrozenLoader)
-
-    if issubclass(type, dict):
-        return obj
-    elif issubclass(type, specs.SpecBase):
-        return type.from_dict(obj)
-    else:
-        raise TypeError(f'unsupported type {type!r}')
 
 
 class _FileStreamBase:
@@ -862,7 +819,7 @@ def zarr_format_kws(zarr_format: ZarrFormat = 'auto') -> dict[str, int]:
         ``{'zarr_version': 2}`` or ``{'zarr_format': 3}``
 
     Raises:
-        TypeError: if `zarr_format` is not 2, 3, or ``'auto'``
+        TypeError: when `zarr_format` is not 2, 3, or ``'auto'``
     """
     if isinstance(zarr_format, str):
         zarr_format = zarr_format.lower()
@@ -917,9 +874,7 @@ def _choose_chunk_sizes(
     return chunks
 
 
-def _build_encodings_zarr_v3(
-    data, registry: register.AnalysisRegistry, compression=True
-):
+def _build_encodings_zarr_v3(data, compression=True):
     # zarr 3 modules, absent from the zarr 2 stubs
     codec_pipeline: typing.Any = importlib.import_module('zarr.core.codec_pipeline')
     if isinstance(compression, codec_pipeline.Codec):
@@ -931,7 +886,7 @@ def _build_encodings_zarr_v3(
         compressors = None
 
     encodings = defaultdict(dict)
-    info_map = {info.name: info for info in registry.values()}
+    info_map = {info.name: info for info in register.registry.measurements.values()}
 
     for name, var in data.variables.items():
         meas_info = info_map.get(name, None)
@@ -947,9 +902,7 @@ def _build_encodings_zarr_v3(
     return encodings
 
 
-def _build_encodings_zarr_v2(
-    data, registry: register.AnalysisRegistry, compression=True
-):
+def _build_encodings_zarr_v2(data, compression=True):
     if isinstance(compression, numcodecs.abc.Codec):  # type: ignore
         compressor = compression
     elif compression:
@@ -958,7 +911,7 @@ def _build_encodings_zarr_v2(
         compressor = None
 
     encodings = defaultdict(dict)
-    info_map = {info.name: info for info in registry.values()}
+    info_map = {info.name: info for info in register.registry.measurements.values()}
 
     for name in data.data_vars:
         meas_info = info_map.get(name, None)
@@ -968,111 +921,3 @@ def _build_encodings_zarr_v2(
             encodings[name]['compressor'] = compressor
 
     return encodings
-
-
-class _YAMLFrozenLoader(yaml.SafeLoader):
-    def _construct_sequence(
-        self, node: SequenceNode, deep: bool = False
-    ) -> tuple[typing.Any, ...]:
-        return tuple(super().construct_sequence(node, deep))
-
-
-_YAMLFrozenLoader.add_constructor(
-    yaml.resolver.BaseResolver.DEFAULT_SEQUENCE_TAG,  # ty: ignore
-    _YAMLFrozenLoader._construct_sequence,
-)
-
-
-def _expand_paths(node: yaml.Node, root_dir: Path) -> list[str]:
-    """expand the ``!include`` patterns in `node` into sorted paths.
-
-    Args:
-        node: a scalar node with one glob pattern, or a sequence node of patterns
-        root_dir: the directory under which relative patterns are globbed
-
-    Raises:
-        FileNotFoundError: when a pattern matches no file
-        TypeError: when `node` is neither a scalar nor a sequence
-    """
-
-    def glob_path(s: str) -> list[str]:
-        p = Path(s)
-        if p.is_absolute():
-            rel = p.parent
-            s = p.name
-        else:
-            rel = root_dir
-        paths = [str(g) for g in rel.glob(s)]
-        if len(paths) == 0:
-            raise FileNotFoundError(s)
-        return sorted(paths)
-
-    if isinstance(node.value, str):
-        values = glob_path(node.value)
-    elif isinstance(node.value, (list, tuple)):
-        values = []
-        for n in node.value:
-            values.extend(glob_path(n.value))
-    else:
-        raise TypeError(f'invalid tag type {type(node.value)!r} in !import')
-
-    return values
-
-
-class _YAMLIncludeConstructor(yaml.Loader):
-    _lock = threading.RLock()
-
-    def __init__(self, path):
-        self.nested_paths: list[Path] = [Path(path)]
-
-    def __enter__(self):
-        self._lock.acquire()
-        yaml.add_constructor('!include', self, Loader=_YAMLFrozenLoader)
-
-    def __exit__(self, *args):
-        self._lock.release()
-
-    def get_include_path(self, s: str) -> Path:
-        """push and return the path of an included file.
-
-        `s` is already rooted at the directory of the including file by
-        `_expand_paths`, so a relative `s` is relative to the working directory.
-        """
-        p = Path(s)
-        self.nested_paths.append(p)
-        return p
-
-    def pop_include_path(self):
-        self.nested_paths.pop()
-
-    def __call__(self, loader: _YAMLFrozenLoader, node: yaml.Node):
-        if not node.tag.startswith('!include'):
-            raise ValueError(f'unknown tag {node.tag!r}')
-
-        values = _expand_paths(node, root_dir=self.nested_paths[-1].parent)
-
-        content = []
-        for v in values:
-            path = self.get_include_path(v)
-            with open(path, 'rb') as stream:
-                content.append(yaml.load(stream, _YAMLFrozenLoader))
-            self.pop_include_path()
-
-        if len(content) == 1:
-            return content[0]
-
-        if all(isinstance(c, dict) for c in content):
-            result = dict(content[0])
-            for d in content[1:]:
-                result.update(d)
-        elif all(isinstance(c, (tuple, list)) for c in content):
-            result = list(content[0])
-            for l in content[1:]:
-                result.extend(l)
-        else:
-            raise TypeError(
-                'contents of multiple !include files be '
-                'either all mappings or all sequences'
-            )
-
-        return result

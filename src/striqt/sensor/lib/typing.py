@@ -10,12 +10,12 @@ from typing import (
     Any,
     Callable,
     Generic,
+    Optional,
     Protocol,
-    TypedDict,
     runtime_checkable,
 )
 
-from typing_extensions import ParamSpec, Self, TypeAlias, TypeVar, Unpack
+from typing_extensions import ParamSpec, Self, TypeAlias, TypedDict, TypeVar, Unpack
 
 import striqt.analysis as sa
 import striqt.waveform as sw
@@ -25,8 +25,8 @@ if TYPE_CHECKING:
     from .actions.core import ActionRunner
 
 
-# these are evaluated at runtime, so they need to be here
 P = ParamSpec('P')
+PT = ParamSpec('PT')
 PS = ParamSpec('PS')
 PC = ParamSpec('PC')
 R = TypeVar('R')
@@ -136,9 +136,9 @@ class SourceBackend(Protocol[_SS, SC]):
         pass
 
     def disarm(self) -> None:
-        """stop streaming until the next `trigger`; the tuning of `arm` is kept.
+        """stop streaming until the next `trigger`.
 
-        The base implementation does nothing.
+        The tuning of `arm` is kept. The base implementation does nothing.
         """
 
     def power_units(self) -> sw.units.PowerUnits:
@@ -169,7 +169,7 @@ if typing.TYPE_CHECKING:
 
     # %% base.py
 
-    class ResamplerKws(TypedDict, total=False):
+    class ResamplerKws(TypedDict, total=False, closed=True):
         bw_lo: float
         min_oversampling: float
         window: str
@@ -186,6 +186,17 @@ if typing.TYPE_CHECKING:
 
     AnalyzedCallback: TypeAlias = Callable[[DelayedDataset], None]
 
+    PromptCallback: TypeAlias = Callable[[str], str]
+
+    class SweepCallbacksKws(TypedDict, total=False, closed=True):
+        """the hooks of `SweepCallbacks`, as the keywords of `ConnectionManager.set_callbacks`"""
+
+        on_source_opened: Optional[SourceOpenCallback]
+        on_analyzed: Optional[AnalyzedCallback]
+        on_sink_cached: Optional[CachedCallback]
+        select_analysis: Optional[AnalysisSelector]
+        prompt: Optional[PromptCallback]
+
     AnalysisSelector: TypeAlias = Callable[
         [specs.SensorCapture, specs.AnalysisGroup], specs.AnalysisGroup
     ]
@@ -199,3 +210,25 @@ if typing.TYPE_CHECKING:
             result: Any,
             **kwargs: Any,
         ) -> None: ...
+
+
+if TYPE_CHECKING:
+    _TCls = TypeVar('_TCls')
+
+    class ClassDecorator(Protocol):
+        def __call__(self, cls: type[_TCls], /) -> type[_TCls]: ...
+
+
+def hint_signature(
+    func: Callable[PT, Any],
+) -> Callable[[Callable[..., R]], Callable[PT, R]]:
+    """give the decorated function the static parameter types of `func`.
+
+    Args:
+        func: a callable with the signature to expose, such as a spec type
+
+    Returns:
+        a decorator that returns the decorated function unchanged, with the static
+        type of the parameters replaced
+    """
+    return lambda f: f

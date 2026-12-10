@@ -1,16 +1,20 @@
-"""per-port summaries of one analyzed capture: overload state, spectrogram SNR, and
-the text of the capture and acquisition fields."""
+"""per-port summaries of one analyzed capture.
+
+Each summary is a frozen dataclass with one entry per port of the capture, in
+`split_capture_ports` order.
+"""
 
 from __future__ import annotations as __
 
 import dataclasses
 import math
 import numbers
-from collections.abc import Sequence
+from collections.abc import Mapping, Sequence
 from typing import Any, cast
 
 import striqt.analysis as sa
 import striqt.waveform as sw
+from striqt.analysis.lib import register as sa_register
 from striqt.analysis.lib.util import np
 
 from ... import specs
@@ -26,9 +30,9 @@ class PortOverload:
     adc: bool
     """True when the ADC headroom at the port is at or below 0 dB"""
     im3_victims: tuple[float, ...]
-    """center frequencies (Hz), sorted, of the sweep captures at this port where the
-    third-order products of this capture exceed the IF headroom; empty when
-    `if_headroom` is absent from `extra_data`"""
+    """sorted center frequencies (Hz) of the sweep captures at the port that the
+    third-order products of the capture overload, empty when `extra_data` lacks
+    `if_headroom`"""
 
 
 @dataclasses.dataclass(frozen=True)
@@ -46,8 +50,8 @@ def overloads(dd: datasets.DelayedDataset) -> tuple[PortOverload, ...]:
     """return the overload state of each port of `dd.capture`.
 
     `adc_headroom` and `if_headroom` (dB, one value per port) in `dd.extra_data`
-    determine `adc` and `im3_victims`. The candidate IM3 victims are the center
-    frequencies of `dd.config.sweep_spec`.
+    determine `adc` and `im3_victims`. `adc` is False when `adc_headroom` is absent.
+    The candidate IM3 victims are the center frequencies of `dd.config.sweep_spec`.
 
     Args:
         dd: the analyzed capture
@@ -83,8 +87,7 @@ def _im3_victims(
     capture: specs.SoapyCapture,
     if_headroom: float,
 ) -> tuple[float, ...]:
-    """return the sorted center frequencies (Hz) that the third-order products of
-    `capture` overload.
+    """return the sorted victim frequencies (Hz) of the IM3 products of `capture`.
 
     A sweep capture at the port of `capture` is a victim when `if_headroom` (dB) plus
     2/3 of the gain (dB) of `capture` above that capture is at or below 0.
@@ -106,7 +109,7 @@ def describe_overloads(ports: Sequence[PortOverload]) -> str | None:
     """return a one-line description of the overloaded ports in `ports`.
 
     Returns:
-        the description, or None when no port overloaded
+        the description, or None when no port is overloaded
     """
     adc = []
     im3 = []
@@ -149,14 +152,17 @@ def spectrogram_snr(
     Args:
         sweep: the sweep with the calibration
         capture: the capture of the spectrogram
-        result: the cached ``(spectrogram, attrs)`` pair; the spectrogram is linear
-            power with the port on axis 0, and ``attrs['noise_bandwidth']`` is in Hz
+        result: the cached ``(spectrogram, attrs)`` pair, with the spectrogram in
+            linear power (mW) with the port on axis 0 and ``attrs['noise_bandwidth']``
+            in Hz
         format_path: the formatter of the ``{field}`` templates in the calibration
             path, or None
 
     Returns:
         one entry per port with a finite SNR, in `split_capture_ports` order, or None
-        when `sweep.source.calibration` is None
+        when `sweep.source.calibration` is None or when axis 0 of the spectrogram is
+        not the port axis (the SSB spectrogram shares the spectrogram cache and
+        stacks its blocks on axis 0)
 
     Raises:
         KeyError: if the radio settings of a port are not in the calibration grid
@@ -167,6 +173,9 @@ def spectrogram_snr(
         return None
 
     spg, attrs = result
+    ports = specs.captures.split_capture_ports(capture)
+    if spg.shape[0] != len(ports):
+        return None
     xp = sw.array_namespace(spg)
     peaks = spg.max(axis=tuple(range(1, spg.ndim)))
     noise = cal_lookups.lookup_system_noise_power(
@@ -179,7 +188,6 @@ def spectrogram_snr(
     )
 
     entries = []
-    ports = specs.captures.split_capture_ports(capture)
     for c, snr in zip(ports, sw.powtodB(peaks) - noise):
         if sw.is_cupy_array(snr.data):
             value = float(snr.data.get())
@@ -194,27 +202,25 @@ def spectrogram_snr(
 def describe_spectrogram_snr(
     entry: SpectrogramSNR,
     *,
-    source_id: specs.types.SourceID | None,
-    adjust_spec: specs.structs.AdjustCapturesType | None = None,
+    rename: Mapping[str, str] | None = None,
 ) -> str:
     """return the one-line description of `entry`.
 
-    A field set by an adjustment in `adjust_spec` is described by the field that
-    selects the adjustment.
-
     Args:
-        source_id: the source id that selects the entries of `adjust_spec`
-        adjust_spec: the `adjust_captures` of the sweep
+        rename: a mapping from the name of a described capture field to the name of
+            the capture field read in place of that field; None selects an empty
+            mapping
     """
     if isinstance(entry.capture, specs.SoapyCapture):
         fields = ('center_frequency', 'port', 'gain')
     else:
         fields = ('port',)
 
+    if rename is not None:
+        fields = tuple(rename.get(name, name) for name in fields)
+
     snr_desc = f'{round(entry.snr_dB)} dB max SNR'
-    capture_desc = specs.sequencing.describe_capture(
-        entry.capture, fields=fields, source_id=source_id, adjust_spec=adjust_spec
-    )
+    capture_desc = specs.sequencing.describe_capture(entry.capture, fields=fields)
     return f'spectrogram ▮ {snr_desc:<14} ▮ {capture_desc}'
 
 
@@ -261,7 +267,7 @@ def capture_fields(dd: datasets.DelayedDataset) -> tuple[FieldGroup, ...]:
         return ()
 
     groups: dict[type, list[FieldValue]] = {}
-    for name, owner in _field_owners(type(dd.capture)).items():
+    for name, owner in sa.specs.helpers.field_owners(type(dd.capture)).items():
         if name not in coords:
             continue
         coord = coords[name]
@@ -269,6 +275,51 @@ def capture_fields(dd: datasets.DelayedDataset) -> tuple[FieldGroup, ...]:
         items = _coordinate_items(coord.values)
         groups.setdefault(owner, []).append(_field_value(name, items, units))
     return _as_groups(groups)
+
+
+def varying_fields(
+    sweep: specs.Sweep[Any, Any, Any, Any],
+    source_id: specs.types.SourceID | None,
+) -> frozenset[str]:
+    """return the names of the capture fields that vary across the plan of `sweep`.
+
+    The plan is `loop_captures` of `sweep` for `source_id`, with each planned
+    capture split into its single-port captures. A field varies when its value
+    differs between any 2 single-port captures of the plan, so a field set to a
+    per-port tuple with unequal entries varies within one capture. Values are
+    compared by the rule of `drop_conflicts`: a tuple by position, a dict field
+    (`adjust_analysis`) by its items, and None is unequal to every set value. `port`
+    is compared between the planned captures as a whole, not between the ports of
+    one capture.
+
+    Args:
+        sweep: the sweep to expand
+        source_id: hex id of the open source, selecting the `adjust_captures` block
+            applied on top of ``'defaults'``; None applies ``'defaults'`` alone
+
+    Returns:
+        the field names, empty when the sweep plans no captures
+
+    Raises:
+        msgspec.ValidationError: if `loop_captures` rejects the loops or the
+            adjustments of `sweep`
+    """
+    captures = specs.sequencing.loop_captures(sweep, source_id)
+    if not captures:
+        return frozenset()
+
+    per_port = [
+        {k: v for k, v in c.to_dict().items() if k != 'port'}
+        for capture in captures
+        for c in specs.captures.split_capture_ports(capture)
+    ]
+    names = set().union(*per_port)
+    varying = names - set(datasets.drop_conflicts(per_port))
+
+    ports = [{'port': c.port} for c in captures]
+    if 'port' not in datasets.drop_conflicts(ports):
+        varying.add('port')
+    return frozenset(varying)
 
 
 def acquisition_fields(dd: datasets.DelayedDataset) -> tuple[FieldGroup, ...]:
@@ -288,7 +339,7 @@ def acquisition_fields(dd: datasets.DelayedDataset) -> tuple[FieldGroup, ...]:
     attrs = sa.specs.helpers.get_capture_type_attrs(type(info))
 
     groups: dict[type, list[FieldValue]] = {}
-    for name, owner in _field_owners(type(info)).items():
+    for name, owner in sa.specs.helpers.field_owners(type(info)).items():
         if name == 'signal_trigger':
             continue
         value = getattr(info, name)
@@ -299,24 +350,21 @@ def acquisition_fields(dd: datasets.DelayedDataset) -> tuple[FieldGroup, ...]:
     return _as_groups(groups)
 
 
-def analysis_labels(
-    analysis: sa.specs.AnalysisGroup,
-    registry: sa.register.AnalysisRegistry = sa.registry,
-) -> dict[str, str]:
+def analysis_labels(analysis: sa.specs.AnalysisGroup) -> dict[str, str]:
     """return a title for each enabled field of `analysis`, keyed by field name.
 
     Args:
-        analysis: the analysis group; a field equal to None is omitted
-        registry: the registry that names the measurements
+        analysis: the analysis group; a field equal to None has no title
 
     Returns:
-        the `long_name` of the `registry` entry named by the field, its
-        `standard_name` when the entry has no `long_name`, or the field name in
-        title case with spaces for underscores when no entry has that name
+        for each field, the `long_name` of the measurement registered under the
+        field name, the `standard_name` when that measurement has no `long_name`,
+        or the field name in title case with spaces for underscores when no
+        measurement is registered under the field name
     """
     titles = {
         info.name: str(info.attrs.get('long_name', info.attrs['standard_name']))
-        for info in registry.values()
+        for info in sa_register.registry.measurements.values()
     }
     labels: dict[str, str] = {}
     for name in analysis.__struct_fields__:
@@ -327,19 +375,6 @@ def analysis_labels(
     return labels
 
 
-def _field_owners(cls: type) -> dict[str, type]:
-    """return the struct class in the MRO of `cls` that first declares each field,
-    keyed by field name in base-to-derived order."""
-    owners: dict[str, type] = {}
-    for klass in reversed(cls.__mro__):
-        fields = getattr(klass, '__struct_fields__', None)
-        if not isinstance(fields, tuple):
-            continue
-        for name in fields:
-            owners.setdefault(name, klass)
-    return owners
-
-
 def _as_groups(groups: dict[type, list[FieldValue]]) -> tuple[FieldGroup, ...]:
     return tuple(
         FieldGroup(f'{cls.__module__}.{cls.__qualname__}', tuple(fields))
@@ -348,8 +383,11 @@ def _as_groups(groups: dict[type, list[FieldValue]]) -> tuple[FieldGroup, ...]:
 
 
 def _field_value(name: str, values: Sequence[Any], units: str) -> FieldValue:
-    """return the `FieldValue` of `values` in `units`, with one SI prefix on `units`
-    when `units` is set and every value is a finite number."""
+    """return the `FieldValue` of `values` in `units`.
+
+    One SI prefix is applied to `units` when `units` is set and every value is a
+    finite number.
+    """
     if units and all(_is_finite_number(v) for v in values):
         prefix = sw.units.si_prefix([float(v) for v in values], units)
         text = tuple(sw.units.format_quantity(v, None, prefix=prefix) for v in values)
@@ -358,8 +396,10 @@ def _field_value(name: str, values: Sequence[Any], units: str) -> FieldValue:
 
 
 def _coordinate_items(values: np.ndarray) -> list[Any]:
-    """return the entries of a per-port coordinate as Python values, with datetime
-    and timedelta entries as text."""
+    """return the entries of a per-port coordinate as Python values.
+
+    Datetime and timedelta entries are text.
+    """
     if values.dtype.kind in 'mM':
         return [str(v) for v in values.flat]
     return np.ravel(values).tolist()
@@ -374,7 +414,7 @@ def _is_finite_number(value: Any) -> bool:
 
 
 def _describe(value: Any, units: str) -> str:
-    """return `value` as text, through `describe_value` for None, numbers, and tuples."""
+    """return `value` as text, via `describe_value` for None, numbers, and tuples."""
     if isinstance(value, bytes):
         return value.decode('utf-8', errors='replace')
     if value is None or isinstance(value, (bool, numbers.Number, tuple)):

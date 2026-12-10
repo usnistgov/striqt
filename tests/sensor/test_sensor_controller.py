@@ -6,15 +6,19 @@ from __future__ import annotations
 
 import gc
 import logging
+import subprocess
+import sys
 import weakref
 from queue import Full
 from threading import Event
 
+import msgspec
 import numpy as np
 import pytest
+from conftest import FAKE_SOAPY_SPEC
 from numeric_checks import assert_close, rms, to_numpy
 from soapy_factories import MCR, soapy_capture
-from sweep_strategies import SOURCE
+from sweep_strategies import BOLTZMANN_MW, SOURCE, receiver_gain
 from synthetic_sources import (
     BINDINGS,
     RESAMPLE_FILTER,
@@ -144,7 +148,7 @@ def test_collecting_an_unreferenced_controller_closes_it_and_frees_its_slot(capl
 
     del ctrl
     # the controller survives in a reference cycle with its ReceiveBuffers until
-    # the collector runs; the registry must not be what keeps it alive
+    # the collector runs. The registry must not keep the controller alive
     gc.collect()
     assert ref() is None
     assert closes == [1]
@@ -156,6 +160,54 @@ def test_collecting_an_unreferenced_controller_closes_it_and_frees_its_slot(capl
     ):
         assert live.is_open()
     assert not [r for r in caplog.records if r.levelno >= logging.WARNING]
+
+
+EXIT_WITH_HELD_CONTROLLER = f"""
+import threading
+import time
+
+import striqt.sensor as ss
+
+
+def report_close():
+    intact = ss.specs is not None and ss.lib.controller.lookup is not None
+    print(f'closed modules_intact={{intact}}', flush=True)
+
+
+def hold(controller):
+    while True:
+        time.sleep(0.05)
+
+
+ctrl = ss.bindings.single_tone.from_source_spec(
+    ss.specs.FunctionSource(master_clock_rate={SOURCE.master_clock_rate!r}, num_rx_ports=2)
+)
+ctrl.backend.close = report_close
+threading.Thread(target=hold, args=(ctrl,), daemon=True).start()
+del ctrl
+raise RuntimeError('unhandled')
+"""
+
+
+def test_exit_with_an_unhandled_exception_closes_the_backend_before_module_teardown():
+    """the finalizer closes the backend of a controller held by a daemon thread when
+    an unhandled exception ends the process, with the module globals intact.
+
+    A daemon thread holds the controller, as the acquisition worker does in a sweep.
+    A fresh interpreter runs the script (about 2 s). `weakref.finalize` calls each
+    live finalizer at exit, before module teardown (Python docs, `weakref.finalize`).
+    """
+    result = subprocess.run(
+        [sys.executable, '-c', EXIT_WITH_HELD_CONTROLLER],
+        capture_output=True,
+        text=True,
+        timeout=120,
+        check=False,
+    )
+    assert result.returncode == 1, result.stderr
+    assert 'RuntimeError: unhandled' in result.stderr
+    assert 'closed modules_intact=True' in result.stdout, result.stdout + result.stderr
+    assert 'Exception ignored' not in result.stderr, result.stderr
 
 
 def test_source_info_of_a_replaced_controller_is_a_connection_error():
@@ -188,10 +240,17 @@ def test_failed_setup_entry_is_cleared_for_the_next_open(monkeypatch, caplog):
 
 
 class TestReadRetries:
+    @pytest.mark.parametrize('time_sync_at', ['acquire', 'open'])
     def test_overflow_after_the_first_read_retriggers(
-        self, fake_soapy, fake_controller
+        self, time_sync_at, fake_soapy, fake_controller, caplog
     ):
-        with fake_controller(receive_retries=3) as ctrl:
+        """the retry re-enables the stream whether or not the trigger syncs the
+        clock, stamps the retried read from the new activation, and counts the
+        re-trigger on the record start log"""
+        with (
+            fake_controller(receive_retries=3, time_sync_at=time_sync_at) as ctrl,
+            caplog.at_level(logging.DEBUG, logger='striqt.source'),
+        ):
             device = fake_soapy.devices[0]
             ctrl._arm_spec(soapy_capture(port=(0, 1), gain=(0, 0)))
             # the first read tolerates overflow; the second (holdoff) read does not
@@ -200,10 +259,61 @@ class TestReadRetries:
             iq = ctrl.acquire()
 
             assert len(device.calls_named('activateStream')) == 2
+            assert len(device.calls_named('deactivateStream')) >= 1
             assert iq.x.shape[0] == 2
             assert iq.x.all()
             # the retried acquisition restarted the holdoff from its own activation
             assert iq.info.start_time.value > device.streams[0].activate_time_ns
+
+        starts = [r for r in caplog.records if hasattr(r, 'strobe_residual_ns')]
+        assert [r.retry_count for r in starts] == [0, 1]
+
+    def test_overflow_before_the_first_samples_is_stamped_by_the_samples(
+        self, fake_soapy, fake_controller
+    ):
+        """an overflow on the first read is tolerated, and the record start follows
+        the time of the samples that arrive after it, not the time of the overflow"""
+        lost = 4096
+        with fake_controller(receive_retries=0, time_sync_at='open') as ctrl:
+            device = fake_soapy.devices[0]
+            device.overflow_loss = lost
+            ctrl._arm_spec(soapy_capture(port=(0, 1), gain=(0, 0)))
+            device.fault_queue = [fake_soapy.SOAPY_SDR_OVERFLOW]
+
+            iq = ctrl.acquire()
+            fs = ctrl.get_resampler()['fs_sdr']
+            activated = device.streams[0].activate_time_ns
+
+        assert len(device.calls_named('activateStream')) == 1
+        assert iq.info.start_time.value >= activated + round(lost * 1e9 / fs)
+
+    @pytest.mark.parametrize('receive_retries', [0, 1])
+    def test_unstamped_samples_after_an_overflow_retrigger(
+        self, receive_retries, fake_soapy, fake_controller
+    ):
+        """a device that stamps the first read alone gives no time for the samples
+        after a tolerated overflow, so the read is an error that a retry recovers
+        from a new activation"""
+        with fake_controller(
+            receive_retries=receive_retries, time_sync_at='open'
+        ) as ctrl:
+            device = fake_soapy.devices[0]
+            device.stamp_first_read_only = True
+            ctrl._arm_spec(soapy_capture(port=(0, 1), gain=(0, 0)))
+            device.fault_queue = [fake_soapy.SOAPY_SDR_OVERFLOW]
+
+            if receive_retries == 0:
+                with pytest.raises(
+                    ss.lib.sources.base.ReceiveStreamError, match='no time stamp'
+                ):
+                    ctrl.acquire()
+                return
+
+            iq = ctrl.acquire()
+            activated = device.streams[0].activate_time_ns
+
+        assert len(device.calls_named('activateStream')) == 2
+        assert iq.info.start_time.value >= activated
 
     def test_persistent_timeout_exhausts_the_retries(self, fake_soapy, fake_controller):
         with fake_controller(receive_retries=1) as ctrl:
@@ -436,14 +546,19 @@ class TestBurst:
         assert stashed is None, 'the carryover is cleared after the last segment'
 
     def test_members_under_a_dividing_strobe_stay_contiguous(
-        self, fake_soapy, fake_controller
+        self, fake_soapy, fake_controller, caplog
     ):
         """with a strobe that divides the duration, the next edge falls at the end of
-        the previous record, so the segments are one record apart with one enable"""
+        the previous record, so the segments are one record apart with one enable.
+        Each segment logs its strobe residual at DEBUG and each stream read its
+        return, with no WARNING."""
         strobe = BURST_CAPTURE.duration / 2
-        with fake_controller(
-            time_sync_at='open', receive_retries=0, trigger_strobe=strobe
-        ) as ctrl:
+        with (
+            fake_controller(
+                time_sync_at='open', receive_retries=0, trigger_strobe=strobe
+            ) as ctrl,
+            caplog.at_level(logging.DEBUG, logger='striqt.source'),
+        ):
             ctrl._arm_spec(BURST_CAPTURE)
             segments = ctrl.acquire_burst()
             period = record_ns(ctrl, BURST_CAPTURE)
@@ -456,6 +571,15 @@ class TestBurst:
         residual = segments[0].info.start_time.value % round(strobe * 1e9)
         assert min(residual, round(strobe * 1e9) - residual) < sample_ns
 
+        starts = [r for r in caplog.records if hasattr(r, 'strobe_residual_ns')]
+        assert [r.burst_index for r in starts] == [0, 1, 2]
+        assert all(r.strobe_residual_ns <= sample_ns for r in starts)
+        assert [r.resumed for r in starts] == [False] * 3
+        reads = [r for r in caplog.records if hasattr(r, 'stream_ret')]
+        assert len(reads) == len(device.calls_named('readStream'))
+        assert all(r.stream_has_time for r in reads)
+        assert all(r.levelno == logging.DEBUG for r in starts + reads)
+
     def test_a_strobe_with_a_remainder_is_rejected(self, fake_controller):
         strobe = BURST_CAPTURE.duration / 3.5
         with fake_controller(time_sync_at='open', trigger_strobe=strobe) as ctrl:
@@ -465,8 +589,8 @@ class TestBurst:
 
     def test_no_member_keeps_the_holdoff_pad(self, fake_controller):
         """segment 0 reads the transient and strobe holdoff ahead of the record and
-        the later segments read none; every segment keeps a copy of the record and
-        overlaps alone"""
+        the later segments read none. Every segment keeps a copy of the record and
+        overlaps alone."""
         strobe = BURST_CAPTURE.duration / 2
         with fake_controller(
             time_sync_at='open', receive_retries=0, trigger_strobe=strobe
@@ -491,9 +615,9 @@ class TestBurst:
 
     @pytest.mark.parametrize('on_gap', ['skip', 'except'])
     def test_full_queue_delivers_member_0_only(self, on_gap, fake_controller, caplog):
-        """with one buffer and no consumer, segment 0 fills the queue. Under skip the
-        other 2 segments are dropped with one warning each; under except the second
-        segment raises."""
+        """with one buffer and no consumer, segment 0 fills the queue. Under ``'skip'``
+        the other 2 segments are dropped with one warning each. Under ``'except'``
+        the second segment raises."""
         bursts = ss.specs.BurstOptions(on_gap=on_gap, buffers=1)
         queue = AcquisitionQueue(bursts.buffers)
         with (
@@ -514,10 +638,9 @@ class TestBurst:
 
     @pytest.mark.parametrize('on_gap', ['skip', 'except'])
     def test_overflow_at_member_1_is_retried(self, on_gap, fake_soapy, fake_controller):
-        """an overflow during segment 1 re-triggers the stream. Under skip segment 1 is
-        read again and segments 1 and 2 are contiguous; under except the burst
-        restarts and the queued segment 0 is replaced. The finalizer of segment 0
-        queues the fault for the first read of segment 1."""
+        """an overflow during segment 1 re-triggers the stream. Under ``'skip'``
+        segment 1 is read again and segments 1 and 2 are contiguous. Under
+        ``'except'`` the burst restarts and the queued segment 0 is replaced."""
         bursts = ss.specs.BurstOptions(on_gap=on_gap, buffers=3)
         queue = AcquisitionQueue(bursts.buffers)
         finalized = []
@@ -676,7 +799,7 @@ def test_acquire_before_arming_is_an_error(isolated_lookup):
 
 def test_acquire_returns_a_contiguous_copy_without_the_holdoff(isolated_lookup):
     """the receive buffer of a first segment is padded for the transient and strobe
-    holdoff; the acquisition keeps a copy of the record and overlaps alone"""
+    holdoff. The acquisition keeps a copy of the record and overlaps alone."""
     source = SOURCE.replace(trigger_strobe=0.25e-3)
     capture = preset_capture('sawtooth', **SCALE_ONLY)
     overlaps = ss.lib.compute.get_correction_overlaps(capture, source, None)
@@ -719,6 +842,30 @@ def test_read_iq_after_a_rearm_drops_the_strobe_holdoff(isolated_lookup):
     assert_close(x, expected)
 
 
+# %% from_sweep_spec (fake SoapySDR device)
+
+
+@pytest.mark.parametrize(
+    'captures, expected',
+    [
+        ((soapy_capture(port=1),), (1,)),
+        ((soapy_capture(port=1), soapy_capture(port=0)), (0, 1)),
+        ((soapy_capture(port=(1, 0), gain=(0, 0)),), (0, 1)),
+        ((), None),
+    ],
+    ids=['one_port', 'cycled_single_ports', 'reversed_pair', 'no_captures'],
+)
+def test_from_sweep_spec_opens_one_stream_on_every_port_of_the_sweep(
+    fake_soapy, fake_soapy_ext, captures, expected
+):
+    sweep = ss.read_yaml_spec(FAKE_SOAPY_SPEC).replace(captures=captures, loops=())
+    ctrl_cls = ss.lib.bindings.get_controller('fake_soapy')
+
+    with ctrl_cls.from_sweep_spec(sweep):
+        streams = fake_soapy.devices[0].streams
+        assert [s.channels for s in streams] == ([] if expected is None else [expected])
+
+
 # %% acquire through the fake_soapy binding
 
 
@@ -746,35 +893,104 @@ class TestControllerAcquire:
             assert stream.activate_time_ns <= iq.info.start_time.value
             assert iq.info.start_time.value <= stream.activate_time_ns + window_ns
 
-    def test_single_port_capture_streams_both_and_keeps_its_own(
+    def test_single_port_capture_keeps_its_own_port_of_a_2_port_stream(
         self, fake_soapy, fake_controller
     ):
         fake_soapy.model.tones[1] = (1.505e9, -60.0)
         with fake_controller() as ctrl:
             ctrl._arm_spec(soapy_capture(port=1, duration=1e-3))
             iq = ctrl.acquire()
-            assert fake_soapy.devices[0].streams[0].channels == (0, 1)
+            streams = fake_soapy.devices[0].streams
+            assert [s.channels for s in streams] == [(0, 1)]
 
-        # -60 dBm through 50 dB of gain is -10 dBfs; port 0 would be noise only.
+        # -60 dBm through 50 dB of gain is -10 dBfs. Port 0 would be noise only.
         # The noise floor of the model biases the level 0.014 dB above the tone, so
         # the bound is that mismatch and not the sample fluctuation
         assert iq.x.shape[0] == 1
         assert dBfs(iq.x)[0] == pytest.approx(-10.0, abs=0.05)
 
-    def test_noise_level_matches_the_model(self, fake_soapy, fake_controller):
+    def test_single_port_capture_streams_its_own_port_without_a_shared_stream(
+        self, fake_soapy, fake_soapy_ext
+    ):
+        fake_soapy.model.tones[1] = (1.505e9, -60.0)
+        source_cls = ss.specs.tweak_soapy(share_stream_across_ports=False)(
+            msgspec.defstruct(
+                'UnsharedSource',
+                [],
+                bases=(fake_soapy_ext.FakeSoapySourceSpec,),
+                kw_only=True,
+                frozen=True,
+            )
+        )
+        ctrl_cls = ss.lib.bindings.get_controller('fake_soapy')
+        with ctrl_cls.from_source_spec(source_cls(), rx_ports=(0, 1)) as ctrl:
+            streams = fake_soapy.devices[0].streams
+            for port in (1, 0, 1):
+                ctrl._arm_spec(soapy_capture(port=port, duration=1e-3))
+                iq = ctrl.acquire()
+                assert [s.channels for s in streams] == [(port,)]
+
+        assert iq.x.shape[0] == 1
+        assert dBfs(iq.x)[0] == pytest.approx(-10.0, abs=0.05)
+
+    @pytest.mark.parametrize(
+        'ports, gains',
+        [((0, 1), (0, -10)), ((1, 0), (-10, 0))],
+        ids=['ascending', 'descending'],
+    )
+    def test_noise_level_matches_the_model(
+        self, fake_soapy, fake_controller, ports, gains
+    ):
         with fake_controller() as ctrl:
-            ctrl._arm_spec(soapy_capture(port=(0, 1), gain=(0, -10), duration=1e-3))
+            ctrl._arm_spec(soapy_capture(port=ports, gain=gains, duration=1e-3))
             iq = ctrl.acquire()
+            streams = fake_soapy.devices[0].streams
+            assert [s.channels for s in streams] == [(0, 1)]
 
         expected = [
-            10 * np.log10(fake_soapy.model.noise_variance(0, 0, MCR, 1e9)),
-            10 * np.log10(fake_soapy.model.noise_variance(1, -10, MCR, 1e9)),
+            10 * np.log10(fake_soapy.model.noise_variance(port, gain, MCR, 1e9))
+            for port, gain in zip(ports, gains)
         ]
         # the mean of N exponentially distributed sample powers, at 3 sigma
         sigma = 3 / np.sqrt(iq.x.shape[1])
         assert dBfs(iq.x) == pytest.approx(
             expected, abs=sw.power_analysis.level_tolerance_dB(sigma, power=True)
         )
+
+    @pytest.mark.parametrize(
+        ('transport_dtype', 'dynamic_range_dB'),
+        # 6.02 * 16 + 1.76 = 98.08 for an ideal 16-bit converter
+        [('int16', 98.08), ('float32', None)],
+        ids=['int16', 'float32'],
+    )
+    def test_dynamic_range_follows_the_transport(
+        self, fake_soapy_ext, transport_dtype, dynamic_range_dB
+    ):
+        source = fake_soapy_ext.FakeSoapySourceSpec(transport_dtype=transport_dtype)
+        ctrl_cls = ss.lib.bindings.get_controller('fake_soapy')
+        with ctrl_cls.from_source_spec(source, rx_ports=(0,)) as ctrl:
+            ctrl._arm_spec(soapy_capture(port=0, duration=1e-3))
+            iq = ctrl.acquire()
+
+        assert fake_soapy_ext.FakeSoapySourceSpec.tweaks.dynamic_range is None
+        if dynamic_range_dB is None:
+            assert iq.dynamic_range_dB is None
+        else:
+            assert iq.dynamic_range_dB == pytest.approx(dynamic_range_dB, abs=1e-6)
+
+    def test_dynamic_range_of_a_calibrated_acquisition(
+        self, fake_controller, calibration_nc
+    ):
+        with fake_controller(calibration=calibration_nc) as ctrl:
+            ctrl._arm_spec(soapy_capture(port=(0, 1), gain=(0, -10), duration=1e-3))
+            iq = ctrl.acquire()
+
+        noise_dBm = 8.0 + 10 * np.log10(BOLTZMANN_MW * 290.0 * 40e6)
+        full_scale_dBm = 10 * np.log10(2 / receiver_gain(-10))
+        assert iq.dynamic_range_dB == pytest.approx(
+            full_scale_dBm - noise_dBm, abs=0.01
+        )
+        assert iq.dynamic_range_dB == pytest.approx(52.97, abs=0.01)
 
     def test_stale_first_timestamp_is_a_stream_error(self, fake_soapy, fake_controller):
         with fake_controller(receive_retries=0) as ctrl:

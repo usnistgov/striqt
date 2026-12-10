@@ -19,6 +19,7 @@ from synthetic_sources import (
 
 import striqt.analysis as sa
 import striqt.sensor as ss
+from striqt.analysis.lib import register as sa_register
 from striqt.sensor.lib.compute import corrections, tolerance
 
 PRESETS = {
@@ -80,7 +81,7 @@ def test_correction_error_uses_the_backend_fft_constant():
 def test_capture_tolerances_feed_the_correction_error_into_each_measurement():
     capture = tone_capture(RESAMPLE_FILTER)
     with_correction = tolerance.capture_tolerances(capture, SOURCE, ANALYSIS)
-    exact_input = sa.registry.tolerances(capture, ANALYSIS)
+    exact_input = sa_register.group_tolerances(capture, ANALYSIS)
 
     assert set(with_correction) == set(exact_input)
     assert set(with_correction) <= set(ANALYSIS.to_dict())
@@ -99,7 +100,7 @@ def test_sweep_tolerances_follow_the_looped_captures():
 
     assert [c for c, _ in entries] == list(captures)
     # iq_waveform passes the correction error straight through, so it alone orders the
-    # captures; the spectral products also differ in nfft between the 2 presets
+    # captures. The spectral products also differ in nfft between the 2 presets
     assert (
         entries[1][1]['iq_waveform'].on_peak.rms
         < entries[0][1]['iq_waveform'].on_peak.rms

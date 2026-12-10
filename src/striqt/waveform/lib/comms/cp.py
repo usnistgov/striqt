@@ -14,27 +14,31 @@ if typing.TYPE_CHECKING:
 def correlate_cyclic_shift(
     inds: Array, x: Array, nfft: int, norm: bool = True, out: Array | None = None
 ) -> Array:
-    """correlate `x` with a copy of `x` delayed `nfft` samples at the index sets `inds`.
+    """correlate `x` at the indexes `inds` with a copy of `x` delayed by `nfft` samples.
 
-    At lag ``j``, the result sums ``x[i + j] * conj(x[i + j + nfft])`` over every
-    index ``i`` in `inds`. Index pairs that run past the end of `x` contribute zero
-    to the sum and to the powers of the normalization. The sum accumulates in
-    complex128 and is rounded once into the dtype of `x`. With ``norm=True``, a lag
-    at which every pair runs past the end of `x` is ``nan``.
+    The correlation at lag ``j`` is the sum of ``x[i + j] * conj(x[i + j + nfft])``
+    over every index ``i`` in `inds`, divided by the normalization selected by `norm`.
+    An index pair that runs past the end of `x` adds zero to the sum and to the power
+    in the normalization. The sum is accumulated in complex128 and then rounded to
+    the output dtype. With `norm` True, the correlation is ``nan`` at a lag at which
+    every index pair runs past the end of `x`.
 
     Args:
-        inds: integer sample indices into `x` of cyclic-prefix samples, in the array
-            namespace of `x`, with the sample within each prefix on the last axis of
-            size ``ncp``
-        x: complex waveform, 1-D
-        nfft: the delay (in samples) from a sample to the cyclic copy of that sample
-        norm: True divides each lag by the geometric mean of the summed powers at
-            the two index sets; False divides by the number of indices
-        out: buffer of length ``nfft + ncp`` in the dtype of `x`
+        inds: the integer indexes into `x` of the cyclic-prefix IQ samples, in the
+            array namespace of `x`; the last axis has size ``ncp`` and indexes the IQ
+            samples of one cyclic prefix
+        x: the complex waveform, 1-D
+        nfft: the delay (in samples) from each cyclic-prefix IQ sample to the copy of
+            that IQ sample at the end of the OFDM symbol
+        norm: True divides the sum at each lag by the geometric mean of the power
+            summed over ``x[i + j]`` and the power summed over ``x[i + j + nfft]``;
+            False divides the sum at each lag by the number of indexes in `inds`
+        out: a 1-D buffer of ``nfft + ncp`` samples that receives the correlation;
+            None allocates the buffer in the dtype of `x`
 
     Returns:
-        the correlation at each of the ``nfft + ncp`` lags, in the dtype and array
-        namespace of `x`; `out` when given
+        the correlation at lags 0 through ``nfft + ncp - 1``, in the array namespace
+        of `x`; `out` when given
     """
     xp = array_namespace(x)
     assert xp is array_namespace(inds)
@@ -44,9 +48,9 @@ def correlate_cyclic_shift(
     n_lags = nfft + ncp
     rows = inds.reshape(-1, ncp)
 
-    # rows of consecutive samples are gathered once from the first index of each row
-    # and window-summed over the run length. The gathered array is then
-    # (rows, run + lags)
+    # a row of consecutive indices is gathered once from its first index and summed
+    # over the run length by a sliding window. The gathered array is
+    # (rows, run + lags - 1) rather than (rows * ncp, lags)
     if bool(xp.all(rows == rows[:, :1] + xp.arange(ncp))):
         starts, run = rows[:, 0], ncp
     else:
@@ -59,7 +63,7 @@ def correlate_cyclic_shift(
     a = seg[:n_valid]
     b = seg[nfft : nfft + n_valid]
 
-    # the window sum over the run reads run - 1 lags past the last output lag
+    # the sliding sum over the run requires run - 1 lags past the last output lag
     start_gather = (starts - lo)[:, None] + xp.arange(run + n_lags - 1)[None, :]
     run_gather = xp.arange(run)[:, None] + xp.arange(n_lags)[None, :]
 
@@ -91,21 +95,23 @@ def corr_atol(
 ) -> float:
     """bound the absolute roundoff of `correlate_cyclic_shift` against exact arithmetic.
 
-    The bound grows linearly with `n_inds` in unit roundoffs of `dtype`. With
-    ``norm=True`` the output is unit-scale and `scale` is ignored. With ``norm=False``
-    the bound is relative to the largest product magnitude `scale`.
+    The bound grows linearly with `n_inds` in unit roundoffs of `dtype`, scaled by
+    `scale` when `norm` is False.
 
     Args:
         dtype: the input dtype (real or complex)
         n_inds: the number of index pairs summed at each lag
-        norm: the `correlate_cyclic_shift` normalization flag
-        scale: ``max|x|**2`` when `norm` is False
+        norm: the `norm` passed to `correlate_cyclic_shift`
+        scale: ``max|x|**2`` when `norm` is False; ignored when `norm` is True
         n_impl: 1 against exact arithmetic, 2 against a second implementation
+
+    Returns:
+        the absolute tolerance, in the units of the correlation
     """
-    # each product a*conj(b) and each power term is rounded once at the input
-    # precision before the complex128 accumulation, and the output is rounded once
-    # more; with norm=True the Cauchy-Schwarz bound sum|a||b| <= sqrt(Pa*Pb) keeps
-    # the output at unit scale
+    # the bound allows one rounding at the input precision for each product a*conj(b)
+    # and each power term, and one for the output. The complex128 accumulation in
+    # `correlate_cyclic_shift` rounds by less than that. With norm=True, |output| <= 1
+    # by Cauchy-Schwarz: sum|a||b| <= sqrt(Pa*Pb)
     u = unit_roundoff(dtype)
     scale = 1.0 if norm else scale
     return ROUNDOFF_SAFETY * n_impl * (n_inds + 3) * u * scale

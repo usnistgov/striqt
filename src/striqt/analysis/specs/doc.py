@@ -1,10 +1,11 @@
 from __future__ import annotations as __
 
 import functools
-import types
 import typing
 
 import msgspec
+
+from .helpers import is_union_origin
 
 
 def format_type_hint(hint) -> str:
@@ -21,10 +22,7 @@ def format_type_hint(hint) -> str:
     args = typing.get_args(hint)
 
     if origin:
-        # `types.UnionType` is absent on Python 3.9
-        if origin is typing.Union or (
-            hasattr(types, 'UnionType') and origin is types.UnionType
-        ):
+        if is_union_origin(origin):
             return ' | '.join(format_type_hint(a) for a in args)
 
         # literals
@@ -63,10 +61,16 @@ def clean_type_string(type_str):
 def parse_type_and_meta(hint):
     """split a type hint into the un-annotated hint and its `msgspec.Meta` objects.
 
+    The `Annotated` wrapper of the hint and of each type argument is removed,
+    recursively, and the hint is rebuilt from the type arguments. A `Literal`
+    hint is returned unchanged with an empty list. A type argument is kept unchanged
+    when the argument is not a type hint, e.g., the parameter list of a
+    `Callable`. A hint that cannot be rebuilt from the type arguments is returned
+    unchanged, with the `msgspec.Meta` objects of the type arguments in the list.
+
     Returns:
-        a ``(hint, metas)`` tuple: `hint` with every `Annotated` wrapper removed,
-        recursively through the type arguments, and the list of the `msgspec.Meta`
-        objects found; a `Literal` hint is returned unchanged with an empty list
+        a ``(hint, metas)`` tuple that holds the hint after the removal and the
+        list of `msgspec.Meta` objects from the `Annotated` wrappers
     """
 
     origin = typing.get_origin(hint)
@@ -93,11 +97,8 @@ def parse_type_and_meta(hint):
                 all_metas.extend(metas)
 
         try:
-            if hasattr(types, 'UnionType') and origin is types.UnionType:
-                import operator
-                from functools import reduce
-
-                clean_type = reduce(operator.or_, cleaned_args)
+            if is_union_origin(origin):
+                clean_type = typing.Union[tuple(cleaned_args)]
             else:
                 clean_type = origin[tuple(cleaned_args)]
         except Exception:
@@ -157,6 +158,9 @@ def describe_msgspec_fields(obj: type[msgspec.Struct]):
                 if meta.extra and 'units' in meta.extra:
                     constraints.append(f'units: {meta.extra["units"]}')
 
+            # a field alias nested in another `Annotated` repeats its `Meta`
+            constraints = list(dict.fromkeys(constraints))
+
             if constraints:
                 constraint_str = f' *(Constraints: {", ".join(constraints)})*'
                 if description:
@@ -206,7 +210,7 @@ def struct_args_docstring(
     lines = []
     base_indent = ' ' * indent_spaces
 
-    # both dicts have the field names as keys; only the `extra_*` names can differ
+    # both dicts have the field names as keys, so only the `extra_*` names can differ
     for field_name in descriptions:
         type_str = types.get(field_name, 'Any')
         desc = descriptions.get(field_name, '')

@@ -11,6 +11,7 @@ import msgspec
 
 import striqt.analysis as sa
 import striqt.waveform as sw
+from striqt.analysis.lib import register as sa_register
 from striqt.analysis.lib.dataarrays import CAPTURE_DIM
 from striqt.analysis.lib.util import np, pd, xr
 
@@ -41,16 +42,18 @@ class DelayedDataset:
     extra_data: dict[str, Any]
     config: EvaluationOptions
     pending_extra_data: specs.PendingExtraData | None = None
-    """the peripheral read of the capture when still running; None when `extra_data`
-    is complete"""
+    """the peripheral read of the capture while the read runs, or None when
+    `extra_data` is complete"""
 
 
 def peripheral_result(pending: specs.PendingExtraData) -> dict[str, Any]:
-    """return the dict of the peripheral read of `pending`, waiting for the read.
+    """return the dict of the peripheral read of `pending`.
+
+    The call blocks until the read completes.
 
     Raises:
         TypeError: if the peripheral read returned an object other than a dict
-        Exception: the exception of the peripheral read
+        Exception: the exception raised by the peripheral read
     """
     result = pending.peripherals.result()
     if not isinstance(result, dict):
@@ -59,14 +62,16 @@ def peripheral_result(pending: specs.PendingExtraData) -> dict[str, Any]:
 
 
 def resolve_extra_data(dd: DelayedDataset) -> dict[str, Any]:
-    """return the complete `extra_data` of `dd`, waiting for a pending peripheral read.
+    """return the complete `extra_data` of `dd`.
 
-    A peripheral entry overrides an entry of `dd.extra_data` with the same key, and an
-    `override` entry of the pending read overrides the peripheral entry.
+    Where several sources set the same key, the value from the last source is kept,
+    in the order `dd.extra_data`, the peripheral read, and the `override` of the
+    pending read. The call
+    blocks until a pending peripheral read completes.
 
     Raises:
         TypeError: if the peripheral read returned an object other than a dict
-        Exception: the exception of the peripheral read
+        Exception: the exception raised by the peripheral read
     """
     pending = dd.pending_extra_data
     if pending is None:
@@ -79,9 +84,9 @@ def from_delayed(dd: DelayedDataset) -> xr.Dataset:
 
     The dataset has one ``capture`` entry per port of `dd.capture`, a coordinate per
     capture field and per acquisition info field, one variable per measurement and
-    per entry of `resolve_extra_data`, and the attrs ``dd.config.extra_attrs``. The
-    call blocks until a pending peripheral read completes. Timings log at DEBUG on
-    the ``analysis`` logger.
+    per entry of `resolve_extra_data`, and ``dd.config.extra_attrs`` among the attrs.
+    The call blocks until a pending peripheral read completes. Timings log at DEBUG
+    on the ``analysis`` logger.
 
     Raises:
         ValueError: if the first axis of an `extra_data` array has a size other
@@ -123,11 +128,11 @@ def extra_data_arrays(
 ) -> dict[str, xr.DataArray]:
     """return the data variables of the `extra_data` of one capture.
 
-    A scalar becomes a ``capture`` vector of `port_count` copies. An array of
+    A scalar is broadcast to a ``capture`` vector of `port_count` copies. An array of
     ``ndim`` axes takes the dims ``capture`` and ``<key>_dim1`` through
     ``<key>_dim<ndim-1>``. An `xarray.DataArray` keeps its dims and coordinates and
-    gains a leading ``capture`` axis of `port_count` entries unless the first dim is
-    already ``capture``.
+    is expanded along a leading ``capture`` axis of `port_count` entries unless the
+    first dim is ``capture``.
 
     Raises:
         ValueError: if the ``capture`` axis of a value has a size other than 0, 1,
@@ -164,7 +169,7 @@ def concat_time_dim(datasets: list[xr.Dataset], time_dim: str) -> xr.Dataset:
 
     Every dataset must share the dimensions and dtypes of the first and have a
     uniformly spaced `time_dim` coordinate. The `time_dim` coordinate of the result
-    counts from 0 in the step of the first dataset.
+    starts at 0 with the step of the first dataset.
     """
     pad_dims = {time_dim: (0, len(datasets[0][time_dim]) * (len(datasets) - 1))}
     ds = datasets[0].pad(pad_dims, constant_values=float('nan'))
@@ -234,7 +239,7 @@ def get_looped_coords(ds: xr.Dataset, include_repeats: bool = False) -> list[str
 
     Args:
         ds: a sensor dataset with the ``loops`` attr of a sweep
-        include_repeats: if True, keep the `Repeat` loops, listed as None
+        include_repeats: True keeps the `Repeat` loops, each listed as None
 
     Raises:
         AttributeError: if `ds` has no ``loops`` attr
@@ -263,12 +268,15 @@ def index_dataset(
 ) -> xr.Dataset:
     """return `ds` with a multi-index over `index_coords`.
 
+    With xarray older than 2024.9.0 the uniqueness check is skipped and a WARNING is
+    logged on the ``analysis`` logger.
+
     Args:
         ds: the sensor dataset to index
-        index_coords: capture field names, or ``'sweep_start_time'``; together the
-            coordinates must select exactly one capture
+        index_coords: capture field names, or ``'sweep_start_time'``, that together
+            select exactly one capture
         chunks: a chunk size or ``'auto'`` backs the result with dask arrays
-            (`xarray.Dataset.chunk`); None keeps the arrays of `ds`
+            (`xarray.Dataset.chunk`), and None keeps the arrays of `ds`
 
     Returns:
         the data and coordinates of `ds` with the multi-index set
@@ -290,20 +298,26 @@ def unstack_dataset(
     *,
     chunks: int | Literal['auto'] | None = None,
 ) -> xr.Dataset:
-    """Unstack a dataset from a flat list of captures into multiple dimensions.
+    """return `ds` with the ``capture`` dimension unstacked into `dim_coords`.
 
-    The dimensions are `['sweep_start_time', *extra_coord_dims, 'port']`.
+    When `dim_coords` includes ``'sweep_start_time'`` or ``'sweep_index'``, a
+    coordinate that spans the other new dimensions is replaced by its values at
+    index 0 of that sweep dimension.
 
     Args:
         ds: the sensor dataset to unstack
-        dim_coords:
-            A list of coordinate names to transform into dimensions, which must fulfill
-            the conditions given for the `index_coords` parameter of `index_dataset`.
-        chunks: a chunk size or ``'auto'`` backs the result with dask arrays
-            (`xarray.Dataset.chunk`); None keeps the arrays of `ds`
+        dim_coords: the coordinate names that become dimensions; the names together
+            must select exactly one capture
+        chunks: the chunk size of the dask arrays in the returned dataset, or
+            ``'auto'`` for the size chosen by `xarray.Dataset.chunk`; None keeps the
+            arrays of `ds`
 
     Returns:
-        The unstacked dataset.
+        the dataset with one dimension per entry of `dim_coords` in place of
+        ``capture``
+
+    Raises:
+        ValueError: if `dim_coords` do not select exactly one capture
     """
     dim_coords = list(dim_coords)
     idx_ds = index_dataset(ds, dim_coords, chunks=chunks)
@@ -320,7 +334,7 @@ def unstack_dataset(
         # the sweep dimension is for repeats. assume capture coordinates
         # are invariant and remove this dimension
         other_dims = [d for d in dim_coords if d != sweep_dim]
-        for name, coord in unstacked.isel(sweep_start_time=0).coords.items():
+        for name, coord in unstacked.isel({sweep_dim: 0}).coords.items():
             if name == sweep_dim:
                 continue
             elif any(d in coord.dims for d in other_dims):
@@ -337,7 +351,12 @@ def _coords_template(
     *,
     port_count: int,
 ) -> xr.Coordinates:
-    """returns a cached xr.Coordinates object to use as a template for data results"""
+    """return `port_count` rows of ``capture`` coordinates filled with defaults.
+
+    The coordinates are the fields of `capture_cls` and `info_cls` and the fields of
+    the analysis loops in `loops`. The returned object is cached and must be copied
+    before modification.
+    """
 
     coord_vars = {}
 
@@ -353,8 +372,8 @@ def _coords_template(
         else:
             return v
 
-    # templates for the capture and acquisition info type fields; adjust_analysis is
-    # a dict and signal_trigger a Trigger, and neither is a coordinate
+    # adjust_analysis is a dict and signal_trigger a Trigger, so neither is a
+    # coordinate
     skipped = {'adjust_analysis', 'signal_trigger'}
     for spec_cls in (capture_cls, info_cls):
         for field in msgspec.structs.fields(spec_cls):
@@ -362,16 +381,17 @@ def _coords_template(
                 continue
             coord_vars[field.name] = make_var(field)
 
-    # templates for analysis loops
     for loop in loops:
         if loop.isin != 'analysis':
             continue
-        if loop.field not in sa.registry.parameter_fields:
+        if loop.field not in sa_register.registry.parameter_fields:
             raise KeyError(f'loop field {loop.field!r} is not supported')
         if loop.field in coord_vars:
             msg = f'analysis loop on {loop.field!r} would override capture/acquisition'
             raise KeyError(msg)
-        coord_vars[loop.field] = make_var(sa.registry.parameter_fields[loop.field])
+        coord_vars[loop.field] = make_var(
+            sa_register.registry.parameter_fields[loop.field]
+        )
 
     return xr.Coordinates(coord_vars)
 
@@ -391,10 +411,8 @@ def _check_coord_indexes(ds: xr.Dataset, index_coords: list[str]) -> None:
 
     sub = coords_group.reset_coords()  # .drop_vars('start_time')
     if sub.sizes['capture'] == 1:
-        # the specified index fields select a unique capture in the first group
         return
 
-    # suggest coordinates that would make the index unique
     counts = {n: np.unique(da).tolist() for n, da in sub.data_vars.items()}
     counts = {n: c for n, c in counts.items() if len(c) == sub.sizes['capture']}
     suggest = set(counts.keys())
@@ -434,18 +452,22 @@ class VariableGrid:
     dims: tuple[str, ...]
     """the dims of one row, after the ``capture`` axis"""
     shape: tuple[int, ...]
-    """the length of each of `dims` on the union grid"""
+    """the length of each of `dims`: the length of the union coordinate, or the
+    longest length over the captures for a dim without a coordinate"""
     dtype: np.dtype
     """the storage dtype: the registered dtype, promoted to a float when `mixed`
     and the registered dtype is an integer or bool"""
     coords: dict[str, np.ndarray]
-    """the coordinate values of each of `dims`, the union over the captures"""
+    """the coordinate values of each of `dims` that has a coordinate, the union over
+    the captures"""
     coord_attrs: dict[str, dict[str, Any]]
-    """the attrs of each coordinate, without the attrs that differ between captures"""
+    """the attrs of each coordinate in `coords`, without the attrs that differ between
+    captures"""
     attrs: dict[str, Any]
     """the registered and spec attrs, without the attrs that differ between captures"""
     mixed: bool
-    """True when a dim has different coordinate values on 2 captures"""
+    """True when the coordinate values of a dim, or the length of a dim without a
+    coordinate, differ between 2 captures"""
 
 
 def _equivalent(a: Any, b: Any) -> bool:
@@ -458,9 +480,8 @@ def _equivalent(a: Any, b: Any) -> bool:
 def drop_conflicts(attrs_list: Sequence[Mapping[str, Any]]) -> dict[str, Any]:
     """return the union of the attrs, without a key that differs between 2 mappings.
 
-    This is the ``combine_attrs='drop_conflicts'`` rule of `xarray.concat`: a key
-    present in some mappings is kept with its value, and a key with 2 unequal
-    values is removed.
+    The rule is ``combine_attrs='drop_conflicts'`` of `xarray.concat`: a key present
+    in some mappings keeps its value, and a key with 2 unequal values is removed.
     """
     result: dict[str, Any] = {}
     dropped: set[str] = set()
@@ -477,11 +498,11 @@ def drop_conflicts(attrs_list: Sequence[Mapping[str, Any]]) -> dict[str, Any]:
 
 
 def sweep_row_count(sweep: specs.Sweep, source_id: str) -> int:
-    """return the row count of a store of `sweep`: one per port per burst segment.
+    """return the row count of a store of `sweep`, one row per port per burst segment.
 
     The captures are those of `specs.sequencing.repeat_captures`, so a leading
-    `Repeat` loop multiplies the count. Each capture contributes `burst`
-    acquisitions.
+    `Repeat` loop multiplies the count. Each capture counts `burst` acquisitions per
+    port.
     """
     captures = specs.sequencing.repeat_captures(sweep, source_id)
     return sum(len(specs.captures.split_capture_ports(c)) * c.burst for c in captures)
@@ -515,20 +536,31 @@ def measurement_grids(
     """return the output geometry of each enabled measurement over `captures`.
 
     The coordinate factories of each measurement run once per distinct pair of
-    capture and adjusted analysis. A dim with equal coordinate values on every pair
-    keeps those values. Otherwise the coordinate is the sorted union of the values, which is
-    the outer join of `xarray.concat`, and the grid is `mixed`. The attrs of each
-    variable and coordinate are those of `striqt.analysis.dataarrays.measurement_attrs`
-    and `measurement_coords` in `power_units`, less the body attrs of a measurement.
+    capture and adjusted analysis. The grid coordinate and the grid length along
+    each dim are set by one of 2 rules:
+
+    - a dim with a coordinate: where the coordinate values differ between 2 pairs,
+      the grid coordinate is the sorted union of the values (the outer join of
+      `xarray.concat`), so the grid is `mixed`
+    - a dim registered with `striqt.analysis.register.dimension`: the dim has no
+      coordinate, the grid length is the longest length over the pairs, and the
+      grid is `mixed` when the lengths differ
+
+    The attrs returned by the measurement body are not in the grid attrs.
 
     Args:
         sweep: the sweep with the enabled measurements in `analysis`
         captures: the expanded captures of the sweep
-        power_units: the unit of the squared magnitude of the IQ of the source
+        power_units: the unit of the squared magnitude of the source IQ
+
+    Returns:
+        one `VariableGrid` per enabled measurement, keyed by measurement name
 
     Raises:
         NotImplementedError: if a coordinate with more than one dim differs between
-            captures, or if a dim of a measurement has no coordinate factory
+            captures, or if a dim of a measurement has neither a coordinate with the
+            name of the dim nor a length registered with
+            `striqt.analysis.register.dimension`
     """
     pairs = _distinct_analyses(sweep, captures)
     names = [name for name, kws in sweep.analysis.to_dict().items() if kws]
@@ -537,24 +569,32 @@ def measurement_grids(
     for name in names:
         per_pair = []
         for capture, analysis in pairs:
-            # the registry wrapper hands the validated spec to the factories and
+            # the registry wrapper passes the validated spec to the factories and
             # the attrs, so a Fraction default reads back as a string
             spec = getattr(analysis, name).validate()
-            info = sa.registry[type(spec)]
+            info = sa_register.registry.measurements[type(spec)]
             coords = sa.dataarrays.measurement_coords(info, capture, spec, power_units)
-            per_pair.append((coords, spec))
-        info = sa.registry[type(per_pair[0][1])]
+            sizes = sa.dataarrays.measurement_dim_sizes(info, capture, spec)
+            per_pair.append((coords, spec, sizes))
+        info = sa_register.registry.measurements[type(per_pair[0][1])]
         dims = sa.dataarrays.measurement_dims(info)
 
         union: dict[str, np.ndarray] = {}
         coord_attrs: dict[str, dict[str, Any]] = {}
+        lengths: dict[str, int] = {}
         mixed = False
         for dim in dims:
+            if dim in per_pair[0][2]:
+                sizes = [pair_sizes[dim] for _, _, pair_sizes in per_pair]
+                lengths[dim] = max(sizes)
+                mixed = mixed or min(sizes) != max(sizes)
+                continue
             if dim not in per_pair[0][0]:
                 raise NotImplementedError(
-                    f'dimension {dim!r} of measurement {name!r} has no coordinate factory'
+                    f'dimension {dim!r} of measurement {name!r} has neither a '
+                    'coordinate factory with that name nor a registered length'
                 )
-            arrays = [coords[dim][0] for coords, _ in per_pair]
+            arrays = [coords[dim][0] for coords, _, _ in per_pair]
             if all(_equivalent(arrays[0], a) for a in arrays[1:]):
                 union[dim] = arrays[0]
             elif any(a.ndim != 1 for a in arrays):
@@ -565,8 +605,9 @@ def measurement_grids(
             else:
                 union[dim] = np.unique(np.concatenate(arrays))
                 mixed = True
+            lengths[dim] = len(union[dim])
             coord_attrs[dim] = drop_conflicts([
-                coords[dim][1] for coords, _ in per_pair
+                coords[dim][1] for coords, _, _ in per_pair
             ])
 
         dtype = np.dtype(info.dtype)
@@ -574,12 +615,12 @@ def measurement_grids(
             dtype = np.promote_types(dtype, np.float32)
         attrs = drop_conflicts([
             sa.dataarrays.measurement_attrs(info, spec, {}, power_units)
-            for _, spec in per_pair
+            for _, spec, _ in per_pair
         ])
         grids[name] = VariableGrid(
             name=name,
             dims=dims,
-            shape=tuple(len(union[d]) for d in dims),
+            shape=tuple(lengths[d] for d in dims),
             dtype=dtype,
             coords=union,
             coord_attrs=coord_attrs,
@@ -593,18 +634,41 @@ def measurement_grids(
 def row_index(
     grid: VariableGrid, capture: specs.SensorCapture, spec: sa.specs.Analysis
 ) -> tuple[slice | np.ndarray, ...]:
-    """return the position of the coordinates of one capture on the union grid.
+    """return the index into `grid` for the measurement of `capture` with `spec`.
 
-    Each entry is ``slice(None)`` when the capture's coordinate values equal the
-    union, and otherwise an integer index array, one per value.
+    The index along a dim is selected by 3 rules:
+
+    - the coordinate values or the length computed from `capture` and `spec` equal
+      those of `grid`: ``slice(None)``
+    - a dim with a coordinate: an integer array with the position of each
+      coordinate value in the coordinate of `grid`
+    - a dim without a coordinate: ``numpy.arange(n)``, with `n` the length
+      computed from `capture` and `spec`
+
+    Returns:
+        one entry per dim of `grid`
 
     Raises:
-        ValueError: if a coordinate value of the capture is not on the union grid
+        ValueError: if a coordinate value computed from `capture` and `spec` is
+            not in the coordinate of `grid`, or if the length of a dim without a
+            coordinate exceeds the length of that dim in `grid`
     """
-    info = sa.registry[type(spec)]
+    info = sa_register.registry.measurements[type(spec)]
     coords = sa.dataarrays.measurement_coords(info, capture, spec)
+    sizes = sa.dataarrays.measurement_dim_sizes(info, capture, spec)
     index: list[slice | np.ndarray] = []
-    for dim in grid.dims:
+    for dim, grid_size in zip(grid.dims, grid.shape):
+        if dim in sizes:
+            if sizes[dim] > grid_size:
+                raise ValueError(
+                    f'the length {sizes[dim]} of {dim!r} exceeds the grid length '
+                    f'{grid_size}'
+                )
+            if sizes[dim] == grid_size:
+                index.append(slice(None))
+            else:
+                index.append(np.arange(sizes[dim]))
+            continue
         values = coords[dim][0]
         union = grid.coords[dim]
         if _equivalent(values, union):
@@ -632,7 +696,7 @@ def scatter_rows(
 ) -> np.ndarray:
     """return the rows of one capture placed on the union grid of `grid`.
 
-    `result` has one leading axis of rows (ports) and the dims of `grid` after it.
+    `result` has one leading axis of rows (ports) followed by the dims of `grid`.
     When every entry of `index` is ``slice(None)``, `result` is returned as an
     array without a copy. Otherwise the rows are placed into a block of the grid
     shape filled with NaN (float and complex), NaT (datetime), or 0.
@@ -649,7 +713,7 @@ def scatter_rows(
 
 
 def _encode_times(values: np.ndarray) -> np.ndarray:
-    """return `values` as int64 nanoseconds since the epoch, NaT as the int64 minimum."""
+    """return `values` as int64 epoch nanoseconds, with NaT as the int64 minimum."""
     arr = np.asarray(values)
     if arr.dtype.kind != 'M':
         # numpy's conversion of Timestamp objects truncates to microseconds
@@ -726,6 +790,32 @@ def capture_coords_template(
     return xr.Coordinates(coords), encoding, encoders
 
 
+def rounded_output_encoding(sweep: specs.Sweep) -> dict[str, dict[str, Any]]:
+    """return the xarray encoding of each measurement of `sweep` with a rounded output.
+
+    A measurement has a rounded output when the spec of the measurement in
+    `sweep.analysis` has a `resolution_margin` that is not None and
+    `specs.structs.has_dynamic_range` returns True for `sweep.source`. The analysis
+    adjustments of a capture are not read, so a `resolution_margin` set by an
+    analysis loop does not change the encoding. The encoding is the same for every
+    capture.
+
+    Returns:
+        the xarray encoding entry that selects Blosc zstd with bit shuffle, keyed by
+        the name of each enabled measurement with a rounded output
+    """
+    encoding: dict[str, dict[str, Any]] = {}
+    if not specs.structs.has_dynamic_range(sweep.source):
+        return encoding
+    for name, kws in sweep.analysis.to_dict().items():
+        if not kws:
+            continue
+        spec = getattr(sweep.analysis, name)
+        if getattr(spec, 'resolution_margin', None) is not None:
+            encoding[name] = sa.lib.io.bitshuffle_encoding()
+    return encoding
+
+
 def sweep_template(
     sweep: specs.Sweep,
     source_id: str,
@@ -736,36 +826,52 @@ def sweep_template(
 ) -> tuple[
     xr.Dataset, dict[str, VariableGrid], dict[str, dict[str, Any]], dict[str, Callable]
 ]:
-    """return the zero-row dataset of a sweep, built from the specs without IQ.
+    """return the zero-row dataset of a sweep.
 
-    The data variables are the enabled measurements on the union grids, with the
-    fixed coordinates and attrs of `measurement_grids` in `power_units`. The
-    per-capture coordinates are those of `capture_coords_template`. The dataset attrs
-    are `attrs` over the capture fields that are equal on every capture and are not
-    coordinates.
+    The data variable of each enabled measurement has a leading ``capture`` axis of
+    length 0 and the dims, dtype, coordinates, and attrs returned by
+    `measurement_grids`. A dim without a coordinate in the grids has no coordinate
+    variable. The dataset has the per-capture coordinates returned by
+    `capture_coords_template`. The returned encodings are the entries returned by
+    `capture_coords_template` and `rounded_output_encoding`. The dataset attrs are
+    `attrs` and the capture fields that are equal on every capture and are not
+    coordinates. Where `attrs` and a capture field have the same key, the value
+    from `attrs` is kept.
 
     Args:
-        sweep: the sweep to allocate
-        source_id: the id of the source that runs the sweep
-        info_cls: the `AcquisitionInfo` subclass of the source backend
-        attrs: the dataset attrs
-        power_units: the unit of the squared magnitude of the IQ of the source
+        sweep: the sweep with the captures, loops, and enabled measurements
+        source_id: the source id that selects the captures returned by
+            `loop_captures`
+        info_cls: the `AcquisitionInfo` subclass with the fields that become
+            per-capture coordinates
+        attrs: attrs added to the dataset attrs
+        power_units: the power unit of the acquisition, into which a power-form
+            `units` attr is resolved
 
     Returns:
-        the dataset, the grid of each data variable, the xarray encoding per
-        coordinate that needs one, and the row encoder per per-capture coordinate
+        the dataset, the `VariableGrid` of each data variable keyed by name, the
+        xarray encodings keyed by variable name, and the row encoders keyed by
+        per-capture coordinate name
 
     Raises:
-        NotImplementedError: as `measurement_grids`
-        ValueError: if 2 measurements share a dim with different union coordinates
+        NotImplementedError: if a coordinate with more than one dim differs between
+            captures
+        ValueError: if 2 measurements share a dim with different union coordinates,
+            or share a dim without a coordinate at different grid lengths
     """
     captures = specs.sequencing.loop_captures(sweep, source_id=source_id)
     grids = measurement_grids(sweep, captures, power_units)
 
     coords: dict[str, Any] = {}
     data_vars: dict[str, Any] = {}
+    lengths: dict[str, int] = {}
     for name, grid in grids.items():
-        for dim in grid.dims:
+        for dim, size in zip(grid.dims, grid.shape):
+            length_only = dim not in grid.coords or dim not in coords
+            if lengths.setdefault(dim, size) != size and length_only:
+                raise ValueError(f'measurements disagree on the length of {dim!r}')
+            if dim not in grid.coords:
+                continue
             entry = (dim, grid.coords[dim], grid.coord_attrs[dim])
             if dim in coords and not _equivalent(coords[dim][1], entry[1]):
                 raise ValueError(f'measurements disagree on the coordinate {dim!r}')
@@ -778,6 +884,7 @@ def sweep_template(
     capture_coords, encoding, encoders = capture_coords_template(
         sweep, captures, source_id, info_cls
     )
+    encoding.update(rounded_output_encoding(sweep))
 
     capture_attrs = drop_conflicts([
         {

@@ -1,6 +1,6 @@
 """FIR low-pass designs and the STFT overlap-add filters that apply a design.
 
-Window overlaps come from one constant-overlap-add (COLA) divisor table.
+The overlap of each window is set by one constant-overlap-add (COLA) divisor table.
 """
 
 from __future__ import annotations as __
@@ -8,7 +8,13 @@ from __future__ import annotations as __
 import typing
 
 from .. import util
-from ..arrays import array_namespace, convert_np_to_xp, is_cupy_array
+from ..arrays import (
+    array_namespace,
+    axis_slice,
+    convert_np_to_xp,
+    is_cupy_array,
+    pad_along_axis,
+)
 from ..util import np
 from .fft import _broadcast_onto
 from .stft import downsample_stft, istft, stft, zero_stft_by_freq
@@ -18,7 +24,6 @@ if typing.TYPE_CHECKING:
     from ..typing import _AT, Array, DTypeLike, WindowType, XpType
 
 
-# required divisors
 _COLA_WINDOW_SIZE_DIVISOR = {
     None: 1,
     'rect': 1,
@@ -31,7 +36,31 @@ _COLA_WINDOW_SIZE_DIVISOR = {
 @util.lru_cache()
 def design_oafilter(
     array_size: int, *, window, nfft_out: int, nfft: int, extend: bool
-) -> tuple:
+) -> tuple[int, int, float, int]:
+    """return the block sizes, overlap, and zero pad of an STFT overlap-add filter.
+
+    Args:
+        array_size: the number of input samples along the filter axis
+        window: the COLA window, ``'hann'``, ``'blackman'``, ``'blackmanharris'``,
+            ``'rect'``, or None for ``'rect'``
+        nfft_out: the output block size (in samples), an even multiple of the COLA
+            divisor of `window`; None selects `nfft`
+        nfft: the input block size (in samples), an even multiple of the COLA
+            divisor of `window`
+        extend: True pads a partial trailing hop with zeros; False rejects it
+
+    Returns:
+        ``(nfft_out, noverlap, overlap_scale, pad)``: the output block size, the
+        overlap (in samples) of consecutive output blocks, the overlap as a
+        fraction of the block, and the number of zeros that bring `array_size` to a
+        whole number of input hops (0 without `extend`)
+
+    Raises:
+        TypeError: if `window` is not a key of the COLA divisor table
+        ValueError: if `nfft` or `nfft_out` is odd or not a multiple of the COLA
+            divisor, or if `array_size` is not a whole number of input hops without
+            `extend`
+    """
     if nfft_out is None:
         nfft_out = nfft
 
@@ -66,18 +95,15 @@ def design_oafilter(
         )
 
     noverlap = round(nfft_out * overlap_scale)
+    hop = nfft - round(nfft * overlap_scale)
 
-    if array_size % noverlap != 0:
-        if extend:
-            pad_out = array_size % noverlap
-        else:
-            raise ValueError(
-                f'x.size ({array_size}) is not an integer multiple of noverlap ({noverlap})'
-            )
-    else:
-        pad_out = 0
+    pad = (-array_size) % hop
+    if pad and not extend:
+        raise ValueError(
+            f'x.shape[axis] ({array_size}) is not an integer multiple of the hop ({hop})'
+        )
 
-    return nfft_out, noverlap, overlap_scale, pad_out
+    return nfft_out, noverlap, overlap_scale, pad
 
 
 @convert_np_to_xp
@@ -104,10 +130,10 @@ def design_fir_lpf(
         numtaps: the number of taps, odd for a type I design
         transition_bw: the width (in Hz) of the transition band
         dtype: the dtype of the taps
-        xp: unused; the taps are a numpy array
+        xp: the array namespace of the result; None selects numpy
 
     Returns:
-        the `numtaps` taps as a 1-D numpy array of `dtype`
+        the `numtaps` taps as a 1-D array of `dtype` in `xp`
 
     Raises:
         ValueError: if the transition band reaches 0 Hz or ``fs/2``
@@ -170,7 +196,7 @@ def _fir_lowpass_fft(
         a 1-D array of `size` samples
 
     Raises:
-        ValueError: if the transition band reaches 0 Hz, which leaves no passband
+        ValueError: if ``cutoff - transition/2`` is at or below 0 Hz
     """
 
     if xp is None:
@@ -250,34 +276,64 @@ def oafilter(
     extend=False,
     overwrite_x=False,
 ):
-    """apply a bandpass filter implemented through STFT overlap-and-add.
+    """apply a bandpass filter to `x` by zeroing DFT bins in each STFT block.
+
+    The zeroed DFT bins are outside the narrowed passband. The narrowed passband is
+    `passband` with each edge moved inward by ``enbw * fs / nfft_out``, where
+    ``enbw`` is the equivalent noise bandwidth (in DFT bins) of the `window` taper.
+
+    The center of `passband` is shifted to 0 Hz in the output when `nfft_out` differs
+    from `nfft`.
 
     Args:
-        x: the input waveform
-        fs: the sample rate of the input waveform, in Hz
-        noverlap: the size of overlap between adjacent FFT windows, in samples
-        window: the type of COLA window to apply, 'hann', 'blackman', or 'blackmanharris'
-        passband: a tuple of low-pass cutoff and high-pass cutoff frequency (or None to skip either)
-        nfft_out: implement downsampling by adjusting the size of overlap between adjacent FFT windows
-        frequency_shift: the direction to shift the downsampled frequencies ('left' or 'right', or False to center)
-        axis: the axis of `x` along which to compute the filter
-        extend: if True, allow use of zero-padded samples at the edges to accommodate a non-integer number of overlapping windows in x
-        out: None, 'shared', or an array object to receive the output data
-
+        x: the complex waveform, with time on `axis`
+        fs: the sample rate (in S/s) of `x`
+        nfft: the STFT block size (in samples), an even number and a multiple of the
+            COLA divisor of `window`; the STFT hop is `nfft` divided by that divisor
+        window: the name of the COLA taper, one of ``'hann'`` (divisor 2),
+            ``'blackman'`` (divisor 3), or ``'blackmanharris'`` (divisor 5)
+        passband: the ``(low, high)`` band edges (in Hz) between ``-fs / 2`` and
+            ``fs / 2``
+        nfft_out: the block size (in samples) of the inverse STFT, under the
+            constraints on `nfft`; None selects `nfft`
+        frequency_shift: True shifts the center of `passband` to 0 Hz in the output;
+            False keeps the frequencies of `x` when `nfft_out` equals `nfft`
+        axis: the time axis of `x`
+        extend: True pads `x` with zeros along `axis` to a whole number of STFT hops
+            and trims the padding from the output; False requires ``x.shape[axis]``
+            to be a whole number of STFT hops
+        overwrite_x: accepted and not honored for the 3 tapers above; `x` is not
+            modified
 
     Returns:
-        an Array of the same shape as X
+        the filtered waveform, with ``round(x.shape[axis] * nfft_out / nfft)``
+        samples on `axis` at ``fs * nfft_out / nfft`` S/s, in the dtype and array
+        namespace of `x`
+
+    Raises:
+        TypeError: if `window` is not ``'rect'``, None, or one of the 3 tapers above
+        ValueError: if `nfft` or `nfft_out` is odd or not a multiple of the COLA
+            divisor
+        ValueError: if `extend` is False and ``x.shape[axis]`` is not a whole number
+            of STFT hops
+        ZeroDivisionError: if `window` is ``'rect'`` or None
     """
 
-    nfft_out, noverlap, overlap_scale, _ = design_oafilter(
-        x.size,
+    size_in = x.shape[axis]
+    nfft_out, noverlap, overlap_scale, pad = design_oafilter(
+        size_in,
         window=window,
         nfft_out=nfft_out or nfft,
         nfft=nfft,
         extend=extend,
     )
 
-    # the ENBW is in bins of fs / nfft_out; the passband edges are in Hz
+    if pad:
+        x = pad_along_axis(x, [[0, pad]], axis=axis)
+        # the padded array is a fresh allocation
+        overwrite_x = True
+
+    # the ENBW is in bins of fs / nfft_out, but the passband edges are in Hz
     enbw_bins = equivalent_noise_bandwidth(window, nfft_out, fftbins=False)
     guard = float(enbw_bins) * fs / nfft_out
 
@@ -308,12 +364,15 @@ def oafilter(
 
     x = istft(
         y,
-        round(x.shape[axis] * nfft_out / nfft),
+        round((size_in + pad) * nfft_out / nfft),
         nfft=nfft_out or nfft,
         noverlap=noverlap,
         overwrite_x=True,
         axis=axis,
     )
+
+    if pad:
+        x = axis_slice(x, 0, round(size_in * nfft_out / nfft), axis=axis)
 
     if nfft_out != nfft:
         x *= nfft_out / nfft
@@ -322,10 +381,9 @@ def oafilter(
 
 
 def oaconvolve(x1, x2, mode='full', axes=-1):
-    """convolve x1 and x2, and return the result.
+    """convolve `x1` and `x2` by overlap-add, as `scipy.signal.oaconvolve`.
 
-    See also:
-        `scipy.signal.oaconvolve`
+    The result is in the array namespace of `x1`.
     """
     if is_cupy_array(x1):
         from cupyx.scipy.signal import oaconvolve as func  # type: ignore

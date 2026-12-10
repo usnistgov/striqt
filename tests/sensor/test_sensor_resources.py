@@ -4,14 +4,16 @@ from __future__ import annotations
 
 import logging
 import math
-import os
 from pathlib import Path
 
+import fake_soapy
 import pytest
 from conftest import FAKE_SOAPY_SPEC, assert_source_released
+from sweep_strategies import RECORDING_SOURCE, RecordingSource
 from synthetic_sources import SCALE_ONLY, preset_capture, preset_sweep, tone_sweep
 
 import striqt.sensor as ss
+from striqt.analysis.specs.helpers import SpecValidationError
 
 OFFSETS = (1e6, 2e6)
 
@@ -25,13 +27,30 @@ def test_cwd_is_unchanged_without_a_spec_path(tmp_path, monkeypatch):
         assert Path.cwd().resolve() == tmp_path.resolve()
 
 
-def test_cwd_follows_the_spec_directory(tmp_path, monkeypatch):
-    # open_resources does not change back; monkeypatch restores at teardown
-    monkeypatch.chdir(os.getcwd())
+def test_cwd_follows_the_spec_directory_until_exit(tmp_path, monkeypatch):
+    monkeypatch.chdir(tmp_path)
     spec_dir = tmp_path / 'sub'
     spec_dir.mkdir()
     with ss.open_resources(tone_sweep(OFFSETS), spec_dir / 'sweep.yaml'):
         assert Path.cwd().resolve() == spec_dir.resolve()
+    assert Path.cwd().resolve() == tmp_path.resolve()
+
+
+def test_cwd_is_restored_when_a_resource_fails_to_open(tmp_path, monkeypatch):
+    monkeypatch.chdir(tmp_path)
+    spec_dir = tmp_path / 'sub'
+    spec_dir.mkdir()
+
+    def fail(self, fmt):
+        raise RuntimeError('simulated sink failure')
+
+    monkeypatch.setattr(ss.lib.actions.SweepRunner, 'open_sink', fail)
+    with (
+        pytest.raises(RuntimeError, match='simulated sink failure'),
+        ss.open_resources(tone_sweep(OFFSETS), spec_dir / 'sweep.yaml'),
+    ):
+        pass
+    assert Path.cwd().resolve() == tmp_path.resolve()
 
 
 # %% test_only
@@ -195,12 +214,91 @@ def test_on_source_opened_is_called_once_with_the_spec_and_id():
     calls = []
     sweep = tone_sweep(OFFSETS)
     on_opened = lambda *a: calls.append(a)
-    with ss.open_resources(sweep, None, on_source_opened=on_opened) as res:
+    with ss.open_resources(sweep, None).set_callbacks(
+        on_source_opened=on_opened
+    ) as res:
         source_id = ss.lib.controller.lookup.id(sweep.source)
         assert res['callbacks'].on_source_opened is on_opened
     assert calls == [(sweep, source_id)]
 
 
+# %% validation with the source id
+
+
+def test_open_validates_the_sweep_with_the_source_id():
+    sweep = tone_sweep(OFFSETS, source=RECORDING_SOURCE)
+    RecordingSource.calls.clear()
+    with ss.open_resources(sweep, None):
+        source_id = ss.lib.controller.lookup.id(sweep.source)
+    assert RecordingSource.calls == [(sweep, source_id, None)]
+
+
+def test_an_adjustment_for_the_open_source_is_validated_at_open(
+    fake_soapy_ext, isolated_lookup, monkeypatch
+):
+    # an `adjust_captures` block is keyed by a hex source id
+    monkeypatch.setattr(fake_soapy, 'HARDWARE_KEY', 'beef')
+    spec = ss.read_yaml_spec(FAKE_SOAPY_SPEC)
+    spec = spec.replace(
+        adjust_captures={'beef': {'lo_shift': 'left'}},
+        sink=spec.sink.replace(path=None),
+    )
+
+    with (
+        pytest.raises(SpecValidationError, match='lo_shift requires host_resample'),
+        ss.open_resources(spec, None),
+    ):
+        pass
+
+    assert_source_released(isolated_lookup, spec)
+
+
+# %% callbacks (bundle)
+
+
 def test_resources_carry_empty_callbacks_by_default():
     with ss.open_resources(tone_sweep(OFFSETS), None) as res:
         assert res['callbacks'] == ss.lib.resources.SweepCallbacks()
+
+
+def test_prompt_hook_is_bundled_into_the_callbacks():
+    answer = lambda text: 'y'
+    with ss.open_resources(tone_sweep(OFFSETS), None).set_callbacks(
+        prompt=answer
+    ) as res:
+        assert res['callbacks'].prompt is answer
+
+
+def test_set_callbacks_replaces_the_named_hooks_of_a_bundle():
+    seen = lambda dd: None
+    answer = lambda text: 'y'
+    bundle = ss.lib.resources.SweepCallbacks(on_analyzed=seen)
+    manager = ss.open_resources(tone_sweep(OFFSETS), None)
+    assert manager.set_callbacks(bundle, prompt=answer) is manager
+    with manager as res:
+        assert res['callbacks'] == ss.lib.resources.SweepCallbacks(
+            on_analyzed=seen, prompt=answer
+        )
+        with pytest.raises(RuntimeError, match='before entering'):
+            manager.set_callbacks(prompt=None)
+
+
+def test_nothing_opens_before_entry():
+    manager = ss.open_resources(tone_sweep(OFFSETS), None)
+    assert 'source' not in manager._resources
+    with manager as res:
+        assert res['source'].is_open()
+
+
+def test_prompt_hook_returns_the_callback_or_stdin(scripted_input):
+    """the hook of `resources['callbacks']` when set; otherwise `blocking_input`,
+    looked up when `prompt_hook` is called"""
+    answer = lambda text: 'y'
+    callbacks = ss.lib.resources.SweepCallbacks(prompt=answer)
+    assert ss.lib.resources.prompt_hook({'callbacks': callbacks}) is answer
+
+    scripted_input['answers'] += ['a', 'b']
+    assert ss.lib.resources.prompt_hook({})('first?') == 'a'
+    unset = ss.lib.resources.SweepCallbacks()
+    assert ss.lib.resources.prompt_hook({'callbacks': unset})('second?') == 'b'
+    assert scripted_input['prompts'] == ['first?', 'second?']

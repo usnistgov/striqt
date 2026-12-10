@@ -1,5 +1,8 @@
-"""frozen containers, field subsets, conversion caches, and schema hooks for the
-specification structs."""
+"""support for the spec structs.
+
+Conversions between dicts, structs, and other structs go through `msgspec.convert`
+with ``strict=False`` and a decode hook that reads a `fractions.Fraction` from a
+float or a string."""
 
 from __future__ import annotations as __
 
@@ -7,6 +10,8 @@ import contextlib
 import dataclasses
 import fractions
 import functools
+import re
+import types
 from collections.abc import (
     Collection,
     Generator,
@@ -19,9 +24,12 @@ from collections.abc import (
 )
 from typing import (
     TYPE_CHECKING,
+    Annotated,
     Any,
     Callable,
+    ForwardRef,
     TypeVar,
+    Union,
     cast,
     get_args,
     get_origin,
@@ -165,14 +173,159 @@ class frozendict(Mapping[_K, _V]):
 
 
 @_like_meta(msgspec.Meta)
-def Meta(standard_name: str, units: str | None = None, **kws) -> msgspec.Meta:
-    """annotation that is used to generate 'standard_name' and 'units' fields of xarray attrs objects"""
+def Meta(
+    standard_name: str,
+    units: str | None = None,
+    *,
+    description: str | None = None,
+    **kws,
+) -> msgspec.Meta:
+    """return the field annotation that sets the `standard_name` and `units` attrs.
+
+    Args:
+        standard_name: the `standard_name` attr of the field in xarray output
+        units: the `units` attr; None writes no units attr
+        description: the text rendered in the schema reference; None selects
+            `standard_name`
+        **kws: constraints forwarded to `msgspec.Meta` (``gt``, ``ge``, ...)
+    """
     extra = {'standard_name': standard_name}
     if units is not None:
         # xarray objects with units == None cannot be saved to netcdf;
         # in this case, omit
         extra['units'] = units
-    return msgspec.Meta(description=standard_name, extra=extra, **kws)
+    if description is None:
+        description = standard_name
+    return msgspec.Meta(description=description, extra=extra, **kws)
+
+
+# %% type hint introspection
+class _PerPortMarker:
+    """the `Annotated` metadata that marks a `PerPort` type"""
+
+    def __repr__(self) -> str:
+        return 'PER_PORT'
+
+
+PER_PORT = _PerPortMarker()
+
+_NoneType = type(None)
+
+
+@dataclasses.dataclass(frozen=True)
+class ResolvedHint:
+    """a field type hint with its `Annotated`, ``Optional``, and `PerPort` wrappers removed."""
+
+    members: tuple[Any, ...]
+    """the union members other than None, each without its `Annotated` wrapper"""
+    metas: tuple[msgspec.Meta, ...]
+    """the `msgspec.Meta` objects of the wrappers, outermost first"""
+    optional: bool
+    """True when None is a member"""
+    per_port: bool
+    """True when an `Annotated` wrapper carries the `PER_PORT` marker"""
+
+
+def is_union_origin(origin: Any) -> bool:
+    """return True when `origin` is `typing.Union` or `types.UnionType`."""
+    # types.UnionType, the origin of ``X | Y``, is absent on python 3.9
+    union_type = getattr(types, 'UnionType', None)
+    return origin is Union or (union_type is not None and origin is union_type)
+
+
+def _is_variadic_tuple(hint: Any) -> bool:
+    args = get_args(hint)
+    return get_origin(hint) is tuple and len(args) == 2 and args[1] is Ellipsis
+
+
+def _typevar_bound(var: TypeVar, bounds: Mapping[str, Any] | None) -> Any:
+    if bounds is not None and var.__name__ in bounds:
+        return bounds[var.__name__]
+    bound = var.__bound__
+    # a bound written as a string (``bound='specs.Source'``) is a `ForwardRef` with no
+    # namespace here; `bounds` supplies the type in its place
+    if bound is None or isinstance(bound, (str, ForwardRef)):
+        return Any
+    return bound
+
+
+def _unwrap(
+    hint: Any, bounds: Mapping[str, Any] | None, metas: list[msgspec.Meta]
+) -> tuple[list[Any], bool]:
+    """return the union members of `hint` and whether a wrapper carries `PER_PORT`.
+
+    The `msgspec.Meta` objects of the wrappers are appended to `metas`, outermost
+    first. A `TypeVar` is replaced by `_typevar_bound`.
+    """
+    origin = get_origin(hint)
+    if origin is Annotated:
+        args = get_args(hint)
+        # typing flattens nested Annotated hints, so the outermost metadata is last
+        metas.extend(m for m in reversed(args[1:]) if isinstance(m, msgspec.Meta))
+        members, per_port = _unwrap(args[0], bounds, metas)
+        return members, per_port or any(m is PER_PORT for m in args[1:])
+    if is_union_origin(origin):
+        members: list[Any] = []
+        per_port = False
+        for arg in get_args(hint):
+            inner, flag = _unwrap(arg, bounds, metas)
+            members.extend(inner)
+            per_port = per_port or flag
+        return members, per_port
+    if isinstance(hint, TypeVar):
+        return _unwrap(_typevar_bound(hint, bounds), bounds, metas)
+    return [hint], False
+
+
+def resolve_hint(hint: Any, *, bounds: Mapping[str, Any] | None = None) -> ResolvedHint:
+    """strip the `Annotated`, ``Optional``, and `PerPort` wrappers of a field type hint.
+
+    Args:
+        hint: a type hint with its `Annotated` wrappers, as `msgspec.structs.fields`
+            resolves it
+        bounds: the type that replaces each `TypeVar` in `hint`, keyed by the name
+            of the variable; a variable absent from `bounds` resolves to its
+            ``bound`` when that is a type, else to `Any`
+
+    Returns:
+        a `ResolvedHint` with the union members other than None in declaration
+        order, the `msgspec.Meta` objects outermost first, `optional` from a None
+        member, and `per_port` from the `PER_PORT` marker; a variadic tuple member
+        (the tuple side of `PerPort`) is dropped when a scalar member remains
+    """
+    metas: list[msgspec.Meta] = []
+    members, per_port = _unwrap(hint, bounds, metas)
+    optional = _NoneType in members
+    members = [m for m in members if m is not _NoneType]
+    scalars = [m for m in members if not _is_variadic_tuple(m)]
+    if scalars:
+        members = scalars
+    return ResolvedHint(tuple(members), tuple(metas), optional, per_port)
+
+
+def qualname(cls: type) -> str:
+    """return the module-qualified name of `cls`, as ``module.QualName``."""
+    return f'{cls.__module__}.{cls.__qualname__}'
+
+
+@util.lru_cache()
+def field_owners(cls: type) -> dict[str, type]:
+    """return the struct class in the MRO of `cls` that first declares each field.
+
+    The returned dict is cached and shared between calls. Callers must not mutate
+    the dict.
+
+    Returns:
+        a dict keyed by field name in base-to-derived order
+    """
+    owners: dict[str, type] = {}
+    for klass in reversed(cls.__mro__):
+        fields = getattr(klass, '__struct_fields__', None)
+        if not isinstance(fields, tuple):
+            continue
+        for name in fields:
+            owners.setdefault(name, klass)
+    return owners
 
 
 # %% validation of (capture, analysis spec) combinations
@@ -182,8 +335,7 @@ class SpecValidationError(msgspec.ValidationError):
     `path` is the chain of field accesses from the document root, rendered as
     msgspec renders a path (``$.analysis.spectrogram``) ahead of `message`.
     `locations` are further roots at which the same failure is located, rendered
-    as an ``at ... on ...`` trailer in the order given. msgspec propagates an
-    instance raised in `__post_init__` unchanged.
+    as an ``at ... on ...`` trailer in the order given.
     """
 
     def __init__(
@@ -211,6 +363,35 @@ class SpecValidationError(msgspec.ValidationError):
     def at(self, *locations: str) -> SpecValidationError:
         """return a copy with `locations` prepended to the ``at ... on ...`` trailer"""
         return type(self)(self.message, self.path, tuple(locations) + self.locations)
+
+
+_PATH_TOKEN = re.compile(r'\.([A-Za-z_]\w*)|\[(\d+)\]')
+
+
+def json_pointer_of_path(path: str) -> str:
+    """return the JSON pointer of the msgspec path tokens that start `path`.
+
+    `path` is a joined `SpecValidationError.path` or one of its `locations`, such as
+    ``'.captures[0].gain'``; the tokens end at the first character that is neither a
+    ``.name`` nor an ``[index]``, so a description after the tokens is not read.
+    """
+    pointer = []
+    position = 0
+    while True:
+        match = _PATH_TOKEN.match(path, position)
+        if match is None:
+            return ''.join(pointer)
+        name, index = match.groups()
+        pointer.append(f'/{name or index}')
+        position = match.end()
+
+
+def pointers_of(error: SpecValidationError) -> tuple[str, list[str]]:
+    """return the JSON pointer of the field `error` names and of its further locations."""
+    return (
+        json_pointer_of_path(''.join(error.path)),
+        [json_pointer_of_path(location) for location in error.locations],
+    )
 
 
 @contextlib.contextmanager
@@ -358,7 +539,7 @@ def narrow_analysis_group(group: _G, names: Iterable[str]) -> _G:
 
 @util.lru_cache(4096)
 def convert_spec_cached(spec_cls: type[_T], spec: Any) -> _T:
-    """project `spec` onto the fields that `spec_cls` declares.
+    """project `spec` onto the fields declared by `spec_cls`.
 
     Results are cached in a process-global `lru_cache` of 4096 entries.
     `clear_caches` empties the cache.
@@ -413,21 +594,23 @@ def lru_cache_on_converted(
 def lru_cache_on_converted(
     *spec_types: type[msgspec.Struct], maxsize: int | None = 128
 ) -> Callable[[Callable[..., _R]], LRUWrapped[..., _R]]:
-    """cache the decorated function, keyed on projections of the leading arguments.
+    """cache the decorated function after conversion of the leading arguments.
 
     Each of the first ``len(spec_types)`` positional arguments is converted with
     `convert_spec_cached` before the cache lookup. Calls that differ only in fields
-    the target types do not declare share one entry. A caller may pass anything
-    `convert_spec` accepts at those positions.
+    not declared by the target types read the same cache entry. Each of those
+    arguments must be hashable and convertible by `convert_spec`. The wrapper of the
+    decorated function exposes `cache_clear` and `cache_info`. `clear_caches` clears
+    the cache of the wrapper.
 
     Args:
         spec_types: the target struct type of each leading positional argument, in
             order
-        maxsize: the `lru_cache` size, or None for unbounded
+        maxsize: the maximum count of entries in the cache of the wrapper; None
+            selects a cache without a bound
 
     Returns:
-        a decorator; the wrapper the decorator returns exposes `cache_clear` and
-        `cache_info` and is registered for `clear_caches`
+        a decorator that returns the caching wrapper of the decorated function
 
     Raises:
         TypeError: from the wrapper, when fewer than ``len(spec_types)`` arguments
@@ -441,7 +624,7 @@ def lru_cache_on_converted(
         def wrapped(*args: Any, **kwargs: Any) -> _R:
             if len(args) < len(spec_types):
                 raise TypeError(
-                    f'{func.__name__} needs its first {len(spec_types)} argument(s) '  # ty: ignore[unresolved-attribute]
+                    f'{func.__name__} needs its first {len(spec_types)} argument(s) '  # ty: ignore[missing-attribute]
                     'passed by position, since they are converted before the cache '
                     'lookup'
                 )
@@ -492,11 +675,17 @@ def _unwrap_type_info(type_: mi.Type) -> tuple[dict[str, Any], list[mi.Type]]:
 def get_capture_type_attrs(capture_cls: type[msgspec.Struct]) -> dict[str, Any]:
     """return the `Meta` attrs (`standard_name`, `units`) of each field in `capture_cls`.
 
-    The returned dict is cached and shared between calls. Callers must not mutate
-    the dict.
+    A key set by several `Meta` wrappers of one field takes the value of the
+    outermost wrapper. The returned dict is cached and shared between calls.
+    Callers must not mutate the dict.
     """
-    fields = cast('mi.StructType', mi.type_info(capture_cls)).fields
-    return {field.name: _unwrap_type_info(field.type)[0] for field in fields}
+    attrs: dict[str, Any] = {}
+    for name, hint in get_capture_field_types(capture_cls).items():
+        field_attrs: dict[str, Any] = {}
+        for meta in reversed(resolve_hint(hint).metas):
+            field_attrs.update(meta.extra or {})
+        attrs[name] = field_attrs
+    return attrs
 
 
 @util.lru_cache()
@@ -582,7 +771,11 @@ def freeze(
     obj: Mapping[_K, _V] | tuple[_V, ...] | list[_V] | _T,
     max_depth: int | None = None,
 ) -> frozendict[_K, _V] | tuple[_V, ...] | _T:
-    """recursively transform list and dict into tuple and frozendict"""
+    """convert each list and dict in `obj`, including `obj`, to a tuple or `frozendict`.
+
+    Args:
+        max_depth: the number of nesting levels converted, or None for every level
+    """
     if isinstance(obj, (list, tuple)):
         nd = None if max_depth is None else max_depth - 1
         if nd is None or nd > 0:
@@ -590,7 +783,7 @@ def freeze(
             return ret
         else:
             return tuple(obj)
-    elif isinstance(obj, dict):
+    elif isinstance(obj, (dict, frozendict)):
         nd = None if max_depth is None else max_depth - 1
         if nd is None or nd > 0:
             mapping = {k: freeze(v, nd) for k, v in obj.items()}
@@ -634,7 +827,7 @@ def unfreeze(
             ret = [unfreeze(v, nd) for v in obj]
             return ret
         else:
-            return list(obj)  # ty: ignore[invalid-return-type]
+            return list(obj)
 
     if isinstance(obj, (dict, frozendict)):
         nd = None if max_depth is None else max_depth - 1
@@ -658,7 +851,12 @@ def convert_spec(other: Any, type: type[_T]) -> _T:
 
 
 def _inspect_container_depth(type_: msgspec.inspect.Type) -> int:
-    """returns the maximum depth needed to freeze the given msgspec type"""
+    """return the greatest depth of nested container types in `type_`.
+
+    Returns:
+        the count of nested dict, list, and tuple levels in `type_`, 0 for a type
+        with no such level
+    """
     from msgspec import inspect as mi
 
     if not isinstance(type_, mi.Type):
@@ -668,7 +866,7 @@ def _inspect_container_depth(type_: msgspec.inspect.Type) -> int:
         return 1 + _inspect_container_depth(type_.value_type)
     elif isinstance(type_, mi.TupleType):
         return 1 + max(_inspect_container_depth(t) for t in type_.item_types)
-    elif isinstance(type_, mi.ListType):
+    elif isinstance(type_, (mi.ListType, mi.VarTupleType)):
         return 1 + _inspect_container_depth(type_.item_type)
     elif isinstance(type_, mi.Metadata):
         return _inspect_container_depth(type_.type)
@@ -680,7 +878,12 @@ def _inspect_container_depth(type_: msgspec.inspect.Type) -> int:
 
 @functools.cache
 def inspect_freeze_depths(spec_cls: type[msgspec.Struct]) -> dict[str, int]:
-    """returns the maximum depth to freeze the given msgspec Struct"""
+    """return the container nesting depth of each container field of `spec_cls`.
+
+    Returns:
+        the depth of nested dict, list, and tuple types in the field
+        annotation, keyed by field name; a field with depth 0 has no key
+    """
 
     fields = msgspec.structs.fields(spec_cls)
     depths = {}
@@ -695,7 +898,32 @@ def inspect_freeze_depths(spec_cls: type[msgspec.Struct]) -> dict[str, int]:
 def infer_coord_info(
     type_: msgspec.inspect.Type, allow_timestamps=True
 ) -> tuple[dict, Any]:
-    """returns an (attrs, default_value) pair for the given msgspec field type"""
+    """return the `Meta` attrs and a default coordinate value for a msgspec field type.
+
+    The attrs are the ``extra`` dict of the outermost `Meta` wrapper of the type,
+    or an empty dict for a type without a `Meta` wrapper. The value is
+    determined by the type under the `Meta` and ``Optional`` wrappers, in 3 cases:
+
+    - a float, bool, int, str, or dict type: 0.0, False, 0, ``''``, or ``{}``
+    - a `Literal` type: the Python type of the first value of the `Literal`
+    - a custom type: the value selected by `allow_timestamps`
+
+    Args:
+        type_: the field type, as an annotation or as the `msgspec.inspect.Type` of
+            the annotation
+        allow_timestamps: True selects ``pandas.Timestamp(0)`` as the value for a
+            custom type; False selects an instance of the custom type, constructed
+            without arguments
+
+    Returns:
+        an ``(attrs, value)`` tuple of the attrs dict and the default value
+
+    Raises:
+        TypeError: if the type is a union with a member count other than 1 after None
+            and variable-length tuples are removed, if `allow_timestamps` is False
+            and the custom type cannot be constructed without arguments, or if the
+            type is not a float, bool, int, str, dict, `Literal`, or custom type
+    """
     if allow_timestamps or TYPE_CHECKING:
         # don't force pandas imports, for lazy import support
         from pandas import Timestamp

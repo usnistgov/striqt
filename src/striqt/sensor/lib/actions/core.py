@@ -1,10 +1,10 @@
 """the runner contract and the capture pipeline that every action runs.
 
-A dedicated thread acquires the captures and feeds a bounded `AcquisitionQueue`.
-The calling thread takes one acquisition per step, analyzes the acquisition taken
-in the previous step, and submits the sink write of the analysis before that to
-`util.threadpool`. Exceptions from the 3 stages of one step are collected in an
-`ExceptionStack` and raised together at the end of that step.
+A dedicated thread acquires the captures and puts each acquisition on a bounded
+`AcquisitionQueue`. The calling thread takes one acquisition per step, analyzes the
+acquisition taken in the previous step, and submits the sink write of the analysis
+before that to `util.threadpool`. Exceptions from the 3 stages of one step are
+collected in an `ExceptionStack` and raised together at the end of that step.
 """
 
 from __future__ import annotations as __
@@ -14,18 +14,19 @@ import contextvars
 import itertools
 import threading
 from collections.abc import Generator, Iterable, Mapping, Sized
+from pathlib import Path
 from queue import Empty
-from typing import TYPE_CHECKING, Any, Protocol
+from typing import TYPE_CHECKING, Any, Optional, Protocol
 
 import striqt.analysis as sa
 from striqt.analysis.lib.util import pd, xr
 
 from ... import specs
-from .. import compute, util
+from .. import compute, io, util
 from ..compute import corrections
 from ..controller import AcquisitionQueue
 from ..resources import AnyResources, Resources
-from ..sinks import SinkBase
+from ..sinks import NoSink, SinkBase, ZarrCaptureSink
 from ..typing import PC, PS, SA, SC, SP, SS, TA, Unpack
 
 if TYPE_CHECKING:
@@ -53,7 +54,9 @@ class ActionRunner(Protocol[TA, SS, SP, SC, SA, PS, PC]):
         """
         ...
 
-    def open_sink(self, format_path: specs.paths.PathFormatter | None) -> SinkBase[SC]:
+    def open_sink(
+        self, format_path: specs.paths.PathFormatter | None, *, force: bool = False
+    ) -> SinkBase[SC]:
         """return the sink for `sweep`, not yet entered.
 
         A ``sweep.sink.path`` of None selects a sink that writes nothing.
@@ -61,6 +64,7 @@ class ActionRunner(Protocol[TA, SS, SP, SC, SA, PS, PC]):
         Args:
             format_path: the formatter of the ``{field}`` templates in the sink path,
                 or None to use the path as written
+            force: True removes a store already at the sink path before opening
         """
         ...
 
@@ -88,7 +92,7 @@ class ActionRunner(Protocol[TA, SS, SP, SC, SA, PS, PC]):
 
         Yields:
             the return value of ``sink.append`` for each delivered acquisition, or
-            None at the steps before the first sink write; with `yield_values`
+            None at the steps before the first sink write. With `yield_values`
             False, None at every step or nothing as `always_yield` selects. The
             iteration never ends when `loop` is True or `captures` is endless.
 
@@ -96,6 +100,71 @@ class ActionRunner(Protocol[TA, SS, SP, SC, SA, PS, PC]):
             ValueError: if `captures` is given with `loop` True
         """
         ...
+
+
+def open_capture_sink(
+    sweep: specs.Sweep[SS, SP, SC, SA],
+    action_spec: specs.ActionSpec[Any, SP, SA],
+    format_path: specs.paths.PathFormatter | None,
+    *,
+    force: bool = False,
+) -> SinkBase[SC]:
+    """return a `ZarrCaptureSink` at ``sweep.sink.path``, or a `NoSink` for a None
+    path, not yet entered.
+
+    Args:
+        sweep: the sweep with the `sink` block that the sink reads
+        action_spec: the spec written into the attrs of the store
+        format_path: the formatter of the ``{field}`` templates in the sink path, or
+            None to use the path as written
+        force: True removes a store already at the sink path before opening
+    """
+    if sweep.sink.path is None:
+        return NoSink(sweep)
+    return ZarrCaptureSink(sweep, format_path, force=force, action_spec=action_spec)
+
+
+def output_path(
+    spec: specs.ActionSpec[Any, Any, Any],
+    format_path: specs.paths.PathFormatter | None,
+    *,
+    root: Path | None = None,
+) -> Optional[str]:
+    """return the path that a run of `spec` writes, or None when ``spec.sink.path`` is
+    None.
+
+    A `ManualYFactorCalibration` writes the netCDF corrections file at
+    `corrections_path`; a spec with a `ZarrSink` writes the store at
+    `resolve_store_path`; any other spec writes ``sink.path`` formatted. A template
+    that `format_path` cannot fill is returned as written.
+
+    Args:
+        spec: the action spec
+        format_path: the formatter of the ``{field}`` templates in the sink path, or
+            None to use the path as written
+        root: the directory against which a relative result is resolved, or None to
+            return the relative path
+    """
+    from . import yfactor
+
+    if spec.sink.path is None:
+        return None
+
+    result: str = spec.sink.path
+    try:
+        if isinstance(spec, specs.ManualYFactorCalibration):
+            runner = yfactor.ManualYFactorRunner(spec)
+            result = str(yfactor.corrections_path(runner.sweep, format_path))
+        elif isinstance(spec.sink, specs.ZarrSink):
+            result = str(io.resolve_store_path(spec.sink, format_path=format_path))
+        elif format_path is not None:
+            result = format_path(result)
+    except (KeyError, ValueError):
+        result = spec.sink.path
+
+    if root is not None and not Path(result).is_absolute():
+        result = str(Path(root) / result)
+    return result
 
 
 def iterate_sweep(
@@ -121,7 +190,7 @@ def iterate_sweep(
 
     Yields:
         the return value of ``sink.append`` for each delivered acquisition, or None
-        at the steps before the first sink write; with `yield_values` False, None at
+        at the steps before the first sink write. With `yield_values` False, None at
         every step or nothing as `always_yield` selects. The iteration never ends
         when `loop` is True or `captures` is endless.
 
@@ -169,13 +238,13 @@ def iterate_captures(
     indexer: AcquisitionIndexer | None = None,
     **replace: Unpack[AnyResources[SS, SP, SC, SA, PS, PC]],
 ) -> Generator[xr.Dataset | compute.DelayedDataset | None]:
-    """run the captures of ``resources['sweep_spec']`` through the acquire, analyze, and
-    sink pipeline.
+    """acquire, analyze, and store the captures of ``resources['sweep_spec']``.
 
     An acquisition thread arms each capture and acquires the `burst` segments of the
-    capture into a queue of ``source.bursts.buffers`` acquisitions. The calling
-    thread takes one acquisition per step, and the N delivered acquisitions take
-    N + 2 steps. Each step ends with one yield:
+    capture into a queue with ``source.bursts.buffers`` slots. The calling thread
+    takes one acquisition per step, and runs N + 2 steps for N delivered
+    acquisitions. With `yield_values` or `always_yield` set, each step ends at
+    one yield, in this order:
 
     ```
     0. `(Take 0)` ➔ yield `None`
@@ -186,21 +255,19 @@ def iterate_captures(
     N+1. `(Sink N-1)` ➔ yield `(Result N-1)`
     ```
 
-    `Result i` is the return value of ``sink.append`` for acquisition `i`. With
-    `yield_values` False and `always_yield` True, every step yields None. With both
-    False, the generator yields nothing. The attrs of each result are the fields of
-    ``resources['action_spec']``.
+    `Result i` is the return value of ``sink.append`` for acquisition `i`.
 
-    A burst segment acquired while the queue is full is dropped under
-    ``source.bursts.on_gap='skip'`` and raises `AcquisitionOverrunError` under
-    ``'except'``. Under ``bursts.trigger_on='first'``, the signal trigger runs on
-    the first delivered segment of each burst and the shifts apply to the rest.
+    A segment of a capture with `burst` above 1 is dropped under
+    ``source.bursts.on_gap='skip'`` when the queue is full. Under
+    ``source.bursts.trigger_on='first'``, the signal trigger runs on the first
+    delivered segment of each burst, then the alignment shifts from that segment are
+    set on every segment of the burst.
 
-    The captures are the loop expansion of the sweep for the open source. A `Repeat`
-    first in `loops` runs the expanded captures `count` times. One `indexer` shared
-    by several calls numbers the captures of all of those calls consecutively. A
-    `captures` iterable is advanced in the acquisition thread between captures.
-    `iterate_captures` joins that thread at exit. An iterable that waits between
+    Without a `captures` argument, the acquired captures are the loop expansion of
+    the sweep for the open source. With a
+    `Repeat` first in `loops`, the expanded captures run `count` times. A `captures`
+    iterable is advanced in the acquisition thread between captures. The generator
+    joins that thread when closed or exhausted, so an iterable that waits between
     items must return once the run ends.
 
     After the sink step of each acquisition, one record at `PERFORMANCE_INFO` on the
@@ -210,34 +277,39 @@ def iterate_captures(
 
     The `on_analyzed`, `on_sink_cached`, and `select_analysis` hooks of
     ``resources['callbacks']`` run in the calling thread. An exception from a hook
-    ends the pipeline. The `extra_data`
-    of the dataset given to `on_analyzed` has the source and runner entries; the
-    peripheral entries join when a sink resolves `pending_extra_data`.
+    ends the run. The dataset given to `on_analyzed` has the `extra_data` entries
+    from the source and from the `extra_data` argument. The peripheral entries are
+    added when the sink resolves `pending_extra_data`.
+
+    The attrs of the dataset analyzed from each acquisition are the fields of
+    ``resources['action_spec']``.
 
     Args:
-        resources: the open resources of `open_resources`
+        resources: the resources opened by `open_resources`
         always_yield: with `yield_values` False, True yields None at every step and
             False yields nothing
         yield_values: True yields the sink result of every step
-        loop: True cycles through the captures from the first after the last
+        loop: True restarts from the first capture after the last, without end
         captures: the captures to acquire in place of the loop expansion of the
             sweep, finite or endless; None acquires the expansion
-        extra_data: entries merged into the `extra_data` of every acquisition after
-            the data of the peripherals; a shared key takes the value from here
+        extra_data: entries merged into the `extra_data` of every acquisition, in
+            place of the source and peripheral entries with the same key
         indexer: the counter that stamps `capture_index` and `sweep_index` on each
-            acquisition, or None for a counter over the captures of this sweep
+            acquisition, numbering the captures of every call that receives the
+            same counter consecutively; None starts a counter over the captures of
+            this sweep
         **replace: entries that replace those of `resources` for this run
 
     Yields:
-        None at steps 0 and 1 and then `Result i` at step ``i + 2``; or None at every
-        step; or nothing, as `yield_values` and `always_yield` select. The iteration
+        None at steps 0 and 1 and then `Result i` at step ``i + 2``, or None at every
+        step, or nothing, as `yield_values` and `always_yield` select. The iteration
         ends after step N + 1, or never when `loop` is True or `captures` is
         endless.
 
     Raises:
         ValueError: if `captures` is given with `loop` True
-        AcquisitionOverrunError: if a burst segment finds the queue full under
-            ``source.bursts.on_gap='except'``
+        AcquisitionOverrunError: if the queue is full when a segment of a capture
+            with `burst` above 1 is acquired under ``source.bursts.on_gap='except'``
     """
 
     if loop and captures is not None:
@@ -263,7 +335,6 @@ def iterate_captures(
 
     compute_opts = compute.EvaluationOptions(
         sweep_spec=spec,
-        registry=sa.registry,
         extra_attrs=resources['action_spec'].to_dict(True, allow_tuple_keys=False),
         cache_callback=cache_callback,
         select_analysis=select_analysis,
@@ -409,12 +480,7 @@ def _drain(queue: AcquisitionQueue) -> None:
 
 
 class _BurstShifts:
-    """the alignment shifts shared by the segments of the burst under analysis.
-
-    Under ``trigger_on='first'``, `apply` runs the trigger on the first delivered
-    segment of a burst with `burst` above 1 and sets `trigger_shifts` on every
-    segment of that burst. Under ``'all'`` nothing is set.
-    """
+    """the alignment shifts shared by the segments of one burst."""
 
     def __init__(self, trigger_on: str):
         self.trigger_on = trigger_on
@@ -422,6 +488,14 @@ class _BurstShifts:
         self.shifts: Array | None = None
 
     def apply(self, iq: specs.AcquiredIQ) -> None:
+        """set ``iq.trigger_shifts`` in place from the first delivered segment of its
+        burst.
+
+        Under ``trigger_on='first'``, the trigger runs on the first delivered segment
+        of a capture with `burst` above 1, then the shifts are set on every segment of
+        that burst. `iq.trigger_shifts` is not changed under ``'all'``, on a capture
+        with `burst` 1, or without a signal trigger.
+        """
         if self.trigger_on != 'first':
             return
         if not isinstance(iq.capture, specs.SensorCapture) or iq.capture.burst == 1:
@@ -447,21 +521,22 @@ def acquisition_worker(
 ) -> None:
     """arm and acquire `captures` in order into `queue`.
 
-    Each capture is armed on the source and the peripherals, and the `burst` segments
+    Each capture is armed on the source and the peripherals, then the `burst` segments
     are acquired with `Controller.acquire_burst`. The peripherals acquire once per
-    capture, from segment 0 until the end of the burst, and the read is awaited before
-    the next capture is armed. Each segment refers to the read through
-    `pending_extra_data`, with the entries of `extra_data` as the `override`, so a
-    sink joins the peripheral dict under the runner entries. `indexer` stamps each
-    segment. After the last capture the source is disarmed and `END` is put. An
-    exception ends the acquisitions and is put in place of `END`.
+    capture, from segment 0 until the end of the burst. The read by the peripherals is
+    awaited before the next capture is armed. Each segment refers to the read through
+    `pending_extra_data`, with the entries of `extra_data` as the `override`.
+    `indexer` stamps the `info` of each segment. `acquisition_worker` disarms the
+    source and puts `END` after the last capture, or after the capture during which
+    `stop` is set. An exception ends the acquisitions and is put in place of `END`.
 
     Args:
-        resources: the open resources
+        resources: the mapping with the open `source` and `peripherals` entries
         captures: the captures to acquire, finite or endless
         queue: the queue that receives the segments, `END`, or the exception
         indexer: the counter applied to the `info` of each segment
-        extra_data: entries merged into every segment, or None
+        extra_data: entries merged into the `extra_data` of every segment; None
+            selects an empty set of entries
         stop: set by the consumer to end the acquisitions after the current capture
         acquisition_count: the total number of acquisitions in the progress fields
             of the ``source`` logger, or ``inf`` for endless captures
@@ -499,8 +574,7 @@ def _acquire_capture(
     """arm `capture` and acquire its burst into `queue`.
 
     Returns:
-        `ordinal` advanced by the number of segments that passed through the
-        finalizer
+        `ordinal` advanced once per finalized segment
     """
     source = resources['source']
     peripherals = resources['peripherals']
@@ -550,8 +624,7 @@ class AcquisitionIndexer:
     of one sweep.
 
     `capture_index` advances after the last burst segment of a capture and wraps to
-    0 at `captures_per_sweep`, where `sweep_index` advances. `apply` is not
-    thread-safe and must run once per acquisition, in order.
+    0 at `captures_per_sweep`, where `sweep_index` advances.
     """
 
     def __init__(self, captures_per_sweep: int):
@@ -574,7 +647,7 @@ class AcquisitionIndexer:
         The counter advances by one capture when ``info.burst_index`` is the last
         segment of `capture`. On a `SoapyAcquisitionInfo`, `sweep_start_time` is set
         to the `start_time` of the first segment of the first capture of the current
-        sweep.
+        sweep. The call is not thread-safe and must run once per acquisition, in order.
         """
         result = info.replace(
             sweep_index=self.sweep_index, capture_index=self.capture_index

@@ -2,8 +2,8 @@
 calibration.
 
 The lookups are checked against files that `save_yfactor_corrections` writes from
-model captures and from the closed loop through the fake SoapySDR device. The
-Y-factor math is covered in `test_sensor_actions_yfactor.py`.
+model captures and from the closed loop through the fake SoapySDR device.
+`test_sensor_actions_yfactor.py` tests the Y-factor math.
 """
 
 from __future__ import annotations
@@ -37,6 +37,7 @@ from sweep_strategies import (
     receiver_gain,
     save_yfactor_calibration,
     yfactor_rms_power,
+    yfactor_spec,
 )
 
 import striqt.sensor as ss
@@ -55,7 +56,7 @@ TOGGLE = 'noise_diode_enabled'
 def model_corrections():
     nf = {0: {1e9: 5.0, 2e9: 7.0}, 1: 8.0}
     return yfactor.compute_y_factor_corrections(
-        make_yfactor_dataset(nf_dB=nf), YFACTOR_ENR_DB
+        make_yfactor_dataset(nf_dB=nf), yfactor_spec()
     )
 
 
@@ -68,7 +69,7 @@ def test_summarize_selects_the_port_at_maximum_gain(
     model_corrections, port, expected_nf
 ):
     summary = cal_lookups.summarize_calibration(model_corrections, port=port)
-    assert list(summary.columns) == ['NF (dB)', 'Power Corr (dB)']
+    assert list(summary.columns) == ['NF (dB)', 'Power Corr (mW/FS)']
     assert 'gain' not in summary.index.names
     assert 'port' not in summary.index.names
     assert set(summary.index.names) >= {'center_frequency'}
@@ -133,26 +134,11 @@ class TestLookupPowerCorrection:
                 lf('single_frequency_nc'),
                 {},
                 id='single_frequency_calibration',
-                marks=pytest.mark.xfail(
-                    strict=True,
-                    raises=ValueError,
-                    reason='_lookup_calibration_var squeezes before '
-                    'dropna(center_frequency), so a calibration at one center '
-                    'frequency has no such dimension',
-                ),
             ),
             pytest.param(
                 lf('squeezed_lo_shift_nc'),
                 {},
                 id='calibration_without_a_lo_shift_loop',
-                marks=pytest.mark.xfail(
-                    strict=True,
-                    raises=(TypeError, ValueError),
-                    reason='exact-match fields are selected with sel(), which needs '
-                    'an index; a scalar lo_shift coordinate makes '
-                    '_describe_missing_data iterate a 0-d array (xarray >= 2025 '
-                    'raises ValueError from sel() before that)',
-                ),
             ),
         ],
     )
@@ -172,7 +158,8 @@ class TestLookupPowerCorrection:
     def test_host_resampled_capture_matches_on_backend_sample_rate(
         self, calibration_nc
     ):
-        # 125 MS/s -> 62.5 MS/s designs fs_sdr = 62.5 MS/s, which is not calibrated
+        # the 125 MS/s -> 62.5 MS/s resampler has fs_sdr = 62.5 MS/s, which is not
+        # calibrated
         capture = soapy_capture(sample_rate=62.5e6, host_resample=True)
         with pytest.raises(KeyError, match=r"62500000\.0 in 'backend_sample_rate'"):
             _lookup_pc(calibration_nc, capture)
@@ -195,11 +182,6 @@ class TestLookupPowerCorrection:
         with pytest.raises(ValueError, match='below calibration min'):
             _lookup_pc(calibration_nc, soapy_capture(center_frequency=0.5e9))
 
-    @pytest.mark.xfail(
-        strict=True,
-        reason='the range error message interpolates a DataArray repr rather than '
-        'the frequency value',
-    )
     def test_out_of_range_message_shows_the_limit_in_mhz(self, calibration_nc):
         with pytest.raises(ValueError, match=r'exceeds calibration max 2000\.0 MHz'):
             _lookup_pc(calibration_nc, soapy_capture(center_frequency=3e9))
@@ -255,6 +237,15 @@ def test_describe_missing_data_lists_only_the_misses(model_corrections):
     text = cal_lookups._describe_missing_data(model_corrections.noise_figure, exact)
     assert "'gain'" in text and "'lo_shift'" in text
     assert "'port'" not in text and "'center_frequency'" not in text
+
+
+def test_describe_missing_data_compares_a_scalar_coordinate(model_corrections):
+    cal = model_corrections.noise_figure.squeeze('lo_shift')
+    assert cal.lo_shift.ndim == 0
+    text = cal_lookups._describe_missing_data(cal, {'port': 0, 'lo_shift': 'left'})
+    assert "'left' in 'lo_shift'" in text and "'port'" not in text
+    match = {'port': 0, 'lo_shift': cal.lo_shift.item()}
+    assert not cal_lookups._describe_missing_data(cal, match)
 
 
 def test_describe_missing_data_is_empty_when_everything_matches(model_corrections):
@@ -341,7 +332,7 @@ def _flush_model_captures(path):
         data,
         yfactor.calibration_fields(runner.spec, runner.sweep),
         yfactor.corrections_path(runner.sweep, None),
-        enr_dB=YFACTOR_ENR_DB,
+        yfactor_spec(),
     )
     return runner.spec
 
@@ -381,8 +372,8 @@ FAKE_TONE = (1.505e9, -60.0)
 # bandwidth: N = 8e4 independent samples, for a standard deviation of
 # 4.34/sqrt(N) = 0.015 dB on each rms power estimate. The Y-factor ratio of 2
 # estimates gives sqrt(2) x that on the noise figure (0.022 dB). The temperature
-# T0 (F - 1), compared in dB, is the most sensitive variable: F/(F - 1) = 1.46 x the
-# noise figure error at NF = 5 dB, or 0.033 dB, and 3 sigma is 0.098 dB. At 1 ms
+# T0 (F - 1) is the most sensitive variable when compared in dB: F/(F - 1) = 1.46 x
+# the noise figure error at NF = 5 dB, or 0.033 dB, and 3 sigma is 0.098 dB. At 1 ms
 # the same bound is 0.14 dB.
 FAKE_TOL_DB = 0.1
 
@@ -441,12 +432,12 @@ class TestFakeMeasurementSweep:
         fake_model.tones[0] = FAKE_TONE
         ds = fake_sweep_runner(FAKE_SOAPY_SPEC, output_name='raw.zarr.zip').results
 
-        assert ds.port.values.tolist() == [0, 1, 0]
-        assert ds.gain.values.tolist() == [0, 0, -10]
-        gain_dB = np.array([50.0, 50.0, 40.0])
+        assert ds.port.values.tolist() == [0, 1, 0, 1]
+        assert ds.gain.values.tolist() == [0, 0, -10, -10]
+        gain_dB = np.array([50.0, 50.0, 40.0, 40.0])
         tone_dBm = _expected_dBm(0, 40e6, tone_mW=1e-6)
         noise_dBm = _expected_dBm(1, 40e6)
-        expected = [tone_dBm, noise_dBm, tone_dBm]
+        expected = [tone_dBm, noise_dBm, tone_dBm, noise_dBm]
         assert _rms_dBm(ds).values == pytest.approx(expected + gain_dB, abs=0.1)
         assert ds.channel_power_time_series.attrs['units'] == 'dBFS'
         assert 'system_noise' not in ds
@@ -469,9 +460,10 @@ class TestFakeMeasurementSweep:
         # a wider tolerance for the noise-only port, where the FIR passband is not
         # exactly 40 MHz
         assert rms[1] == pytest.approx(_expected_dBm(1, 40e6), abs=0.15)
+        assert rms[3] == pytest.approx(_expected_dBm(1, 40e6), abs=0.15)
         assert ds.system_noise.attrs['units'] == 'dBm/Hz'
         assert ds.system_noise.values == pytest.approx(
-            [5.0, 8.0, 5.0] + 10 * np.log10(BOLTZMANN_MW * 290.0), abs=0.1
+            [5.0, 8.0, 5.0, 8.0] + 10 * np.log10(BOLTZMANN_MW * 290.0), abs=0.1
         )
 
     def test_calibrated_power_at_infinite_bandwidth(

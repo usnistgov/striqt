@@ -1,12 +1,34 @@
 import fractions
-from typing import Annotated, Literal, Union
+from typing import Annotated, Literal, TypeVar, Union
 
 import striqt.waveform as sw
 
-from .helpers import Meta
+from .helpers import PER_PORT, Meta, resolve_hint
+
+_T = TypeVar('_T')
+
+# `PerPort[T]` is the type of a capture field with one value per port: a scalar applies
+# to every port, and a tuple has one entry per entry of `port`, in `port` order
+PerPort = Annotated[Union[_T, tuple[_T, ...]], PER_PORT]
+
+
+def is_per_port(hint: object) -> bool:
+    """return True if `hint` is a `PerPort` type, under any `Annotated` or `Union`
+    wrapper such as ``Annotated[PerPort[float], Meta(...)]`` or
+    ``Optional[PerPort[str]]``."""
+    return resolve_hint(hint).per_port
+
 
 AnalysisBandwidth = Annotated[float, Meta('Analysis bandwidth', 'Hz')]
 AsXArray = Literal['delayed', True, False]
+ResolutionMargin = Annotated[
+    Union[float, None],
+    Meta(
+        'SNR of the mantissa rounding of the output above the dynamic range of '
+        'the acquisition; None disables the rounding',
+        'dB',
+    ),
+]
 CellSSBSymbolIndexes = Annotated[
     sw.typing.CellSSBIndexes,
     Meta(
@@ -48,8 +70,7 @@ CellularAverageRBs = Annotated[
 ]
 CenterFrequencyScalar = Annotated[float, Meta('RF center frequency', 'Hz', gt=0)]
 CenterFrequency = Annotated[
-    Union[CenterFrequencyScalar, tuple[CenterFrequencyScalar, ...]],
-    Meta('Center frequency for each port', 'Hz'),
+    PerPort[CenterFrequencyScalar], Meta('Center frequency for each port', 'Hz')
 ]
 CyclicPeriod = Annotated[
     float,
@@ -88,7 +109,7 @@ MaxLagSymbols = Annotated[
     int,
     Meta('limit the number of symbols of lag in the 5G sync correlator', ge=1, le=6),
 ]
-PerPort = Annotated[
+PerPortSync = Annotated[
     bool, Meta('whether to evaluate signal synchronization separately on each port')
 ]
 PowerDetectors = Annotated[

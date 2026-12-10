@@ -40,10 +40,17 @@ class SpecBase(
     """
 
     def replace(self, **attrs) -> Self:
-        """returns a copy of self with changed attributes.
+        """return a copy of `self` with the field values in `attrs`.
 
-        See also:
-            Python standard library `copy.replace`
+        Args:
+            **attrs: field values, keyed by field name
+
+        Returns:
+            `self` when `attrs` is empty; otherwise a copy rebuilt through `validate`
+
+        Raises:
+            msgspec.ValidationError: when a value does not satisfy the annotated type
+                or constraints of the field
         """
         if len(attrs) == 0:
             return self
@@ -106,10 +113,12 @@ class SpecBase(
         return _validate(self)
 
     def __post_init__(self):
-        for name, depth in helpers.inspect_freeze_depths(type(self)).items():
+        for name in helpers.inspect_freeze_depths(type(self)):
             v = getattr(self, name)
-            if isinstance(v, (tuple, dict, list)):
-                frozen = helpers.freeze(v, depth + 1)
+            if isinstance(v, (tuple, dict, list, helpers.frozendict)):
+                # freeze converts every level, because a value annotated `Any` can
+                # hold containers below the depth from inspect_freeze_depths
+                frozen = helpers.freeze(v)
                 msgspec.structs.force_setattr(self, name, frozen)
 
 
@@ -138,21 +147,28 @@ class Capture(SpecBase, kw_only=True, frozen=True):
 
 
 class AnalysisCapture(Capture, kw_only=True, frozen=True):
-    """the projection of a capture onto the fields that a measurement may read.
-
-    Two captures with equal values in these fields project to equal instances.
-    """
+    """the acquisition parameters and the RF center frequency of one IQ capture"""
 
     center_frequency: Union[types.CenterFrequency, None] = None
 
 
 class AnalysisFilter(SpecBase, kw_only=True, frozen=True):
+    """the overlap-add filter and resampler design applied to the IQ of a capture.
+
+    `nfft` is the block size (in samples) of the filter and `nfft_out` the block size
+    of its output, so a `nfft_out` other than `nfft` resamples by ``nfft_out / nfft``
+    and None selects `nfft`. `window` and `nfft` set the transition band of the
+    filter.
+    """
+
     nfft: int = 8192
     window: types.WindowType = 'hamming'
     nfft_out: int | None = None
 
 
 class FilteredCapture(Capture, kw_only=True, frozen=True):
+    """a `Capture` with the overlap-add filter and resampler design of its IQ."""
+
     # filtering and resampling
     analysis_filter: AnalysisFilter = msgspec.field(default_factory=AnalysisFilter)
 
@@ -179,12 +195,9 @@ class Tolerance(SpecBase, kw_only=True, frozen=True):
     """the roundoff error budget of one measurement output.
 
     The budget depends on the capture and the spec alone, not on the output
-    values. `on_peak` bounds the error of the elements at the peak of the output.
-    `off_peak_dBc` bounds the error of the other elements as a function of the
-    level of each below the peak. Elements more than `off_peak_dBc.peak` below the
-    peak are not bounded. The peak is the matched-filter bin of the matched input,
-    e.g., the FFT bin at the frequency of a tone or the detector sample at the time
-    of an impulse.
+    values. Elements more than `off_peak_dBc.peak` below the peak are not bounded.
+    The peak is the matched-filter bin of the matched input, e.g., the FFT bin at
+    the frequency of a tone or the detector sample at the time of an impulse.
     """
 
     units: typing.Annotated[
@@ -225,12 +238,12 @@ class FrequencyAnalysisSpecBase(
     """the STFT settings shared by the spectrum measurements.
 
     The FFT size is the capture `sample_rate` divided by `frequency_resolution`,
-    and the quotient must be a whole number. `fractional_overlap` and `window_fill`
-    are the hop and the zero padding of each window as fractions of that size.
-    `integration_bandwidth` is the width of the adjacent bins summed after the FFT,
-    a multiple of `frequency_resolution`, or None for no summing. `trim_stopband`
-    True limits the frequency axis to the `analysis_bandwidth` of the capture when
-    that bandwidth is finite.
+    and the quotient must be a whole number. `fractional_overlap` is the overlap of
+    consecutive windows and `window_fill` the nonzero part of each window, both as
+    fractions of that size. `integration_bandwidth` is the width of the adjacent
+    bins summed after the FFT, a multiple of `frequency_resolution`, or None for no
+    summing. `trim_stopband` True limits the frequency axis to the
+    `analysis_bandwidth` of the capture when that bandwidth is finite.
     """
 
     window: types.WindowType
@@ -243,12 +256,12 @@ class FrequencyAnalysisSpecBase(
 
 
 class Cellular5GNRSSBSpectrogram(Analysis, kw_only=True, frozen=True):
-    """
-    sample_rate (float): output sample rate for the resampled synchronization waveform (samples/s)
-    discovery_periodicity (float): time period between synchronization blocks (s)
-    frequency_offset (float or dict[float, float]):
-        center frequency offset (see notes)
-    max_block_count: number of synchronization blocks to evaluate
+    """the keyword block of `cellular_5g_ssb_spectrogram`.
+
+    The spectrogram is evaluated for one burst set per `discovery_periodicity` (in
+    s) in the capture, across the band of width `sample_rate` (in Hz) centered at
+    `frequency_offset` (in Hz from the capture center). `frequency_offset` must be a
+    multiple of `subcarrier_spacing`.
     """
 
     subcarrier_spacing: types.CellularSubcarrierSpacing
@@ -266,14 +279,14 @@ class Cellular5GNRSSBSpectrogram(Analysis, kw_only=True, frozen=True):
 
 # %% Cellular 5G NR synchronizatino
 class _Cellular5GNRSSBCorrelator(Analysis, kw_only=True, frozen=True):
-    """
-    sample_rate (float): output sample rate for the resampled synchronization waveform (samples/s)
-    discovery_periodicity (float): time period between synchronization blocks (s)
-    frequency_offset (float or dict[float, float]):
-        center frequency offset (see notes)
-    shared_spectrum:
-        whether to follow the 3GPP "shared spectrum" synchronizatio block layout
-    delay: minimum time delay (in s) to start of SSB set
+    """the fields shared by the 5G NR PSS and SSS correlation and sync keyword blocks.
+
+    The band at `frequency_offset` (in Hz from the capture center) is shifted to
+    baseband and resampled to `sample_rate` (in S/s). The correlation covers one
+    block per `discovery_periodicity` (in s) of the capture, and the lags of each
+    block start at `delay` (in s), a whole number of samples at `sample_rate`. With
+    `symbol_indexes` set to ``'auto'``, `shared_spectrum` True selects the
+    shared-spectrum candidate blocks of SSB case A or C (3GPP TS 38.213 §4.1).
     """
 
     subcarrier_spacing: types.CellularSubcarrierSpacing
@@ -292,34 +305,78 @@ class _Cellular5GNRSSBCorrelator(Analysis, kw_only=True, frozen=True):
 
 
 class Cellular5GNRPSSCorrelator(_Cellular5GNRSSBCorrelator, kw_only=True, frozen=True):
+    """the keyword block of `cellular_5g_pss_correlation`.
+
+    The band at `frequency_offset` is shifted to baseband and resampled to
+    `sample_rate`, and ``delay * sample_rate`` must be a whole number. With
+    `symbol_indexes` set to ``'auto'``, the SSB case (3GPP TS 38.213 §4.1) is
+    determined by `subcarrier_spacing`, `shared_spectrum`, and the capture center
+    frequency, and a `max_lag_symbols` of None selects a lag span of 4 symbols, or 5
+    when the candidate blocks of the case are 5 or more symbols apart. The output
+    holds one block per `discovery_periodicity` in the capture up to
+    `max_block_count`, or every block when that count is None.
+    """
+
     # same as SSS, but the registry requires unique spec types
     max_block_count: typing.Optional[int] = 1
 
 
 class Cellular5GNRSSSCorrelator(_Cellular5GNRSSBCorrelator, kw_only=True, frozen=True):
+    """the keyword block of `cellular_5g_sss_correlation`.
+
+    The band at `frequency_offset` is shifted to baseband and resampled to
+    `sample_rate`, and ``delay * sample_rate`` must be a whole number. With
+    `symbol_indexes` set to ``'auto'``, the SSS symbol of each block in the SSB case
+    (3GPP TS 38.213 §4.1) is determined by `subcarrier_spacing`, `shared_spectrum`,
+    and the capture center frequency, and a `max_lag_symbols` of None selects a lag
+    span of 4 symbols, or 5 when the candidate blocks of the case are 5 or more
+    symbols apart. The output holds one block per `discovery_periodicity` in the
+    capture up to `max_block_count`, or every block when that count is None.
+    """
+
     max_block_count: typing.Optional[int] = 1
 
 
 class _Cellular5GNRSSBSync(_Cellular5GNRSSBCorrelator, frozen=True, kw_only=True):
     window_fill: types.WindowFill = 1
-    per_port: types.PerPort = False
+    per_port: types.PerPortSync = False
     max_beams: Union[types.MaxBeams, None] = None
 
 
 class Cellular5GNPSSSync(_Cellular5GNRSSBSync, kw_only=True, frozen=True):
+    """the keyword block of the `cellular_5g_pss_sync` measurement and signal trigger.
+
+    The correlator fields are those of `Cellular5GNRPSSCorrelator` without
+    `max_block_count`, so the correlation includes every block in the capture. The
+    peak search averages the correlation power over the first `max_beams` candidate
+    blocks of the burst set, or every candidate block when None, and over the ports
+    when `per_port` is False, then weights the lags of each OFDM symbol by a taper
+    that spans `window_fill` of one OFDM symbol period.
+    """
+
     # same as SSS, but the registry requires unique spec types
-    pass
 
 
 class Cellular5GNSSSSync(_Cellular5GNRSSBSync, kw_only=True, frozen=True):
-    pass
+    """the keyword block of the `cellular_5g_sss_sync` measurement and signal trigger.
+
+    The correlator fields are those of `Cellular5GNRSSSCorrelator` without
+    `max_block_count`, so the correlation includes every block in the capture. The
+    peak search averages the correlation power over the first `max_beams` candidate
+    blocks of the burst set, or every candidate block when None, and over the ports
+    when `per_port` is False, then weights the lags of each OFDM symbol by a taper
+    that spans `window_fill` of one OFDM symbol period.
+    """
 
 
 class Spectrogram(FrequencyAnalysisSpecBase, kw_only=True, frozen=True):
-    """
-    time_aperture (float):
-        if specified, binned RMS averaging is applied along time axis in the
-        spectrogram to yield this coarser resolution (s)
+    """the keyword block of `spectrogram`.
+
+    The time step is the hop period set by `fractional_overlap` and
+    `frequency_resolution` when `time_aperture` is None. Otherwise, `time_aperture`
+    (in s) is the time step and must be a whole multiple of the hop period set by
+    `fractional_overlap` and `frequency_resolution`. Each value is the average power
+    of the STFT windows in one time step.
     """
 
     time_aperture: typing.Optional[float] = None
@@ -345,6 +402,16 @@ def _validate_range(
 
 
 class CellularCyclicAutocorrelator(Analysis, kw_only=True, frozen=True):
+    """the keyword block of `cellular_cyclic_autocorrelation`.
+
+    `frame_range` and `symbol_range` are a count of indexes from 0 or a
+    ``(start, stop)`` pair as for the Python builtin `range`, and must select at least
+    one 10 ms frame inside the capture and at least one symbol in ``[-14, 13]``.
+    `generation` and `subcarrier_spacings` select the OFDM numerologies correlated,
+    one symbol lag per spacing, and `frame_slots` must hold a downlink slot at each
+    spacing, where None fills the frame with downlink.
+    """
+
     subcarrier_spacings: types.CellularSubcarrierSpacingTuple = (15e3, 30e3, 60e3)
     frame_range: Union[int, tuple[int, int]] = (0, 1)
     frame_slots: types.CellularFrame = None
@@ -363,6 +430,18 @@ class CellularResourcePowerHistogram(
     frozen=True,
     dict=True,
 ):
+    """the keyword block of `cellular_resource_power_histogram`.
+
+    `subcarrier_spacing` and `cyclic_prefix` set the resource grid of the STFT: one
+    bin per subcarrier, or per 6 or 12 subcarriers when `average_rbs` is ``'half'``
+    or True, and one hop of `window` per OFDM symbol. The symbols are split into
+    downlink and uplink by `frame_slots`, where None fills the frame with downlink
+    and an ``'s'`` slot requires `special_symbols`. With `average_slots`, the power
+    is averaged over each slot, which must span a whole number of hops, and
+    `power_low`, `power_high`, and `power_resolution` set the bin edges of the
+    histogram of the grid elements outside the `guard_bandwidths`.
+    """
+
     window: types.WindowType
     subcarrier_spacing: types.CellularSubcarrierSpacing
     power_low: types.PowerBinMin
@@ -382,6 +461,8 @@ class ChannelPowerTimeSeries(
     kw_only=True,
     frozen=True,
 ):
+    """the keyword block of `channel_power_time_series`"""
+
     detector_period: types.DetectorPeriod
     power_detectors: types.PowerDetectors = ('rms', 'peak')
 
@@ -391,12 +472,30 @@ class ChannelPowerHistogram(
     kw_only=True,
     frozen=True,
 ):
+    """the keyword block of `channel_power_histogram`.
+
+    `detector_period` and `power_detectors` are those of `channel_power_time_series`,
+    and `power_low`, `power_high`, and `power_resolution` set the bin edges of the
+    histogram of those readings, with ``-inf`` and ``inf`` bins for the readings
+    outside that range.
+    """
+
     power_low: types.PowerBinMin
     power_high: types.PowerBinMax
     power_resolution: types.PowerBinStep
 
 
 class CyclicChannelPower(Analysis, kw_only=True, frozen=True):
+    """the keyword block of `cyclic_channel_power`.
+
+    `detector_period` must be a whole number of samples at the capture `sample_rate`,
+    `cyclic_period` a whole number of detector periods, and the capture `duration` a
+    whole number of cycles. `cyclic_channel_power` returns one trace of
+    ``cyclic_period / detector_period`` lags for each pair of an entry of
+    `power_detectors` and an entry of `cyclic_statistics`, so the trace length does
+    not depend on the capture `duration`.
+    """
+
     cyclic_period: types.CyclicPeriod
     detector_period: types.DetectorPeriod
     power_detectors: types.PowerDetectors = ('rms', 'peak')
@@ -408,11 +507,28 @@ class IQWaveform(
     kw_only=True,
     frozen=True,
 ):
+    """the keyword block of `iq_waveform`.
+
+    The returned samples run from `start_time_sec` to `stop_time_sec`, in s from the
+    start of the capture and truncated to a whole sample at the capture
+    `sample_rate`. A bound of None selects the start or the end of the capture, and
+    a bound outside the capture is clamped to the capture.
+    """
+
     start_time_sec: typing.Optional[float] = None
     stop_time_sec: typing.Optional[float] = None
+    resolution_margin: types.ResolutionMargin = 20
 
 
 class PowerSpectralDensity(FrequencyAnalysisSpecBase, kw_only=True, frozen=True):
+    """the keyword block of `power_spectral_density`.
+
+    The STFT fields are those of `FrequencyAnalysisSpecBase`. `power_spectral_density`
+    reduces the spectrogram of those fields over time once per entry of
+    `time_statistic`, so the output holds one trace per entry. ``'mean'`` is the
+    Welch estimate, and a float in ``[0, 1]`` a quantile.
+    """
+
     time_statistic: tuple[Union[str, float], ...] = ('mean',)
 
 
@@ -421,6 +537,14 @@ class SpectrogramHistogram(
     kw_only=True,
     frozen=True,
 ):
+    """the keyword block of `spectrogram_histogram`.
+
+    The STFT fields are those of `Spectrogram`, including `time_aperture`.
+    `power_low`, `power_high`, and `power_resolution` set the bin edges of the
+    histogram over the spectrogram pixels, with ``-inf`` and ``inf`` bins for the
+    pixels outside that range.
+    """
+
     power_low: types.PowerBinMin
     power_high: types.PowerBinMax
     power_resolution: types.PowerBinStep
@@ -431,14 +555,20 @@ class SpectrogramHistogramRatio(
     kw_only=True,
     frozen=True,
 ):
-    pass
+    """the keyword block of `spectrogram_ratio_histogram`.
+
+    The fields are those of `SpectrogramHistogram`, and `power_low`, `power_high`,
+    and `power_resolution` set the bin edges of the histogram of the pixel-by-pixel
+    ratio (in dB) of the spectrograms of the 2 ports, rather than of the pixel power.
+    """
 
 
 class BuiltinAnalyses(AnalysisGroup, kw_only=True, frozen=True, omit_defaults=True):
     """the ``analysis:`` block of a sweep: one optional field per registered measurement.
 
-    A field set to a spec enables the measurement with those parameters, and
-    ``None`` leaves the measurement out. `to_dict` omits the ``None`` fields.
+    Each field is set to the spec of the measurement with the name of the field, or
+    to ``None`` when that measurement is not evaluated. `to_dict` omits the ``None``
+    fields.
     """
 
     channel_power_time_series: Optional[ChannelPowerTimeSeries] = None
@@ -461,11 +591,9 @@ class BuiltinAnalyses(AnalysisGroup, kw_only=True, frozen=True, omit_defaults=Tr
 class BuiltinTriggers(AnalysisGroup, kw_only=True, frozen=True, omit_defaults=True):
     """the struct form of the ``signal_trigger:`` field of a source.
 
-    One optional field per trigger, and exactly one is set. The set field names the
-    trigger, and the value is the spec of the trigger measurement. With this form,
-    the ``analysis:`` block need not enable the trigger measurement. The string form
-    of ``signal_trigger`` names a registered trigger and takes the spec from the
-    ``analysis:`` block.
+    The struct has one optional field per trigger, but exactly one field is set.
+    The value of the set field is the spec of the trigger measurement with the name
+    of the field. The ``analysis:`` block need not enable that measurement.
     """
 
     cellular_5g_pss_sync: Optional[Cellular5GNPSSSync] = None

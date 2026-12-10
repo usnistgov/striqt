@@ -5,10 +5,8 @@ from typing import Any, Literal
 
 import striqt.waveform as sw
 
-from .. import specs
-from ..lib.util import pd
+from .. import register, specs
 from . import shared
-from .shared import hint_keywords, registry
 
 if typing.TYPE_CHECKING:
     from striqt.waveform.lib.typing import ArrayBackend
@@ -34,8 +32,8 @@ def _get_start_stop_index(
     spec: specs.IQWaveform,
     allow_none: bool = True,
 ) -> tuple[int | None, int | None]:
-    # numpy clips an out-of-range slice silently. Clamping keeps the index coordinate
-    # the same length as the slice.
+    # numpy clips an out-of-range slice silently. Each index is clamped to the
+    # capture, so `iq_index` returns the length of ``x[:, start:stop]``.
     size = round(capture.duration * capture.sample_rate)
 
     if spec.start_time_sec is None:
@@ -66,7 +64,7 @@ def iq_waveform_tolerance(
 ) -> specs.Tolerance:
     """bound the error (in dB) of the IQ sample magnitudes.
 
-    The slice adds no error. The bound is `input_error` alone.
+    `input_error` is the only error term.
 
     Args:
         input_error: relative rms error of the IQ amplitude (linear, unitless)
@@ -86,17 +84,15 @@ def iq_waveform_tolerance(
     )
 
 
-@registry.coordinates(dtype='uint64', standard_name='Sample index')
-@specs.helpers.lru_cache_on_converted(specs.Capture)
-def iq_index(capture: specs.Capture, spec: specs.IQWaveform) -> typing.Iterable[int]:
-    """index of each sample in the capture, from `start_time_sec` to `stop_time_sec`
-    at `sample_rate`"""
+@register.dimension
+def iq_index(capture: specs.Capture, spec: specs.IQWaveform) -> int:
+    """return the number of IQ samples from `start_time_sec` to `stop_time_sec`."""
     start, stop = _get_start_stop_index(capture, spec, allow_none=False)
-    return pd.RangeIndex(start, stop, name=iq_index.__name__)
+    return max(stop - start, 0)
 
 
-@hint_keywords(specs.IQWaveform)
-@registry.measurement(
+@register.hint_keywords(specs.IQWaveform)
+@register.measurement(
     coord_factories=[iq_index],
     spec_type=specs.IQWaveform,
     dtype='complex64',
@@ -109,17 +105,15 @@ def iq_index(capture: specs.Capture, spec: specs.IQWaveform) -> typing.Iterable[
 def iq_waveform(x: Array, capture: specs.Capture, **kwargs: Any) -> Measurement:
     """return the IQ samples between `start_time_sec` and `stop_time_sec`.
 
-    The input is the IQ after the `analysis_bandwidth` filter and trigger alignment.
-    The squared magnitude ``|iq|**2`` is power in the power unit of the acquisition.
     A None time bound selects the start or the end of the capture. A bound outside
-    the capture is clamped to the capture. The noise bandwidth of the values is the
+    the capture is clamped to the capture. The first IQ sample of the output is
+    the IQ sample at `start_time_sec`. The noise bandwidth of the values is the
     `analysis_bandwidth` of the capture, or `sample_rate` where `analysis_bandwidth`
     is infinite.
 
     Output:
         - Array dtype: {dtype}
         - Dimensions: {dims}
-        - Coordinates: {coords}
         - Attributes: {attrs}
 
     Args:
@@ -128,9 +122,9 @@ def iq_waveform(x: Array, capture: specs.Capture, **kwargs: Any) -> Measurement:
 
     spec = specs.IQWaveform.from_dict(kwargs)
 
-    # no noise_bandwidth attr: the bandwidth is the analysis_bandwidth (or sample_rate)
-    # of the capture, which varies between the captures of one sweep, and a variable
-    # attr is written once per store
+    # the noise bandwidth is omitted from the attrs because an attr is written once per
+    # store and the analysis_bandwidth (or sample_rate) of the capture varies between
+    # the captures of one sweep
     metadata = spec.to_dict()
 
     start, stop = _get_start_stop_index(capture, spec)

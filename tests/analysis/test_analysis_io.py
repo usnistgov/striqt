@@ -1,9 +1,10 @@
-"""striqt.analysis.lib.io: YAML decoding with `!include`, zarr store access and
-allocation, and the attr repair of stores written with bandwidth-suffixed units"""
+"""striqt.analysis.lib.io: zarr store access and allocation, and the attr repair of
+stores written with bandwidth-suffixed units."""
 
 from __future__ import annotations
 
 import zipfile
+from pathlib import Path
 
 import numpy as np
 import pytest
@@ -13,132 +14,10 @@ import zarr
 import striqt.analysis as sa
 from striqt.analysis.lib import stores
 
-load = sa.lib.io.decode_from_yaml_file
-
 ZARR_MAJOR = int(zarr.__version__.split('.')[0])
 
 # the keys of a group or array document in either zarr format
 METADATA_BASENAMES = {'.zarray', '.zattrs', '.zgroup', '.zmetadata', 'zarr.json'}
-
-
-# %% !include
-
-
-def test_glob_include_merges_in_sorted_filename_order(write_yaml):
-    """the files are written out of name order. A key set by 2 files takes the value
-    from the file with the later name."""
-    write_yaml('sites/c.yaml', 'z: 3\n')
-    write_yaml('sites/a.yaml', 'x: 1\ny: 1\n')
-    write_yaml('sites/b.yaml', 'y: 2\nz: 2\n')
-    spec = write_yaml('spec.yaml', 'sites: !include "sites/*.yaml"\n')
-    assert load(spec)['sites'] == {'x': 1, 'y': 2, 'z': 3}
-
-
-@pytest.mark.parametrize(
-    'order,expected',
-    [
-        ('[a.yaml, b.yaml]', {'x': 1, 'y': 2}),
-        ('[b.yaml, a.yaml]', {'x': 1, 'y': 1}),
-    ],
-    ids=['a_then_b', 'b_then_a'],
-)
-def test_list_include_merges_dicts_with_later_files_winning(
-    write_yaml, order, expected
-):
-    write_yaml('a.yaml', 'x: 1\ny: 1\n')
-    write_yaml('b.yaml', 'y: 2\n')
-    spec = write_yaml('spec.yaml', f'source: !include {order}\n')
-    assert load(spec)['source'] == expected
-
-
-def test_include_resolves_against_the_including_file_under_a_relative_spec_path(
-    write_yaml, tmp_path, monkeypatch
-):
-    """a spec given by a path relative to the working directory includes a file in a
-    subdirectory, and that file includes a file in a deeper subdirectory"""
-    write_yaml('spec.yaml', 'plot: !include fragments/plot.yaml\n')
-    write_yaml('fragments/plot.yaml', 'style: !include deeper/style.yaml\n')
-    write_yaml('fragments/deeper/style.yaml', 'name: dark\n')
-    monkeypatch.chdir(tmp_path.parent)
-    assert load(f'{tmp_path.name}/spec.yaml') == {'plot': {'style': {'name': 'dark'}}}
-
-
-def test_glob_include_merges_only_one_level_deep(write_yaml):
-    write_yaml('sites/a.yaml', 'block:\n  x: 1\n  y: 1\n')
-    write_yaml('sites/b.yaml', 'block:\n  y: 2\n')
-    spec = write_yaml('spec.yaml', 'sites: !include "sites/*.yaml"\n')
-    assert load(spec)['sites'] == {'block': {'y': 2}}
-
-
-# (fragment files, spec path, spec text, expected document). A relative include path
-# resolves against the including file, and ``{root}`` is the temporary root.
-INCLUDE_PATHS = {
-    'nested_relative_to_the_including_file': (
-        {'frag/leaf.yaml': 'v: 1\n', 'frag/c.yaml': 'x: !include leaf.yaml\n'},
-        'spec.yaml',
-        'top: !include frag/c.yaml\n',
-        {'top': {'x': {'v': 1}}},
-    ),
-    'parent_relative_glob_from_subdirectory': (
-        {
-            'sites/global.yaml': 'defaults: {a: 1}\n',
-            'sites/radio.yaml': 'beef: {b: 2}\n',
-        },
-        'site/spec.yaml',
-        'adjust: !include "../sites/*.yaml"\n',
-        {'adjust': {'defaults': {'a': 1}, 'beef': {'b': 2}}},
-    ),
-    'absolute_inside_root': (
-        {'frag.yaml': 'v: 1\n'},
-        'site/spec.yaml',
-        'top: !include {root}/frag.yaml\n',
-        {'top': {'v': 1}},
-    ),
-    'absolute_outside_root': (
-        {'elsewhere/frag.yaml': 'v: 1\n'},
-        'site/spec.yaml',
-        'top: !include {root}/elsewhere/frag.yaml\n',
-        {'top': {'v': 1}},
-    ),
-}
-
-
-@pytest.mark.parametrize('case', list(INCLUDE_PATHS), ids=list(INCLUDE_PATHS))
-def test_include_path_resolution(write_yaml, tmp_path, case):
-    fragments, spec_path, spec_text, expected = INCLUDE_PATHS[case]
-    for path, text in fragments.items():
-        write_yaml(path, text)
-    spec = write_yaml(spec_path, spec_text.format(root=tmp_path))
-    assert load(spec) == expected
-
-
-def test_list_include_concatenates_sequences(write_yaml):
-    write_yaml('a.yaml', '- 1\n- 2\n')
-    write_yaml('b.yaml', '- 3\n')
-    spec = write_yaml('spec.yaml', 'items: !include [a.yaml, b.yaml]\n')
-    assert load(spec)['items'] == [1, 2, 3]
-
-
-def test_mixed_include_types_raise(write_yaml):
-    write_yaml('a.yaml', 'x: 1\n')
-    write_yaml('b.yaml', '- 3\n')
-    spec = write_yaml('spec.yaml', 'items: !include [a.yaml, b.yaml]\n')
-    with pytest.raises(TypeError, match='all mappings or all sequences'):
-        load(spec)
-
-
-def test_empty_glob_raises_with_the_pattern(write_yaml):
-    spec = write_yaml('spec.yaml', 'sites: !include "missing/*.yaml"\n')
-    with pytest.raises(FileNotFoundError, match=r'missing/\*\.yaml'):
-        load(spec)
-
-
-# %% loader behavior
-
-
-def test_flow_sequence_mapping_keys_become_tuples(write_yaml):
-    spec = write_yaml('spec.yaml', 'lookup:\n  [0, 1]: 2\n  [1, 0]: 3\n')
-    assert load(spec)['lookup'] == {(0, 1): 2, (1, 0): 3}
 
 
 # %% repair_legacy_attrs
@@ -267,14 +146,17 @@ def legacy_store_dataset():
     return ds
 
 
-# the attrs of each variable of `legacy_store_dataset` after the repair: `units` of the
-# form ``'<unit>/<bandwidth>'`` loses the bandwidth; a ``' (<unit>/<bandwidth>)'``
-# suffix is cut from `long_name` and `standard_name`; a bin coordinate without a
-# `noise_bandwidth` takes the one of the histogram on its dimension; a ratio
-# coordinate and histogram carry none; a correlator `noise_bandwidth` equal to the
-# sample rate becomes the subcarrier spacing; the channel power and IQ outputs lose
-# the store-wide `noise_bandwidth` and bandwidth-suffixed `long_name` because that
-# bandwidth is set per capture; a density unit is kept
+# the attrs of each variable of `legacy_store_dataset` after the repair:
+# - `units` of the form ``'<unit>/<bandwidth>'`` loses the bandwidth
+# - a ``' (<unit>/<bandwidth>)'`` suffix is cut from `long_name` and `standard_name`
+# - a bin coordinate without a `noise_bandwidth` takes the one of the histogram on its
+#   dimension
+# - a ratio coordinate and histogram have no `noise_bandwidth`
+# - a correlator `noise_bandwidth` equal to the sample rate becomes the subcarrier
+#   spacing
+# - the channel power and IQ outputs lose the store-wide `noise_bandwidth` and the
+#   bandwidth-suffixed `long_name`, because that bandwidth is set per capture
+# - a density unit is kept
 REPAIRED_ATTRS = {
     'spectrogram': {
         'standard_name': 'PSD',
@@ -357,7 +239,7 @@ def test_repair_legacy_attrs_is_idempotent(repaired_legacy_dataset):
 def test_repair_legacy_attrs_keeps_the_full_scale_and_arbitrary_families():
     """units of the FS and a.u. families match no repair condition: no bandwidth
     suffix, no ``'√mW'`` correlator, and a bin coordinate that already names its
-    `noise_bandwidth`"""
+    `noise_bandwidth`."""
     bins = np.array([-np.inf, -100.0, -99.0, np.inf])
     ds = xr.Dataset(
         {
@@ -423,6 +305,23 @@ def test_load_repairs_legacy_attrs(tmp_path):
     assert loaded.cellular_5g_pss_correlation.attrs['noise_bandwidth'] == pytest.approx(
         30e3
     )
+
+
+# %% is_zip_store
+
+
+@pytest.mark.parametrize(
+    ('path', 'expected'),
+    [
+        ('out/run.zip', True),
+        ('out/run.zarr.zip', True),
+        ('out/RUN.ZIP', True),
+        ('out/run.zarr', False),
+    ],
+)
+def test_is_zip_store_tests_the_suffix_in_any_case(path, expected):
+    assert sa.lib.io.is_zip_store(path) is expected
+    assert sa.lib.io.is_zip_store(Path(path)) is expected
 
 
 # %% open_store and zarr_format_kws
@@ -496,9 +395,12 @@ TIMES = np.array(['2026-10-30T12:00:00.000000001', '2026-10-30T12:00:01'], 'M8[n
 
 
 def zero_row_template() -> xr.Dataset:
-    """2 registered measurements on a fixed coordinate `x` and a datetime capture
-    coordinate, with 0 rows along `capture`. `channel_power_time_series` is registered
-    with `store_compressed=True` and `iq_waveform` with `store_compressed=False`."""
+    """return a dataset of 2 registered measurements on a fixed coordinate `x` and a
+    datetime `start_time` coordinate, with 0 rows along `capture`.
+
+    `channel_power_time_series` is registered with `store_compressed=True` and
+    `iq_waveform` with `store_compressed=False`.
+    """
     return xr.Dataset(
         {
             'channel_power_time_series': (
@@ -515,8 +417,8 @@ def zero_row_template() -> xr.Dataset:
 
 
 def allocate_template(path, **kws):
-    """allocate `zero_row_template` at `path` through a metadata-staging store, as
-    the zarr sink does, and return the store with the allocated arrays."""
+    """allocate `zero_row_template` at `path` through a metadata-staging store and
+    return the store with the allocated arrays."""
     store = stores.staged_metadata_store(sa.lib.io.open_store(path, mode='w'))
     arrays = sa.lib.io.allocate_store(
         store,
@@ -613,6 +515,37 @@ def test_allocate_store_codec_follows_the_registry(tmp_path, compression):
         assert codec.clevel == 1
 
     assert codec_of(arrays['iq_waveform']) is None
+    store.close()
+
+
+def test_bitshuffle_encoding_selects_blosc_zstd_with_a_bit_shuffle(tmp_path):
+    store = stores.staged_metadata_store(
+        sa.lib.io.open_store(tmp_path / 'store.zarr', mode='w')
+    )
+    arrays = sa.lib.io.allocate_store(
+        store,
+        zero_row_template(),
+        rows=ROWS,
+        chunks=TEMPLATE_CHUNKS,
+        encoding={**TIME_ENCODING, 'iq_waveform': sa.lib.io.bitshuffle_encoding()},
+    )
+
+    def settings(codec):
+        names = [getattr(v, 'name', v) for v in (codec.cname, codec.shuffle)]
+        return (names[0], codec.clevel, names[1])
+
+    if ZARR_MAJOR < 3:
+        import numcodecs
+
+        bitshuffle, shuffle = numcodecs.Blosc.BITSHUFFLE, numcodecs.Blosc.SHUFFLE
+    else:
+        bitshuffle, shuffle = 'bitshuffle', 'shuffle'
+    assert settings(codec_of(arrays['iq_waveform'])) == ('zstd', 1, bitshuffle)
+    assert settings(codec_of(arrays['channel_power_time_series'])) == (
+        'zstd',
+        1,
+        shuffle,
+    )
     store.close()
 
 

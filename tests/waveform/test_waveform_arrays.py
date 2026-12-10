@@ -6,7 +6,7 @@ from __future__ import annotations
 
 import numpy as np
 import pytest
-from conftest import _cupy, as_xp, float_arrays, shaped_arrays
+from conftest import _cupy, as_xp, float_arrays, gaussian_iq, shaped_arrays
 from hypothesis import example, given, settings, strategies as st
 from hypothesis.extra.numpy import array_shapes
 from numeric_checks import assert_close, blocks, dtype_id, to_numpy
@@ -131,8 +131,7 @@ def fft_bin_cases(draw):
 class TestBinnedMean:
     def test_strided_axis_reduction_needs_the_in_order_bound(self):
         """numpy sums a strided axis in order, so the error of a bin that straddles 2
-        levels exceeds the contiguous-axis model and stays inside `accum_rtol`. The
-        tolerance functions select the bound by the axis a measurement reduces."""
+        levels exceeds the contiguous-axis model and stays inside `accum_rtol`."""
         n = 1_000_000
         x = np.full((2, n, 8), 3e-4, dtype=np.float32)
         x[:, : n // 2] = 1.0
@@ -505,8 +504,8 @@ class TestCupyHelpers:
         assert_array_equal(device.get(), host)
 
     def test_pinned_copy_of_a_column_slice_copies_each_row(self, cupy_available):
-        """the receive buffer is sliced to the samples read before the device copy,
-        which leaves the rows contiguous but not the array"""
+        """a column slice of a pinned 2-D buffer, with contiguous rows but a
+        non-contiguous array, is copied to the device with its shape and values"""
         import cupyx
 
         cp = cupy_available
@@ -550,3 +549,122 @@ class TestCupyHelpers:
         host = cupyx.zeros_pinned((2, 6), dtype=np.int16)
         with pytest.raises(ValueError, match='row'):
             arrays.pinned_array_as_cupy(host, out=cp.zeros((2, 5), dtype=np.int16))
+
+
+# %% round_mantissa
+
+
+def _float32_bits(x) -> np.ndarray:
+    return np.ascontiguousarray(to_numpy(x)).view(np.uint32)
+
+
+class TestRoundMantissa:
+    @pytest.mark.parametrize(
+        ('value', 'expected'),
+        [
+            (1.125, 1.0),
+            (1.375, 1.5),
+            (1.625, 1.5),
+            (1.875, 2.0),
+            (1.0625, 1.0),
+            (1.1875, 1.25),
+            (-1.375, -1.5),
+            (0.6875, 0.75),
+            (88.0, 96.0),
+        ],
+        ids=[
+            'tie_down_to_even',
+            'tie_up_to_even',
+            'tie_down_to_even_upper_half',
+            'tie_carries_into_the_exponent',
+            'below_half_rounds_down',
+            'above_half_rounds_up',
+            'negative_tie',
+            'tie_in_a_lower_binade',
+            'tie_in_a_higher_binade',
+        ],
+    )
+    def test_two_kept_bits_round_to_quarters_of_the_binade(self, xp, value, expected):
+        x = as_xp(xp, np.array([value], dtype='float32'))
+        out = arrays.round_mantissa(x, 2)
+        assert_array_equal(to_numpy(out), np.array([expected], dtype='float32'))
+
+    def test_complex_parts_round_independently(self, xp):
+        x = as_xp(xp, np.array([1.125 + 1.375j, -0.6875 + 88j], dtype='complex64'))
+        out = arrays.round_mantissa(x, 2)
+        expected = np.array([1.0 + 1.5j, -0.75 + 96j], dtype='complex64')
+        assert out.dtype == xp.complex64
+        assert_array_equal(to_numpy(out), expected)
+
+    @pytest.mark.parametrize('keepbits', [1, 4, 10, 16, 22])
+    def test_rounding_snr_of_noise_meets_the_uniform_error_bound(self, xp, keepbits):
+        x_np = gaussian_iq((2, 4096))
+        out = to_numpy(arrays.round_mantissa(as_xp(xp, x_np), keepbits))
+
+        error = out.astype('complex128') - x_np.astype('complex128')
+        signal = np.mean(np.abs(x_np.astype('complex128')) ** 2)
+        snr_dB = 10 * np.log10(signal / np.mean(np.abs(error) ** 2))
+        assert snr_dB >= 6.02 * keepbits + 10.79
+
+        dropped = np.uint32((1 << (23 - keepbits)) - 1)
+        assert not np.any(_float32_bits(out) & dropped)
+        assert out.shape == x_np.shape
+        assert out.dtype == x_np.dtype
+
+    def test_values_that_are_not_finite_and_zeros_are_unchanged(self, xp):
+        patterns = np.array(
+            [0x7FC00000, 0x7FFFFFFF, 0xFFFFFFFF, 0x7F800000, 0xFF800000, 0, 0x80000000],
+            dtype='uint32',
+        )
+        x_np = patterns.view('float32')
+        out = arrays.round_mantissa(as_xp(xp, x_np), 2)
+        assert_array_equal(_float32_bits(out), patterns)
+
+    @pytest.mark.parametrize('keepbits', [23, 24, 64])
+    def test_every_float32_bit_kept_returns_an_equal_copy(self, xp, keepbits):
+        x_np = gaussian_iq((2, 64))
+        x = as_xp(xp, x_np)
+        out = arrays.round_mantissa(x, keepbits)
+
+        assert_array_equal(_float32_bits(out), _float32_bits(x_np))
+        out[0, 0] = 0
+        assert_array_equal(to_numpy(x), x_np)
+
+    def test_the_input_is_not_modified(self, xp):
+        x_np = gaussian_iq((2, 64))
+        x = as_xp(xp, x_np)
+        out = arrays.round_mantissa(x, 3)
+
+        assert_array_equal(to_numpy(x), x_np)
+        assert np.any(to_numpy(out) != x_np)
+
+    @pytest.mark.parametrize(
+        'view',
+        [lambda x: x[:, ::2], lambda x: x.T, lambda x: x[::-1, 3:40]],
+        ids=['strided', 'transposed', 'reversed_slice'],
+    )
+    def test_a_view_rounds_as_its_contiguous_copy(self, xp, view):
+        x_np = gaussian_iq((4, 64))
+        expected = arrays.round_mantissa(np.ascontiguousarray(view(x_np)), 5)
+        out = arrays.round_mantissa(view(as_xp(xp, x_np)), 5)
+
+        assert out.shape == expected.shape
+        assert_array_equal(to_numpy(out), expected)
+
+    def test_a_real_array_keeps_its_dtype_and_shape(self, xp):
+        x_np = gaussian_iq((3, 5, 7), dtype=np.float32)
+        out = arrays.round_mantissa(as_xp(xp, x_np), 6)
+        assert out.dtype == xp.float32
+        assert out.shape == (3, 5, 7)
+
+    @pytest.mark.parametrize('dtype', ['float64', 'complex128', 'int32', 'uint32'])
+    def test_another_dtype_raises(self, xp, dtype):
+        x = as_xp(xp, np.ones(4, dtype=dtype))
+        with pytest.raises(TypeError):
+            arrays.round_mantissa(x, 4)
+
+    @pytest.mark.parametrize('keepbits', [0, -1])
+    def test_fewer_than_one_kept_bit_raises(self, xp, keepbits):
+        x = as_xp(xp, np.ones(4, dtype='float32'))
+        with pytest.raises(ValueError):
+            arrays.round_mantissa(x, keepbits)

@@ -9,6 +9,7 @@ import msgspec
 
 import striqt.analysis as sa
 import striqt.waveform as sw
+from striqt.analysis.lib import register as sa_register
 from striqt.analysis.lib.util import xr
 
 from ... import specs
@@ -17,7 +18,6 @@ from . import corrections, datasets
 if TYPE_CHECKING:
     from collections.abc import Generator
 
-    from ..typing import Array
     from .datasets import DelayedDataset
 
 
@@ -42,19 +42,18 @@ def get_trigger_from_spec(
     if name is None:
         return None
 
-    # the spec inside a struct-form trigger takes precedence over the sweep analysis
     if isinstance(setup.signal_trigger, specs.AnalysisGroup):
         analysis = setup.signal_trigger
 
     if analysis is None:
-        meas_name = sa.register.get_signal_trigger_measurement_name(name, sa.registry)
+        meas_name = sa_register.get_signal_trigger_measurement_name(name)
         raise ValueError(
             f'signal_trigger {meas_name!r} requires an analysis specification for {setup.signal_trigger!r}'
         )
     elif isinstance(analysis, specs.AnalysisGroup):
-        return sa.Trigger.from_spec(name, analysis, registry=sa.registry)
+        return sa.Trigger.from_spec(name, analysis)
     elif isinstance(analysis, sa.specs.Analysis):
-        return sa.Trigger(setup.signal_trigger, analysis, registry=sa.registry)
+        return sa.Trigger(setup.signal_trigger, analysis)
 
 
 @sa.util.lru_cache()
@@ -93,39 +92,51 @@ def analyze(
 def analyze(
     iq: specs.AcquiredIQ,
     options: datasets.EvaluationOptions[Literal[False]],
-) -> dict[str, Array]: ...
+) -> dict[str, sa.dataarrays.DelayedDataArray]: ...
 
 
 @sa.util.stage('analyze')
 def analyze(
     iq: specs.AcquiredIQ,
     options: datasets.EvaluationOptions,
-) -> dict[str, Array] | xr.Dataset | datasets.DelayedDataset:
+) -> dict[str, sa.dataarrays.DelayedDataArray] | xr.Dataset | datasets.DelayedDataset:
     """run the analysis of ``options.sweep_spec`` on `iq`.
 
-    The analysis is ``options.sweep_spec.analysis`` adjusted by
-    ``iq.capture.adjust_analysis``. The signal trigger is resolved from that adjusted
-    group. The `select_analysis` of `options`, when set, then receives the capture
-    and the adjusted group and returns the group to evaluate, so a measurement that
-    prefers aligned input aligns whether or not the field of the trigger measurement
-    is in the returned group. Each measurement selects a conditioning of `iq`
-    through `preprocess`, and a conditioning stage runs on the first selection that
-    needs the stage. The resampling stage consumes `iq.x` in place unless
+    The adjusted analysis is ``options.sweep_spec.analysis`` adjusted by
+    ``iq.capture.adjust_analysis``. ``iq.source_spec.signal_trigger`` selects the
+    signal trigger. A measurement name in `signal_trigger` selects the spec of that
+    measurement in the adjusted analysis, and an analysis group in `signal_trigger`
+    selects the 1 measurement spec in that group. When set,
+    ``options.select_analysis`` receives the capture and the adjusted analysis and
+    returns the analysis to evaluate. The input of a measurement registered with
+    `prefer_aligned` is aligned by the signal trigger whether or not the returned
+    analysis enables the trigger measurement.
+
+    `iq.x` is overwritten during resampling unless
     ``options.sweep_spec.options.reuse_iq`` is set. cupy arrays in `iq.extra_data`
-    are replaced in place by numpy copies. The `cache_callback` of `options` runs
-    each time a measurement fills a cache.
+    are replaced in place by numpy copies. ``options.cache_callback`` is called
+    after each call to a cached function that is not served from the cache.
+
+    The type of the return value is selected by ``options.as_xarray``:
+
+    - False selects a dict of `DelayedDataArray` keyed by measurement name;
+    - ``'delayed'`` selects a `DelayedDataset`;
+    - True selects an `xr.Dataset`.
+
+    In the `DelayedDataset` and the `xr.Dataset`, the capture fields and acquisition
+    info are coordinates and the entries of `iq.extra_data` are variables.
 
     Returns:
-        as `options.as_xarray` selects: a dict of arrays by measurement name
-        (False), a `DelayedDataset` (``'delayed'``), or an `xr.Dataset` (True); the
-        latter 2 have the capture fields and acquisition info as coordinates and
-        `iq.extra_data` as variables
+        a dict of `DelayedDataArray` keyed by measurement name, a `DelayedDataset`,
+        or an `xr.Dataset`
 
     Raises:
         TypeError: if `iq.capture` is not a `SensorCapture`, or if `select_analysis`
-            returns an object that is not an instance of the adjusted group type
-        ValueError: if ``iq.source_spec.signal_trigger`` names a measurement that
-            the adjusted analysis does not enable
+            returns an object that is not an instance of the type of the adjusted
+            analysis
+        ValueError: if ``iq.source_spec.signal_trigger`` names a measurement that is
+            not enabled in the adjusted analysis, or is an analysis group that does
+            not hold exactly 1 measurement spec
     """
 
     if isinstance(iq.capture, specs.SensorCapture):
@@ -149,7 +160,7 @@ def analyze(
             )
         analysis = selected
 
-    with options.registry.cache_context(capture, options.cache_callback):
+    with sa_register.cache_context(capture, options.cache_callback):
         iq = corrections.attach_corrections(
             iq, signal_trigger=trigger, overwrite_x=overwrite_x
         )
@@ -163,7 +174,7 @@ def analyze(
                 iq.extra_data[name] = value.get()
 
     if not options.as_xarray:
-        return cast('dict[str, Array]', da_delayed)
+        return da_delayed
 
     assert isinstance(iq.capture, specs.SensorCapture)
 
@@ -185,19 +196,19 @@ def analyze(
 def prepare_compute(
     spec: specs.Sweep[Any, Any, Any, Any], skip_warmup: bool = False
 ) -> Generator[xr.Dataset | DelayedDataset | None]:
-    """import the compute backend of `spec`, then run the warmup sweep.
+    """yield the results of the warmup sweep of `spec`.
 
     The cupy imports and configuration run before the first yield when
-    ``spec.source.array_backend`` is ``'cupy'``. The ``Mean of empty slice``
-    `RuntimeWarning` is filtered out process-wide.
+    ``spec.source.array_backend`` is ``'cupy'``. A `RuntimeWarning` matching
+    ``Mean of empty slice`` is filtered process-wide.
 
     Args:
-        skip_warmup: True runs no warmup sweep
+        skip_warmup: True selects no warmup sweep
 
     Yields:
-        one None when `skip_warmup` is set or `warmup_sweep_for` returns None;
-        otherwise the yields of a `SweepRunner` over the warmup sweep with
-        `always_yield` set, and nothing when the warmup sweep has no captures
+        None once when `skip_warmup` is set or `warmup_sweep_for` returns None.
+        Otherwise each yield of a `SweepRunner` over the warmup sweep with
+        `always_yield` set, and nothing when the warmup sweep has no captures.
     """
     if spec.source.array_backend == 'cupy':
         with sa.util.stage(
