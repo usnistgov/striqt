@@ -71,7 +71,6 @@ consequence. No Tier A item is open. A not-planned item has no priority.
 | # | Defect | Confidence | Impact | Fix |
 | --- | --- | --- | --- | --- |
 | 6 | `Phy3GPP` cyclic-prefix layout is wrong at 15 kHz and 60 kHz | High | B (spec default) | moderate |
-| 44 | A single-frequency calibration cannot be looked up | High | B | trivial |
 | 62 | `SpecBase` freezes `dict[str, Any]` fields to depth 2 only | High | B | small |
 | 65 | `stft(noverlap=0)` is scaled by `1/nfft` relative to the overlapped path | High | B | design |
 | 45 | Lookups require every exact-match field to be a dimension | Medium | B | easy |
@@ -131,19 +130,6 @@ layout table draws the marks from the module's `scs_cp_layout` builder
   `[4]*7 + [8]*7`, so that path needs a design decision too. Moderate. A
   related inconsistency not covered by an xfail: `generation='4G'` at 30 or
   60 kHz scales the LTE table and gives 40/36 instead of 44/36.
-
-### 44. A single-frequency calibration cannot be looked up
-
-`tests/sensor/test_sensor_compute_cal_lookups.py::TestLookupPowerCorrection::test_recovers_the_receiver_gain[single_frequency_calibration]`
-
-- **Mechanism.** `compute/cal_lookups.py:572` calls `squeeze(drop=True)` before
-  `dropna('center_frequency')`, so a length-1 `center_frequency` dimension
-  is gone by the time it is named, and xarray raises `ValueError`.
-- **Why the test is right.** The exact-match branch below it
-  (`sel(center_frequency=...)`) would otherwise succeed for that frequency.
-- **Impact.** A calibration sweep with one `center_frequency` value.
-- **Fix.** `dropna` first, or squeeze every dimension except
-  `center_frequency`. Trivial.
 
 ### 62. `SpecBase` freezes `dict[str, Any]` fields to depth 2 only
 

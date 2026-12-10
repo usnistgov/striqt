@@ -133,13 +133,6 @@ class TestLookupPowerCorrection:
                 lf('single_frequency_nc'),
                 {},
                 id='single_frequency_calibration',
-                marks=pytest.mark.xfail(
-                    strict=True,
-                    raises=ValueError,
-                    reason='_lookup_calibration_var squeezes before '
-                    'dropna(center_frequency), so a calibration at one center '
-                    'frequency has no such dimension',
-                ),
             ),
             pytest.param(
                 lf('squeezed_lo_shift_nc'),

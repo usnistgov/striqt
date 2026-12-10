@@ -220,6 +220,12 @@ def _describe_missing_data(cal_data: xr.DataArray, exact_matches: dict):
     return '; '.join(misses)
 
 
+def _squeeze_except(data: xr.DataArray, keep: str) -> xr.DataArray:
+    """return `data` without its length-1 dimensions other than `keep`."""
+    dims = [d for d, size in data.sizes.items() if size == 1 and d != keep]
+    return data.squeeze(dims, drop=True)
+
+
 def _lookup_calibration_var(
     cal_var: xr.DataArray,
     capture: specs.SoapyCapture,
@@ -255,7 +261,7 @@ def _lookup_calibration_var(
             exc = None
 
         if PORT_DIM in sel.coords:
-            sel = sel.dropna(PORT_DIM).squeeze()
+            sel = _squeeze_except(sel.dropna(PORT_DIM), 'center_frequency')
 
         if exc is not None:
             raise exc
@@ -264,7 +270,7 @@ def _lookup_calibration_var(
             if name in sel.coords:
                 sel = sel.drop_vars(name)
 
-        sel = sel.squeeze(drop=True).dropna('center_frequency')
+        sel = _squeeze_except(sel, 'center_frequency').dropna('center_frequency')
 
         if sel.size == 0:
             raise ValueError(
