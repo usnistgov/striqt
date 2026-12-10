@@ -771,7 +771,11 @@ def freeze(
     obj: Mapping[_K, _V] | tuple[_V, ...] | list[_V] | _T,
     max_depth: int | None = None,
 ) -> frozendict[_K, _V] | tuple[_V, ...] | _T:
-    """recursively transform list and dict into tuple and frozendict"""
+    """convert each list and dict in `obj`, including `obj`, to a tuple or `frozendict`.
+
+    Args:
+        max_depth: the number of nesting levels converted, or None for every level
+    """
     if isinstance(obj, (list, tuple)):
         nd = None if max_depth is None else max_depth - 1
         if nd is None or nd > 0:
@@ -779,7 +783,7 @@ def freeze(
             return ret
         else:
             return tuple(obj)
-    elif isinstance(obj, dict):
+    elif isinstance(obj, (dict, frozendict)):
         nd = None if max_depth is None else max_depth - 1
         if nd is None or nd > 0:
             mapping = {k: freeze(v, nd) for k, v in obj.items()}

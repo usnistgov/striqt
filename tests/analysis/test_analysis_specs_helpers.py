@@ -164,11 +164,6 @@ class TestFreeze:
         # untouched
         assert has_mutable_below(result) == has_mutable_below(tree, max(max_depth, 1))
 
-    @pytest.mark.xfail(
-        strict=True,
-        reason='freeze recurses into dict but not frozendict, so mutable values '
-        'inside an existing frozendict survive; unfreeze handles both',
-    )
     def test_recurses_into_frozendict(self):
         frozen = freeze({'x': frozendict({'y': [1]})})
         assert frozen['x']['y'] == (1,)
