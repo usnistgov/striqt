@@ -551,6 +551,45 @@ rewrites every power `units` attr of a result and its coordinates into that fami
 `sweep_template(..., power_units=Controller.power_units)`, and the allocated `units`
 attrs equal the attrs of the appended rows.
 
+### The host copy of the `iq_waveform` result
+
+`DelayedDataArray.compute` copies each result from the device to the host on the thread
+that runs the analysis, inside the `stage` of the measurement. `_results_as_arrays` calls
+`get()` on a cupy array, which allocates a pageable numpy array for the result. A rounded
+`iq_waveform` result is C-contiguous on the device, so the copy is one transfer.
+
+The copy of a result of 100 MB or more has 2 costs on a Jetson TX2 (glibc 2.27, kernel
+4.9 without transparent huge pages): the transfer, and a page fault at the first write to
+each page of the host array. glibc allocates an array of that size with `mmap` and returns
+the pages to the kernel when the array is freed, so the copy of each capture writes to
+unmapped pages. With cupy 12.3.0, the copy of a 172 MB result takes 169 ms into an array
+from `mmap` and 79 ms into an array with mapped pages.
+
+The page faults are removed by 3 glibc environment variables, set where the sweep
+process is started:
+
+```sh
+MALLOC_MMAP_MAX_=0 MALLOC_TRIM_THRESHOLD_=8000000000 MALLOC_TOP_PAD_=268435456
+```
+
+`MALLOC_MMAP_MAX_=0` disables allocation with `mmap`, and the other 2 variables keep
+freed heap memory in the process, so a host array reuses the pages of an array that was
+freed after an earlier capture. The reuse starts at the first capture after the sink has
+written and released an earlier result. In a sweep of 6 identical captures (0.14 s, 2
+ports, 107.52 MS/s, a 241 MB result), the `iq_waveform` stage takes about 270 ms for
+captures 1 to 3 with or without the variables. For captures 4 to 6 the stage takes 130 ms
+to 143 ms with the variables, compared to 266 ms to 282 ms without.
+
+The variables apply to the whole process and to glibc only. The heap does not shrink, so
+the resident set is larger: 709 MB compared to 197 MB in a test that allocates only 172 MB
+arrays. The resident set over a long sweep has not been measured, and neither has the
+reuse in a sweep with captures of several durations. The downstream project sets the
+variables in its launch environment.
+
+The result is not copied into a pinned host array, because a Tegra X2 does not cache
+pinned host memory on the CPU. The transfer of 172 MB into a pinned array takes 9 ms, but
+a sum over the pinned array takes 398 ms, compared to 42 ms over a pageable array.
+
 ### Warmup
 
 `prepare_compute(sweep)` runs `actions/warmup.py:warmup_sweep_for`. The result is `None`
