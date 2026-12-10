@@ -75,7 +75,6 @@ item is open.
 | 88 | `test_build_capture_coords_adds_a_window_loop_coordinate` | High | C | moderate |
 | 20 | `test_list_port_direct_is_frozen`; `test_var_tuple_list_is_frozen_on_direct_construction`; `test_freeze_depths_count_dict_list_and_tuple_nesting`; `test_freeze_depths_of_real_specs`; `test_direct_struct_with_list_validates_and_replaces` | High | C | trivial |
 | 24 | `test_recurses_into_frozendict` | High | C | trivial |
-| 49 | `test_port_info_round_trips_as_probed`; `test_arg_info_validate_round_trips` | High | C | trivial |
 | 55 | `TestHardwareTimeSync::test_call_returns_the_sync_time` | High | C | trivial |
 | 57 | `TestRxStreamRead::test_read_without_an_enable_delay` | High | C | trivial |
 | 23 | `test_second_directory_with_the_same_import_name_is_imported` | High | C | design |
@@ -325,22 +324,6 @@ and the tests of the freeze depth:
   with lists inside reach it.
 - **Fix.** `isinstance(obj, (dict, frozendict))` in `freeze` and in
   `SpecBase.__post_init__`. Trivial.
-
-### 49. Capability struct annotations disagree with the probed values
-
-`tests/sensor/test_sensor_sources_soapy.py::test_port_info_round_trips_as_probed`,
-`::test_arg_info_validate_round_trips`
-
-- **Mechanism.** `soapy.py:104` and `:106` annotate `full_freq_range` and
-  `backend_sample_rate_range` as `_SoapyRange`, but `_probe_channel` fills
-  them with `from_soapy_tuple` (the `# type: ignore` comments mark the
-  spot), so `validate()` raises. `soapy.py:56` annotates
-  `_SoapyArgInfo.range` as a bare `tuple`, so `validate()` decodes the
-  `_SoapyRange` entries as dicts and the struct is not equal to itself
-  after a round trip.
-- **Impact.** `SoapyInfo` is built once per source and read as attributes;
-  nothing validates or serializes it today.
-- **Fix.** `tuple[_SoapyRange, ...]` in both places. Trivial.
 
 ### 55. `HardwareTimeSync.__call__` returns `None`
 

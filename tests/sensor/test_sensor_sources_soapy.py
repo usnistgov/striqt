@@ -5,7 +5,6 @@ from __future__ import annotations
 
 import math
 
-import msgspec
 import numpy as np
 import pytest
 from fake_soapy import CONSTANTS, ERROR_NAMES, RX, ArgInfo, Range, StreamResult
@@ -24,12 +23,6 @@ OVERFLOW = CONSTANTS['SOAPY_SDR_OVERFLOW']
 # %% _SoapyRange and _SoapyArgInfo
 
 
-@pytest.mark.xfail(
-    strict=True,
-    raises=AssertionError,
-    reason='_SoapyArgInfo.range is annotated as a bare tuple, so validate() leaves '
-    'the _SoapyRange entries as dicts',
-)
 def test_arg_info_validate_round_trips():
     info = soapy._SoapyArgInfo.from_soapy(
         ArgInfo('gain', units='dB', value='0', options=('a', 'b'))
@@ -37,12 +30,6 @@ def test_arg_info_validate_round_trips():
     assert info.validate() == info
 
 
-@pytest.mark.xfail(
-    strict=True,
-    raises=msgspec.ValidationError,
-    reason='_SoapyPortInfo annotates full_freq_range and backend_sample_rate_range as '
-    '_SoapyRange, but _probe_channel fills them from from_soapy_tuple',
-)
 def test_port_info_round_trips_as_probed():
     span = soapy._SoapyRange.from_soapy(Range(-30.0, 0.0, 0.5))
     full_freq_range = soapy._SoapyRange.from_soapy_tuple((Range(300e6, 6e9),))

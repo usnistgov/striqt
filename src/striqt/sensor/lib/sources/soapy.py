@@ -53,7 +53,7 @@ class _SoapyArgInfo(specs.SpecBase, kw_only=True, frozen=True, cache_hash=True):
     units: str
     type: int
     value: str
-    range: tuple
+    range: tuple[_SoapyRange, ...]
     options: tuple[str, ...]
 
     @classmethod
@@ -101,9 +101,9 @@ class _SoapyPortInfo(specs.SpecBase, kw_only=True, frozen=True, cache_hash=True)
     gains: dict[str, _SoapyRange]
     full_gain_range: _SoapyRange
     frequencies: dict[str, tuple[_SoapyRange, ...]]
-    full_freq_range: _SoapyRange
+    full_freq_range: tuple[_SoapyRange, ...]
     tune_args: dict[str, _SoapyArgInfo]
-    backend_sample_rate_range: _SoapyRange
+    backend_sample_rate_range: tuple[_SoapyRange, ...]
     master_clock_rates: tuple[float, ...]
     bandwidths: tuple[_SoapyRange, ...]
     sensors: dict[str, _SoapySensorReading]
@@ -191,11 +191,11 @@ def _probe_channel(
         gains=gains,
         full_gain_range=_SoapyRange.from_soapy(device.getGainRange(*args)),
         frequencies=freqs,
-        full_freq_range=_SoapyRange.from_soapy_tuple(device.getFrequencyRange(*args)),  # type: ignore
+        full_freq_range=_SoapyRange.from_soapy_tuple(device.getFrequencyRange(*args)),
         tune_args=_SoapyArgInfo.from_soapy_map(device.getFrequencyArgsInfo(*args)),
         backend_sample_rate_range=_SoapyRange.from_soapy_tuple(
             device.getSampleRateRange(*args)
-        ),  # type: ignore
+        ),
         master_clock_rates=tuple(device.getMasterClockRates()),
         bandwidths=_SoapyRange.from_soapy_tuple(device.getBandwidthRange(*args)),
         sensors=sensors,
