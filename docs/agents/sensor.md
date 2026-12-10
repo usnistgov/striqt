@@ -172,7 +172,9 @@ of the spec widened to a `ZarrSink`. `iterate` then runs the passes:
    fields that `yfactor.calibration_fields(spec, sweep)` returns, computes the
    corrections with `compute_y_factor_corrections`, and writes the netCDF.
 
-The Y-factor math is in `actions/yfactor.py`. The lookups that measurement sweeps use
+The Y-factor math is in `actions/yfactor.py`: the diode-off source temperature is
+`calibration.ambient_temperature`, the diode-on temperature exceeds that temperature by
+290 K times the linear ENR, and the noise figure is referred to 290 K. The lookups that measurement sweeps use
 are in `lib/compute/cal_lookups.py`. There is no calibration peripheral, derived capture
 class, or toggle loop.
 

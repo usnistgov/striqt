@@ -85,7 +85,7 @@ def test_description_is_set_only_when_it_differs_from_standard_name():
 
     cal = by_name(schema.struct_schema(ss.specs.ManualYFactorSpec).fields)
     assert cal['enr'].standard_name == 'Excess noise ratio'
-    assert cal['enr'].description.startswith('Excess noise ratio, referred to')
+    assert cal['enr'].description.startswith('Excess noise ratio: ')
 
 
 def test_downstream_optional_per_port_string():

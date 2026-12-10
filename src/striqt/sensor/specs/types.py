@@ -16,7 +16,13 @@ AliasMatch = Annotated[
     Meta('key: alias field value, value: a list of match conditions for that value'),
 ]
 AmbientTemperature = Annotated[
-    float, Meta(standard_name='Ambient temperature', units='K')
+    float,
+    Meta(
+        standard_name='Ambient temperature',
+        units='K',
+        description='Physical temperature of the noise source during the calibration',
+        gt=0,
+    ),
 ]
 AnalysisAdjustments = Annotated[
     dict[str, Any],
@@ -65,7 +71,10 @@ ENR = Annotated[
     Meta(
         'Excess noise ratio',
         'dB',
-        description='Excess noise ratio, referred to a diode-off source temperature of 290 K',
+        description=(
+            'Excess noise ratio: the diode-on minus the diode-off noise temperature '
+            'of the noise source, over 290 K'
+        ),
     ),
 ]
 ImpliedLoops = Annotated[

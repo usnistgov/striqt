@@ -37,6 +37,7 @@ from sweep_strategies import (
     receiver_gain,
     save_yfactor_calibration,
     yfactor_rms_power,
+    yfactor_spec,
 )
 
 import striqt.sensor as ss
@@ -55,7 +56,7 @@ TOGGLE = 'noise_diode_enabled'
 def model_corrections():
     nf = {0: {1e9: 5.0, 2e9: 7.0}, 1: 8.0}
     return yfactor.compute_y_factor_corrections(
-        make_yfactor_dataset(nf_dB=nf), YFACTOR_ENR_DB
+        make_yfactor_dataset(nf_dB=nf), yfactor_spec()
     )
 
 
@@ -331,7 +332,7 @@ def _flush_model_captures(path):
         data,
         yfactor.calibration_fields(runner.spec, runner.sweep),
         yfactor.corrections_path(runner.sweep, None),
-        enr_dB=YFACTOR_ENR_DB,
+        yfactor_spec(),
     )
     return runner.spec
 

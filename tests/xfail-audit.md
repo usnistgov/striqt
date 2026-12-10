@@ -317,12 +317,6 @@ and `[tuple_key]`
 
 ## Observations without an xfail
 
-- **Ambient temperature is not used.** `actions/yfactor.py:compute_y_factor_corrections`
-  takes the ENR and `Tref` (290 K) as arguments and reads nothing else from the
-  `calibration:` block; `ManualYFactorSpec.ambient_temperature` is recorded in the
-  spec and nowhere else. The value is not a per-capture data variable; whether it
-  should replace `Tref` is still open.
-
 - **`cast_iq` widens int16 in place over overlapping memory.** The cupy branch of
   `buffers.py:cast_iq` copies the int16 view into a float32 view of the same
   device buffer with `xp.copyto`. No corruption was observed on the Jetson
