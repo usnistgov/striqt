@@ -1651,7 +1651,8 @@
 <a id="__codelineno-0-2" name="__codelineno-0-2" href="#__codelineno-0-2"></a>    <span class="n">x</span><span class="p">:</span> <span class="n"><span title="striqt.analysis.lib.typing.Array">Array</span></span><span class="p">,</span>
 <a id="__codelineno-0-3" name="__codelineno-0-3" href="#__codelineno-0-3"></a>    <span class="n">capture</span><span class="p">:</span> <span class="n"><a class="autorefs autorefs-internal" title="            Capture (striqt.analysis.specs.Capture)" href="specs/#striqt.analysis.specs.Capture">Capture</a></span> <span class="o">|</span> <span class="kc">None</span><span class="p">,</span>
 <a id="__codelineno-0-4" name="__codelineno-0-4" href="#__codelineno-0-4"></a>    <span class="n">power_units</span><span class="p">:</span> <span class="n"><span title="striqt.waveform.units.PowerUnits">PowerUnits</span></span><span class="p">,</span>
-<a id="__codelineno-0-5" name="__codelineno-0-5" href="#__codelineno-0-5"></a><span class="p">)</span>
+<a id="__codelineno-0-5" name="__codelineno-0-5" href="#__codelineno-0-5"></a>    <span class="n">dynamic_range_dB</span><span class="p">:</span> <span class="n"><span title="typing.Optional">Optional</span></span><span class="p">[</span><span class="n"><span title="float">float</span></span><span class="p">],</span>
+<a id="__codelineno-0-6" name="__codelineno-0-6" href="#__codelineno-0-6"></a><span class="p">)</span>
 </code></pre></div>
 
     <div class="doc doc-contents ">
@@ -1746,6 +1747,32 @@
 
         <p>the unit of the squared magnitude of <code>x</code>: <code>'mW'</code> when calibrated, <code>'FS'</code>
 for full scale, <code>'a.u.'</code> for arbitrary units</p>
+
+    </div>
+
+</div>
+
+<div class="doc doc-object doc-attribute">
+
+
+
+<h4 id="striqt.analysis.AcquiredIQ.dynamic_range_dB" class="doc doc-heading">
+<code class="doc-symbol doc-symbol-heading doc-symbol-attribute"></code>            <span class="doc doc-object-name doc-attribute-name">dynamic_range_dB</span>
+
+
+  <span class="doc doc-labels">
+      <small class="doc doc-label doc-label-instance-attribute"><code>instance-attribute</code></small>
+  </span>
+
+<a href="#striqt.analysis.AcquiredIQ.dynamic_range_dB" class="headerlink" title="Permanent link">&para;</a></h4>
+<div class="doc-signature highlight"><pre><span></span><code><a id="__codelineno-0-1" name="__codelineno-0-1" href="#__codelineno-0-1"></a><span class="n">dynamic_range_dB</span><span class="p">:</span> <span class="n"><span title="typing.Optional">Optional</span></span><span class="p">[</span><span class="n"><span title="float">float</span></span><span class="p">]</span>
+</code></pre></div>
+
+    <div class="doc doc-contents ">
+
+        <p>the ratio (dB) of the largest sample power of <code>x</code> to the noise power in the
+capture bandwidth; None when not known, which disables the mantissa rounding of
+measurement outputs</p>
 
     </div>
 
@@ -2418,11 +2445,11 @@ array with automatically selected chunk sizes</p>
     <div class="doc doc-contents ">
 
         <p>return the zarr store at <code>target</code>.</p>
-<p><code>mode</code> applies to a <code>.zip</code> path: <code>'r'</code> opens the archive read-only, <code>'w'</code>
-replaces the archive, and <code>'a'</code> creates or extends the archive. A directory
-path is opened read-write in every mode. A store passed as <code>target</code> is returned
-unchanged. With a URL that contains <code>simplecache</code>, the fetched data is cached
-under <code>~/.cache/fsspec</code>, and the directory is created when absent.</p>
+<p><code>mode</code> applies to a <code>.zip</code> path: with <code>'r'</code> the archive is opened read-only,
+with <code>'w'</code> the archive is replaced, and with <code>'a'</code> the archive is created or
+extended. A directory path is opened read-write in every mode. With a URL that
+contains <code>simplecache</code>, <code>open_store</code> creates <code>~/.cache/fsspec</code> when absent
+and sets that directory as the cache storage of the fsspec filesystem.</p>
 
 
 <p><span class="doc-section-title">Parameters:</span></p>
@@ -3989,17 +4016,17 @@ The noise bandwidth of the values is the <code>analysis_bandwidth</code> of the 
 <a id="__codelineno-0-4" name="__codelineno-0-4" href="#__codelineno-0-4"></a>    <span class="o">*</span><span class="p">,</span>
 <a id="__codelineno-0-5" name="__codelineno-0-5" href="#__codelineno-0-5"></a>    <span class="n">start_time_sec</span><span class="p">:</span> <span class="nb">float</span> <span class="o">|</span> <span class="kc">None</span> <span class="o">=</span> <span class="kc">None</span><span class="p">,</span>
 <a id="__codelineno-0-6" name="__codelineno-0-6" href="#__codelineno-0-6"></a>    <span class="n">stop_time_sec</span><span class="p">:</span> <span class="nb">float</span> <span class="o">|</span> <span class="kc">None</span> <span class="o">=</span> <span class="kc">None</span><span class="p">,</span>
-<a id="__codelineno-0-7" name="__codelineno-0-7" href="#__codelineno-0-7"></a>    <span class="n">as_xarray</span><span class="p">:</span> <span class="nb">bool</span> <span class="o">|</span> <span class="n">Literal</span><span class="p">[</span><span class="s1">'delayed'</span><span class="p">]</span> <span class="o">=</span> <span class="kc">True</span><span class="p">,</span>
-<a id="__codelineno-0-8" name="__codelineno-0-8" href="#__codelineno-0-8"></a><span class="p">)</span> <span class="o">-&gt;</span> <span class="n"><span title="striqt.analysis.lib.typing.Measurement">Measurement</span></span>
+<a id="__codelineno-0-7" name="__codelineno-0-7" href="#__codelineno-0-7"></a>    <span class="n">resolution_margin</span><span class="p">:</span> <span class="nb">float</span> <span class="o">|</span> <span class="kc">None</span> <span class="o">=</span> <span class="mi">20</span><span class="p">,</span>
+<a id="__codelineno-0-8" name="__codelineno-0-8" href="#__codelineno-0-8"></a>    <span class="n">as_xarray</span><span class="p">:</span> <span class="nb">bool</span> <span class="o">|</span> <span class="n">Literal</span><span class="p">[</span><span class="s1">'delayed'</span><span class="p">]</span> <span class="o">=</span> <span class="kc">True</span><span class="p">,</span>
+<a id="__codelineno-0-9" name="__codelineno-0-9" href="#__codelineno-0-9"></a><span class="p">)</span> <span class="o">-&gt;</span> <span class="n"><span title="striqt.analysis.lib.typing.Measurement">Measurement</span></span>
 </code></pre></div>
 
     <div class="doc doc-contents ">
 
         <p>return the IQ samples between <code>start_time_sec</code> and <code>stop_time_sec</code>.</p>
-<p>The input is the IQ after the <code>analysis_bandwidth</code> filter and trigger alignment.
-The squared magnitude <code>|iq|**2</code> is power in the power unit of the acquisition.
-A None time bound selects the start or the end of the capture. A bound outside
-the capture is clamped to the capture. The noise bandwidth of the values is the
+<p>A None time bound selects the start or the end of the capture. A bound outside
+the capture is clamped to the capture. The first IQ sample of the output is
+the IQ sample at <code>start_time_sec</code>. The noise bandwidth of the values is the
 <code>analysis_bandwidth</code> of the capture, or <code>sample_rate</code> where <code>analysis_bandwidth</code>
 is infinite.</p>
 
@@ -4009,12 +4036,6 @@ is infinite.</p>
   <ul>
 <li>Array dtype: complex64</li>
 <li>Dimensions: <code>port</code>, <code>iq_index</code></li>
-<li>
-<p>Coordinates:</p>
-</li>
-<li>
-<p><code>iq_index</code> (uint64): index of each sample in the capture, from <code>start_time_sec</code> to <code>stop_time_sec</code> at <code>sample_rate</code></p>
-</li>
 <li>
 <p>Attributes:</p>
 </li>
@@ -4075,6 +4096,16 @@ is infinite.</p>
           –
           <div class="doc-md-description">
             
+          </div>
+        </li>
+        <li class="doc-section-item field-body">
+            <b><code>resolution_margin</code></b>
+              (<code><span title="float">float</span> | None</code>, default:
+                  <code>20</code>
+)
+          –
+          <div class="doc-md-description">
+            <p>SNR of the mantissa rounding of the output above the dynamic range of the acquisition; None disables the rounding <em>(Constraints: units: dB)</em></p>
           </div>
         </li>
     </ul>

@@ -1428,11 +1428,12 @@ YAML_PATH is a plot options file; when omitted, the plot options come from the
 </table>
 <h2 id="rechunk-zarr">rechunk-zarr<a class="headerlink" href="#rechunk-zarr" title="Permanent link">&para;</a></h2>
 <p>rechunk and recompress the zarr store at ZARR_INPUT into ZARR_OUTPUT.</p>
-<p>ZARR_INPUT is a <code>.zarr</code> directory or <code>.zarr.zip</code> archive. ZARR_OUTPUT is the
-output store; when omitted, the output is written beside ZARR_INPUT with a
-timestamp suffix from the first <code>start_time</code> in the data. Each chunk holds
-<code>--chunk-size</code> MB, and a <code>--compression</code> level above 1 selects blosc zstd at
-that level.</p>
+<p>ZARR_INPUT is a <code>.zarr</code> directory or <code>.zarr.zip</code> archive. Without ZARR_OUTPUT,
+the output for a <code>.zarr</code> input is written beside ZARR_INPUT with a timestamp
+suffix from the first <code>start_time</code> in the data, while the output for a
+<code>.zarr.zip</code> input is the <code>.zarr</code> directory with the same stem. The command
+fails when the output path exists. A <code>--compression</code> level above 1 selects
+blosc zstd at that level.</p>
 <p><strong>Usage:</strong></p>
 <div class="highlight"><pre><span></span><code><a id="__codelineno-1-1" name="__codelineno-1-1" href="#__codelineno-1-1"></a>rechunk-zarr [OPTIONS] ZARR_INPUT [ZARR_OUTPUT]
 </code></pre></div>

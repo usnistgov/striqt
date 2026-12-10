@@ -1385,6 +1385,17 @@
   
 </li>
         
+          <li class="md-nav__item">
+  <a href="#striqt.waveform.round_mantissa" class="md-nav__link">
+    <span class="md-ellipsis">
+      <span class="md-typeset">
+        <code class="doc-symbol doc-symbol-toc doc-symbol-function"></code>&nbsp;round_mantissa
+      </span>
+    </span>
+  </a>
+  
+</li>
+        
       </ul>
     </nav>
   
@@ -2569,6 +2580,82 @@ a column slice</p>
 
 </div>
 
+<div class="doc doc-object doc-function">
+
+
+<h3 id="striqt.waveform.round_mantissa" class="doc doc-heading">
+<code class="doc-symbol doc-symbol-heading doc-symbol-function"></code>            <span class="doc doc-object-name doc-function-name">round_mantissa</span>
+
+
+<a href="#striqt.waveform.round_mantissa" class="headerlink" title="Permanent link">&para;</a></h3>
+<div class="doc-signature highlight"><pre><span></span><code><a id="__codelineno-0-1" name="__codelineno-0-1" href="#__codelineno-0-1"></a><span class="nf">round_mantissa</span><span class="p">(</span><span class="n">x</span><span class="p">:</span> <span class="n"><span title="striqt.waveform.lib.typing.Array">Array</span></span><span class="p">,</span> <span class="n">keepbits</span><span class="p">:</span> <span class="n"><span title="int">int</span></span><span class="p">)</span> <span class="o">-&gt;</span> <span class="n"><span title="striqt.waveform.lib.typing.Array">Array</span></span>
+</code></pre></div>
+
+    <div class="doc doc-contents ">
+
+        <p>return a copy of <code>x</code> with each float32 component rounded to <code>keepbits</code> mantissa bits.</p>
+<p>Each real and imaginary part is rounded to the nearest value with <code>keepbits</code>
+bits after the leading bit of the mantissa, with ties to the even value. A
+value that is not finite is copied unchanged.</p>
+
+
+<p><span class="doc-section-title">Parameters:</span></p>
+    <ul>
+        <li class="doc-section-item field-body">
+            <b><code>x</code></b>
+              (<code><span title="striqt.waveform.lib.typing.Array">Array</span></code>)
+          –
+          <div class="doc-md-description">
+            <p>array of dtype float32 or complex64</p>
+          </div>
+        </li>
+        <li class="doc-section-item field-body">
+            <b><code>keepbits</code></b>
+              (<code><span title="int">int</span></code>)
+          –
+          <div class="doc-md-description">
+            <p>the number of mantissa bits kept, at least 1; 23 or more keeps
+every bit of float32</p>
+          </div>
+        </li>
+    </ul>
+
+
+<p><span class="doc-section-title">Returns:</span></p>
+    <ul>
+        <li class="doc-section-item field-body">
+              <code><span title="striqt.waveform.lib.typing.Array">Array</span></code>
+          –
+          <div class="doc-md-description">
+            <p>an array with the shape and dtype of <code>x</code>; the array namespace follows <code>x</code></p>
+          </div>
+        </li>
+    </ul>
+
+
+<p><span class="doc-section-title">Raises:</span></p>
+    <ul>
+        <li class="doc-section-item field-body">
+              <code><span title="TypeError">TypeError</span></code>
+            –
+          <div class="doc-md-description">
+            <p>when the dtype of <code>x</code> is not float32 or complex64</p>
+          </div>
+        </li>
+        <li class="doc-section-item field-body">
+              <code><span title="ValueError">ValueError</span></code>
+            –
+          <div class="doc-md-description">
+            <p>when <code>keepbits</code> is less than 1</p>
+          </div>
+        </li>
+    </ul>
+
+
+    </div>
+
+</div>
+
 
 
   </div>
@@ -2623,8 +2710,9 @@ a column slice</p>
 
 
         <p>the radio and COLA resampler settings that realize a target sample rate.</p>
-<p><code>nfft / nfft_out</code> equals the ratio of the radio rate to the target rate exactly,
-and both sizes are even multiples of the COLA divisor of <code>window</code>.</p>
+<p><code>nfft / nfft_out</code> equals the ratio of the radio rate to the target rate exactly.
+<code>nfft</code> and <code>nfft_out</code> are even and are multiples of the COLA divisor of
+<code>window</code>.</p>
 
 
 
@@ -2874,16 +2962,17 @@ whole number of <code>fs_sdr / nfft</code> bins; 0 without an LO shift</p>
     <div class="doc doc-contents ">
 
         <p>design the radio sample rate, LO offset, and COLA FFT sizes of a resampler.</p>
-<p><code>nfft / nfft_out</code> equals <code>fs_sdr / fs_target</code> exactly. The sizes are
-<code>k * p</code> and <code>k * q</code> for the reduced ratio <code>p / q</code> of <code>fs_sdr</code> to
+<p><code>nfft / nfft_out</code> equals <code>fs_sdr / fs_target</code> within float rounding. The
+sizes are <code>k * p</code> and <code>k * q</code> for the reduced ratio <code>p / q</code> of <code>fs_sdr</code> to
 <code>fs_target</code>, with <code>k</code> the smallest even multiple of the COLA divisor of
-<code>window</code> that is 2·3·5·7-smooth and puts <code>nfft_out</code> above <code>min_fft_size</code>.
-Without <code>fs_sdr</code>, the radio rate is <code>fs_base</code> divided by the largest integer
-that keeps the rate at or above <code>fs_target + min_oversampling * bw + bw_lo</code>
-with <code>shift</code>, or at or above <code>fs_target</code> without. With <code>shift</code>, the radio is
-tuned <code>lo_offset</code> below the center frequency, and the magnitude of
-<code>lo_offset</code> is <code>bw / 2 + bw_lo / 2</code> rounded up to a whole number of
-<code>fs_sdr / nfft</code> bins that is a multiple of the frames per hop of <code>window</code>.</p>
+<code>window</code> that is 2·3·5·7-smooth and for which <code>nfft_out</code> exceeds
+<code>min_fft_size</code>. Without <code>fs_sdr</code>, the radio rate is <code>fs_base</code> divided by the
+largest integer for which the rate is at or above
+<code>fs_target + min_oversampling * bw + bw_lo</code> with <code>shift</code>, or at or above
+<code>fs_target</code> with no <code>shift</code>, but is <code>fs_base</code> where <code>fs_base</code> is at or below
+<code>fs_target</code>. With <code>shift</code>, the magnitude of <code>lo_offset</code> in DFT bins of width
+<code>fs_sdr / nfft</code> is <code>bw / 2 + bw_lo / 2</code> rounded up to a whole number, then
+rounded up to a multiple of the frames per hop of <code>window</code>.</p>
 
 
 <p><span class="doc-section-title">Parameters:</span></p>
@@ -2893,7 +2982,8 @@ tuned <code>lo_offset</code> below the center frequency, and the magnitude of
               (<code><span title="float">float</span></code>)
           –
           <div class="doc-md-description">
-            <p>the master clock rate (in S/s) that <code>fs_sdr</code> divides</p>
+            <p>the master clock rate (in S/s), an integer multiple of the selected
+<code>fs_sdr</code></p>
           </div>
         </li>
         <li class="doc-section-item field-body">
@@ -2911,8 +3001,8 @@ tuned <code>lo_offset</code> below the center frequency, and the magnitude of
 )
           –
           <div class="doc-md-description">
-            <p>the bandwidth (in Hz) to protect from LO leakage; <code>inf</code> disables the
-LO shift and leaves the passband unbounded</p>
+            <p>the bandwidth (in Hz) to protect from LO leakage; <code>inf</code> requires no
+<code>shift</code> and leaves the passband unbounded</p>
           </div>
         </li>
         <li class="doc-section-item field-body">
@@ -2941,7 +3031,7 @@ LO shift</p>
             <b><code>min_fft_size</code></b>
           –
           <div class="doc-md-description">
-            <p>the size that <code>nfft_out</code> must exceed</p>
+            <p>the exclusive lower bound (in samples) on <code>nfft_out</code></p>
           </div>
         </li>
         <li class="doc-section-item field-body">
@@ -2983,7 +3073,7 @@ for the sizes and the LO offset, and <code>'hann'</code> in the result</p>
               <code><a class="autorefs autorefs-internal" title="            ResamplerDesign (striqt.waveform.lib.fourier.resamplers.ResamplerDesign)" href="./#striqt.waveform.ResamplerDesign">ResamplerDesign</a></code>
           –
           <div class="doc-md-description">
-            <p>the <code>ResamplerDesign</code> that resamples from the selected radio rate to</p>
+            <p>the <code>ResamplerDesign</code> for resampling from the selected radio rate to</p>
           </div>
         </li>
         <li class="doc-section-item field-body">

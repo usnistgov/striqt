@@ -2324,13 +2324,13 @@ select exactly one capture</p>
     <div class="doc doc-contents ">
 
         <p>label an axis with the quantity and units named by the attrs of <code>ax_data</code>.</p>
-<p>The label text is <code>striqt.analysis.labels.quantity_label</code> of the attrs. With a
-<code>units</code> attr, an <code>EngFormatter</code> with one SI prefix is set on each target axis.
-The prefix is <code>striqt.waveform.units.si_prefix</code> of the extent of the finite
-values, and is fixed for the axis. The prefixed units are in every tick label
-with <code>tick_units</code> True, or in the axis label with <code>tick_units</code> False, never in
-both. A label is set with or without finite values. The xarray plot unit label
-format is changed process-wide to <code>'Label (units)'</code>.</p>
+<p>The label text is <code>striqt.analysis.labels.quantity_label</code> of the attrs. An array
+without a <code>standard_name</code> or <code>long_name</code> attr is labeled by its name with each
+<code>_</code> replaced by a space. With a <code>units</code> attr, an <code>EngFormatter</code> with one SI
+prefix is set on each target axis. The prefix is
+<code>striqt.waveform.units.si_prefix</code> of the extent of the finite values, and is
+fixed for the axis. A label is set with or without finite values. The xarray
+plot unit label format is changed process-wide to <code>'Label (units)'</code>.</p>
 
 
 <p><span class="doc-section-title">Parameters:</span></p>
@@ -2340,8 +2340,8 @@ format is changed process-wide to <code>'Label (units)'</code>.</p>
               (<code><span title="typing.Literal">Literal</span>[&#39;x&#39;, &#39;y&#39;, &#39;colorbar&#39;]</code>)
           –
           <div class="doc-md-description">
-            <p><code>'x'</code>, <code>'y'</code>, or <code>'colorbar'</code>; the colorbar axis is the
-first colorbar of the figure</p>
+            <p><code>'x'</code>, <code>'y'</code>, or <code>'colorbar'</code>; with <code>ax</code> None, the
+colorbar axis is the first colorbar of the figure</p>
           </div>
         </li>
         <li class="doc-section-item field-body">
@@ -2360,8 +2360,8 @@ select the prefix</p>
 )
           –
           <div class="doc-md-description">
-            <p>a coordinate of <code>ax_data</code> that supplies the attrs and values
-instead, or None</p>
+            <p>a coordinate of <code>ax_data</code> that supplies the attrs and the
+values; None selects <code>ax_data</code></p>
           </div>
         </li>
         <li class="doc-section-item field-body">
@@ -2371,8 +2371,9 @@ instead, or None</p>
 )
           –
           <div class="doc-md-description">
-            <p>True places the prefixed units in each tick label and False in
-the axis label; <code>'auto'</code> is True for a <code>units</code> attr of 1 or 2 characters</p>
+            <p>with True, the prefixed units are in each tick label, and with
+False, in the axis label; <code>'auto'</code> selects True for a <code>units</code> attr
+of 1 or 2 characters</p>
           </div>
         </li>
         <li class="doc-section-item field-body">
@@ -2382,8 +2383,8 @@ the axis label; <code>'auto'</code> is True for a <code>units</code> attr of 1 o
 )
           –
           <div class="doc-md-description">
-            <p>True labels with <code>standard_name</code>; False labels with <code>long_name</code> when
-the attrs set one</p>
+            <p>with True, the label is the <code>standard_name</code> attr when set, and with
+False, the <code>long_name</code> attr when set</p>
           </div>
         </li>
         <li class="doc-section-item field-body">
@@ -2393,7 +2394,7 @@ the attrs set one</p>
 )
           –
           <div class="doc-md-description">
-            <p>the axes, or list of axes, to label; None labels the current axes, or
+            <p>the axes, or list of axes, to label; None selects the current axes, or
 every axes of <code>fig</code> when <code>fig</code> is given</p>
           </div>
         </li>
@@ -2404,8 +2405,8 @@ every axes of <code>fig</code> when <code>fig</code> is given</p>
 )
           –
           <div class="doc-md-description">
-            <p>when given with <code>ax</code> None, an x or y label is set once as a figure
-super-label and the per-axes labels are hidden</p>
+            <p>when given, an x or y label is set once as a figure super-label and
+the per-axes labels are hidden</p>
           </div>
         </li>
     </ul>
@@ -2417,8 +2418,8 @@ super-label and the per-axes labels are hidden</p>
               <code><span title="ValueError">ValueError</span></code>
             –
           <div class="doc-md-description">
-            <p>if <code>which_axis</code> is not one of the 3 values, if a colorbar is
-requested and the figure has none, or if there are no axes to label</p>
+            <p>if <code>which_axis</code> is not one of the 3 values, or if a colorbar
+is requested with <code>ax</code> None and the figure has none</p>
           </div>
         </li>
     </ul>

@@ -2231,8 +2231,9 @@ filter.</p>
 
 
         <p>the <code>analysis:</code> block of a sweep: one optional field per registered measurement.</p>
-<p>A field set to a spec enables the measurement with those parameters, and
-<code>None</code> leaves the measurement out. <code>to_dict</code> omits the <code>None</code> fields.</p>
+<p>Each field is set to the spec of the measurement with the name of the field, or
+to <code>None</code> when that measurement is not evaluated. <code>to_dict</code> omits the <code>None</code>
+fields.</p>
 
 
 
@@ -2281,9 +2282,9 @@ filter.</p>
 
 
         <p>the struct form of the <code>signal_trigger:</code> field of a source.</p>
-<p>One optional field per trigger, and exactly one is set. The set field names the
-trigger, and the value is the spec of the trigger measurement. The <code>analysis:</code>
-block need not enable that measurement.</p>
+<p>The struct has one optional field per trigger, but exactly one field is set.
+The value of the set field is the spec of the trigger measurement with the name
+of the field. The <code>analysis:</code> block need not enable that measurement.</p>
 
 
 
@@ -2456,11 +2457,11 @@ block need not enable that measurement.</p>
 
         <p>the keyword block of the <code>cellular_5g_pss_sync</code> measurement and signal trigger.</p>
 <p>The correlator fields are those of <code>Cellular5GNRPSSCorrelator</code> without
-<code>max_block_count</code>, and the correlation includes every block in the capture. The
+<code>max_block_count</code>, so the correlation includes every block in the capture. The
 peak search averages the correlation power over the first <code>max_beams</code> candidate
 blocks of the burst set, or every candidate block when None, and over the ports
-when <code>per_port</code> is False, and weights the lags of each symbol by a window that
-spans <code>window_fill</code> of one symbol period.</p>
+when <code>per_port</code> is False, then weights the lags of each OFDM symbol by a taper
+that spans <code>window_fill</code> of one OFDM symbol period.</p>
 
 
 
@@ -2748,11 +2749,11 @@ capture up to <code>max_block_count</code>, or every block when that count is No
 
         <p>the keyword block of the <code>cellular_5g_sss_sync</code> measurement and signal trigger.</p>
 <p>The correlator fields are those of <code>Cellular5GNRSSSCorrelator</code> without
-<code>max_block_count</code>, and the correlation includes every block in the capture. The
+<code>max_block_count</code>, so the correlation includes every block in the capture. The
 peak search averages the correlation power over the first <code>max_beams</code> candidate
 blocks of the burst set, or every candidate block when None, and over the ports
-when <code>per_port</code> is False, and weights the lags of each symbol by a window that
-spans <code>window_fill</code> of one symbol period.</p>
+when <code>per_port</code> is False, then weights the lags of each OFDM symbol by a taper
+that spans <code>window_fill</code> of one OFDM symbol period.</p>
 
 
 
@@ -3383,10 +3384,7 @@ outside that range.</p>
 
 
 
-        <p>the keyword block of <code>channel_power_time_series</code>.</p>
-<p><code>detector_period</code> must be a whole number of samples at the capture <code>sample_rate</code>
-and must divide the capture <code>duration</code>, and the output holds one trace of
-readings on that period per entry of <code>power_detectors</code>.</p>
+        <p>the keyword block of <code>channel_power_time_series</code></p>
 
 
 
@@ -3486,10 +3484,10 @@ readings on that period per entry of <code>power_detectors</code>.</p>
         <p>the keyword block of <code>cyclic_channel_power</code>.</p>
 <p><code>detector_period</code> must be a whole number of samples at the capture <code>sample_rate</code>,
 <code>cyclic_period</code> a whole number of detector periods, and the capture <code>duration</code> a
-whole number of cycles. The output holds one trace of
-<code>cyclic_period / detector_period</code> lags per entry of <code>power_detectors</code> and of
-<code>cyclic_statistics</code>, and the trace length does not depend on the capture
-<code>duration</code>.</p>
+whole number of cycles. <code>cyclic_channel_power</code> returns one trace of
+<code>cyclic_period / detector_period</code> lags for each pair of an entry of
+<code>power_detectors</code> and an entry of <code>cyclic_statistics</code>, so the trace length does
+not depend on the capture <code>duration</code>.</p>
 
 
 
@@ -3844,8 +3842,8 @@ summing. <code>trim_stopband</code> True limits the frequency axis to the
         <p>the keyword block of <code>iq_waveform</code>.</p>
 <p>The returned samples run from <code>start_time_sec</code> to <code>stop_time_sec</code>, in s from the
 start of the capture and truncated to a whole sample at the capture
-<code>sample_rate</code>; None selects the start or the end of the capture, and a bound
-outside the capture is clamped to the capture.</p>
+<code>sample_rate</code>. A bound of None selects the start or the end of the capture, and
+a bound outside the capture is clamped to the capture.</p>
 
 
 
@@ -3864,6 +3862,31 @@ outside the capture is clamped to the capture.</p>
 
 
 
+
+<div class="doc doc-object doc-attribute">
+
+
+
+<h4 id="striqt.analysis.specs.IQWaveform.resolution_margin" class="doc doc-heading">
+<code class="doc-symbol doc-symbol-heading doc-symbol-attribute"></code>            <span class="doc doc-object-name doc-attribute-name">resolution_margin</span>
+
+
+  <span class="doc doc-labels">
+      <small class="doc doc-label doc-label-class-attribute"><code>class-attribute</code></small>
+      <small class="doc doc-label doc-label-instance-attribute"><code>instance-attribute</code></small>
+  </span>
+
+<a href="#striqt.analysis.specs.IQWaveform.resolution_margin" class="headerlink" title="Permanent link">&para;</a></h4>
+<div class="doc-signature highlight"><pre><span></span><code><a id="__codelineno-0-1" name="__codelineno-0-1" href="#__codelineno-0-1"></a><span class="n">resolution_margin</span><span class="p">:</span> <span class="nb">float</span> <span class="o">|</span> <span class="kc">None</span> <span class="o">=</span> <span class="mi">20</span>
+</code></pre></div>
+
+    <div class="doc doc-contents ">
+
+        <p>SNR of the mantissa rounding of the output above the dynamic range of the acquisition; None disables the rounding <em>(Constraints: units: dB)</em></p>
+
+    </div>
+
+</div>
 
 
 
@@ -4209,8 +4232,8 @@ type or constraints</p>
 <p>The time step is the hop period set by <code>fractional_overlap</code> and
 <code>frequency_resolution</code> when <code>time_aperture</code> is None. Otherwise, <code>time_aperture</code>
 (in s) is the time step and must be a whole multiple of the hop period set by
-<code>fractional_overlap</code> and <code>frequency_resolution</code>, and each value is the average
-power of the STFT windows in one time step.</p>
+<code>fractional_overlap</code> and <code>frequency_resolution</code>. Each value is the average power
+of the STFT windows in one time step.</p>
 
 
 
@@ -4261,8 +4284,8 @@ power of the STFT windows in one time step.</p>
         <p>the keyword block of <code>spectrogram_histogram</code>.</p>
 <p>The STFT fields are those of <code>Spectrogram</code>, including <code>time_aperture</code>.
 <code>power_low</code>, <code>power_high</code>, and <code>power_resolution</code> set the bin edges of the
-histogram over the spectrogram pixels, and the <code>-inf</code> and <code>inf</code> bins collect
-the pixels outside that range.</p>
+histogram over the spectrogram pixels, with <code>-inf</code> and <code>inf</code> bins for the
+pixels outside that range.</p>
 
 
 

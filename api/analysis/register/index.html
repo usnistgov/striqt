@@ -889,6 +889,17 @@
 </li>
       
         <li class="md-nav__item">
+  <a href="#striqt.analysis.register.dimension" class="md-nav__link">
+    <span class="md-ellipsis">
+      <span class="md-typeset">
+        <code class="doc-symbol doc-symbol-toc doc-symbol-function"></code>&nbsp;dimension
+      </span>
+    </span>
+  </a>
+  
+</li>
+      
+        <li class="md-nav__item">
   <a href="#striqt.analysis.register.hint_keywords" class="md-nav__link">
     <span class="md-ellipsis">
       <span class="md-typeset">
@@ -1377,6 +1388,17 @@
 </li>
       
         <li class="md-nav__item">
+  <a href="#striqt.analysis.register.dimension" class="md-nav__link">
+    <span class="md-ellipsis">
+      <span class="md-typeset">
+        <code class="doc-symbol doc-symbol-toc doc-symbol-function"></code>&nbsp;dimension
+      </span>
+    </span>
+  </a>
+  
+</li>
+      
+        <li class="md-nav__item">
   <a href="#striqt.analysis.register.hint_keywords" class="md-nav__link">
     <span class="md-ellipsis">
       <span class="md-typeset">
@@ -1440,7 +1462,7 @@
 
     <div class="doc doc-contents first">
     
-        <p>Register measurements, coordinate factories, and signal triggers.</p>
+        <p>Register measurements, coordinate factories, dimensions, and signal triggers.</p>
 <p>The decorators write to one registry per process, so a registration made by an
 imported extension module applies to every sweep run by that process.</p>
 
@@ -1644,8 +1666,8 @@ capture given to <code>set_callback</code>, the result, and the keywords.</p>
 <p>The coordinate is named to match the factory. The factory is
 called as <code>func(capture, spec)</code> and returns the coordinate values along
 <code>dims</code>, or a <code>(values, attrs)</code> tuple. The attrs in the tuple are added to
-the registered attrs, and where both set the same key, the value from the
-tuple is kept.</p>
+the registered attrs. Where the tuple and the registered attrs have the same
+key, the value from the tuple is kept.</p>
 
 
 <p><span class="doc-section-title">Parameters:</span></p>
@@ -1717,7 +1739,75 @@ selects one dimension with the name of the coordinate</p>
               <code><span title="KeyError">KeyError</span></code>
             –
           <div class="doc-md-description">
-            <p>from the returned decorator, when the name is already registered</p>
+            <p>from the returned decorator, when the name is already registered
+for a coordinate or a dimension</p>
+          </div>
+        </li>
+    </ul>
+
+
+    </div>
+
+</div>
+
+<div class="doc doc-object doc-function">
+
+
+<h3 id="striqt.analysis.register.dimension" class="doc doc-heading">
+<code class="doc-symbol doc-symbol-heading doc-symbol-function"></code>            <span class="doc doc-object-name doc-function-name">dimension</span>
+
+
+<a href="#striqt.analysis.register.dimension" class="headerlink" title="Permanent link">&para;</a></h3>
+<div class="doc-signature highlight"><pre><span></span><code><a id="__codelineno-0-1" name="__codelineno-0-1" href="#__codelineno-0-1"></a><span class="nf">dimension</span><span class="p">(</span><span class="n">func</span><span class="p">:</span> <span class="n"><span title="striqt.analysis.lib.typing.DimFunc">DimFunc</span></span><span class="p">[</span><span class="n"><span title="striqt.analysis.lib.typing.TC">TC</span></span><span class="p">,</span> <span class="n"><span title="striqt.analysis.lib.typing.TM">TM</span></span><span class="p">])</span> <span class="o">-&gt;</span> <span class="n"><span title="striqt.analysis.lib.typing.DimFunc">DimFunc</span></span><span class="p">[</span><span class="n"><span title="striqt.analysis.lib.typing.TC">TC</span></span><span class="p">,</span> <span class="n"><span title="striqt.analysis.lib.typing.TM">TM</span></span><span class="p">]</span>
+</code></pre></div>
+
+    <div class="doc doc-contents ">
+
+        <p>register the decorated function as a dimension without a coordinate.</p>
+<p>The dimension is named to match the function.</p>
+
+
+<p><span class="doc-section-title">Parameters:</span></p>
+    <ul>
+        <li class="doc-section-item field-body">
+            <b><code>func</code></b>
+              (<code><span title="striqt.analysis.lib.typing.DimFunc">DimFunc</span>[<span title="striqt.analysis.lib.typing.TC">TC</span>, <span title="striqt.analysis.lib.typing.TM">TM</span>]</code>)
+          –
+          <div class="doc-md-description">
+            <p>called as <code>func(capture, spec)</code>; returns the length (an int) of
+the dimension</p>
+          </div>
+        </li>
+    </ul>
+
+
+<p><span class="doc-section-title">Returns:</span></p>
+    <ul>
+        <li class="doc-section-item field-body">
+              <code><span title="striqt.analysis.lib.typing.DimFunc">DimFunc</span>[<span title="striqt.analysis.lib.typing.TC">TC</span>, <span title="striqt.analysis.lib.typing.TM">TM</span>]</code>
+          –
+          <div class="doc-md-description">
+            <p><code>func</code>, unchanged</p>
+          </div>
+        </li>
+    </ul>
+
+
+<p><span class="doc-section-title">Raises:</span></p>
+    <ul>
+        <li class="doc-section-item field-body">
+              <code><span title="TypeError">TypeError</span></code>
+            –
+          <div class="doc-md-description">
+            <p>when <code>func</code> has no <code>__name__</code></p>
+          </div>
+        </li>
+        <li class="doc-section-item field-body">
+              <code><span title="KeyError">KeyError</span></code>
+            –
+          <div class="doc-md-description">
+            <p>when the name is already registered for a dimension or a
+coordinate</p>
           </div>
         </li>
     </ul>
@@ -1800,18 +1890,17 @@ keyword signature to expose</p>
 <a id="__codelineno-0-5" name="__codelineno-0-5" href="#__codelineno-0-5"></a>    <span class="n">standard_name</span><span class="p">:</span> <span class="n"><span title="str">str</span></span><span class="p">,</span>
 <a id="__codelineno-0-6" name="__codelineno-0-6" href="#__codelineno-0-6"></a>    <span class="n">long_name</span><span class="p">:</span> <span class="n"><span title="str">str</span></span><span class="p">,</span>
 <a id="__codelineno-0-7" name="__codelineno-0-7" href="#__codelineno-0-7"></a>    <span class="n">units</span><span class="p">:</span> <span class="n"><span title="str">str</span></span> <span class="o">|</span> <span class="kc">None</span> <span class="o">=</span> <span class="kc">None</span><span class="p">,</span>
-<a id="__codelineno-0-8" name="__codelineno-0-8" href="#__codelineno-0-8"></a>    <span class="n">dims</span><span class="p">:</span> <span class="n"><span title="tuple">tuple</span></span><span class="p">[</span><span class="n"><span title="str">str</span></span><span class="p">,</span> <span class="o">...</span><span class="p">]</span> <span class="o">|</span> <span class="n"><span title="str">str</span></span> <span class="o">|</span> <span class="kc">None</span> <span class="o">=</span> <span class="kc">None</span><span class="p">,</span>
-<a id="__codelineno-0-9" name="__codelineno-0-9" href="#__codelineno-0-9"></a>    <span class="n">coord_factories</span><span class="p">:</span> <span class="n"><span title="striqt.analysis.lib.typing.Iterable">Iterable</span></span><span class="p">[</span><span class="n"><span title="striqt.analysis.lib.typing.CoordFunc">CoordFunc</span></span><span class="p">]</span>
-<a id="__codelineno-0-10" name="__codelineno-0-10" href="#__codelineno-0-10"></a>    <span class="o">|</span> <span class="n"><span title="striqt.analysis.lib.typing.CoordFunc">CoordFunc</span></span>
-<a id="__codelineno-0-11" name="__codelineno-0-11" href="#__codelineno-0-11"></a>    <span class="o">|</span> <span class="kc">None</span> <span class="o">=</span> <span class="kc">None</span><span class="p">,</span>
-<a id="__codelineno-0-12" name="__codelineno-0-12" href="#__codelineno-0-12"></a>    <span class="n">depends</span><span class="p">:</span> <span class="n"><span title="striqt.analysis.lib.typing.Iterable">Iterable</span></span><span class="p">[</span><span class="n"><span title="typing.Callable">Callable</span></span><span class="p">]</span> <span class="o">|</span> <span class="n"><span title="typing.Callable">Callable</span></span> <span class="o">=</span> <span class="p">(),</span>
-<a id="__codelineno-0-13" name="__codelineno-0-13" href="#__codelineno-0-13"></a>    <span class="n">caches</span><span class="p">:</span> <span class="n"><span title="striqt.analysis.lib.typing.Iterable">Iterable</span></span><span class="p">[</span><span class="n"><a class="autorefs autorefs-internal" title="            KwArgCache (striqt.analysis.lib.register.KwArgCache)" href="./#striqt.analysis.register.KwArgCache">KwArgCache</a></span><span class="p">]</span> <span class="o">|</span> <span class="n"><a class="autorefs autorefs-internal" title="            KwArgCache (striqt.analysis.lib.register.KwArgCache)" href="./#striqt.analysis.register.KwArgCache">KwArgCache</a></span> <span class="o">|</span> <span class="kc">None</span> <span class="o">=</span> <span class="kc">None</span><span class="p">,</span>
-<a id="__codelineno-0-14" name="__codelineno-0-14" href="#__codelineno-0-14"></a>    <span class="n">store_compressed</span><span class="p">:</span> <span class="n"><span title="bool">bool</span></span> <span class="o">=</span> <span class="kc">True</span><span class="p">,</span>
-<a id="__codelineno-0-15" name="__codelineno-0-15" href="#__codelineno-0-15"></a>    <span class="n">prefer_filtered</span><span class="p">:</span> <span class="n"><span title="bool">bool</span></span> <span class="o">=</span> <span class="kc">True</span><span class="p">,</span>
-<a id="__codelineno-0-16" name="__codelineno-0-16" href="#__codelineno-0-16"></a>    <span class="n">prefer_aligned</span><span class="p">:</span> <span class="n"><span title="bool">bool</span></span> <span class="o">=</span> <span class="kc">True</span><span class="p">,</span>
-<a id="__codelineno-0-17" name="__codelineno-0-17" href="#__codelineno-0-17"></a>    <span class="n">validate</span><span class="p">:</span> <span class="n"><span title="striqt.analysis.lib.register.AnalysisValidator">AnalysisValidator</span></span> <span class="o">|</span> <span class="kc">None</span> <span class="o">=</span> <span class="kc">None</span><span class="p">,</span>
-<a id="__codelineno-0-18" name="__codelineno-0-18" href="#__codelineno-0-18"></a>    <span class="n">tolerance</span><span class="p">:</span> <span class="n"><span title="striqt.analysis.lib.register.AnalysisTolerance">AnalysisTolerance</span></span> <span class="o">|</span> <span class="kc">None</span> <span class="o">=</span> <span class="kc">None</span><span class="p">,</span>
-<a id="__codelineno-0-19" name="__codelineno-0-19" href="#__codelineno-0-19"></a><span class="p">)</span> <span class="o">-&gt;</span> <span class="n"><span title="striqt.analysis.lib.typing.AnalysisFuncWrapper">AnalysisFuncWrapper</span></span><span class="p">[</span><span class="n"><span title="striqt.analysis.lib.typing.P">P</span></span><span class="p">]</span>
+<a id="__codelineno-0-8" name="__codelineno-0-8" href="#__codelineno-0-8"></a>    <span class="n">coord_factories</span><span class="p">:</span> <span class="n"><span title="striqt.analysis.lib.typing.Iterable">Iterable</span></span><span class="p">[</span><span class="n"><span title="striqt.analysis.lib.typing.CoordFunc">CoordFunc</span></span><span class="p">]</span>
+<a id="__codelineno-0-9" name="__codelineno-0-9" href="#__codelineno-0-9"></a>    <span class="o">|</span> <span class="n"><span title="striqt.analysis.lib.typing.CoordFunc">CoordFunc</span></span>
+<a id="__codelineno-0-10" name="__codelineno-0-10" href="#__codelineno-0-10"></a>    <span class="o">|</span> <span class="kc">None</span> <span class="o">=</span> <span class="kc">None</span><span class="p">,</span>
+<a id="__codelineno-0-11" name="__codelineno-0-11" href="#__codelineno-0-11"></a>    <span class="n">depends</span><span class="p">:</span> <span class="n"><span title="striqt.analysis.lib.typing.Iterable">Iterable</span></span><span class="p">[</span><span class="n"><span title="typing.Callable">Callable</span></span><span class="p">]</span> <span class="o">|</span> <span class="n"><span title="typing.Callable">Callable</span></span> <span class="o">=</span> <span class="p">(),</span>
+<a id="__codelineno-0-12" name="__codelineno-0-12" href="#__codelineno-0-12"></a>    <span class="n">caches</span><span class="p">:</span> <span class="n"><span title="striqt.analysis.lib.typing.Iterable">Iterable</span></span><span class="p">[</span><span class="n"><a class="autorefs autorefs-internal" title="            KwArgCache (striqt.analysis.lib.register.KwArgCache)" href="./#striqt.analysis.register.KwArgCache">KwArgCache</a></span><span class="p">]</span> <span class="o">|</span> <span class="n"><a class="autorefs autorefs-internal" title="            KwArgCache (striqt.analysis.lib.register.KwArgCache)" href="./#striqt.analysis.register.KwArgCache">KwArgCache</a></span> <span class="o">|</span> <span class="kc">None</span> <span class="o">=</span> <span class="kc">None</span><span class="p">,</span>
+<a id="__codelineno-0-13" name="__codelineno-0-13" href="#__codelineno-0-13"></a>    <span class="n">store_compressed</span><span class="p">:</span> <span class="n"><span title="bool">bool</span></span> <span class="o">=</span> <span class="kc">True</span><span class="p">,</span>
+<a id="__codelineno-0-14" name="__codelineno-0-14" href="#__codelineno-0-14"></a>    <span class="n">prefer_filtered</span><span class="p">:</span> <span class="n"><span title="bool">bool</span></span> <span class="o">=</span> <span class="kc">True</span><span class="p">,</span>
+<a id="__codelineno-0-15" name="__codelineno-0-15" href="#__codelineno-0-15"></a>    <span class="n">prefer_aligned</span><span class="p">:</span> <span class="n"><span title="bool">bool</span></span> <span class="o">=</span> <span class="kc">True</span><span class="p">,</span>
+<a id="__codelineno-0-16" name="__codelineno-0-16" href="#__codelineno-0-16"></a>    <span class="n">validate</span><span class="p">:</span> <span class="n"><span title="striqt.analysis.lib.register.AnalysisValidator">AnalysisValidator</span></span> <span class="o">|</span> <span class="kc">None</span> <span class="o">=</span> <span class="kc">None</span><span class="p">,</span>
+<a id="__codelineno-0-17" name="__codelineno-0-17" href="#__codelineno-0-17"></a>    <span class="n">tolerance</span><span class="p">:</span> <span class="n"><span title="striqt.analysis.lib.register.AnalysisTolerance">AnalysisTolerance</span></span> <span class="o">|</span> <span class="kc">None</span> <span class="o">=</span> <span class="kc">None</span><span class="p">,</span>
+<a id="__codelineno-0-18" name="__codelineno-0-18" href="#__codelineno-0-18"></a><span class="p">)</span> <span class="o">-&gt;</span> <span class="n"><span title="striqt.analysis.lib.typing.AnalysisFuncWrapper">AnalysisFuncWrapper</span></span><span class="p">[</span><span class="n"><span title="striqt.analysis.lib.typing.P">P</span></span><span class="p">]</span>
 </code></pre></div>
 
     <div class="doc doc-contents ">
@@ -1819,11 +1908,11 @@ keyword signature to expose</p>
         <p>register the decorated function as the measurement configured by <code>spec_type</code>.</p>
 <p>The decorated function is called as <code>func(x, capture, **spec.to_dict())</code>
 with <code>x</code> an array of shape (port, sample). The function returns an array
-with a leading port axis followed by <code>dims</code>, or an <code>(array, attrs)</code> tuple.</p>
+with a leading port axis followed by the dimensions declared by
+<code>coord_factories</code>, or an <code>(array, attrs)</code> tuple.</p>
 <p>The returned wrapper is called as
 <code>wrapper(iq, capture, as_xarray=True, **kwargs)</code> with the fields of
-<code>spec_type</code> as keywords, and the wrapper signature is filled
-from <code>spec_type</code>. An array <code>iq</code> is passed to the function as <code>x</code>. From an
+<code>spec_type</code> as keywords. An array <code>iq</code> is passed to the function as <code>x</code>. From an
 <code>AcquiredIQ</code>, <code>x</code> is the waveform that <code>AcquiredIQ.preprocess</code> selects for
 <code>prefer_filtered</code> and <code>prefer_aligned</code>. The wrapper raises
 <code>specs.helpers.SpecValidationError</code> when <code>validate</code> rejects the combination
@@ -1835,6 +1924,9 @@ of capture and spec. The wrapper returns, by <code>as_xarray</code>:</p>
 </ul>
 <p>The attrs of the <code>xarray.DataArray</code> are merged from the registered attrs, the
 fields of the spec, and then the attrs returned by the function.</p>
+<p>Where <code>dataarrays.output_mantissa_bits</code> returns a count for the spec and the
+<code>dynamic_range_dB</code> of <code>iq</code>, the wrapper rounds the array to that count of
+float32 mantissa bits and sets the <code>mantissa_bits</code> attr to the count.</p>
 <p>The docstring of the wrapper is the docstring of the decorated function with
 5 placeholders filled at registration:</p>
 <ul>
@@ -1842,7 +1934,8 @@ fields of the spec, and then the attrs returned by the function.</p>
   for each field of <code>spec_type</code></li>
 <li><code>{dtype}</code>: the name of <code>dtype</code></li>
 <li><code>{dims}</code>: the dimension names of the output, <code>port</code> first</li>
-<li><code>{coords}</code>: one bullet per <code>coord_factories</code> entry, or <code>none</code></li>
+<li><code>{coords}</code>: one bullet per coordinate factory in <code>coord_factories</code>, or
+  <code>none</code></li>
 <li><code>{attrs}</code>: one bullet for the <code>units</code> attr, when registered</li>
 </ul>
 <p>For a decorated function without a docstring, the docstring of the wrapper is
@@ -1898,26 +1991,15 @@ menu, stored as the <code>long_name</code> attr</p>
           </div>
         </li>
         <li class="doc-section-item field-body">
-            <b><code>dims</code></b>
-              (<code><span title="tuple">tuple</span>[<span title="str">str</span>, ...] | <span title="str">str</span> | None</code>, default:
-                  <code>None</code>
-)
-          –
-          <div class="doc-md-description">
-            <p>the dimension names of the output axes after <code>port</code>, or a single
-name; None or <code>()</code> selects the dimensions that <code>coord_factories</code>
-declare, in order</p>
-          </div>
-        </li>
-        <li class="doc-section-item field-body">
             <b><code>coord_factories</code></b>
               (<code><span title="striqt.analysis.lib.typing.Iterable">Iterable</span>[<span title="striqt.analysis.lib.typing.CoordFunc">CoordFunc</span>] | <span title="striqt.analysis.lib.typing.CoordFunc">CoordFunc</span> | None</code>, default:
                   <code>None</code>
 )
           –
           <div class="doc-md-description">
-            <p>functions registered with <code>coordinates</code> that produce the
-coordinate values along <code>dims</code> from <code>(capture, spec)</code></p>
+            <p>functions registered with <code>coordinates</code> or <code>dimension</code>,
+or a single function; the output axes after <code>port</code> are the
+dimensions that the entries declare, in order</p>
           </div>
         </li>
         <li class="doc-section-item field-body">
@@ -1927,8 +2009,8 @@ coordinate values along <code>dims</code> from <code>(capture, spec)</code></p>
 )
           –
           <div class="doc-md-description">
-            <p>measurements with an intermediate that this measurement reuses,
-recorded with the registration and not otherwise read</p>
+            <p>the measurements that compute an intermediate reused by this
+measurement</p>
           </div>
         </li>
         <li class="doc-section-item field-body">
@@ -2021,14 +2103,16 @@ without reading IQ</p>
               <code><span title="ValueError">ValueError</span></code>
             –
           <div class="doc-md-description">
-            <p>when <code>spec_type</code> is already registered</p>
+            <p>when <code>spec_type</code> is already registered, or when a <code>dimension</code>
+entry of <code>coord_factories</code> names a dimension declared by another entry</p>
           </div>
         </li>
         <li class="doc-section-item field-body">
               <code><span title="TypeError">TypeError</span></code>
             –
           <div class="doc-md-description">
-            <p>when a <code>coord_factories</code> entry is not callable; from the
+            <p>when a <code>coord_factories</code> entry is not registered with
+<code>coordinates</code> or <code>dimension</code>; from the
 returned decorator, when the function name is already registered or
 when <code>caches</code> is not a <code>KwArgCache</code> or a list or tuple of <code>KwArgCache</code></p>
           </div>

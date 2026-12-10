@@ -1725,10 +1725,10 @@ disables the locking</p>
         <p>label <code>target</code> from the attrs of the drawn data and the formats of <code>opts</code>.</p>
 <p>With <code>output_dir</code> set, the figure file named by <code>opts.filename_fmt</code> is written
 there at the dpi between 120 and 300 that resolves each sample of the drawn
-data, and a record is logged on the <code>analysis</code> logger at INFO. Interactive
-pyplot mode is turned on when <code>interactive</code> is True. The figure is shown in
-the terminal and closed when <code>interactive</code> names a terminal graphics
-protocol. <code>target</code> is kept as <code>last_grid</code>.</p>
+data. The method logs on the <code>analysis</code> logger at INFO when the file is
+written. Interactive pyplot mode is turned on when <code>interactive</code> is True. The
+figure is shown in the terminal and closed when <code>interactive</code> names a
+terminal graphics protocol. <code>target</code> is kept as <code>last_grid</code>.</p>
 
 
 <p><span class="doc-section-title">Parameters:</span></p>
@@ -1797,9 +1797,9 @@ selects True for a <code>units</code> attr of 1 or 2 characters</p>
 
 
         <p>the drawing methods of a plotting backend with grid type <code>T</code>.</p>
-<p>An implementation lays out one grid of facets per drawing call from the <code>col</code>,
-<code>row</code>, and <code>col_wrap</code> fields of <code>opts</code>, and returns the grid. A later call with
-that grid as <code>target</code> draws onto the same facets, and <code>finish</code> labels the grid.</p>
+<p>For each drawing call without <code>target</code>, an implementation lays out one grid of
+facets from the <code>col</code>, <code>row</code>, and <code>col_wrap</code> fields of <code>opts</code>, and returns the
+grid. A later call with that grid as <code>target</code> draws onto the same facets.</p>
 
 
 

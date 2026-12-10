@@ -1562,13 +1562,13 @@ rejects <code>captures</code></p>
 
     <div class="doc doc-contents ">
 
-        <p>return the manager of the sensor hardware and software contexts that run <code>spec</code>.</p>
+        <p>return the manager that opens the sensor resources for <code>spec</code>.</p>
 <p>On entry, the source, peripherals, sink, calibration file, and log file open
-concurrently for the <code>sweep</code> of the action runner built from <code>spec</code>, and the
-compute warmup runs in the calling thread; the manager yields the open
-<code>Resources</code> and closes every resource on exit. The hooks of the runs are set
-with <code>ConnectionManager.set_callbacks</code> before entry; an exception from a hook
-ends the run. Progress is logged at INFO on the <code>sweep</code> logger.</p>
+concurrently for the <code>sweep</code> of the action runner built from <code>spec</code>, while the
+compute warmup runs in the calling thread. The manager yields the open
+<code>Resources</code> and closes the source, the peripherals, and the sink on exit. The
+caller sets the hooks with <code>ConnectionManager.set_callbacks</code> before entry.
+Entry logs on the <code>sweep</code> logger at INFO when the resources start to open.</p>
 
 
 <p><span class="doc-section-title">Parameters:</span></p>
@@ -1578,7 +1578,7 @@ ends the run. Progress is logged at INFO on the <code>sweep</code> logger.</p>
               (<code><a class="autorefs autorefs-internal" title="            ActionSpec (striqt.sensor.specs.ActionSpec)" href="specs/#striqt.sensor.specs.ActionSpec">ActionSpec</a>[<span title="striqt.sensor.lib.typing.SS">SS</span>, <span title="striqt.sensor.lib.typing.SP">SP</span>, <span title="striqt.sensor.lib.typing.SA">SA</span>]</code>)
           –
           <div class="doc-md-description">
-            <p>the action spec</p>
+            <p>the action spec that selects the action runner and the sensor binding</p>
           </div>
         </li>
         <li class="doc-section-item field-body">
@@ -1588,9 +1588,10 @@ ends the run. Progress is logged at INFO on the <code>sweep</code> logger.</p>
 )
           –
           <div class="doc-md-description">
-            <p>the file from which <code>spec</code> was read, or None; on entry the
-process working directory becomes the directory of the file, and the
-<code>{spec_path}</code> path field is set</p>
+            <p>the file from which <code>spec</code> was read, the source of the
+<code>{spec_name}</code> and <code>{parent_name}</code> path fields and of the process
+working directory set on entry; None leaves the directory and those
+fields unset</p>
           </div>
         </li>
         <li class="doc-section-item field-body">
@@ -1627,8 +1628,8 @@ skip the compute warmup</p>
               <code><span title="ExceptionGroup">ExceptionGroup</span></code>
             –
           <div class="doc-md-description">
-            <p>on entry, if more than one resource fails to open; a single
-failure raises that exception</p>
+            <p>on entry, if more than one resource fails to open; when one
+resource fails, entry raises the exception from that resource</p>
           </div>
         </li>
     </ul>

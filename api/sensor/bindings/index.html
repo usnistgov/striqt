@@ -3729,7 +3729,7 @@ been called</p>
     <div class="doc doc-contents ">
 
         <p>the action spec type to bind; the default <code>specs.ActionSpec</code> selects
-<code>Schema.action</code></p>
+<code>Schema.action</code>, or <code>LegacySweep</code> when <code>Schema.action</code> is None</p>
 
     </div>
 
@@ -3938,9 +3938,8 @@ The <code>__module__</code> of the returned class is the module of the caller.</
     <div class="doc doc-contents ">
 
         <p>bind the implementation classes of a sensor to spec types under <code>key</code>.</p>
-<p>A sweep file with <code>sensor_binding</code> equal to <code>key</code> decodes to an instance of the
-tagged subclass when the binding is registered, and the tagged subclass of an
-unregistered binding is decoded only by explicit type.</p>
+<p><code>bind_sensor</code> creates a tagged subclass of the action spec type, with <code>key</code> as
+the tag in the <code>sensor_binding</code> field.</p>
 <p>The tagged subclass has 4 class attributes:</p>
 <ul>
 <li><code>sensor</code>: the <code>SensorBinding</code> with the tagged subclass as <code>sweep_spec_cls</code></li>
@@ -4039,12 +4038,38 @@ the caller</p>
               <code><span title="TypeError">TypeError</span></code>
             –
           <div class="doc-md-description">
-            <p>if <code>sensor</code> is not a <code>Sensor</code> or <code>schema</code> is not a <code>Schema</code>, if
-<code>register</code> is True and <code>key</code> is already registered, if
-<code>sensor</code> is not a <code>SensorBinding</code> and <code>sensor.sweep_spec_cls</code> and
-<code>schema.action</code> name different types, if the
-<code>check_schema</code> of the action spec type rejects <code>schema</code>, or if a field
-of <code>schema.analysis</code> is not a registered measurement</p>
+            <p>if <code>sensor</code> is not a <code>Sensor</code> or <code>schema</code> is not a <code>Schema</code></p>
+          </div>
+        </li>
+        <li class="doc-section-item field-body">
+              <code><span title="TypeError">TypeError</span></code>
+            –
+          <div class="doc-md-description">
+            <p>if <code>register</code> is True and <code>key</code> is already registered</p>
+          </div>
+        </li>
+        <li class="doc-section-item field-body">
+              <code><span title="TypeError">TypeError</span></code>
+            –
+          <div class="doc-md-description">
+            <p>if <code>sensor</code> is not a <code>SensorBinding</code>, <code>sensor.sweep_spec_cls</code> is
+not <code>specs.ActionSpec</code>, and <code>schema.action</code> is a type other than
+<code>sensor.sweep_spec_cls</code></p>
+          </div>
+        </li>
+        <li class="doc-section-item field-body">
+              <code><span title="TypeError">TypeError</span></code>
+            –
+          <div class="doc-md-description">
+            <p>if the <code>check_schema</code> of the action spec type rejects <code>schema</code></p>
+          </div>
+        </li>
+        <li class="doc-section-item field-body">
+              <code><span title="TypeError">TypeError</span></code>
+            –
+          <div class="doc-md-description">
+            <p>if the spec type of a field in <code>schema.analysis</code> has no
+registered measurement</p>
           </div>
         </li>
     </ul>

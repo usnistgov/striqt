@@ -1560,10 +1560,7 @@
 
 
 
-        <p>a sink that discards the analyzed dataset of each acquisition.</p>
-<p><code>append</code> counts the acquisition and returns <code>capture_result</code> unchanged, and
-nothing is written. <code>flush</code> logs the acquisition count on the <code>sink</code> logger at
-INFO.</p>
+        <p>a sink that discards the dataset analyzed from each acquisition</p>
 
 
 
@@ -1585,6 +1582,46 @@ INFO.</p>
 
 
 
+
+<div class="doc doc-object doc-function">
+
+
+<h4 id="striqt.sensor.sinks.NoSink.flush" class="doc doc-heading">
+<code class="doc-symbol doc-symbol-heading doc-symbol-method"></code>            <span class="doc doc-object-name doc-function-name">flush</span>
+
+
+<a href="#striqt.sensor.sinks.NoSink.flush" class="headerlink" title="Permanent link">&para;</a></h4>
+<div class="doc-signature highlight"><pre><span></span><code><a id="__codelineno-0-1" name="__codelineno-0-1" href="#__codelineno-0-1"></a><span class="nf">flush</span><span class="p">()</span>
+</code></pre></div>
+
+    <div class="doc doc-contents ">
+
+        <p>log the acquisition count on the <code>sink</code> logger at INFO</p>
+
+
+    </div>
+
+</div>
+
+<div class="doc doc-object doc-function">
+
+
+<h4 id="striqt.sensor.sinks.NoSink.append" class="doc doc-heading">
+<code class="doc-symbol doc-symbol-heading doc-symbol-method"></code>            <span class="doc doc-object-name doc-function-name">append</span>
+
+
+<a href="#striqt.sensor.sinks.NoSink.append" class="headerlink" title="Permanent link">&para;</a></h4>
+<div class="doc-signature highlight"><pre><span></span><code><a id="__codelineno-0-1" name="__codelineno-0-1" href="#__codelineno-0-1"></a><span class="nf">append</span><span class="p">(</span><span class="n">capture_result</span><span class="p">)</span> <span class="o">-&gt;</span> <span class="n"><span title="striqt.sensor.lib.compute.DelayedDataset">DelayedDataset</span></span>
+</code></pre></div>
+
+    <div class="doc doc-contents ">
+
+        <p>count the acquisition and return <code>capture_result</code> unchanged</p>
+
+
+    </div>
+
+</div>
 
 
 
@@ -1878,10 +1915,25 @@ acquisition order.</p>
 
 
 
-        <p>append the spectrogram of each acquisition along the spectrogram time axis.</p>
-<p>The acquisitions of one write batch share one <code>capture</code> index, and each batch is
-appended along <code>capture</code>. A batch holds at least <code>batch_size</code> acquisitions,
-counting each burst segment. The store is written without compression.</p>
+        <p>append the spectrogram from each acquisition along the spectrogram time axis.</p>
+<p>Each write batch is appended along <code>capture</code> as the <code>capture</code> entries of the
+first acquisition in the batch. The store is written without compression.</p>
+
+
+<p><span class="doc-section-title">Parameters:</span></p>
+    <ul>
+        <li class="doc-section-item field-body">
+            <b><code>batch_size</code></b>
+              (<code><span title="int">int</span> | None</code>, default:
+                  <code>None</code>
+)
+          –
+          <div class="doc-md-description">
+            <p>the least number of burst segments in a write batch; None
+selects <code>sweep_spec.sink.batched_write_count</code></p>
+          </div>
+        </li>
+    </ul>
 
 
 <p><span class="doc-section-title">Raises:</span></p>
@@ -1890,8 +1942,8 @@ counting each burst segment. The store is written without compression.</p>
               <code><span title="ValueError">ValueError</span></code>
             –
           <div class="doc-md-description">
-            <p>if <code>sweep_spec.analysis</code> has no <code>spectrogram</code>, or if the sink
-writes a <code>.zarr.zip</code> file</p>
+            <p>if <code>sweep_spec.analysis</code> has no <code>spectrogram</code>, or if the store
+path of <code>sweep_spec.sink</code> names a <code>.zarr.zip</code> file</p>
           </div>
         </li>
     </ul>
