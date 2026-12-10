@@ -114,9 +114,9 @@ def lazy_import(module_name: str, package: str | None = None) -> ModuleType:
         sys.modules[module_name] = module
         spec.loader.exec_module(module)
 
-        # the import system binds a submodule onto its parent package; find_spec
-        # plus module_from_spec does not, and later `import a.b` statements return
-        # the sys.modules entry without binding it either
+        # the import system binds a submodule onto its parent package, but find_spec
+        # plus module_from_spec does not. A later `import a.b` statement returns the
+        # sys.modules entry without binding it either
         parent, _, child = module_name.rpartition('.')
         if parent and parent in sys.modules:
             setattr(sys.modules[parent], child, module)

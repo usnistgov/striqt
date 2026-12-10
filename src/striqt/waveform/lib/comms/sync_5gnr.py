@@ -1,7 +1,11 @@
 """5G NR synchronization against the synchronization signal block (SSB).
 
-The PSS and SSS sequences follow 3GPP TS 38.211 §7.4.2, and the SSB symbol positions
-follow the cell search cases of TS 38.213 §4.1.
+The PSS and SSS sequences follow the 5G NR definitions (3GPP TS 38.211 §7.4.2). The
+SSB symbol positions follow the cell search cases (3GPP TS 38.213 §4.1).
+
+References:
+    3GPP TS 38.211, "NR; Physical channels and modulation".
+    3GPP TS 38.213, "NR; Physical layer procedures for control".
 """
 
 from __future__ import annotations as __
@@ -616,13 +620,12 @@ def get_5g_ssb_spans(
     """return the baseband span of each synchronization block of `iq`.
 
     A synchronization block begins every ``params.frames_per_sync`` frames of
-    ``params.frame_size`` samples at ``params.sample_rate``, and a span is the first
-    ``params.corr_size`` samples of a block. Each span is cut from `iq` with `margin`
-    input samples at each end, shifted by `frequency_offset` and resampled by FFT to
-    ``params.sample_rate``, and trimmed to ``params.corr_size``. The margin absorbs
-    the edge ringing of the FFT resampler. Where the record ends inside a margin, the
-    missing samples are zero. The frequency shift is a whole number of bins of
-    ``fs_in / (span + 2 * margin)``.
+    ``params.frame_size`` samples at ``params.sample_rate``. A span is the first
+    ``params.corr_size`` samples of a block. Each span is cut from `iq` with a margin
+    of input samples at each end, shifted by `frequency_offset` and resampled by FFT
+    to ``params.sample_rate``, and trimmed to ``params.corr_size`` samples. The
+    samples of a margin that lie outside `iq` are zero. The frequency shift is
+    rounded to a whole number of DFT bins of the span with both margins.
 
     Args:
         iq: the waveform of shape ``(port, sample)`` at `fs_in`
@@ -631,10 +634,11 @@ def get_5g_ssb_spans(
         fs_in: the sample rate (in S/s) of `iq`
         frequency_offset: the offset (in Hz) of the SSB center from the center of `iq`
         delay: the time (in s) into `iq` at which the first block begins
-        max_block_count: the number of blocks kept from `delay`; None keeps every
-            block that begins in `iq`
-        margin: the input samples kept at each end of a span before the trim; None
-            selects one slot, rounded up to a whole number of output samples
+        max_block_count: the upper bound on the number of blocks returned, counted
+            from `delay`; None keeps every block that begins in `iq`
+        margin: the input samples kept at each end of a span before the trim, rounded
+            up to an even count that is a whole number of output samples; None
+            selects the duration of one slot
 
     Returns:
         the spans of shape ``(port, sync block, corr_size)`` in the dtype and array

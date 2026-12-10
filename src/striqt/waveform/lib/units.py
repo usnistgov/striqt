@@ -214,21 +214,22 @@ def si_prefix(
     *,
     places: Union[int, None] = None,
 ) -> SIPrefix:
-    """return one SI prefix for every value of `values` in `units`.
+    """return the SI prefix shared by the values of `values` in `units`.
 
-    The prefix is that of the largest finite nonzero magnitude, with a mantissa that
-    rounds to 1000 under `places` carried to the next prefix. With two or more
-    distinct magnitudes, the prefix is lowered to that of the step between the
-    closest pair, by at most one prefix. Thus 3.7 and 3.75 GHz read as 3700 and
-    3750 MHz, and every mantissa stays below 10⁶. Units that are not `is_prefixable`,
-    and values with no finite nonzero magnitude, give the exponent 0.
+    The prefix is that of the largest finite nonzero magnitude. Where the mantissa of
+    that magnitude rounds to 1000 under `places`, the next larger prefix is selected.
+    With 2 or more distinct magnitudes, the prefix is lowered to that of the step
+    between the closest pair, by at most one prefix, so every mantissa stays below
+    10⁶. For example, 3.7 and 3.75 GHz are written as 3700 and 3750 MHz. Units that
+    are not `is_prefixable`, or `values` with no finite nonzero value, give the
+    exponent 0.
 
     Args:
         values: one value, or the values to share the prefix; zero, NaN, and
             infinite values are ignored
-        units: the units string of the values, or None for a bare number
-        places: the decimal places the mantissas are shown with, or None for the
-            shortest representation
+        units: the units string of the values; None selects the exponent 0
+        places: the number of decimal places in the displayed mantissas; None selects
+            the ``'g'`` format of 6 significant digits
 
     Returns:
         the `SIPrefix` with an exponent in the range of `PREFIXES`

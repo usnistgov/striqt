@@ -333,7 +333,7 @@ def oafilter(
         # the padded array is a fresh allocation
         overwrite_x = True
 
-    # the ENBW is in bins of fs / nfft_out, and the passband edges are in Hz
+    # the ENBW is in bins of fs / nfft_out, but the passband edges are in Hz
     enbw_bins = equivalent_noise_bandwidth(window, nfft_out, fftbins=False)
     guard = float(enbw_bins) * fs / nfft_out
 
