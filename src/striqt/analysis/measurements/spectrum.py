@@ -346,7 +346,9 @@ def spectrogram_level_tolerance(
     if sizing.frequency_bin_averaging is not None:
         power_rms = sw.arrays.accum_rms(np.float32, sizing.frequency_bin_averaging)
         bins //= sizing.frequency_bin_averaging
-    # the frequency bins are the contiguous axis, and the window axis is strided
+    # `accum_rms` models a sum along a contiguous axis and `accum_rtol` a sum along a
+    # strided axis. The DFT bins are the contiguous axis of the spectrogram, while the
+    # DFT windows are a strided axis
     if sizing.time_bin_averaging is not None:
         power_rtol += sw.arrays.accum_rtol(np.float32, sizing.time_bin_averaging)
         n_windows //= sizing.time_bin_averaging

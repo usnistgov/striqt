@@ -415,8 +415,8 @@ class AnalysisInfo:
 class Registry:
     """the measurements, coordinate factories, and signal triggers registered in a process.
 
-    The containers are modified in place, and the module-level instance is never
-    replaced.
+    Registration modifies the containers of the module-level instance in place, and
+    does not replace the instance.
     """
 
     measurements: dict[type[specs.Analysis], AnalysisInfo] = dataclasses.field(
