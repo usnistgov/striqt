@@ -6,6 +6,7 @@
         "hooks": [
           {
             "type": "command",
+            "if": "Bash(git *)",
             "command": "python3 \"$CLAUDE_PROJECT_DIR/tests/prose_gate.py\"",
             "timeout": 900,
             "statusMessage": "Checking code prose against AGENTS.md"
