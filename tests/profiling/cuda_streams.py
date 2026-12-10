@@ -23,8 +23,9 @@ Reading the output:
     acquisition only below 1. ``pool MB`` is the high-water mark of the cupy memory
     pool during one further evaluation above the bytes in use before it, with the
     input buffer already allocated. The pool is kept between repetitions, as
-    production keeps the pool under ``block_each``. The breakdown table is the `stopwatch`
-    time of each measurement, averaged over the timed repetitions. The time of a
+    production keeps the pool under ``block_each``. The breakdown table is the `stage`
+    time of each measurement, averaged over the timed repetitions; the indented
+    ``analysis`` row is the whole evaluation. The time of a
     conditioning stage is counted in the first measurement that selects the stage,
     and the stages are also listed indented.
 """
@@ -39,12 +40,10 @@ from typing import Any
 from profiling_tools import (
     CAPTURE,
     Setup,
-    attach_stopwatch_collector,
     build_raw,
     build_setup,
     device_synchronize,
     measurement_names,
-    nvtx_range,
     peak_pool_bytes,
     select_backend,
     time_call,
@@ -65,7 +64,7 @@ def evaluate(raw: ss.specs.AcquiredIQ, setup: Setup) -> dict[str, Any]:
         raw, signal_trigger=setup.trigger, overwrite_x=True
     )
     options = sa.EvaluationOptions(as_xarray='delayed', block_each=True)
-    with register.cache_context(setup.capture, None), nvtx_range('analysis'):
+    with register.cache_context(setup.capture, None), sa.util.stage('analysis'):
         results = sa.analyze_by_spec(iq, setup.analysis, setup.capture, options)
     device_synchronize()
     return dict(results)
@@ -85,7 +84,7 @@ def report(
 def report_breakdown(
     times: dict[str, float], repeat: int, measurements: list[str]
 ) -> None:
-    """print the `stopwatch` time of each block, with the share among the measurements.
+    """print the `stage` time of each block, with the share among the measurements.
 
     A conditioning stage (``resampling filter``, ``analysis filter``) is nested in
     the measurement that first selected the stage, and is listed indented with no
@@ -126,11 +125,13 @@ def main() -> None:
     raw = build_raw(setup, xp)
     print(f'  buffer: {raw.x.shape} complex64, {raw.x.nbytes / 2**20:.0f} MB')
 
-    collector = attach_stopwatch_collector()
+    sa.util.enable_nvtx(args.backend == 'cupy')
     for _ in range(args.warmup):
         evaluate(raw, setup)
     peak = peak_pool_bytes(lambda: evaluate(raw, setup))
 
+    collector = sa.util.collector
+    collector.drain()
     collector.enabled = True
     walls = []
     for _ in range(args.repeat):
@@ -138,10 +139,11 @@ def main() -> None:
         walls.append(wall)
         print(f'evaluation: {wall:.3f} s', flush=True)
     collector.enabled = False
+    times = sa.util.summarize(collector.drain())
 
     report(walls, peak, args.duration, xp)
-    if collector.times:
-        report_breakdown(collector.times, args.repeat, names)
+    if times:
+        report_breakdown(times, args.repeat, names)
 
 
 if __name__ == '__main__':

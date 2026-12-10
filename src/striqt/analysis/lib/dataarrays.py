@@ -654,7 +654,7 @@ def evaluate_by_spec(
     for name in spec_dict:
         meas = register.registry.measurements[type(getattr(spec, name))]
 
-        with util.stopwatch(name, 'analysis'):
+        with util.stage(name):
             func_kws = spec_dict[name]
             if not func_kws:
                 continue
@@ -684,7 +684,7 @@ def package_analysis(
     expand_dims=None,
 ) -> xr.Dataset:
     # materialize as xarrays
-    with util.stopwatch('package dataset'):
+    with util.stage('package dataset'):
         xarrays = {}
         for name, res in results.items():
             assert isinstance(res, DelayedDataArray)

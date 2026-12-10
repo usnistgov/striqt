@@ -150,7 +150,7 @@ never mutated. A literal unit such as the ratio `'dB'` is left as written.
 
 Materialization to xarray is deferred so that the GPU can queue several measurements
 before anything is pulled back to the CPU. `evaluate_by_spec` runs every measurement
-in the `analysis:` block under a `stopwatch`. The cupy memory pool is not freed
+in the `analysis:` block under a `stage` named for the measurement. The cupy memory pool is not freed
 between captures. The pool reaches its high-water mark on the first capture and
 reuses the blocks after that.
 

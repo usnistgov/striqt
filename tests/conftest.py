@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import contextlib
 import dataclasses
 import importlib.util
 import os
@@ -896,6 +897,8 @@ HARDWARE_ENV = 'STRIQT_TEST_HARDWARE'
 
 
 def pytest_configure(config):
+    if benchmarks_enabled(config):
+        configure_benchmarks(config)
     # registered here rather than in pyproject.toml because pytest 8 ignores
     # [tool.pytest]
     config.addinivalue_line(
@@ -918,3 +921,180 @@ def pytest_collection_modifyitems(config, items):
     for item in items:
         if 'hardware' in item.keywords:
             item.add_marker(skip)
+
+
+# %% Profiling benchmarks
+
+PROFILING_DIR = Path(__file__).parent / 'profiling'
+PROFILES_KEY = pytest.StashKey[Path]()
+"""the directory of the profiles of this run, set when benchmarks are enabled"""
+
+
+def pytest_addoption(parser):
+    group = parser.getgroup('profiling', 'the benchmarks under tests/profiling')
+    group.addoption(
+        '--profile',
+        choices=('cprofile', 'trace', 'nsys'),
+        default=None,
+        help='profiler around each benchmark: cProfile through pytest-benchmark, '
+        'viztracer with one event per stage, or NVTX ranges inside '
+        'cudaProfilerStart/Stop for nsys',
+    )
+    group.addoption('--profile-backend', choices=('numpy', 'cupy'), default='numpy')
+    group.addoption(
+        '--profile-duration', type=float, default=0.1, help='capture duration (s)'
+    )
+    group.addoption(
+        '--profile-repeat', type=int, default=5, help='timed rounds per benchmark'
+    )
+    group.addoption(
+        '--profile-warmup', type=int, default=1, help='untimed rounds before timing'
+    )
+
+
+def benchmarks_enabled(config) -> bool:
+    return bool(config.getoption('benchmark_only', default=False))
+
+
+def pytest_ignore_collect(collection_path: Path, config):
+    """keep `tests/profiling` out of a run without --benchmark-only"""
+    if benchmarks_enabled(config):
+        return None
+    if PROFILING_DIR in (collection_path, *collection_path.parents):
+        return True
+    return None
+
+
+def configure_benchmarks(config) -> None:
+    """set the pytest-benchmark storage, autosave, and cProfile options for this host."""
+    # the plugin reads these in its own pytest_configure, which is trylast
+    import platform
+
+    results = PROFILING_DIR / 'results' / platform.node()
+    profiles = results / 'profiles'
+    config.stash[PROFILES_KEY] = profiles
+    from pytest_benchmark.utils import get_tag
+
+    opts = config.option
+    args = config.invocation_params.args
+    if not any(a.startswith('--benchmark-storage') for a in args):
+        opts.benchmark_storage = f'file://{results}'
+    if not opts.benchmark_autosave and not opts.benchmark_save:
+        opts.benchmark_autosave = get_tag()
+    if opts.profile == 'cprofile':
+        (profiles / 'cprofile').mkdir(parents=True, exist_ok=True)
+        opts.benchmark_cprofile = opts.benchmark_cprofile or 'cumtime'
+        if not opts.benchmark_cprofile_dump:
+            opts.benchmark_cprofile_dump = [str(profiles / 'cprofile' / 'profile')]
+
+
+if importlib.util.find_spec('pytest_benchmark') is not None:
+
+    def pytest_benchmark_update_machine_info(config, machine_info):
+        """add the array backend versions, the CUDA device, and the pixi environment"""
+        machine_info['numpy_version'] = np.__version__
+        machine_info['pixi_env'] = os.environ.get('PIXI_ENVIRONMENT_NAME')
+        machine_info['striqt_block_each'] = os.environ.get('STRIQT_BLOCK_EACH')
+        machine_info['profile_backend'] = config.getoption('profile_backend')
+        machine_info['cupy_version'] = None
+        machine_info['cuda_device'] = None
+        if importlib.util.find_spec('cupy') is None:
+            return
+        import cupy
+
+        machine_info['cupy_version'] = cupy.__version__
+        try:
+            props = cupy.cuda.runtime.getDeviceProperties(0)
+        except Exception:
+            return
+        machine_info['cuda_device'] = props['name'].decode()
+
+
+def _profile_slug(nodeid: str) -> str:
+    import re
+
+    return re.sub(r'[^\w.-]+', '_', nodeid)
+
+
+@contextlib.contextmanager
+def profile_context(request, mode: str | None):
+    """run the body under the `--profile` mode `mode`.
+
+    ``nsys`` enables NVTX ranges on the stages and brackets the body with
+    cudaProfilerStart/Stop; ``trace`` runs a viztracer in log-sparse mode with the
+    stage events and saves one JSON per test under the profiles directory;
+    ``cprofile`` and None do nothing here.
+    """
+    import striqt.analysis as sa
+
+    if mode == 'nsys':
+        profiler = pytest.importorskip('cupyx.profiler')
+        sa.util.enable_nvtx(True)
+        try:
+            with profiler.profile():
+                yield
+        finally:
+            sa.util.enable_nvtx(False)
+    elif mode == 'trace':
+        viztracer = pytest.importorskip('viztracer')
+        path = request.config.stash[PROFILES_KEY] / 'trace'
+        path.mkdir(parents=True, exist_ok=True)
+        path = path / (_profile_slug(request.node.nodeid) + '.json')
+        tracer = viztracer.VizTracer(log_sparse=True, output_file=str(path), verbose=0)
+        tracer.start()
+        sa.util.set_tracer(tracer)
+        try:
+            yield
+        finally:
+            sa.util.set_tracer(None)
+            tracer.stop()
+            tracer.save()
+    else:
+        yield
+
+
+@pytest.fixture
+def profiled_benchmark(request, benchmark):
+    """return a runner that times a callable with `benchmark.pedantic` under the
+    ``--profile`` mode and records the stage and device metrics.
+
+    The runner takes ``func`` and an optional ``setup`` run before each round. The
+    rounds and warmup come from ``--profile-repeat`` and ``--profile-warmup``. After
+    the timed rounds, one more call records the total time of each `stage` as
+    ``extra_info['stage_s']``, the CUDA-event time as ``extra_info['device_ms']``,
+    the cupy pool high-water mark as ``extra_info['pool_peak_bytes']``, and the
+    resident set as ``extra_info['rss_bytes']``.
+    """
+    import profiling_tools as pt
+
+    import striqt.analysis as sa
+
+    opts = request.config.option
+
+    def run(func, *, setup=None):
+        with profile_context(request, opts.profile):
+            result = benchmark.pedantic(
+                func,
+                setup=setup,
+                rounds=opts.profile_repeat,
+                warmup_rounds=opts.profile_warmup,
+                iterations=1,
+            )
+        if setup is not None:
+            setup()
+        with sa.util.collector.collecting():
+            sa.util.collector.drain()
+            _, device_s, _ = pt.time_call(func)
+            records = sa.util.collector.drain()
+        if setup is not None:
+            setup()
+        pool_peak = pt.peak_pool_bytes(func)
+        benchmark.extra_info.update(
+            stage_s=sa.util.summarize(records),
+            device_ms=device_s * 1e3,
+            pool_peak_bytes=pool_peak,
+            rss_bytes=pt.rss_bytes(),
+        )
+        return result
+
+    return run

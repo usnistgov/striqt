@@ -19,7 +19,6 @@ system libstdc++ is preloaded (``LD_PRELOAD=/usr/lib/aarch64-linux-gnu/libstdc++
 
 from __future__ import annotations
 
-import contextlib
 import dataclasses
 import logging
 import math
@@ -28,7 +27,7 @@ import resource
 import statistics
 import sys
 import time
-from collections.abc import Callable, Generator
+from collections.abc import Callable
 from fractions import Fraction
 from types import ModuleType
 from typing import Any, cast
@@ -158,7 +157,7 @@ def select_backend(name: str) -> tuple[ModuleType, str]:
     """
     global cp
     if name == 'cupy':
-        import cupy  # ty: ignore[unresolved-import]
+        import cupy  # ty: ignore[import-not-found]
 
         cp = cupy
         sw.arrays.configure_cupy()
@@ -187,6 +186,12 @@ def device_synchronize() -> None:
     """block until the device is idle; nothing on numpy."""
     if cp is not None:
         cp.cuda.Device().synchronize()
+
+
+def sync_perf_counter() -> float:
+    """return `time.perf_counter` after the device is idle; the benchmark timer on cupy."""
+    device_synchronize()
+    return time.perf_counter()
 
 
 def time_call(func: Callable[[], Any]) -> tuple[float, float, Any]:
@@ -292,53 +297,34 @@ def rss_bytes() -> int:
         return usage if sys.platform == 'darwin' else usage * 1024
 
 
-@contextlib.contextmanager
-def nvtx_range(name: str) -> Generator[None, None, None]:
-    """mark the enclosed block as an NVTX range named `name` for ``nsys``; nothing
-    without cupy or without NVTX."""
-    nvtx: Any = getattr(cp.cuda, 'nvtx', None) if cp is not None else None
-    pushed = False
-    if nvtx is not None:
-        try:
-            nvtx.RangePush(name)
-            pushed = True
-        except (RuntimeError, AttributeError):
-            pushed = False
-    try:
-        yield
-    finally:
-        if pushed:
-            nvtx.RangePop()
-
-
-class StopwatchCollector(logging.Handler):
-    """a logging handler that sums the `stopwatch` time of each named block while
-    `enabled` is True"""
+class StageTimesCollector(logging.Handler):
+    """a logging handler that sums the ``stage_s`` field of each per-capture timing
+    record of `iterate_captures` while `enabled` is True"""
 
     def __init__(self) -> None:
-        super().__init__(level=sa.util.PERFORMANCE_DETAIL)
+        super().__init__(level=sa.util.PERFORMANCE_INFO)
         self.times: dict[str, float] = {}
-        """the summed time (in s) of each block, by `stopwatch` name"""
+        """the summed time (in s) of each stage, by name"""
         self.enabled = False
         """False drops every record"""
 
     def emit(self, record: logging.LogRecord) -> None:
-        # `stopwatch` passes the timing dict as the message argument of the record
-        fields: dict[str, Any] = (
-            record.args if isinstance(record.args, dict) else vars(record)
-        )
-        name = fields.get('stopwatch_name')
-        if not self.enabled or not isinstance(name, str):
+        if not self.enabled or not isinstance(record.args, dict):
             return
-        self.times[name] = self.times.get(name, 0.0) + float(fields['stopwatch_time'])
+        stage_s = record.args.get('stage_s')
+        if not isinstance(stage_s, dict):
+            return
+        for name, seconds in stage_s.items():
+            self.times[name] = self.times.get(name, 0.0) + float(seconds)
 
 
-def attach_stopwatch_collector() -> StopwatchCollector:
-    """return a `StopwatchCollector` added to the ``analysis`` logger, with the logger
-    level lowered to `PERFORMANCE_DETAIL`."""
-    collector = StopwatchCollector()
-    logger = sa.util.get_logger('analysis').logger
-    logger.setLevel(min(logger.level, sa.util.PERFORMANCE_DETAIL))
+def attach_stage_times_collector() -> StageTimesCollector:
+    """return a `StageTimesCollector` added to the ``sweep`` logger, with the logger
+    level lowered to `PERFORMANCE_INFO`; the level of the screen handler is unchanged.
+    """
+    collector = StageTimesCollector()
+    logger = sa.util.get_logger('sweep').logger
+    logger.setLevel(min(logger.level, sa.util.PERFORMANCE_INFO))
     logger.addHandler(collector)
     return collector
 

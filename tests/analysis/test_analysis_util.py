@@ -1,13 +1,18 @@
-"""striqt.analysis.lib.util: logging adapters, stopwatch, compute lock, and small
-helpers."""
+"""striqt.analysis.lib.util: logging adapters, the stage marker and collector, compute
+lock, and small helpers
+"""
 
 from __future__ import annotations
 
 import contextlib
+import cProfile
+import importlib.util
 import io
 import logging
+import pstats
 import sys
 import threading
+import time
 
 import numpy as np
 import pytest
@@ -82,43 +87,137 @@ class TestShowMessages:
                 assert adapter.logger.level == logging.WARNING
 
 
-# %% stopwatch
-class TestStopwatch:
-    @pytest.fixture
-    def records(self, caplog):
-        caplog.set_level(util.PERFORMANCE_DETAIL, logger='striqt.analysis')
-        # caplog.records is re-created for the call phase, so the list is read at
-        # call time
-        return lambda: caplog.records
+# %% stage
+class TestStage:
+    @pytest.fixture(autouse=True)
+    def collecting(self):
+        util.collector.drain()
+        with util.collector.collecting():
+            yield
+        util.collector.drain()
 
-    def test_logs_elapsed_time(self, records):
-        with util.stopwatch('napping'):
+    def test_records_name_elapsed_and_thread(self):
+        with util.stage('napping'):
+            time.sleep(0.002)
+        (record,) = util.collector.drain()
+        assert record.name == 'napping'
+        assert record.elapsed >= 0.002
+        assert record.thread == threading.current_thread().name
+        assert record.capture_index is None
+
+    def test_disabled_collector_drops_the_record(self):
+        with util.collector.collecting(False), util.stage('x'):
             pass
+        assert util.collector.drain() == []
 
-        (record,) = records()
-        assert record.levelno == util.PERFORMANCE_INFO
-        assert record.capture_progress == 'control'
-
-    def test_below_threshold_is_demoted(self, records):
-        with util.stopwatch('quick', threshold=10):
+    def test_capture_index_follows_the_context_var(self):
+        token = util.capture_index_var.set(3)
+        try:
+            with util.stage('tagged'):
+                pass
+        finally:
+            util.capture_index_var.reset(token)
+        with util.stage('untagged'):
             pass
-        assert records()[-1].levelno == util.PERFORMANCE_DETAIL
+        records = util.collector.drain()
+        assert [r.capture_index for r in records] == [3, None]
 
-    def test_exception_is_logged_and_propagates(self, records):
-        with pytest.raises(ValueError, match='boom'), util.stopwatch('failing'):
+    def test_exception_propagates_and_is_recorded(self):
+        with pytest.raises(ValueError, match='boom'), util.stage('failing'):
             raise ValueError('boom')
-        record = records()[-1]
-        assert record.levelno == logging.ERROR
-        assert 'before exception boom' in record.getMessage()
+        (record,) = util.collector.drain()
+        assert record.name == 'failing'
 
-    def test_other_logger_suffix(self, caplog):
-        suffix = 'test-stopwatch-logger'
-        util.StriqtLogger(suffix)
-        caplog.set_level(util.PERFORMANCE_DETAIL, logger=f'striqt.{suffix}')
-        with util.stopwatch('x', logger_suffix=suffix, logger_level=logging.INFO):
+    def test_decorator_keeps_the_signature_and_names_the_frame(self):
+        @util.stage('decorated stage')
+        def add_one(x: int) -> int:
+            return x + 1
+
+        assert add_one(1) == 2
+        assert add_one.__name__ == 'add_one'
+        assert add_one.__code__.co_name == 'decorated stage'
+        (record,) = util.collector.drain()
+        assert record.name == 'decorated stage'
+
+    def test_decorator_frame_is_listed_by_cprofile(self):
+        @util.stage('profiled stage')
+        def work() -> None:
             pass
-        assert caplog.records[-1].name == f'striqt.{suffix}'
-        assert caplog.records[-1].levelno == logging.INFO
+
+        profiler = cProfile.Profile()
+        profiler.enable()
+        work()
+        profiler.disable()
+        names = {func for (_, _, func) in pstats.Stats(profiler).stats}
+        assert 'profiled stage' in names
+
+    def test_drain_by_capture_index_leaves_the_rest(self):
+        for index in (0, 1, 0):
+            token = util.capture_index_var.set(index)
+            try:
+                with util.stage(f'c{index}'):
+                    pass
+            finally:
+                util.capture_index_var.reset(token)
+        zeros = util.collector.drain(0)
+        assert [r.name for r in zeros] == ['c0', 'c0']
+        assert [r.name for r in util.collector.drain()] == ['c1']
+
+    def test_summarize_sums_duplicates_in_first_seen_order(self):
+        records = [
+            util.StageRecord('b', 0.0, 1.0, None, 't'),
+            util.StageRecord('a', 0.0, 2.0, None, 't'),
+            util.StageRecord('b', 0.0, 3.0, None, 't'),
+        ]
+        assert util.summarize(records) == {'b': 4.0, 'a': 2.0}
+
+    def test_log_level_emits_one_record_with_the_elapsed_field(self, caplog):
+        caplog.set_level(util.PERFORMANCE_INFO, logger='striqt.analysis')
+        with util.stage('logged', log_level=util.PERFORMANCE_INFO):
+            pass
+        (record,) = caplog.records
+        assert record.levelno == util.PERFORMANCE_INFO
+        assert record.args['stage_name'] == 'logged'
+        assert record.args['stage_time'] >= 0
+
+    def test_no_log_without_log_level_or_after_exception(self, caplog):
+        caplog.set_level(util.PERFORMANCE_DETAIL, logger='striqt.analysis')
+        with util.stage('silent'):
+            pass
+        with (
+            pytest.raises(ValueError),
+            util.stage('failing', log_level=util.PERFORMANCE_INFO),
+        ):
+            raise ValueError
+        assert caplog.records == []
+
+    def test_tracer_events_are_entered_and_exited(self):
+        events = []
+
+        class Tracer:
+            @contextlib.contextmanager
+            def log_event(self, name):
+                events.append(('enter', name))
+                try:
+                    yield
+                finally:
+                    events.append(('exit', name))
+
+        util.set_tracer(Tracer())
+        try:
+            with util.stage('traced'):
+                events.append(('body', 'traced'))
+        finally:
+            util.set_tracer(None)
+        assert events == [('enter', 'traced'), ('body', 'traced'), ('exit', 'traced')]
+
+    def test_enable_nvtx_reports_false_without_cupy(self):
+        if importlib.util.find_spec('cupy') is not None:
+            pytest.skip('cupy is installed')
+        try:
+            assert util.enable_nvtx(True) is False
+        finally:
+            util.enable_nvtx(False)
 
 
 # %% compute_lock

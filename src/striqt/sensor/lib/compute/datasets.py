@@ -3,7 +3,6 @@
 from __future__ import annotations as __
 
 import dataclasses
-import logging
 from collections import defaultdict
 from collections.abc import Mapping
 from typing import Any, Literal
@@ -95,22 +94,12 @@ def from_delayed(dd: DelayedDataset) -> xr.Dataset:
         TypeError: if the peripheral read returned an object other than a dict
     """
 
-    with sa.util.stopwatch(
-        'package xarray',
-        'analysis',
-        threshold=10e-3,
-        logger_level=logging.DEBUG,
-    ):
+    with sa.util.stage('package xarray'):
         analysis = sa.dataarrays.package_analysis(
             dd.capture, dd.delayed, expand_dims=(CAPTURE_DIM,)
         )
 
-    with sa.util.stopwatch(
-        'build coords',
-        'analysis',
-        threshold=10e-3,
-        logger_level=logging.DEBUG,
-    ):
+    with sa.util.stage('build coords'):
         coords = build_capture_coords(
             dd.capture, dd.extra_coords, dd.config.sweep_spec.loops
         )
@@ -124,12 +113,7 @@ def from_delayed(dd: DelayedDataset) -> xr.Dataset:
 
     analysis.attrs.update(dd.config.extra_attrs)
 
-    with sa.util.stopwatch(
-        'add peripheral data',
-        'analysis',
-        threshold=10e-3,
-        logger_level=logging.DEBUG,
-    ):
+    with sa.util.stage('add peripheral data'):
         extra_data = resolve_extra_data(dd)
         if extra_data:
             analysis = analysis.assign(

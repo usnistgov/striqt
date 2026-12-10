@@ -32,6 +32,7 @@ from synthetic_sources import (
     tone_sweep,
 )
 
+import striqt.analysis as sa
 import striqt.sensor as ss
 from striqt.sensor.lib import compute, util
 from striqt.sensor.lib.actions import core
@@ -553,6 +554,32 @@ def test_trigger_on_selects_the_members_that_run_the_trigger(
         assert np.array_equal(
             ds.iq_waveform.values, expected_corrected('single_tone', capture)
         )
+
+
+# %% iterate_captures: stage timing
+def test_one_stage_time_record_per_capture(caplog):
+    # records of captures that an earlier run never sank stay in the collector
+    sa.util.collector.drain()
+    sweep = tone_sweep(TONE_OFFSETS[:3])
+    with caplog.at_level(sa.util.PERFORMANCE_INFO, logger='striqt.sweep'):
+        datasets = run_in_memory(sweep)
+    records = [rec for rec in caplog.records if 'stage_s' in rec.args]
+    assert len(records) == len(datasets) == 3
+    assert [rec.args['capture_index'] for rec in records] == [0, 1, 2]
+    enabled = {name for name, kws in sweep.analysis.to_dict().items() if kws}
+    for rec in records:
+        stages = rec.args['stage_s']
+        assert {'arm', 'acquire', 'analyze'} | enabled <= set(stages)
+        assert all(s >= 0 for s in stages.values())
+    # `from_delayed` in `run_in_memory` records outside any capture context
+    left = [rec for rec in sa.util.collector.drain() if rec.capture_index is not None]
+    assert left == []
+
+
+def test_no_stage_time_record_below_performance_info(caplog):
+    with caplog.at_level(logging.INFO, logger='striqt.sweep'):
+        run_in_memory(tone_sweep(TONE_OFFSETS[:1]))
+    assert [rec for rec in caplog.records if 'stage_s' in rec.args] == []
 
 
 # %% AcquisitionIndexer

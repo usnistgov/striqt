@@ -33,10 +33,7 @@ if TYPE_CHECKING:
         AnalysisSelector,
         AnalyzedCallback,
         CachedCallback,
-        P,
-        PassThroughWrapper,
         PromptCallback,
-        R,
         SourceOpenCallback,
         SweepCallbacksKws,
     )
@@ -156,9 +153,9 @@ def prompt_hook(resources: Resources[SS, SP, SC, SA, PS, PC]) -> PromptCallback:
     return callbacks.prompt
 
 
-def _timeit(desc: str = '') -> PassThroughWrapper[P, R]:
-    return sa.util.stopwatch(
-        desc, 'sweep', threshold=0.5, logger_level=util.logging.INFO
+def _timeit(desc: str = '') -> sa.util.stage:
+    return sa.util.stage(
+        desc, log_level=sa.util.PERFORMANCE_INFO, logger_suffix='sweep'
     )
 
 
@@ -166,7 +163,9 @@ def _open_sink(
     runner: ActionRunner[Any, SS, SP, SC, SA, PS, PC],
     format_path: specs.paths.PathFormatter | None = None,
 ) -> SinkBase[SC]:
-    with sa.util.stopwatch('open sink', 'sweep', 0.5, util.logging.INFO):
+    with sa.util.stage(
+        'open sink', log_level=sa.util.PERFORMANCE_INFO, logger_suffix='sweep'
+    ):
         return runner.open_sink(format_path)
 
 
@@ -364,7 +363,7 @@ def open_resources(
     return ConnectionManager(spec, spec_path, test_only=test_only)
 
 
-@sa.util.stopwatch('open resources', 'sweep', 1.0, sa.util.INFO)
+@sa.util.stage('open resources', log_level=sa.util.INFO, logger_suffix='sweep')
 def _open(conn: ConnectionManager[SS, SP, SC, SA, PS, PC]) -> None:
     """open every resource of `conn` into `conn._resources`, and close every opened one on a failure."""
 

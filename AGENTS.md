@@ -24,6 +24,8 @@ pixi run -e doc docs-api                                          # write docs/a
 pixi run -e doc docs-serve                                        # zensical preview on localhost:8000
 pixi run -e doc docs-deploy                                       # build, then push site/ to the nist-pages branch (docs/deploy.py)
 pixi run -e cupy pytest                                          # GPU path, Jetson only
+pixi run benchmark                                               # pytest-benchmark run of tests/profiling; results committed per host
+pixi run -e test315 pytest --benchmark-only --profile cprofile tests/profiling   # with a .prof per benchmark
 STRIQT_CACHE_DIR=$(mktemp -d) pixi run -e cupy python tests/profiling/pipeline_sync.py --buffers 2  # own disk caches
 ```
 

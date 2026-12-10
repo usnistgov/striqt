@@ -48,7 +48,7 @@ repository.
   and the `site*` sweep directories; the papers the cyclic-power and sync tests derive their
   expectations from are under `_training_material/papers/` (untracked; locate with a search).
 
-## Profiling scripts
+## Profiling scripts and benchmarks
 
 `tests/profiling/` holds the profiling scripts: `cuda_streams.py` (the per-measurement
 breakdown of one ADA capture), `pipeline_sync.py` (the sweep pipeline end to end, with a
@@ -64,11 +64,41 @@ tests/profiling/cuda_streams.py`; see the module docstring for the usage and how
 the output). The basenames share the `tests/` namespace, so a script imports a sibling
 by bare name (`from profiling_tools import CAPTURE`) and no name repeats elsewhere under
 `tests/`. The scripts pass `ruff check` with the rest of `tests/`. The 4 maintained
-scripts and `profiling_tools.py` carry full type hints, and `pixi run -e test315 ty check`
-over those files reports nothing. A script that reads or writes the window shelf runs with its own
-`STRIQT_CACHE_DIR` beside a test session. Each script runs end to end on `--backend
-numpy` (`--duration 0.02 --repeat 1`) as the local check; the cupy columns are verified
-on the Jetson.
+scripts, the benchmark modules, and `profiling_tools.py` carry full type hints, and `pixi
+run -e test315 ty check` over those files reports nothing. A script that reads or writes
+the window shelf runs with its own `STRIQT_CACHE_DIR` beside a test session. Each script
+runs end to end on `--backend numpy` (`--duration 0.02 --repeat 1`) as the local check;
+the cupy columns are verified on the Jetson.
+
+Stage timing comes from `striqt.analysis.util.stage`, the marker on every library
+stage. A script that calls the analysis directly (`cuda_streams.py`) enables
+`sa.util.collector` and summarizes the records it drains. A script that runs
+`iterate_captures` (`pipeline_sync.py`) reads the per-capture timing records instead,
+through `profiling_tools.attach_stage_times_collector`, because the pipeline drains the
+collector once per capture.
+
+The benchmark modules `test_profile_measurements.py` (the whole `analysis:` block and
+each measurement alone) and `test_profile_signal_path.py` (the stage table and the
+channel-power layers of `contiguity.py`) run only under `pytest --benchmark-only
+tests/profiling` (`pixi run benchmark`); the root conftest ignores the directory
+otherwise, so the regular suite never collects them. The options `--profile-backend
+numpy|cupy`, `--profile-duration`, `--profile-repeat`, and `--profile-warmup` mirror the
+script flags, and `profiled_benchmark` (root conftest) times each row with
+`benchmark.pedantic` under `--profile cprofile|trace|nsys`. Each run saves one
+pytest-benchmark JSON under `tests/profiling/results/<host>/<machine-id>/`, which is
+committed. The `extra_info` of a benchmark carries the stage totals (`stage_s`), the
+CUDA-event time (`device_ms`), the pool peak, and the resident set; `report_extra.py`
+prints them, since `pytest-benchmark compare` reads only the stats. `cprofile` dumps one
+`.prof` per benchmark under `results/<host>/profiles/cprofile/` from the profiled pass
+that pytest-benchmark runs outside the timed rounds; `trace` writes one viztracer JSON per
+benchmark under `profiles/trace/` with one event per stage, for Perfetto or Firefox
+Profiler (viztracer needs Python 3.10+); `nsys` emits the stages as NVTX ranges inside
+cudaProfilerStart/Stop, for `pixi run -e cupy profile-nsys` (`nsys stats --report
+nvtx_sum` sums per stage). `pixi run profile-sampling` runs the benchmarks under the
+Python 3.15 sampling profiler with gecko output; the profiler must be the parent process,
+so it is a task rather than a `--profile` mode. `results/*/profiles/` is ignored by git.
+The local check is `pixi run -e test315 pytest --benchmark-only --profile-duration 0.02
+--profile-repeat 1 tests/profiling`.
 
 ## Shared setup has one owner
 
@@ -153,7 +183,8 @@ does not recognize `pytest_generate_tests` parametrization).
 
 `[project.optional-dependencies].test` pins `pytest`, `hypothesis`, `pytest-subtests` (py39
 only; the fixture is core in pytest 9), `pytest-lazy-fixtures`, `pytest-cov`,
-`coverage[toml]`, `nptdms`. Do not add `pytest-regressions`, `pytest-cases`, `pytest-check` or
+`coverage[toml]`, `nptdms`; the `profile` extra adds `pytest-benchmark` and `viztracer` for
+`tests/profiling`. Do not add `pytest-regressions`, `pytest-cases`, `pytest-check` or
 `pytest-mock`: golden files would hide the derivation that makes a tolerance reviewable, and
 the other three duplicate `parametrize`, `subtests` and `monkeypatch`.
 

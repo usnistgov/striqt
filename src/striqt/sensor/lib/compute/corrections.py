@@ -261,11 +261,7 @@ def _resampled_stage(pp: Preprocessor) -> tuple[Array, int | None]:
         'axis': _TIME_AXIS,
     }
 
-    with sa.util.stopwatch(
-        'resampling filter',
-        threshold=capture.duration / 3,
-        logger_level=sa.util.PERFORMANCE_INFO,
-    ):
+    with sa.util.stage('resampling filter'):
         if not needs_resample(iq.resampler, capture):
             y, offs = _scale_only(iq, **resample_kws)
         elif USE_OARESAMPLE:
@@ -322,11 +318,7 @@ def _filtered_stage(pp: Preprocessor) -> Array:
         numtaps=FILTER_SIZE,
         xp=xp,
     )
-    with sa.util.stopwatch(
-        'analysis filter',
-        threshold=capture.duration / 3,
-        logger_level=sa.util.PERFORMANCE_INFO,
-    ):
+    with sa.util.stage('analysis filter'):
         z = sw.oaconvolve(y, h[xp.newaxis, :], 'same', axes=_TIME_AXIS)
     if offs is not None:
         z = sw.axis_slice(z, offs, None, axis=_TIME_AXIS)
