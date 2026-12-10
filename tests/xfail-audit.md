@@ -669,11 +669,6 @@ it was standing in for is enabled.
   coupled to that leak: it guards its own registration with
   `if 'site_single_tone' not in ss.lib.bindings.registry`.
 
-- **`tests/sensor/sweeps/outputs/` holds 2.0 GB of stale stores.** Gitignored, 662
-  entries, written by sweep tests that no longer exist; nothing writes there since
-  the 2026-09-18 refocus. `sweeps/air7101b.yaml:7` still names
-  `calibration: outputs/calibration.nc`, which is not among them.
-
 - **`fragments/captures/tone.yaml` sets an `adjust_analysis` key no measurement
   carries.** `frame_slots: null` at `:14` is not a field of any measurement in
   `fragments/analysis/quick.yaml`, so every `site-cpu` run logs an unused-key
