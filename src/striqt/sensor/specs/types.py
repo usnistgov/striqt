@@ -226,6 +226,13 @@ RxEnableDelay = Annotated[
         's',
     ),
 ]
+ShareStreamAcrossPorts = Annotated[
+    bool,
+    Meta(
+        'True opens one stream on every receiver port used by the captures of a '
+        'sweep; False opens the stream on the receiver ports of each capture'
+    ),
+]
 SharedRxLO = Annotated[
     bool,
     Meta(

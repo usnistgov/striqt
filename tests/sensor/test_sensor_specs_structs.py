@@ -512,6 +512,7 @@ def test_air_t_specs_declare_the_receiver_tweaks():
             rx_enable_delay=delay,
             transient_holdoff_time=2e-3,
             shared_internal_rx_lo=True,
+            share_stream_across_ports=True,
             dynamic_range=74,
             dynamic_range_bandwidth=100e6,
         )

@@ -12,6 +12,7 @@ import weakref
 from queue import Full
 from threading import Event
 
+import msgspec
 import numpy as np
 import pytest
 from conftest import FAKE_SOAPY_SPEC
@@ -905,6 +906,30 @@ class TestControllerAcquire:
         # -60 dBm through 50 dB of gain is -10 dBfs. Port 0 would be noise only.
         # The noise floor of the model biases the level 0.014 dB above the tone, so
         # the bound is that mismatch and not the sample fluctuation
+        assert iq.x.shape[0] == 1
+        assert dBfs(iq.x)[0] == pytest.approx(-10.0, abs=0.05)
+
+    def test_single_port_capture_streams_its_own_port_without_a_shared_stream(
+        self, fake_soapy, fake_soapy_ext
+    ):
+        fake_soapy.model.tones[1] = (1.505e9, -60.0)
+        source_cls = ss.specs.tweak_soapy(share_stream_across_ports=False)(
+            msgspec.defstruct(
+                'UnsharedSource',
+                [],
+                bases=(fake_soapy_ext.FakeSoapySourceSpec,),
+                kw_only=True,
+                frozen=True,
+            )
+        )
+        ctrl_cls = ss.lib.bindings.get_controller('fake_soapy')
+        with ctrl_cls.from_source_spec(source_cls(), rx_ports=(0, 1)) as ctrl:
+            streams = fake_soapy.devices[0].streams
+            for port in (1, 0, 1):
+                ctrl._arm_spec(soapy_capture(port=port, duration=1e-3))
+                iq = ctrl.acquire()
+                assert [s.channels for s in streams] == [(port,)]
+
         assert iq.x.shape[0] == 1
         assert dBfs(iq.x)[0] == pytest.approx(-10.0, abs=0.05)
 

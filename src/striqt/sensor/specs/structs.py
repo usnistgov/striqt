@@ -169,6 +169,7 @@ class SoapyTweaks(SourceTweaks, frozen=True, kw_only=True, forbid_unknown_fields
 
     rx_enable_delay: types.RxEnableDelay = 0.0
     shared_internal_rx_lo: types.SharedRxLO = False
+    share_stream_across_ports: types.ShareStreamAcrossPorts = False
 
 
 class Source(SpecBase, frozen=True, kw_only=True):

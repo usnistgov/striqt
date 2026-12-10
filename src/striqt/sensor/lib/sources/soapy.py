@@ -349,11 +349,18 @@ class RxStream:
 
     @sa.util.stopwatch('stream initialization', 'source')
     def setup(self, device: SoapySDR.Device, ports: specs.types.Port) -> None:
-        """open the stream on `ports`, or keep a stream opened on a superset of `ports`.
+        """open the stream for a capture on `ports`, or keep the open stream.
 
-        A stream opened without one of `ports` is closed, then a stream is opened on
-        the sorted union of the ports of the closed stream and `ports`. `read` fills
-        one buffer per entry of `ports`, in that order.
+        The open stream is kept or replaced by one of 2 rules, selected by the
+        `share_stream_across_ports` tweak of the source:
+
+        - True: a stream opened on a superset of `ports` is kept. Otherwise the
+          stream is closed, then a stream is opened on the sorted union of the ports
+          of the closed stream and `ports`.
+        - False: a stream opened on the same set of ports is kept. Otherwise the
+          stream is closed, then a stream is opened on the sorted `ports`.
+
+        `read` fills one buffer per entry of `ports`, in that order.
 
         Args:
             ports: the receiver ports of the armed capture, at least 1
@@ -366,14 +373,17 @@ class RxStream:
         if len(ports) == 0:
             raise ValueError('an RX stream requires at least one port')
 
+        share = self.source_spec.tweaks.share_stream_across_ports
         stream_ports = set(ports)
         if self.stream is not None:
-            if stream_ports <= set(self.ports):
+            open_ports = set(self.ports)
+            if stream_ports == open_ports or (share and stream_ports <= open_ports):
                 self.capture_ports = ports
                 return
-            # `setupStream` takes seconds on the AIR-T, so the ports of the closed
-            # stream are kept in the reopened stream
-            stream_ports |= set(self.ports)
+            if share:
+                # `setupStream` takes seconds on the AIR-T, so the ports of the
+                # closed stream are kept in the reopened stream
+                stream_ports |= open_ports
             self.close(device)
 
         self.ports = tuple(sorted(stream_ports))
@@ -719,7 +729,9 @@ class SoapySource(SourceBackend[SS, specs.SoapyCapture]):
         if self.spec.time_sync_at == 'open':
             self.sync_time(self.device)
 
-        if rx_ports:
+        # with `share_stream_across_ports` False, `arm` opens the stream on the
+        # receiver ports of each capture
+        if rx_ports and self.spec.tweaks.share_stream_across_ports:
             self.rx_stream.setup(self.device, rx_ports)
 
     def close(self):

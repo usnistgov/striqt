@@ -17,6 +17,7 @@ else:
     rx_enable_delay=0.35,
     transient_holdoff_time=2e-3,
     shared_internal_rx_lo=True,
+    share_stream_across_ports=True,
     dynamic_range=74,
     dynamic_range_bandwidth=100e6,
 )
@@ -31,6 +32,7 @@ class Air7101BSourceSpec(specs.SoapySource, kw_only=True, frozen=True):
     rx_enable_delay=0.35,
     transient_holdoff_time=2e-3,
     shared_internal_rx_lo=True,
+    share_stream_across_ports=True,
     dynamic_range=74,
     dynamic_range_bandwidth=100e6,
 )
@@ -45,6 +47,7 @@ class Air7201BSourceSpec(specs.SoapySource, kw_only=True, frozen=True):
     rx_enable_delay=1.4,
     transient_holdoff_time=2e-3,
     shared_internal_rx_lo=True,
+    share_stream_across_ports=True,
     dynamic_range=74,
     dynamic_range_bandwidth=100e6,
 )

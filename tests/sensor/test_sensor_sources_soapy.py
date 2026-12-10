@@ -317,11 +317,18 @@ def test_probe_soapy_info_with_a_channel_sensor(soapy_device):
 # %% RxStream (fake device)
 
 
+SHARED = {'share_stream_across_ports': True}
+
+
 def _stream(device, spec=None, **kws):
     """return an `RxStream` on `device` that is not yet set up"""
     if spec is None:
         spec = source_spec()
     return soapy.RxStream(spec, soapy.probe_soapy_info(device), **kws)
+
+
+def _shared_stream(device):
+    return _stream(device, source_spec(**SHARED))
 
 
 class TestRxStreamSetup:
@@ -354,11 +361,44 @@ class TestRxStreamSetup:
         soapy_stream.setup(soapy_device, ports=(0,))
         assert len(soapy_device.calls_named('setupStream')) == 1
 
-    @pytest.mark.parametrize('ports', [(1,), (0, 1)], ids=['other_port', 'more_ports'])
-    def test_setup_with_a_port_outside_the_stream_grows_the_stream(
-        self, soapy_device, soapy_stream, ports
+    @pytest.mark.parametrize(
+        'first, ports',
+        [((0,), (1,)), ((0,), (0, 1)), ((0, 1), (1,))],
+        ids=['other_port', 'more_ports', 'fewer_ports'],
+    )
+    def test_setup_with_another_port_set_replaces_the_stream(
+        self, soapy_device, first, ports
     ):
-        soapy_stream.setup(soapy_device, ports=ports)
+        stream = _stream(soapy_device)
+        stream.setup(soapy_device, ports=first)
+        stream.enable(soapy_device, True)
+        stream.setup(soapy_device, ports=ports)
+
+        assert call_names(soapy_device, 'setupStream', 'closeStream') == [
+            'setupStream',
+            'closeStream',
+            'setupStream',
+        ]
+        assert [s.channels for s in soapy_device.streams] == [ports]
+        assert stream.ports == stream.capture_ports == ports
+        assert not stream.is_enabled
+
+    def test_setup_with_reordered_ports_keeps_the_stream(self, soapy_device):
+        stream = _stream(soapy_device)
+        stream.setup(soapy_device, ports=(0, 1))
+        stream.setup(soapy_device, ports=(1, 0))
+
+        assert call_names(soapy_device, 'setupStream', 'closeStream') == ['setupStream']
+        assert stream.ports == (0, 1)
+        assert stream.capture_ports == (1, 0)
+
+    @pytest.mark.parametrize('ports', [(1,), (0, 1)], ids=['other_port', 'more_ports'])
+    def test_shared_stream_grows_for_a_port_outside_the_stream(
+        self, soapy_device, ports
+    ):
+        stream = _shared_stream(soapy_device)
+        stream.setup(soapy_device, ports=(0,))
+        stream.setup(soapy_device, ports=ports)
 
         assert call_names(soapy_device, 'setupStream', 'closeStream') == [
             'setupStream',
@@ -366,15 +406,14 @@ class TestRxStreamSetup:
             'setupStream',
         ]
         assert [s.channels for s in soapy_device.streams] == [(0, 1)]
-        assert soapy_stream.ports == (0, 1)
-        assert soapy_stream.capture_ports == ports
-        assert not soapy_stream.is_enabled
+        assert stream.ports == (0, 1)
+        assert stream.capture_ports == ports
 
     @pytest.mark.parametrize('ports', [(0,), (1,), (1, 0)], ids=['0', '1', 'reversed'])
-    def test_setup_with_ports_of_the_open_stream_keeps_the_stream(
+    def test_shared_stream_is_kept_for_ports_of_the_open_stream(
         self, soapy_device, ports
     ):
-        stream = _stream(soapy_device)
+        stream = _shared_stream(soapy_device)
         stream.setup(soapy_device, ports=(0, 1))
         stream.setup(soapy_device, ports=ports)
 
@@ -401,7 +440,7 @@ class TestRxStreamBuffers:
     def test_a_port_outside_the_capture_reads_into_a_reused_scratch_buffer(
         self, soapy_device, ports
     ):
-        stream = _stream(soapy_device)
+        stream = _shared_stream(soapy_device)
         stream.setup(soapy_device, ports=(0, 1))
         stream.setup(soapy_device, ports=ports)
         buffer = np.zeros(16, dtype='float32')
@@ -621,7 +660,8 @@ class TestHardwareTimeSync:
 
 
 def _source(**spec_kws):
-    return soapy.SoapySource(source_spec(rx_enable_delay=0.35, **spec_kws))
+    kws = {'rx_enable_delay': 0.35, **SHARED, **spec_kws}
+    return soapy.SoapySource(source_spec(**kws))
 
 
 class TestSoapySourceOpen:
@@ -685,6 +725,15 @@ class TestSoapySourceSetup:
         expected = tuple(sorted(rx_ports))
         assert source.rx_stream.ports == expected
         assert [s.channels for s in fake_soapy.devices[0].streams] == [expected]
+
+    def test_initial_ports_open_no_stream_without_a_shared_stream(self, fake_soapy):
+        source = _source(share_stream_across_ports=False)
+        source.setup(rx_ports=(0, 1))
+        device = fake_soapy.devices[0]
+        assert device.streams == []
+
+        source.arm(soapy_capture(port=1))
+        assert [s.channels for s in device.streams] == [(1,)]
 
 
 class TestSoapySourceArm:
@@ -799,6 +848,25 @@ class TestSoapySourceArm:
 
         device = fake_soapy.devices[0]
         assert call_names(device, 'setupStream', 'closeStream') == ['setupStream']
+
+    def test_alternating_ports_reopen_a_stream_that_is_not_shared(self, fake_soapy):
+        source = _source(share_stream_across_ports=False)
+        source.setup(rx_ports=(0, 1))
+        device = fake_soapy.devices[0]
+        for port in (0, 1, 0, 1):
+            source.arm(soapy_capture(port=port))
+            assert [s.channels for s in device.streams] == [(port,)]
+
+        assert call_names(device, 'setupStream', 'closeStream') == [
+            'setupStream',
+            'closeStream',
+            'setupStream',
+            'closeStream',
+            'setupStream',
+            'closeStream',
+            'setupStream',
+        ]
+        assert source.rx_stream._scratch is None
 
 
 class TestSoapySourceDisarm:

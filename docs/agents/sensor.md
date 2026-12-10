@@ -70,8 +70,8 @@ acquisitions of one pass; `expand_bursts` repeats each capture `burst` times.
 The properties of a radio that are fixed for a source class are in `Source.tweaks`, a
 class-level `specs.SourceTweaks` struct: `transient_holdoff_time`, `dynamic_range`,
 and `dynamic_range_bandwidth`.
-`SoapySource.tweaks` is a `specs.SoapyTweaks`, which adds `rx_enable_delay` and
-`shared_internal_rx_lo`. The tweaks are not spec fields, so a sweep file does not set
+`SoapySource.tweaks` is a `specs.SoapyTweaks`, which adds `rx_enable_delay`,
+`shared_internal_rx_lo`, and `share_stream_across_ports`. The tweaks are not spec fields, so a sweep file does not set
 them, and the source code reads `source_spec.tweaks.<name>`. `transport_dtype` is not a
 tweak: it is a field of `SoapySource` that a sweep file may set to `'int16'` or
 `'float32'`, and a class value on the other source specs. A
@@ -99,14 +99,21 @@ frequency and the conjugate flag from the same functions. `validate_sweep` runs 
 `adjust_captures` block. The second pass passes `info=None`, because the device
 information is probed during the backend setup on another thread.
 
-One Soapy stream carries every port that a sweep uses, because `setupStream` takes
-about 6.5 s on an AIR7101B. `Controller.from_sweep_spec` opens the stream on the
-sorted union of the ports of the expanded captures. `RxStream.setup` keeps an open
-stream that carries the ports of the armed capture, and otherwise reopens the stream
-on the sorted union of its ports and the ports of the capture. The receive buffer has
-one row per capture port, in the order of `capture.port`. `RxStream.read` passes
-`readStream` the capture buffer for each port of the capture and a scratch buffer
-for any other port of the stream.
+The `share_stream_across_ports` tweak selects how the Soapy stream follows the ports
+of the captures. `Controller.from_sweep_spec` passes the sorted union of the ports of
+the expanded captures to the backend setup in both cases.
+
+- False (the default): `RxStream.setup` opens the stream on the ports of the armed
+  capture and reopens it when the set of ports changes, so the transport moves only
+  the ports of the capture. The stream is opened at the first `arm`.
+- True (the AIR-T specs, where `setupStream` takes about 6.5 s on an AIR7101B): the
+  stream is opened at setup on every port that the sweep uses and is not reopened.
+  For a controller without a sweep, the stream is reopened on the sorted union of
+  its ports and the ports of the capture when the capture has a port outside the
+  stream. `RxStream.read` passes `readStream` the capture buffer for each port of
+  the capture and a scratch buffer for any other port of the stream.
+
+The receive buffer has one row per capture port, in the order of `capture.port`.
 
 ## Actions and runners
 
