@@ -7,62 +7,13 @@ records, for each open one, why the failing test is believed to describe a real
 defect rather than a wrong expectation, and how much it matters to the way the
 library is actually used.
 
-Items are numbered in the order they were found: 1 to 41 on 2026-09-14 (branch
-`expand-waveform-tests`), 42 to 61 on 2026-09-15 and 16 from the SoapySDR and
-Y-factor calibration test build-out (branch `test-soapy-and-cals`, confirmed
-against the closed-form receiver model in `sweep_strategies` and the fake
-`SoapySDR` module, not on hardware), and 62 to 73 on 2026-09-16 from the value
-audit of the pre-existing tests, which inverted passing tests that had pinned
-defective behavior into xfails against the intended behavior (that audit's own
-write-up was retired on 2026-09-18 once its actions had all landed; its three
-remaining observations are in the list at the end of this file). Items 74 to 76
-were added on 2026-09-17 while writing the first direct tests of the
-`striqt.analysis` measurements, and all three were fixed on 2026-09-17 and 18.
-Items 77 to 89 were added on 2026-09-18 by the refocus of `tests/sensor/` on the
-sensor signal path (uniform time origin, conditioning stage values, buffers,
-controller, pipeline, sinks, file sources), which also fixed thirteen defects in
-the same change without giving them a number (listed under "Fixed on 2026-09-18
-without a ledger number" below). Item 90 was added on 2026-09-23 by the
-sweep-validation pass, and item 91 on 2026-09-24 as the first entry under "Tool
-limitations": a gap in the type checker rather than in striqt, kept as a strict
-xfail so that the `ty` upgrade that closes it surfaces as an xpass. Items 39
-and 41 were fixed on 2026-10-21 by the actions refactor of `striqt.sensor`
-(`sensor/lib/actions/`), and items 14 and 48 retired with it the same day: the
-calibration runner now acquires each port with the diode off and on itself, so no
-loop is inserted (14), and `save_yfactor_corrections` assigns `calibration_fields` to the
-saved corrections (48). Items 22 and 86 were fixed on 2026-10-22 by replacing the
-`msgspec.defstruct`-generated `BundledAnalysis`/`BundledTriggers` with the hand-written
-`specs.BuiltinAnalyses`/`specs.BuiltinTriggers` (the old names are aliases):
-`Source.signal_trigger` is annotated with the trigger bundle, `SoapySource.__post_init__`
-accepts it when exactly one trigger is enabled, and `striqt.analysis.measurements` checks
-at import that the registry and the bundles agree (`xfailed` 43 to 41 on both
-interpreters; 35 to 33 markers). Item 67 was retired on 2026-11-05. The cyclic-prefix
-correlation moved onto the array API (735aa631), which deleted the numba CUDA kernel
-`comms/cp_cuda_jit.py:_corr_at_indices` and the test class of item 67 (33 to 32
-markers). On 2026-11-06 (branch `audit-test-suite`) the test-suite audit folded the
-item 6 tests (`xfailed` 41 to 35; 32 markers unchanged) and added item 92
-(`xfailed` 36; 33 markers); the suite then ran 2417 passed, 276 skipped, 36
-xfailed on py39 (3044 to 2729 collected items) and 2417, 274, 36 on py315. On
-2026-11-07 (branch `prose-pass-2026-11`) the defect verification after the prose pass
-added items 93 to 96 and parametrized item 9 over both of its branches (`xfailed` 36
-to 41; 33 to 37 markers), and fixed 5 defects without a ledger number (listed under
-"Fixed on 2026-11-07 without a ledger number" below); the suite then ran 2431 passed,
-276 skipped, 41 xfailed on py39 and 2431, 274, 41 on py315. Item 52 was retired on
-2026-11-13 when `SoapySource.close` was fixed (`xfailed` 40), and item 70 on
-2026-11-13 when `validate_ports` was added, which checks every `PerPort` field at
-capture construction (`xfailed` 39). Item 58 was retired on 2026-11-17 (branch
-`finalize-backend-at-exit`) when the print in `RxStream.close` was deleted (`xfailed`
-38; 35 to 34 markers); the suite then ran 2615 passed, 279 skipped, 38 xfailed on py39
-and 2624, 274, 38 on py315. Items are listed in priority order, not numeric order.
+Item numbers are stable identifiers in the order the items were found, and the number
+of a retired item is not reused. The record of a fixed item is the commit that removed
+its marker. Items are listed in priority order, not numeric order.
 
-Item 97 was added on 2026-12-09 (branch `measurement-dims`) with the tests of `dims=`
-on `register.measurement` (`xfailed` 39). Items 53 and 54 were retired on 2026-12-09
-(branch `source-validation-hooks`) when the `stream_all_rx_ports` tweak was removed.
-`SoapySource.arm` passes the ports of each capture to `RxStream.setup`, so
-`capture_changes_port` and the test of item 53 were deleted. `SoapySource.setup`
-passes `rx_ports` to `RxStream.setup`, so the test of item 54 was folded into
-`TestSoapySourceSetup::test_initial_ports_set_up_the_stream` (`xfailed` 39 to 37; 35
-to 33 markers). Item 46 was retired on 2026-12-10 (branch `fix-cosmetic-xfails`) when `_lookup_calibration_var` formatted the calibration limits as floats (`xfailed` 36; 32 markers). Item 71 was retired on 2026-12-10 when `CaptureRemap.__post_init__` raised `SpecValidationError` at ``$.lookup`` for a lookup key that is not a JSON array string (`xfailed` 34; 31 markers). Item 56 was retired on 2026-12-10 when the `TypeError` message of `HardwareTimeSync.__call__` became an f-string (`xfailed` 33; 30 markers). Item 97 was retired on 2026-12-10 when `build_dataarray` assigned a coordinate that has another name than its dim, or 2 dims, as a variable (`xfailed` 32; 29 markers).
+On 2026-12-10 (branch `fix-cosmetic-xfails`) the suite ran 2933 passed, 309 skipped, 32
+xfailed on py39 and 2942 passed, 304 skipped, 32 xfailed on py315, with 29 `xfail`
+markers.
 
 Every strict xfail becomes an unexpected pass when its defect is fixed and must
 have its marker removed in the same change.
@@ -570,8 +521,6 @@ added 2026-09-16, formerly passing tests that pinned the depth-0 result:
   `Source.__post_init__`; either way add `KeyError` to the exceptions
   `validation_path` converts. Easy.
 
-## Tier D: cosmetic
-
 ## Tool limitations
 
 Gaps in the checkers and test tooling the suite relies on, not in striqt. They are
@@ -648,11 +597,6 @@ it was standing in for is enabled.
   behavior in `test_sensor_sources_buffers.py`; alignment within one sample and
   the lower bound are the asserted contract.
 
-- **`mock_binding(register=False)` extended the tagged union** until 2026-10-21.
-  `bind_sensor` now adds a tagged class to `tagged_sweeps` only when it registers
-  the binding, so a YAML with `sensor_binding: mock_warmup_single_tone` no longer
-  decodes after a warmup (`test_unregistered_binding_stays_out_of_the_union`).
-
 - **`cancel_threads()` from a peripheral does not stop a main-thread sweep.**
   `propagate_thread_interrupts` is a no-op on the main thread by design and the
   function sources never check the flag; `test_sensor_actions_core.py` consumes
@@ -678,34 +622,3 @@ it was standing in for is enabled.
   facet.** `_facet_subsets` is a generator, so facets before the one the data
   lacks are drawn on the `target` grid before the `ValueError`. The figures
   tests keep function-scoped grids for those cases (noted 2026-11-06).
-
-- **Fixed on 2026-11-07 without a ledger number.** `compute.analyze(as_xarray=False)`
-  is annotated as the `dict[str, DelayedDataArray]` it returns. The plotly
-  `heatmap` with `vstep` sets `zmin` and `zmax` to the rounded level edges, so the
-  bands fall on multiples of `vstep` as the matplotlib `BoundaryNorm` bands do
-  (`test_figures_backend_plotly.py::test_heatmap_vstep_bands_fall_on_multiples_of_vstep`).
-  The `Phy802_16` sampling-factor table mixed MHz and Hz keys, so every bandwidth
-  took 28/25 and a 3.5 MHz channel got 3.92 MS/s; the table is in Hz with the
-  1.75 MHz rule first (IEEE Std 802.16-2017 §8.4.2.4;
-  `test_waveform_comms_phy_802_16.py`). `null_lo` ignored its `nfft` argument,
-  which is removed. `oafilter` sized the hop check on `x.size` and discarded the
-  pad under `extend`; the design reads the axis length and `extend` zero pads a
-  partial hop (`test_waveform_fourier_filters.py::TestOafilter::test_extend_pads_a_partial_hop`).
-  The `stft` normalization error names the accepted values.
-
-- **Fixed on 2026-11-06 without a ledger number.** `cellular_stft_window_fractions('extended')`
-  returned `(11/24, 13/24)`; 12 symbols of `2560 kappa 2^-mu` span the 15 subcarrier
-  periods of a slot, so the window fill at half the subcarrier spacing is 5/8 and the
-  overlap 3/8 (`test_analysis_measurements_cellular.py::test_window_fractions_hop_one_symbol_per_window`
-  derives both from TS 38.211 §5.3.1). The `io.py` filter for the `zipfile`
-  `Duplicate name` warning never matched (`zipfile` warns with `stacklevel=3`, so
-  the warning is attributed to zarr) and was removed; the warning came from
-  `allocate_store` on an unstaged `ZipStore`, which the production sink never
-  passes, and the io test harness now stages metadata as the sink does. The
-  doubled word in the old-xarray warning of `compute/datasets.py` was fixed.
-  `ZarrCaptureSink` read `Controller.power_units` through `lookup.instance` after a
-  separate `lookup.id` call, so a registered controller without a backend raised
-  `AttributeError` in the sink thread whenever `lookup.id` did not block (the test
-  fixtures stub it; seen on the Jetson on 2026-11-06). `lookup.power_units` now waits
-  on the id slot itself
-  (`test_sensor_sinks.py::test_zarr_capture_sink_waits_for_the_backend_of_a_pending_source`).

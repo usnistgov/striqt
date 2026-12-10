@@ -162,7 +162,8 @@ the other three duplicate `parametrize`, `subtests` and `monkeypatch`.
 `tests/xfail-audit.md` is the registry of strict xfails. An entry gives the node id, the
 mechanism with file and line, why the test's expectation is the right one, the impact tier,
 and the fix with its difficulty; its numbered items are stable identifiers, and a suite-state
-paragraph records the `passed/skipped/xfailed` counts of each pass. `reason=` names the
+paragraph records the `passed/skipped/xfailed` counts of the latest pass. The record of a
+fixed item is the commit that removed its marker, and the ledger keeps no entry for it. `reason=` names the
 mechanism and stays verbatim once written. A fix turns the xfail into an unexpected pass:
 remove the marker and retire the item in the same change, and update the item when a rename
 or fold changes a node id it names. A run with any xpass is a failed run.
