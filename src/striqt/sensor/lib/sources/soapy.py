@@ -607,7 +607,7 @@ class HardwareTimeSync:
         elif self.time_source in ('gps', 'external'):
             self.last_sync_time = self.to_external_pps(device)
         else:
-            raise TypeError('unsupported time source {self.time_source!r}')
+            raise TypeError(f'unsupported time source {self.time_source!r}')
 
     def to_host_os(self, device: SoapySDR.Device) -> int | None:
         if not device.hasHardwareTime():

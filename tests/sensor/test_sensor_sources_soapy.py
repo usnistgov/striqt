@@ -644,12 +644,6 @@ class TestHardwareTimeSync:
         with pytest.raises(RuntimeError, match='no pps input'):
             soapy.HardwareTimeSync('gps').to_external_pps(soapy_device)
 
-    @pytest.mark.xfail(
-        strict=True,
-        raises=AssertionError,
-        reason='the TypeError message is not an f-string, so the source name is '
-        'not interpolated',
-    )
     def test_unsupported_source_names_itself(self, soapy_device):
         with pytest.raises(TypeError) as exc_info:
             soapy.HardwareTimeSync('bogus')(soapy_device)
