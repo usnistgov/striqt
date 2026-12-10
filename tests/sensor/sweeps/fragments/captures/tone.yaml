@@ -11,4 +11,3 @@
   antenna_polarization: [V, H]
   adjust_analysis:
     time_statistic: [mean, max]
-    frame_slots: null

@@ -364,11 +364,6 @@ and `[tuple_key]`
   coupled to that leak: it guards its own registration with
   `if 'site_single_tone' not in ss.lib.bindings.registry`.
 
-- **`fragments/captures/tone.yaml` sets an `adjust_analysis` key no measurement
-  carries.** `frame_slots: null` at `:14` is not a field of any measurement in
-  `fragments/analysis/quick.yaml`, so every `site-cpu` run logs an unused-key
-  warning.
-
 - **`MatplotlibBackend.line` and `fill_between` draw before rejecting a missing
   facet.** `_facet_subsets` is a generator, so facets before the one the data
   lacks are drawn on the `target` grid before the `ValueError`. The figures

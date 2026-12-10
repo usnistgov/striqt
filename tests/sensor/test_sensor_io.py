@@ -165,7 +165,6 @@ def test_site_sweep_decodes(site_sweep):
     (c,) = site_sweep.captures
     assert dict(c.adjust_analysis) == {
         'time_statistic': ('mean', 'max'),
-        'frame_slots': None,
     }
 
     a = site_sweep.analysis
