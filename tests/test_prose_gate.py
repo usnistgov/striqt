@@ -1,5 +1,6 @@
-"""chores/prose_gate.py: the parse of a commit command, and the decision of the hook
-in a scratch repository with a stub in place of the reviewer.
+"""test the commit-command parser and the hook decision of `tests/prose_gate.py`.
+
+The hook runs in a scratch repository with a stub in place of the reviewer.
 """
 
 from __future__ import annotations
@@ -14,14 +15,14 @@ import sys
 import pytest
 
 ROOT = pathlib.Path(__file__).parent.parent
-GATE = ROOT / 'chores' / 'prose_gate.py'
+GATE = ROOT / 'tests' / 'prose_gate.py'
 
 spec = importlib.util.spec_from_file_location('prose_gate', GATE)
 prose_gate = importlib.util.module_from_spec(spec)
 spec.loader.exec_module(prose_gate)
 
 spec = importlib.util.spec_from_file_location(
-    'prose_gate_bench', ROOT / 'chores' / 'prose_gate_bench.py'
+    'prose_gate_bench', ROOT / 'tests' / 'prose_gate_bench.py'
 )
 bench = importlib.util.module_from_spec(spec)
 sys.modules['prose_gate_bench'] = bench
@@ -134,9 +135,8 @@ def stub_reviewer(tmp_path, monkeypatch) -> None:
 def repo(tmp_path, monkeypatch, stub_reviewer):
     """return a scratch repository with a copy of the gate and of the lint."""
     root = tmp_path / 'repo'
-    (root / 'chores').mkdir(parents=True)
-    (root / 'tests').mkdir()
-    (root / 'chores' / 'prose_gate.py').write_text(GATE.read_text())
+    (root / 'tests').mkdir(parents=True)
+    (root / 'tests' / 'prose_gate.py').write_text(GATE.read_text())
     (root / 'tests' / 'prose_lint.py').write_text(
         (ROOT / 'tests' / 'prose_lint.py').read_text()
     )
@@ -164,7 +164,7 @@ def hook(
         'tool_input': {'command': command},
     }
     done = subprocess.run(
-        [sys.executable, str(repo / 'chores' / 'prose_gate.py')],
+        [sys.executable, str(repo / 'tests' / 'prose_gate.py')],
         input=json.dumps(payload),
         capture_output=True,
         text=True,
@@ -278,7 +278,7 @@ def test_a_commit_in_another_repository_is_allowed(repo, tmp_path):
 
 def test_check_reviews_the_prose_changed_on_disk(repo, monkeypatch):
     (repo / 'm.py').write_text('def f():\n    """return 1."""\n    return 1\n')
-    argv = [sys.executable, str(repo / 'chores' / 'prose_gate.py'), '--check']
+    argv = [sys.executable, str(repo / 'tests' / 'prose_gate.py'), '--check']
 
     monkeypatch.setenv('STUB_MODE', 'fail')
     done = subprocess.run(argv, cwd=repo, capture_output=True, text=True, check=False)

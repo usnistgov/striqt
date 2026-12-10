@@ -1,4 +1,4 @@
-"""benchmark the reviewer of `chores/prose_gate.py` across model and effort level"""
+"""benchmark the reviewer of `tests/prose_gate.py` for each model and each effort level"""
 
 from __future__ import annotations
 
@@ -16,7 +16,7 @@ from concurrent.futures import ThreadPoolExecutor, as_completed
 from typing import Any
 
 HERE = pathlib.Path(__file__).resolve().parent.parent
-sys.path[:0] = [str(HERE / 'chores'), str(HERE / 'tests')]
+sys.path.insert(0, str(HERE / 'tests'))
 
 import prose_gate
 import prose_lint
