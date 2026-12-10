@@ -89,13 +89,6 @@ class TestCaptureRemap:
         remap = construct(Remap, key=key, lookup={'[1]': 5})
         assert remap.lookup == {'[1]': 5}
 
-    @pytest.mark.xfail(
-        strict=True,
-        reason=(
-            'CaptureRemap.__post_init__ leaks msgspec.DecodeError/TypeError from '
-            'json.decode instead of a ValidationError naming the lookup key'
-        ),
-    )
     @pytest.mark.parametrize('lookup', [{'foo': 5}, {1: 5}], ids=['text', 'int'])
     def test_multi_key_undecodable_key_is_a_validation_error(self, lookup):
         with pytest.raises(msgspec.ValidationError, match='lookup'):

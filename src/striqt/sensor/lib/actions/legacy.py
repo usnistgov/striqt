@@ -40,7 +40,14 @@ class CaptureRemap(specs.SpecBase, frozen=True, kw_only=True):
         lookup = dict(self.lookup)
         for k in self.lookup:
             if not isinstance(k, tuple):
-                new_key = msgspec.json.decode(k, type=tuple)
+                try:
+                    new_key = msgspec.json.decode(k, type=tuple)
+                except (msgspec.DecodeError, TypeError) as ex:
+                    raise SpecValidationError(
+                        f'Expected a JSON array string as the key for fields '
+                        f'{self.key!r}, got `{k!r}`',
+                        ('.lookup',),
+                    ) from ex
                 lookup[new_key] = lookup.pop(k)
         lookup = sa.specs.helpers.freeze(lookup)
         msgspec.structs.force_setattr(self, 'lookup', lookup)

@@ -62,7 +62,7 @@ on `register.measurement` (`xfailed` 39). Items 53 and 54 were retired on 2026-1
 `capture_changes_port` and the test of item 53 were deleted. `SoapySource.setup`
 passes `rx_ports` to `RxStream.setup`, so the test of item 54 was folded into
 `TestSoapySourceSetup::test_initial_ports_set_up_the_stream` (`xfailed` 39 to 37; 35
-to 33 markers). Item 46 was retired on 2026-12-10 (branch `fix-cosmetic-xfails`) when `_lookup_calibration_var` formatted the calibration limits as floats (`xfailed` 36; 32 markers).
+to 33 markers). Item 46 was retired on 2026-12-10 (branch `fix-cosmetic-xfails`) when `_lookup_calibration_var` formatted the calibration limits as floats (`xfailed` 36; 32 markers). Item 71 was retired on 2026-12-10 when `CaptureRemap.__post_init__` raised `SpecValidationError` at ``$.lookup`` for a lookup key that is not a JSON array string (`xfailed` 34; 31 markers).
 
 Every strict xfail becomes an unexpected pass when its defect is fixed and must
 have its marker removed in the same change.
@@ -133,7 +133,6 @@ item is open.
 | 55 | `TestHardwareTimeSync::test_call_returns_the_sync_time` | High | C | trivial |
 | 57 | `TestRxStreamRead::test_read_without_an_enable_delay` | High | C | trivial |
 | 23 | `test_second_directory_with_the_same_import_name_is_imported` | High | C | design |
-| 71 | `TestCaptureRemap::test_multi_key_undecodable_key_is_a_validation_error[text]`, `[int]` | High | D | trivial |
 | 56 | `TestHardwareTimeSync::test_unsupported_source_names_itself` | High | D | trivial |
 | 92 | `TestFilterDesign::test_rect_window_filters_without_overlap` | High | C | design decision |
 | 97 | `test_a_coordinate_named_differently_from_its_dim_is_built` | High | C | small |
@@ -592,16 +591,6 @@ added 2026-09-16, formerly passing tests that pinned the depth-0 result:
   `build_dataarray` instead of writing through an index.
 
 ## Tier D: cosmetic
-
-### 71. `CaptureRemap.__post_init__` leaks msgspec decode errors
-
-`tests/sensor/test_sensor_actions_legacy.py::TestCaptureRemap::test_multi_key_undecodable_key_is_a_validation_error[text]`, `[int]`
-
-- **Mechanism.** The multi-key form decodes each key with
-  `msgspec.json.decode`, and a non-JSON or non-string key surfaces as
-  `DecodeError` or `TypeError` ("bytes-like object") rather than a
-  `ValidationError` naming the lookup key.
-- **Fix.** Catch and re-raise as `ValidationError` with the key. Trivial.
 
 ### 56. Unsupported time source message is not an f-string
 
