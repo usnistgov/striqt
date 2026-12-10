@@ -68,7 +68,7 @@ if TYPE_CHECKING:
     # %% register.py
     Measurement: TypeAlias = Union[Array, tuple[Array, dict[str, Any]]]
 
-    class ToleranceKws(TypedDict, total=False):
+    class ToleranceKws(TypedDict, total=False, closed=True):
         array_backend: ArrayBackend
         input_error: float
 
