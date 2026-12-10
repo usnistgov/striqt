@@ -68,29 +68,29 @@ consequence. No Tier A item is open. A not-planned item has no priority.
 
 ## Summary table
 
-| # | Test | Confidence | Impact | Fix |
+| # | Defect | Confidence | Impact | Fix |
 | --- | --- | --- | --- | --- |
-| 6 | `test_subframe_cp_layout[15kHz]`, `[60kHz]`; `test_lte_and_5g_agree_at_15khz` | High | B (spec default) | moderate |
-| 44 | `TestLookupPowerCorrection::test_recovers_the_receiver_gain[single_frequency_calibration]` | High | B | trivial |
-| 62 | `test_three_deep_adjust_analysis_is_hashable` | High | B | small |
-| 65 | `test_no_overlap_roundtrip_is_identity` | High | B | design |
-| 45 | `TestLookupPowerCorrection::test_recovers_the_receiver_gain[calibration_without_a_lo_shift_loop]` | Medium | B | easy |
-| 82 | `test_zarr_resampler_pins_file_rate` | High | C | design |
-| 88 | `test_build_capture_coords_adds_a_window_loop_coordinate` | High | C | moderate |
-| 20 | `test_list_port_direct_is_frozen`; `test_var_tuple_list_is_frozen_on_direct_construction`; `test_freeze_depths_count_dict_list_and_tuple_nesting`; `test_freeze_depths_of_real_specs`; `test_direct_struct_with_list_validates_and_replaces` | High | C | trivial |
-| 24 | `test_recurses_into_frozendict` | High | C | trivial |
-| 55 | `TestHardwareTimeSync::test_call_returns_the_sync_time` | High | C | trivial |
-| 23 | `test_second_directory_with_the_same_import_name_is_imported` | High | C | design |
-| 92 | `TestFilterDesign::test_rect_window_filters_without_overlap` | High | C | design decision |
+| 6 | `Phy3GPP` cyclic-prefix layout is wrong at 15 kHz and 60 kHz | High | B (spec default) | moderate |
+| 44 | A single-frequency calibration cannot be looked up | High | B | trivial |
+| 62 | `SpecBase` freezes `dict[str, Any]` fields to depth 2 only | High | B | small |
+| 65 | `stft(noverlap=0)` is scaled by `1/nfft` relative to the overlapped path | High | B | design |
+| 45 | Lookups require every exact-match field to be a dimension | Medium | B | easy |
+| 82 | `ZarrIQSource.get_resampler` lets the design pick a rate the file cannot supply | High | C | design |
+| 88 | An analysis loop over an un-inferable field breaks `from_delayed` | High | C | moderate |
+| 20 | Variable-length tuple fields are not frozen on direct construction | High | C | trivial |
+| 24 | `freeze` does not recurse into an existing `frozendict` | High | C | trivial |
+| 55 | `HardwareTimeSync.__call__` returns `None` | High | C | trivial |
+| 23 | A second extensions directory with the same module name is never imported | High | C | design |
+| 92 | `design_oafilter` gives a rect window a hop of 0 samples | High | C | design decision |
 
 Not planned (see "Not planned: retired with `adjust_captures`"):
 
-| # | Test | Retired with |
+| # | Defect | Retired with |
 | --- | --- | --- |
-| 8 | `test_adjust_captures_missing_required_default_lookup_raises` | `sensor/lib/actions/legacy.py` |
-| 9 | `test_remap_keyed_on_an_unknown_field_is_rejected` | `sensor/lib/actions/legacy.py` |
-| 16 | `test_remap_keyed_on_a_fixed_numeric_alias_accepts_numeric_keys` | `sensor/lib/actions/legacy.py` |
-| 10 | `test_chained_remap_declared_before_its_key_resolves` | `sensor/lib/actions/legacy.py` |
+| 8 | Required `defaults` remaps are silently omitted on a miss | `sensor/lib/actions/legacy.py` |
+| 9 | A remap keyed on an unknown field is pruned, not rejected | `sensor/lib/actions/legacy.py` |
+| 16 | Remaps keyed on a fixed numeric alias reject numeric keys | `sensor/lib/actions/legacy.py` |
+| 10 | Chained remaps resolve only in declaration order | `sensor/lib/actions/legacy.py` |
 
 ## Tier B: reachable from plausible YAML or a spec default
 
