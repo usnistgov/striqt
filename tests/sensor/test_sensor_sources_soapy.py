@@ -526,12 +526,6 @@ class TestRxStreamRead:
         count, _ = _read8(stream, soapy_device)
         assert count == 0
 
-    @pytest.mark.xfail(
-        strict=True,
-        raises=TypeError,
-        reason='RxStream.read adds rx_enable_delay to the timeout unguarded, while '
-        'enable accepts None',
-    )
     def test_read_without_an_enable_delay(self, soapy_device):
         stream = _stream(soapy_device, source_spec(rx_enable_delay=None))
         stream.setup(soapy_device, ports=(0,))

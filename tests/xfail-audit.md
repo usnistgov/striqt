@@ -76,7 +76,6 @@ item is open.
 | 20 | `test_list_port_direct_is_frozen`; `test_var_tuple_list_is_frozen_on_direct_construction`; `test_freeze_depths_count_dict_list_and_tuple_nesting`; `test_freeze_depths_of_real_specs`; `test_direct_struct_with_list_validates_and_replaces` | High | C | trivial |
 | 24 | `test_recurses_into_frozendict` | High | C | trivial |
 | 55 | `TestHardwareTimeSync::test_call_returns_the_sync_time` | High | C | trivial |
-| 57 | `TestRxStreamRead::test_read_without_an_enable_delay` | High | C | trivial |
 | 23 | `test_second_directory_with_the_same_import_name_is_imported` | High | C | design |
 | 92 | `TestFilterDesign::test_rect_window_filters_without_overlap` | High | C | design decision |
 
@@ -334,17 +333,6 @@ and the tests of the freeze depth:
 - **Impact.** The two call sites (`SoapySource.setup`, `trigger`) ignore the
   return value.
 - **Fix.** `return self.last_sync_time`. Trivial.
-
-### 57. `RxStream.read` cannot handle `rx_enable_delay = None`
-
-`tests/sensor/test_sensor_sources_soapy.py::TestRxStreamRead::test_read_without_an_enable_delay`
-
-- **Mechanism.** `RxStream.enable` (`soapy.py:411`) treats `None` as "no
-  delayed activation", but `soapy.py:437` adds the delay to the timeout
-  unguarded and raises `TypeError`.
-- **Impact.** Every in-tree spec sets a float. A subclass that opts out of
-  the delayed start cannot read.
-- **Fix.** `(self.source_spec.rx_enable_delay or 0)`. Trivial.
 
 ### 23. A second extensions directory with the same module name is never imported
 

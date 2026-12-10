@@ -493,7 +493,8 @@ class RxStream:
                 `last_sync_time`, or on first samples without a time stamp after a
                 tolerated overflow
         """
-        total_timeout = self.source_spec.tweaks.rx_enable_delay + timeout_sec + 0.5
+        enable_delay = self.source_spec.tweaks.rx_enable_delay or 0
+        total_timeout = enable_delay + timeout_sec + 0.5
 
         offset_bufs = self._stream_buffers(buffers, offset, count)
         t0 = time.perf_counter()
