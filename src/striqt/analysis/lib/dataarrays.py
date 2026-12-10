@@ -392,9 +392,28 @@ def measurement_shape(
 def build_dataarray(
     delayed: DelayedDataArray,
     *,
-    expand_dims=None,
+    expand_dims: tuple[str, ...] | None = None,
 ) -> xr.DataArray:
-    """build an `xarray.DataArray` from an ndarray, capture information, and channel analysis keyword arguments"""
+    """return the `xarray.DataArray` built from the measurement result in `delayed`.
+
+    Args:
+        delayed: the measurement result as a numpy array, with the registration,
+            capture, spec, and attrs of the measurement
+        expand_dims: the names of the leading dimensions of `delayed.result`, before
+            the registered dims of the measurement; None selects no leading
+            dimension
+
+    Raises:
+        TypeError: if `delayed.result` is a dict
+        ValueError: if the number of dimensions of `delayed.result` is not 1 more
+            than the number of registered dims, unless both numbers are 0
+        ValueError: if the length of `delayed.result` along a dim registered with
+            `register.dimension` differs from the registered length
+        ValueError: if the values from a coordinate factory cannot be cast to the
+            registered dtype, or differ in shape from the dims of the coordinate
+        msgspec.ValidationError: if a field of `delayed.spec` does not satisfy the
+            annotated type or constraints
+    """
 
     template = dataarray_stub(
         measurement_dims(delayed.info),
