@@ -151,16 +151,19 @@ def accum_rms(dtype: DTypeLike, n: int, n_impl: int = 1) -> float:
     """
     # A reduction over a contiguous axis is not summed in order. numpy sums it pairwise
     # (numpy/_core/src/umath/loops_utils.h.src; before numpy 2.3 per 8192-element
-    # buffer, with the buffers summed in order), and cupy has each thread of a block sum
-    # a strided subset in order before a shared-memory tree
+    # buffer, with the buffers summed in order), while cupy has each thread of a block
+    # sum a strided subset in order before a shared-memory tree
     # (cupy/_core/_reduction.pyx). The sequential runs make the rms error grow as
     # sqrt(n), from a floor of about one roundoff for the tree (Higham, Accuracy and
-    # Stability of Numerical Algorithms, 2nd ed., section 4.2). Measured with
-    # chores/tests/measure_db_accuracy.py as the float32 mean of |x|**2 over n gaussian
-    # samples, rms error in units of u at n = 1e3, 1e4, 1e5, 1e6, 4e6: numpy 1.23 gives
-    # 0.8, 1.5, 1.1, 4.4, 5.7; numpy 2.5 stays near 0.7; cupy 12.3 on a Tegra X2 gives
-    # 1.0, 1.5, 1.1, 1.8, 2.4. `run` fits the numpy 1.23 curve, which is the worst of
-    # the three, and `safety` matches the FFT model's margin.
+    # Stability of Numerical Algorithms, 2nd ed., section 4.2). The rms error of the
+    # float32 mean of |x|**2 over n gaussian samples was measured with
+    # tests/fidelity/measure_db_accuracy.py. The rms errors in units of u at
+    # n = 1e3, 1e4, 1e5, 1e6, 4e6 form 3 sets, one for each library version:
+    # - with numpy 1.23: 0.8, 1.5, 1.1, 4.4, 5.7
+    # - with numpy 2.5: near 0.7 at each n
+    # - with cupy 12.3 on a Tegra X2: 1.0, 1.5, 1.1, 1.8, 2.4
+    # `run` is fitted to the numpy 1.23 errors because those errors are the largest of
+    # the 3 sets at n >= 1e6. `safety` equals `FFT_ROUNDOFF_SAFETY` in the FFT model.
     run = 50_000
     safety = 3
     u = unit_roundoff(dtype)

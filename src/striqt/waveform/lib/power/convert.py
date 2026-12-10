@@ -628,8 +628,10 @@ def _arraylike_with_buffer(
     elif promote_dtype is not None or overwrite_x:
         return values, values, xp
     elif xp is np or _use_cuda_kernels(values):
-        # numexpr promotes to float64 if out=None, and the cupy fused kernels
-        # assign into `out` in place. The results are real even for complex input
+        # `out` is allocated because numexpr promotes to float64 if out=None, and
+        # because the cupy fused kernels assign into `out` in place. `out` has the
+        # real dtype of `values` because the kernels compute real values from complex
+        # input.
         out = xp.empty_like(values, dtype=float_dtype_like(values))
         return values, out, xp
     else:

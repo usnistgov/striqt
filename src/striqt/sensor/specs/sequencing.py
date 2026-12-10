@@ -98,8 +98,8 @@ def loop_captures(
     entry. Passes 1 and 2 must then set every required field of the capture class.
 
     A loop with ``isin='analysis'`` names a measurement parameter. The points of the
-    analysis loops are merged into the `adjust_analysis` mapping of the capture, and
-    the analysis loops are kept for every value of `only_fields`.
+    analysis loops are merged into the `adjust_analysis` mapping of the capture for
+    every value of `only_fields`.
 
     The tuple is a function of 8 inputs: `sweep.captures`, `sweep.loops`,
     `sweep.capture_adjuster()`, ``sweep.options.loop_only_nyquist``, the capture class,
@@ -172,11 +172,11 @@ def count_acquisitions(
     *,
     loop: bool = False,
 ) -> int:
-    """return the number of acquisitions that one run of `sweep` produces.
+    """return the number of acquisitions produced by one run of `sweep`.
 
-    Each capture of `repeat_captures` contributes `burst` acquisitions. A segment
-    dropped at run time under ``bursts.on_gap='skip'`` is counted, and the result is
-    an upper bound on the acquisitions delivered.
+    Each capture returned by `repeat_captures` contributes `burst` acquisitions. A
+    segment dropped at run time under ``bursts.on_gap='skip'`` is counted, so the
+    count is an upper bound on the number of acquisitions delivered.
 
     Args:
         sweep: the sweep to expand, as `loop_captures`
@@ -443,19 +443,24 @@ def _build_loop_points_dict(
     capture_cls: type[SC],
     only_fields: tuple[str, ...] | None = None,
 ) -> _LoopPointsDict:
-    """map ``(isin, field)`` to the loop points, keeping only `only_fields` if given.
+    """map ``(isin, field)`` to the points of each loop in `loops`.
 
-    Capture loop points are coerced to the capture field type, and analysis loop
-    points are left as decoded. With `only_fields`, only the capture loops over the
-    named fields are kept, and analysis loops are kept regardless.
+    Capture loop points are coerced to the capture field type, while analysis loop
+    points are left as decoded.
+
+    Args:
+        loops: the loops of the sweep, in declaration order
+        capture_cls: the capture class that declares the looped capture fields
+        only_fields: the field names of the capture loops to keep, beside every
+            analysis loop; None selects every capture loop
 
     Returns:
         the points of each loop with a `field`, in `loops` order, keyed by
         ``(loop.isin, loop.field)``; `repeat` loops are omitted
 
     Raises:
-        SpecValidationError: at ``$.loops`` for a capture loop over a field that
-            `capture_cls` does not declare, or at ``$.loops[i]`` for a point that
+        SpecValidationError: at ``$.loops`` for a capture loop over a field not
+            declared by `capture_cls`, or at ``$.loops[i]`` for a point that
             does not convert to the type of the field
     """
     loop_points: _LoopPointsDict = {}

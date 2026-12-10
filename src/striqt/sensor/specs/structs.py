@@ -84,11 +84,7 @@ class SoapyCapture(SensorCapture, frozen=True, kw_only=True):
 
 
 class SingleToneCapture(SensorCapture, frozen=True, kw_only=True):
-    """the capture of a `FunctionSource` that generates one unit-amplitude tone.
-
-    The tone is offset from the center frequency by a baseband frequency. White noise
-    is added at the SNR below the tone power, and an SNR of None adds no noise.
-    """
+    """a capture from a `FunctionSource` that generates one unit-amplitude tone."""
 
     frequency_offset: types.FrequencyOffset = 0
     snr: Optional[types.SNR] = None
@@ -236,10 +232,10 @@ class Source(SpecBase, frozen=True, kw_only=True):
 class SoapySource(Source, frozen=True, kw_only=True):
     """the ``source`` block of a sweep for a SoapySDR device.
 
-    The time and clock sources, the time sync point, and the overload limits are set
-    on the device when the source opens, and the IQ is in full-scale units unless a
-    calibration path is set. Construction rejects a signal trigger that names no
-    registered trigger or that does not enable exactly 1 trigger.
+    Raises:
+        ValueError: if `signal_trigger` is a string other than the name of a
+            registered trigger, or a `BuiltinTriggers` that does not enable exactly
+            1 trigger
     """
 
     # `SoapyTweaks` is a subclass of the `SourceTweaks` declared on `Source`
@@ -529,9 +525,9 @@ class PlotOptions(SpecBase, frozen=True, kw_only=True, forbid_unknown_fields=Tru
 class LoopBase(SpecBase, tag=str.lower, tag_field='kind', frozen=True, kw_only=True):
     """the base of the entries in the ``loops`` block of a `CapturePlan`.
 
-    A loop names a field of either the capture or the analysis, and `get_points`
-    returns the values that the field takes, one expanded capture per point. Loops
-    are nested in declaration order, outermost first.
+    A loop with a `field` sets that field of the capture or the analysis, as named
+    by `isin`, to each point in turn. Loops are nested in declaration order,
+    outermost first.
     """
 
     field: Union[str, None]
@@ -542,10 +538,11 @@ class LoopBase(SpecBase, tag=str.lower, tag_field='kind', frozen=True, kw_only=T
 
 
 class Range(LoopBase, frozen=True, kw_only=True):
-    """a loop over the values of a field from a start to a stop in equal steps.
+    """a loop over the values of a field in equal steps from a start toward a stop.
 
-    The stop is included when the span is a whole number of steps, and the loop has
-    one point when the start equals the stop.
+    The last point is the point nearest the stop, so the stop is a point when the
+    span is a whole number of steps. The loop has 1 point when the start equals the
+    stop.
     """
 
     field: str
@@ -652,24 +649,17 @@ BundledTriggers = BuiltinTriggers
 
 
 class Sink(SpecBase, frozen=True, kw_only=True):
-    """the output block of every action spec.
-
-    `path` is the output location, with the ``{field}`` templates of
-    `paths.get_path_fields` expanded, and None selects no output. `log_path` and
-    `log_level` configure the log file independently of `path`.
-    """
+    """the output block of every action spec"""
 
     path: Optional[str] = '{spec_name}-{start_time}'
+    """output location, with each ``{field}`` replaced by the value returned by
+    `paths.get_path_fields` for that field; None selects no output"""
     log_path: Optional[str] = None
     log_level: str = 'info'
 
 
 class ZarrSink(Sink, frozen=True, kw_only=True):
-    """the output block of a `Sweep`: a zarr store with one row per port of each capture.
-
-    The store is allocated when the sink opens, and each capture is written as the
-    chunks of the store fill.
-    """
+    """the output block of a `Sweep`: the settings of the zarr store written by the sweep."""
 
     store: types.StoreFormat = 'directory'
     max_threads: types.CompressionThreads = None
@@ -1155,12 +1145,12 @@ class Cellular5GNRAnalysis(SpecBase, frozen=True, kw_only=True):
 class Cellular5GNRSweep(CapturePlan[SS, SP, SC, SA], frozen=True, kw_only=True):
     """the spec of a sweep over 5G NR channels.
 
-    Each entry of `captures` names a channel of `cell_channels` by
-    `center_frequency`, and the entry in the derived `Sweep` has the `sample_rate`
-    and `analysis_bandwidth` computed from the matched channel. Construction rejects a
-    loop over `center_frequency` and 2 `cell_channels` entries with the same
-    `center_frequency`, and construction of an instance of a class from
-    `bind_sensor` rejects matched channels that differ in subcarrier spacing.
+    In the derived `Sweep`, the `sample_rate` and `analysis_bandwidth` of each entry
+    of `captures` are computed from the entry of `cell_channels` with the same
+    `center_frequency`. Construction rejects a loop over `center_frequency`, and
+    rejects 2 `cell_channels` entries with the same `center_frequency`. Construction
+    of an instance of a class from `bind_sensor` rejects captures at channels that
+    differ in subcarrier spacing.
     """
 
     sink: ZarrSink = ZarrSink()
@@ -1197,7 +1187,7 @@ class Cellular5GNRSweep(CapturePlan[SS, SP, SC, SA], frozen=True, kw_only=True):
     def check_schema(cls, schema: Any) -> None:
         """raise unless `schema` can configure a sweep over cell channels.
 
-        The capture type must have a `center_frequency` field, and `schema.analysis`
+        The capture type must have a `center_frequency` field. `schema.analysis`
         must declare every field of `Cellular5GNRAnalysis` with the spec type of the
         `BuiltinAnalyses` field of that name.
 
@@ -1217,8 +1207,8 @@ class Cellular5GNRSweep(CapturePlan[SS, SP, SC, SA], frozen=True, kw_only=True):
 
 # %% Non-Sweep specs
 # a msgspec.Struct stands in for a dataclass here to support kw_only=True on
-# python < 3.10. These structs are internal messages and are not validated, and the
-# type checker covers the fields.
+# python < 3.10. `AcquisitionInfo` and its subclasses are internal messages, so the
+# fields are not validated at run time and are checked only by the type checker.
 class AcquisitionInfo(msgspec.Struct, kw_only=True, frozen=True):
     """the metadata of one acquisition"""
 

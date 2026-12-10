@@ -306,19 +306,19 @@ def find_trigger_holdoff(
 def cast_iq(
     spec: specs.Source, buffer: Array, acquired_count: int, *, start: int = 0
 ) -> Array:
-    """copy `acquired_count` complex64 samples per port of `buffer` from column `start`.
+    """copy `acquired_count` complex64 samples per port from sample `start` of `buffer`.
 
-    The result is a copy, and the receive buffer is free for the next read when the
-    call returns. The columns of `buffer` outside the span contribute nothing to the
-    copy.
+    The return value is a copy, so the receive buffer is free for the next read when
+    the call returns.
 
     Args:
-        spec: the source spec, for `transport_dtype` and `array_backend`
+        spec: the source spec; `transport_dtype` selects the int16 cast and
+            `array_backend` selects the namespace of the return value
         buffer: the receive buffer with shape (ports, width) of complex64 slots;
             under an int16 transport the interleaved (I, Q) pairs occupy the head
             of each row
         acquired_count: the number of complex samples per port to keep
-        start: the first complex sample of each port to keep
+        start: the index of the first complex sample kept from each port
 
     Returns:
         a C-contiguous complex64 array with shape (ports, acquired_count) in the
@@ -348,8 +348,8 @@ def cast_iq(
         assert xp is not None, ImportError('cupy is not installed')
         out = xp.empty((ports, acquired_count), dtype='complex64')
         sw.arrays.pinned_array_as_cupy(src, out=out)
-        # the H2D copy is asynchronous, and the next segment of a burst reads into
-        # the same pinned buffer 2 acquisitions later
+        # the asynchronous H2D copy must complete before a later read fills the same
+        # pinned buffer
         xp.cuda.get_current_stream().synchronize()
         if dtype_in.kind == 'i':
             # the int16 pairs are at the head of each row of `out`, and the widening

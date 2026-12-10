@@ -97,10 +97,11 @@ def _y_along(data: xr.DataArray, x: str) -> np.ndarray:
 
 
 def _heatmap_z(data: xr.DataArray, x: str, y: str) -> np.ndarray:
-    """return the values of `data` as a 2-D array of shape ``(len(y), len(x))``.
+    """return the values of `data` as a 2-D array, with NaN in place of Inf.
 
-    Values on dimensions other than `x` and `y` are reduced to the first entry, and
-    Inf entries are returned as NaN.
+    Index 0 is taken on each leading axis of `data` until 2 axes remain. A 1-D
+    `data` gives one row. The array is transposed when the shape of the 2 axes is
+    ``(data[x].size, data[y].size)`` and the 2 sizes differ.
     """
     z_data = _to_numpy(data.values)
     while z_data.ndim > 2:
@@ -154,7 +155,7 @@ def _cell(i: int, cols: int) -> tuple[int, int]:
 def _subplot_grid(rows: int, cols: int, titles: tuple[str, ...]) -> go.Figure:
     """return the empty subplot grid of `rows` by `cols` cells, one title per cell.
 
-    Cells beyond the last title have no axes, and an empty title draws no text.
+    Cells beyond the last title have no axes. Text is not drawn for an empty title.
     The returned figure is shared across calls and must be copied with
     ``go.Figure(grid)`` before any change.
     """
@@ -291,11 +292,11 @@ class PlotlyBackend(PlotBackend['go.Figure']):
         else:
             titles = tuple(_facet_titles(data, self.opts)[:n_facets])
 
-        # make_subplots costs 4-6 ms per call, and `go.Figure(grid)` copies a cached
+        # make_subplots costs 4-6 ms per call, while `go.Figure(grid)` copies a cached
         # grid with its subplot references in 1 ms
         fig = go.Figure(_subplot_grid(rows, cols, titles))
-        # the figure constructor applies the default template, which adds 6 kB to
-        # every `to_json` message, and the browser page sets its own colors
+        # the figure constructor applies the default template. The template adds
+        # 6 kB to every `to_json` message, but the browser page sets its own colors
         fig.layout.template = None
         fig.update_layout(
             uirevision='constant',

@@ -253,7 +253,7 @@ def mock_binding(
     """bind the spec types of `origin` to the implementation classes of `target`.
 
     The tagged spec class of the returned controller is a subclass of the spec
-    class of `origin`, and the controller opens the source and peripherals of
+    class of `origin`, while the controller opens the source and peripherals of
     `target`. Repeated calls with equal arguments return the cached class.
 
     Args:

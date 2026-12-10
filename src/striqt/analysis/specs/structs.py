@@ -345,11 +345,11 @@ class Cellular5GNPSSSync(_Cellular5GNRSSBSync, kw_only=True, frozen=True):
     """the keyword block of the `cellular_5g_pss_sync` measurement and signal trigger.
 
     The correlator fields are those of `Cellular5GNRPSSCorrelator` without
-    `max_block_count`, and the correlation includes every block in the capture. The
+    `max_block_count`, so the correlation includes every block in the capture. The
     peak search averages the correlation power over the first `max_beams` candidate
     blocks of the burst set, or every candidate block when None, and over the ports
-    when `per_port` is False, and weights the lags of each symbol by a window that
-    spans `window_fill` of one symbol period.
+    when `per_port` is False, then weights the lags of each OFDM symbol by a taper
+    that spans `window_fill` of one OFDM symbol period.
     """
 
     # same as SSS, but the registry requires unique spec types
@@ -359,11 +359,11 @@ class Cellular5GNSSSSync(_Cellular5GNRSSBSync, kw_only=True, frozen=True):
     """the keyword block of the `cellular_5g_sss_sync` measurement and signal trigger.
 
     The correlator fields are those of `Cellular5GNRSSSCorrelator` without
-    `max_block_count`, and the correlation includes every block in the capture. The
+    `max_block_count`, so the correlation includes every block in the capture. The
     peak search averages the correlation power over the first `max_beams` candidate
     blocks of the burst set, or every candidate block when None, and over the ports
-    when `per_port` is False, and weights the lags of each symbol by a window that
-    spans `window_fill` of one symbol period.
+    when `per_port` is False, then weights the lags of each OFDM symbol by a taper
+    that spans `window_fill` of one OFDM symbol period.
     """
 
 
@@ -373,8 +373,8 @@ class Spectrogram(FrequencyAnalysisSpecBase, kw_only=True, frozen=True):
     The time step is the hop period set by `fractional_overlap` and
     `frequency_resolution` when `time_aperture` is None. Otherwise, `time_aperture`
     (in s) is the time step and must be a whole multiple of the hop period set by
-    `fractional_overlap` and `frequency_resolution`, and each value is the average
-    power of the STFT windows in one time step.
+    `fractional_overlap` and `frequency_resolution`. Each value is the average power
+    of the STFT windows in one time step.
     """
 
     time_aperture: typing.Optional[float] = None
@@ -459,12 +459,7 @@ class ChannelPowerTimeSeries(
     kw_only=True,
     frozen=True,
 ):
-    """the keyword block of `channel_power_time_series`.
-
-    `detector_period` must be a whole number of samples at the capture `sample_rate`
-    and must divide the capture `duration`, and the output holds one trace of
-    readings on that period per entry of `power_detectors`.
-    """
+    """the keyword block of `channel_power_time_series`"""
 
     detector_period: types.DetectorPeriod
     power_detectors: types.PowerDetectors = ('rms', 'peak')
@@ -493,10 +488,10 @@ class CyclicChannelPower(Analysis, kw_only=True, frozen=True):
 
     `detector_period` must be a whole number of samples at the capture `sample_rate`,
     `cyclic_period` a whole number of detector periods, and the capture `duration` a
-    whole number of cycles. The output holds one trace of
-    ``cyclic_period / detector_period`` lags per entry of `power_detectors` and of
-    `cyclic_statistics`, and the trace length does not depend on the capture
-    `duration`.
+    whole number of cycles. `cyclic_channel_power` returns one trace of
+    ``cyclic_period / detector_period`` lags for each pair of an entry of
+    `power_detectors` and an entry of `cyclic_statistics`, so the trace length does
+    not depend on the capture `duration`.
     """
 
     cyclic_period: types.CyclicPeriod
@@ -514,8 +509,8 @@ class IQWaveform(
 
     The returned samples run from `start_time_sec` to `stop_time_sec`, in s from the
     start of the capture and truncated to a whole sample at the capture
-    `sample_rate`; None selects the start or the end of the capture, and a bound
-    outside the capture is clamped to the capture.
+    `sample_rate`. A bound of None selects the start or the end of the capture, and
+    a bound outside the capture is clamped to the capture.
     """
 
     start_time_sec: typing.Optional[float] = None
@@ -544,8 +539,8 @@ class SpectrogramHistogram(
 
     The STFT fields are those of `Spectrogram`, including `time_aperture`.
     `power_low`, `power_high`, and `power_resolution` set the bin edges of the
-    histogram over the spectrogram pixels, and the ``-inf`` and ``inf`` bins collect
-    the pixels outside that range.
+    histogram over the spectrogram pixels, with ``-inf`` and ``inf`` bins for the
+    pixels outside that range.
     """
 
     power_low: types.PowerBinMin
@@ -569,8 +564,9 @@ class SpectrogramHistogramRatio(
 class BuiltinAnalyses(AnalysisGroup, kw_only=True, frozen=True, omit_defaults=True):
     """the ``analysis:`` block of a sweep: one optional field per registered measurement.
 
-    A field set to a spec enables the measurement with those parameters, and
-    ``None`` leaves the measurement out. `to_dict` omits the ``None`` fields.
+    Each field is set to the spec of the measurement with the name of the field, or
+    to ``None`` when that measurement is not evaluated. `to_dict` omits the ``None``
+    fields.
     """
 
     channel_power_time_series: Optional[ChannelPowerTimeSeries] = None
@@ -593,9 +589,9 @@ class BuiltinAnalyses(AnalysisGroup, kw_only=True, frozen=True, omit_defaults=Tr
 class BuiltinTriggers(AnalysisGroup, kw_only=True, frozen=True, omit_defaults=True):
     """the struct form of the ``signal_trigger:`` field of a source.
 
-    One optional field per trigger, and exactly one is set. The set field names the
-    trigger, and the value is the spec of the trigger measurement. The ``analysis:``
-    block need not enable that measurement.
+    The struct has one optional field per trigger, but exactly one field is set.
+    The value of the set field is the spec of the trigger measurement with the name
+    of the field. The ``analysis:`` block need not enable that measurement.
     """
 
     cellular_5g_pss_sync: Optional[Cellular5GNPSSSync] = None

@@ -244,15 +244,15 @@ def current_plan(session: StudioSession) -> tuple[ss.specs.SensorCapture, ...]:
 
 
 def selected_captures(session: StudioSession) -> Iterator[ss.specs.SensorCapture]:
-    """yield the captures of `current_plan` in a cycle until a command is queued.
+    """yield the captures from `current_plan` in a cycle until a command is queued.
 
-    The plan is re-read before each capture, and a selection change takes effect at
+    The plan is re-read before each capture, so a selection change takes effect at
     the next acquisition. The generator polls every 0.1 s while the plan is empty or
     ``session.preview_enabled`` is False, and ends when ``session.stop`` is set or
     ``session.commands`` holds a command.
 
     Yields:
-        the next capture of the plan, cycling to the first after the last
+        the next capture in the plan, in a cycle
     """
     i = 0
     while not session.stop.is_set() and session.commands.empty():
@@ -267,8 +267,9 @@ def selected_captures(session: StudioSession) -> Iterator[ss.specs.SensorCapture
 def select_first(session: StudioSession) -> None:
     """select the first ``captures:`` entry and the first value of each loop.
 
-    No entry is selected when the sweep lists no captures, and a loop without
-    values is left unselected. `session` is unchanged while the resources are closed.
+    The capture selection is set to None when the sweep has no ``captures:`` entry.
+    A loop without values is omitted from the loop selections. `session` is unchanged
+    while the resources are closed.
     """
     if session.open is None:
         return
@@ -432,8 +433,8 @@ def run_preview(
 ) -> None:
     """acquire the selected captures into a `NoSink` until a command is queued.
 
-    The analysis of each capture is narrowed to the displayed variable, and each
-    analyzed dataset replaces ``session.dataset``.
+    The analysis of each capture is narrowed to the displayed variable.
+    ``session.dataset`` is set to each analyzed dataset.
     """
     from striqt.sensor.lib import actions
     from striqt.sensor.lib.resources import SweepCallbacks
@@ -579,12 +580,13 @@ def serve_spec(
 
 
 def worker(session: StudioSession, events: SessionEvents) -> None:
-    """serve each applied spec in turn, as the body of the worker thread.
+    """serve each applied spec in turn.
 
-    An applied spec that fails to open is logged on the ``sweep`` logger and kept as
-    ``session.apply_error``, and the previous spec is reopened. The thread ends on a
-    `Close` command, when ``session.stop`` is set, or on an exception outside a run,
-    which is logged on the ``sweep`` logger.
+    When a spec applied by an `Apply` command fails to open, the function keeps the
+    traceback as ``session.apply_error`` and logs on the ``sweep`` logger at ERROR,
+    then reopens the previous spec. The function returns on a `Close` command, when
+    ``session.stop`` is set, or on an exception outside a run. The function logs on
+    the ``sweep`` logger at ERROR when that exception is raised.
     """
     spec = session.applied_spec
     tree = session.applied_tree

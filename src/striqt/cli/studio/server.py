@@ -453,7 +453,7 @@ async def broadcast_plot_update() -> None:
     """send the current plot to every connected websocket.
 
     During a broadcast in progress, the function sets `data_updated` and returns,
-    and one more broadcast follows the current one.
+    so one more broadcast follows the current one.
     """
     if CLIENTS.broadcast_pending:
         CLIENTS.data_updated = True
@@ -676,10 +676,10 @@ def session_events(
 def run_server(path: str, host: str = '0.0.0.0', port: int = 8000) -> None:
     """run the web server and the worker thread for the spec at `path`.
 
-    The server exits when the worker thread ends, and the worker thread ends after
-    the capture in progress when the server exits. The URLs
-    of `serving_urls` are logged at INFO on the ``sweep`` logger once the server
-    starts, and the ``uvicorn.error`` logger level is set to WARNING.
+    The server exits when the worker thread ends. The worker thread ends after the
+    capture in progress when the server exits. The URLs returned by `serving_urls`
+    for `host` and `port` are logged at INFO on the ``sweep`` logger once the server
+    starts. The level of the ``uvicorn.error`` logger is set to WARNING.
 
     Raises:
         click.ClickException: if `path` has a suffix other than ``.yaml``, ``.yml``,

@@ -29,9 +29,9 @@ the left sample, ``'post'`` at the right sample, and ``'mid'`` halfway"""
 class PlotBackend(typing.Protocol[T]):
     """the drawing methods of a plotting backend with grid type `T`.
 
-    An implementation lays out one grid of facets per drawing call from the `col`,
-    `row`, and `col_wrap` fields of `opts`, and returns the grid. A later call with
-    that grid as `target` draws onto the same facets, and `finish` labels the grid.
+    For each drawing call without `target`, an implementation lays out one grid of
+    facets from the `col`, `row`, and `col_wrap` fields of `opts`, and returns the
+    grid. A later call with that grid as `target` draws onto the same facets.
     """
 
     opts: specs.SharedPlotOptions

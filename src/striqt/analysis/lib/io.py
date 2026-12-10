@@ -42,11 +42,11 @@ def is_zip_store(path: str | Path) -> bool:
 def open_store(target: str | Path, *, mode: typing.Literal['r', 'w', 'a']) -> ZarrStore:
     """return the zarr store at `target`.
 
-    `mode` applies to a ``.zip`` path: ``'r'`` opens the archive read-only, ``'w'``
-    replaces the archive, and ``'a'`` creates or extends the archive. A directory
-    path is opened read-write in every mode. A store passed as `target` is returned
-    unchanged. With a URL that contains ``simplecache``, the fetched data is cached
-    under ``~/.cache/fsspec``, and the directory is created when absent.
+    `mode` applies to a ``.zip`` path: with ``'r'`` the archive is opened read-only,
+    with ``'w'`` the archive is replaced, and with ``'a'`` the archive is created or
+    extended. A directory path is opened read-write in every mode. With a URL that
+    contains ``simplecache``, `open_store` creates ``~/.cache/fsspec`` when absent
+    and sets that directory as the cache storage of the fsspec filesystem.
 
     Args:
         target: a directory path, a path ending in ``.zip``, an fsspec URL, or an
@@ -311,11 +311,8 @@ def _owner_noise_bandwidth(data: xr.Dataset, coord_name: str) -> float | None:
 def repair_legacy_attrs(data: xr.Dataset) -> xr.Dataset:
     """return `data` with the power-unit and bandwidth attrs rewritten by the rules below.
 
-    The attrs are rewritten in place. The data values are unchanged. After the
-    rewrite, `units` is the unit of the stored values, `noise_bandwidth` is the noise
-    bandwidth in Hz, and `long_name` and `standard_name` are noun phrases without
-    units. The rewrite applies to every variable and coordinate that matches one of
-    these conditions:
+    The attrs are rewritten in place. The data values are unchanged. The rewrite
+    applies to every variable and coordinate that matches one of these conditions:
 
     * `channel_power_time_series`, `channel_power_histogram`, `cyclic_channel_power`,
       `iq_waveform`, and the `channel_power_bin` coordinate: `noise_bandwidth` is
@@ -332,8 +329,8 @@ def repair_legacy_attrs(data: xr.Dataset) -> xr.Dataset:
     * `units` of the form ``'<unit>/<bandwidth>'`` with ``<unit>`` one of ``dBm``,
       ``dB``, or ``√mW`` and ``<bandwidth>`` other than ``Hz``: `units` is set to
       ``'<unit>'``.
-    * A data variable on a ``*_power_bin`` dimension with a coordinate with `units`
-      equal to ``'dB'``: `noise_bandwidth` is removed.
+    * A data variable on a ``*_power_bin`` dimension, where the coordinate of the
+      dimension has `units` equal to ``'dB'``: `noise_bandwidth` is removed.
     * `system_noise` without `standard_name`: `standard_name` is set to
       ``'System noise'``.
 

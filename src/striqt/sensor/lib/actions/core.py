@@ -221,8 +221,9 @@ def iterate_captures(
 
     An acquisition thread arms each capture and acquires the `burst` segments of the
     capture into a queue with ``source.bursts.buffers`` slots. The calling thread
-    takes one acquisition per step, and the N delivered acquisitions take N + 2
-    steps. Each step ends at one yield:
+    takes one acquisition per step, and runs N + 2 steps for N delivered
+    acquisitions. With `yield_values` or `always_yield` set, each step ends at
+    one yield, in this order:
 
     ```
     0. `(Take 0)` ➔ yield `None`
@@ -233,17 +234,16 @@ def iterate_captures(
     N+1. `(Sink N-1)` ➔ yield `(Result N-1)`
     ```
 
-    `Result i` is the return value of ``sink.append`` for acquisition `i`. The attrs
-    of the dataset analyzed from each acquisition are the fields of
-    ``resources['action_spec']``.
+    `Result i` is the return value of ``sink.append`` for acquisition `i`.
 
     A segment of a capture with `burst` above 1 is dropped under
     ``source.bursts.on_gap='skip'`` when the queue is full. Under
     ``source.bursts.trigger_on='first'``, the signal trigger runs on the first
-    delivered segment of each burst, and the alignment shifts from that segment are
+    delivered segment of each burst, then the alignment shifts from that segment are
     set on every segment of the burst.
 
-    The captures are the loop expansion of the sweep for the open source. With a
+    Without a `captures` argument, the acquired captures are the loop expansion of
+    the sweep for the open source. With a
     `Repeat` first in `loops`, the expanded captures run `count` times. A `captures`
     iterable is advanced in the acquisition thread between captures. The generator
     joins that thread when closed or exhausted, so an iterable that waits between
@@ -254,6 +254,9 @@ def iterate_captures(
     ends the run. The dataset given to `on_analyzed` has the `extra_data` entries
     from the source and from the `extra_data` argument. The peripheral entries are
     added when the sink resolves `pending_extra_data`.
+
+    The attrs of the dataset analyzed from each acquisition are the fields of
+    ``resources['action_spec']``.
 
     Args:
         resources: the resources opened by `open_resources`
@@ -459,9 +462,9 @@ class _BurstShifts:
         burst.
 
         Under ``trigger_on='first'``, the trigger runs on the first delivered segment
-        of a capture with `burst` above 1, and the shifts are set on every segment of
-        that burst. Under ``'all'``, on a capture with `burst` 1, or without a signal
-        trigger, nothing is set.
+        of a capture with `burst` above 1, then the shifts are set on every segment of
+        that burst. `iq.trigger_shifts` is not changed under ``'all'``, on a capture
+        with `burst` 1, or without a signal trigger.
         """
         if self.trigger_on != 'first':
             return
@@ -488,21 +491,22 @@ def acquisition_worker(
 ) -> None:
     """arm and acquire `captures` in order into `queue`.
 
-    Each capture is armed on the source and the peripherals, and the `burst` segments
+    Each capture is armed on the source and the peripherals, then the `burst` segments
     are acquired with `Controller.acquire_burst`. The peripherals acquire once per
-    capture, from segment 0 until the end of the burst, and the read is awaited before
-    the next capture is armed. Each segment refers to the read through
+    capture, from segment 0 until the end of the burst. The read by the peripherals is
+    awaited before the next capture is armed. Each segment refers to the read through
     `pending_extra_data`, with the entries of `extra_data` as the `override`.
-    `indexer` stamps the `info` of each segment. After the last capture, or after the
-    capture during which `stop` is set, the source is disarmed and `END` is put. An
-    exception ends the acquisitions and is put in place of `END`.
+    `indexer` stamps the `info` of each segment. `acquisition_worker` disarms the
+    source and puts `END` after the last capture, or after the capture during which
+    `stop` is set. An exception ends the acquisitions and is put in place of `END`.
 
     Args:
-        resources: the open resources
+        resources: the mapping with the open `source` and `peripherals` entries
         captures: the captures to acquire, finite or endless
         queue: the queue that receives the segments, `END`, or the exception
         indexer: the counter applied to the `info` of each segment
-        extra_data: entries merged into every segment, or None
+        extra_data: entries merged into the `extra_data` of every segment; None
+            selects an empty set of entries
         stop: set by the consumer to end the acquisitions after the current capture
         acquisition_count: the total number of acquisitions in the progress fields
             of the ``source`` logger, or ``inf`` for endless captures

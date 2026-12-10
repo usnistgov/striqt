@@ -600,8 +600,8 @@ def lru_cache_on_converted(
     `convert_spec_cached` before the cache lookup. Calls that differ only in fields
     not declared by the target types read the same cache entry. Each of those
     arguments must be hashable and convertible by `convert_spec`. The wrapper of the
-    decorated function exposes `cache_clear` and `cache_info`, and `clear_caches`
-    clears the cache of the wrapper.
+    decorated function exposes `cache_clear` and `cache_info`. `clear_caches` clears
+    the cache of the wrapper.
 
     Args:
         spec_types: the target struct type of each leading positional argument, in

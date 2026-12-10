@@ -21,9 +21,9 @@ from ..typing import SA, SC, SP, SS
 class CaptureRemap(specs.SpecBase, frozen=True, kw_only=True):
     """a lookup from the value of other capture fields to the value of one capture field.
 
-    The key names one or more capture fields, and the lookup maps each key value to
-    the value of the adjusted field. With several key fields, a key value is a tuple,
-    written in YAML as the JSON array string of the tuple.
+    The lookup maps each value of the capture fields named by the key to the value of
+    the adjusted field. With several key fields, a key value is a tuple.
+    A tuple key value is written in YAML as the JSON array string of the tuple.
     """
 
     key: Union[str, tuple[str, ...]]

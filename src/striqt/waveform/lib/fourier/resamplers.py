@@ -33,7 +33,7 @@ _REORDER_SCRATCH_BYTES = 8 * 2**20
 
 def _next_smooth_size(n: int) -> int:
     """return the smallest 2·3·5·7-smooth integer at or above `n`."""
-    # scipy.fft.next_fast_len admits a factor of 11, and cuFFT is tuned for sizes of
+    # scipy.fft.next_fast_len admits a factor of 11, but cuFFT is tuned for sizes of
     # the form 2^a 3^b 5^c 7^d
     size = max(n, 1)
     while True:
@@ -49,8 +49,9 @@ def _next_smooth_size(n: int) -> int:
 class ResamplerDesign(typing.TypedDict):
     """the radio and COLA resampler settings that realize a target sample rate.
 
-    ``nfft / nfft_out`` equals the ratio of the radio rate to the target rate exactly,
-    and both sizes are even multiples of the COLA divisor of ``window``.
+    ``nfft / nfft_out`` equals the ratio of the radio rate to the target rate exactly.
+    ``nfft`` and ``nfft_out`` are even and are multiples of the COLA divisor of
+    ``window``.
     """
 
     fs_sdr: float
@@ -87,27 +88,29 @@ def design_cola_resampler(
 ) -> ResamplerDesign:
     """design the radio sample rate, LO offset, and COLA FFT sizes of a resampler.
 
-    ``nfft / nfft_out`` equals ``fs_sdr / fs_target`` exactly. The sizes are
-    ``k * p`` and ``k * q`` for the reduced ratio ``p / q`` of ``fs_sdr`` to
+    ``nfft / nfft_out`` equals ``fs_sdr / fs_target`` within float rounding. The
+    sizes are ``k * p`` and ``k * q`` for the reduced ratio ``p / q`` of ``fs_sdr`` to
     `fs_target`, with ``k`` the smallest even multiple of the COLA divisor of
-    `window` that is 2·3·5·7-smooth and puts ``nfft_out`` above `min_fft_size`.
-    Without `fs_sdr`, the radio rate is `fs_base` divided by the largest integer
-    that keeps the rate at or above ``fs_target + min_oversampling * bw + bw_lo``
-    with `shift`, or at or above `fs_target` without. With `shift`, the radio is
-    tuned ``lo_offset`` below the center frequency, and the magnitude of
-    ``lo_offset`` is ``bw / 2 + bw_lo / 2`` rounded up to a whole number of
-    ``fs_sdr / nfft`` bins that is a multiple of the frames per hop of `window`.
+    `window` that is 2·3·5·7-smooth and for which ``nfft_out`` exceeds
+    `min_fft_size`. Without `fs_sdr`, the radio rate is `fs_base` divided by the
+    largest integer for which the rate is at or above
+    ``fs_target + min_oversampling * bw + bw_lo`` with `shift`, or at or above
+    `fs_target` with no `shift`, but is `fs_base` where `fs_base` is at or below
+    `fs_target`. With `shift`, the magnitude of ``lo_offset`` in DFT bins of width
+    ``fs_sdr / nfft`` is ``bw / 2 + bw_lo / 2`` rounded up to a whole number, then
+    rounded up to a multiple of the frames per hop of `window`.
 
     Args:
-        fs_base: the master clock rate (in S/s) that ``fs_sdr`` divides
+        fs_base: the master clock rate (in S/s), an integer multiple of the selected
+            ``fs_sdr``
         fs_target: the sample rate (in S/s) after resampling
-        bw: the bandwidth (in Hz) to protect from LO leakage; ``inf`` disables the
-            LO shift and leaves the passband unbounded
+        bw: the bandwidth (in Hz) to protect from LO leakage; ``inf`` requires no
+            `shift` and leaves the passband unbounded
         bw_lo: the bandwidth (in Hz) of the LO leakage and phase noise kept out of
             the protected band
         min_oversampling: the factor applied to `bw` when sizing ``fs_sdr`` for an
             LO shift
-        min_fft_size: the size that ``nfft_out`` must exceed
+        min_fft_size: the exclusive lower bound (in samples) on ``nfft_out``
         shift: ``'left'`` or ``'right'`` places the protected band below or above
             the tuned LO; ``'none'``, None, or False leaves the LO at the center
             frequency
@@ -116,7 +119,7 @@ def design_cola_resampler(
         fs_sdr: the radio sample rate (in S/s) to use instead of selecting one
 
     Returns:
-        the `ResamplerDesign` that resamples from the selected radio rate to
+        the `ResamplerDesign` for resampling from the selected radio rate to
         `fs_target`
 
     Raises:
@@ -600,9 +603,7 @@ def _copy_bins_to_fftfreq_order(
     """reorder a band of each segment of `y` into `nfft_out` bins in `fftfreq` order.
 
     `y` has segments on `axis` and bins in ascending frequency order on ``axis + 1``.
-    The copied bins occupy the ascending-order range `bounds_out` of the output, and
-    the other output bins are zero. The output has `nfft_out` bins on ``axis + 1`` and
-    the dtype of `y`.
+    The output bins outside the ascending-order range `bounds_out` are zero.
 
     Args:
         y: the STFT
@@ -613,16 +614,17 @@ def _copy_bins_to_fftfreq_order(
         gain: the multiplier of the copied bins, in ascending order on ``axis + 1``
             and broadcastable onto the output
         axis: the segment axis of `y`
-        overwrite_x: True writes the output into the head of the buffer of `y` when
+        overwrite_x: True selects the head of the buffer of `y` as the output when
             `nfft_out` is at most the bin count of `y`, the bins are the last axis of
             `y`, and `y` is C-contiguous; the contents of `y` are then undefined
             after the call
-        block_rows: the segments reordered per block in place; None selects a block
-            of about 8 MiB
+        block_rows: the number of segments reordered per block in place; None selects
+            a block of about 8 MiB
 
     Returns:
         a C-contiguous array allocated by the call, or under `overwrite_x` a
-        C-contiguous view of the buffer of `y`
+        C-contiguous view of the buffer of `y`, with `nfft_out` bins on ``axis + 1``
+        and the dtype of `y`
     """
     xp = array_namespace(y)
     bin_axis = axis + 1

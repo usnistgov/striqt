@@ -71,11 +71,12 @@ def fft_roundoff_rms(
         `n_elementwise`
     """
     # Per FFT pass the rms error relative to the output rms is c*eps*sqrt(log2 N),
-    # where eps is the unit roundoff (Gentleman & Sande 1966; FFTW accuracy notes),
-    # and each elementwise rounding adds (eps/sqrt(3))**2 of error variance. c was
-    # fitted with chores/tests/measure_fft_accuracy.py per backend: pocketfft gives
-    # 0.55-0.65 (1.2 for sizes with a prime factor >= 128); cuFFT on a Jetson TX2i
-    # reaches 1.9 at N=512 and 2.1 for Bluestein sizes.
+    # where eps is the unit roundoff (Gentleman & Sande 1966; FFTW accuracy notes).
+    # Each elementwise rounding adds (eps/sqrt(3))**2 of error variance. c was
+    # fitted with tests/fidelity/measure_fft_accuracy.py per backend. With pocketfft,
+    # the fitted c is 0.55-0.65 (1.2 for sizes with a prime factor >= 128). With
+    # cuFFT on a Jetson TX2i, the fitted c is 1.9 at N=512 and 2.1 for Bluestein
+    # sizes. Each c below is at or above the largest fitted value for that backend.
     c = {'numpy': 1.2, 'cupy': 2.2}[array_backend]
     eps = unit_roundoff(dtype)
     var = n_elementwise * (eps / np.sqrt(3)) ** 2

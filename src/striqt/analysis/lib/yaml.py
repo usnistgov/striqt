@@ -383,16 +383,17 @@ def apply_yaml_edits(
     """write edits to the merged document back into the files that hold the values.
 
     Each edit is applied to the round-trip document of the file named by
-    `prov.origin` for its pointer, and the touched files are rewritten with
+    `prov.origin` for its pointer, then the touched files are rewritten with
     comments, anchors, quotes, key order, and untouched ``!include`` tags kept.
     A value is parsed from `value_text` as YAML, so ``3750e6`` is written as
     ``3750e6`` and ``[0, 1]`` as a flow sequence. A ``set`` on a key that does
-    not exist appends the key to the mapping of the parent pointer; when the
-    parent is a merged ``!include``, the last file of the region receives the
-    key. An ``insert`` appends to the sequence at the pointer, into the last
-    file of the region when the sequence came from a merge. A ``delete`` removes
-    the key or element. Each file is replaced atomically by `os.replace` of a
-    temporary file in the same directory. `prov` is not updated, so the caller
+    not exist appends the key to the mapping at the parent pointer; when an
+    ``!include`` tag produced the parent, the last file merged at the parent
+    receives the key. An ``insert`` appends to the sequence at the pointer, or
+    to the last file merged at the pointer when an ``!include`` tag produced the
+    sequence. A ``delete`` removes the key or element. Each file is replaced
+    atomically by `os.replace` of a temporary file in the same directory. The
+    `tree`, `origin`, and `regions` of `prov` are not updated, so the caller
     reloads with `load_yaml_provenance` before further edits.
 
     Args:

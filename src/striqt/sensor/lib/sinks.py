@@ -209,12 +209,7 @@ class SinkBase(Generic[specs.SC]):
 
 
 class NoSink(SinkBase):
-    """a sink that discards the analyzed dataset of each acquisition.
-
-    `append` counts the acquisition and returns `capture_result` unchanged, and
-    nothing is written. `flush` logs the acquisition count on the ``sink`` logger at
-    INFO.
-    """
+    """a sink that discards the dataset analyzed from each acquisition"""
 
     def open(self):
         pass
@@ -223,6 +218,7 @@ class NoSink(SinkBase):
         pass
 
     def flush(self):
+        """log the acquisition count on the ``sink`` logger at INFO"""
         count = self.acquisitions_elapsed
         with util.log_capture_context(
             'sink', capture_index=count - 1, capture_count=count
@@ -230,6 +226,7 @@ class NoSink(SinkBase):
             sa.util.get_logger('sink').info('done')
 
     def append(self, capture_result) -> compute.DelayedDataset:
+        """count the acquisition and return `capture_result` unchanged"""
         self.acquisitions_elapsed += 1
         return capture_result
 
@@ -637,8 +634,6 @@ class ZarrCaptureSink(ZarrSinkBase):
                 index = compute.datasets.row_index(grid, dd.capture, delayed.spec)
                 result = compute.datasets.scatter_rows(grid, result, index)
             self._push(name, result)
-            # a `units` attr from the measurement body is in a power form, and
-            # `measurement_attrs` resolves the form into `power_units`
             self._update_attrs(
                 name,
                 sa.dataarrays.measurement_attrs(
@@ -680,15 +675,18 @@ class ZarrCaptureSink(ZarrSinkBase):
 
 
 class ZarrTimeAppendSink(ZarrSinkBase):
-    """append the spectrogram of each acquisition along the spectrogram time axis.
+    """append the spectrogram from each acquisition along the spectrogram time axis.
 
-    The acquisitions of one write batch share one `capture` index, and each batch is
-    appended along `capture`. A batch holds at least `batch_size` acquisitions,
-    counting each burst segment. The store is written without compression.
+    Each write batch is appended along `capture` as the `capture` entries of the
+    first acquisition in the batch. The store is written without compression.
+
+    Args:
+        batch_size: the least number of burst segments in a write batch; None
+            selects `sweep_spec.sink.batched_write_count`
 
     Raises:
-        ValueError: if `sweep_spec.analysis` has no `spectrogram`, or if the sink
-            writes a ``.zarr.zip`` file
+        ValueError: if `sweep_spec.analysis` has no `spectrogram`, or if the store
+            path of `sweep_spec.sink` names a ``.zarr.zip`` file
     """
 
     _batch: _BatchTracker
