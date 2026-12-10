@@ -31,7 +31,7 @@ def summarize_calibration(corrections: xr.Dataset, **sel: Any) -> pd.DataFrame:
             grid (``port=0``), passed to ``Dataset.sel``
 
     Returns:
-        a `DataFrame` with the columns ``'NF (dB)'`` and ``'Power Corr (dB)'``, which
+        a `DataFrame` with the columns ``'NF (dB)'`` and ``'Power Corr (mW/FS)'``, which
         hold the `noise_figure` and `power_correction` values as stored, indexed by
         the remaining grid coordinates as a ``condition`` MultiIndex; a row that is
         ``nan`` in the noise figure is dropped
@@ -41,7 +41,7 @@ def summarize_calibration(corrections: xr.Dataset, **sel: Any) -> pd.DataFrame:
     """
     summaries = {
         'NF (dB)': _summarize_calibration_field(corrections, 'noise_figure', **sel),
-        'Power Corr (dB)': _summarize_calibration_field(
+        'Power Corr (mW/FS)': _summarize_calibration_field(
             corrections, 'power_correction', **sel
         ),
     }

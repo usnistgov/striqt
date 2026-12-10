@@ -356,12 +356,6 @@ and `[tuple_key]`
   restoring the cwd after the sink opens would not move output;
   `test_sensor_sweeps` restores the cwd itself.
 
-- **`summarize_calibration` labels a linear column as dB.** `compute/cal_lookups.py:39`
-  names the column `Power Corr (dB)` but `_summarize_calibration_field`
-  returns `power_correction` unchanged (units `mW/FS`). Whether the label or
-  the value is the mistake is a judgment call, so the xfail that recorded it
-  (item 47) was withdrawn; the mismatch itself remains.
-
 - **`cast_iq` widens int16 in place over overlapping memory.** The cupy branch of
   `buffers.py:cast_iq` copies the int16 view into a float32 view of the same
   device buffer with `xp.copyto`. No corruption was observed on the Jetson

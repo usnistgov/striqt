@@ -68,7 +68,7 @@ def test_summarize_selects_the_port_at_maximum_gain(
     model_corrections, port, expected_nf
 ):
     summary = cal_lookups.summarize_calibration(model_corrections, port=port)
-    assert list(summary.columns) == ['NF (dB)', 'Power Corr (dB)']
+    assert list(summary.columns) == ['NF (dB)', 'Power Corr (mW/FS)']
     assert 'gain' not in summary.index.names
     assert 'port' not in summary.index.names
     assert set(summary.index.names) >= {'center_frequency'}
