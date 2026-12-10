@@ -335,28 +335,29 @@ def open_resources(
     *,
     test_only: bool = False,
 ) -> ConnectionManager[SS, SP, SC, SA, PS, PC]:
-    """return the manager of the sensor hardware and software contexts that run `spec`.
+    """return the manager that opens the sensor resources for `spec`.
 
     On entry, the source, peripherals, sink, calibration file, and log file open
-    concurrently for the `sweep` of the action runner built from `spec`, and the
-    compute warmup runs in the calling thread; the manager yields the open
-    `Resources` and closes every resource on exit. The hooks of the runs are set
-    with `ConnectionManager.set_callbacks` before entry; an exception from a hook
-    ends the run. Progress is logged at INFO on the ``sweep`` logger.
+    concurrently for the `sweep` of the action runner built from `spec`, while the
+    compute warmup runs in the calling thread. The manager yields the open
+    `Resources` and closes the source, the peripherals, and the sink on exit. The
+    caller sets the hooks with `ConnectionManager.set_callbacks` before entry.
+    Entry logs on the ``sweep`` logger at INFO when the resources start to open.
 
     Args:
-        spec: the action spec
-        spec_path: the file from which `spec` was read, or None; on entry the
-            process working directory becomes the directory of the file, and the
-            ``{spec_path}`` path field is set
+        spec: the action spec that selects the action runner and the sensor binding
+        spec_path: the file from which `spec` was read, the source of the
+            ``{spec_name}`` and ``{parent_name}`` path fields and of the process
+            working directory set on entry; None leaves the directory and those
+            fields unset
         test_only: if True, open `NoPeripherals` in place of the peripherals and
             skip the compute warmup
 
     Raises:
         TypeError: on entry, if no action runner is registered for the type of `spec`
         KeyError: on entry, if no sensor binding is registered for the type of `spec`
-        ExceptionGroup: on entry, if more than one resource fails to open; a single
-            failure raises that exception
+        ExceptionGroup: on entry, if more than one resource fails to open; when one
+            resource fails, entry raises the exception from that resource
     """
     return ConnectionManager(spec, spec_path, test_only=test_only)
 

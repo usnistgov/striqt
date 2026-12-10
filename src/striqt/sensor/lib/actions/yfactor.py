@@ -176,12 +176,13 @@ def save_yfactor_corrections(
     *,
     enr_dB: float,
 ) -> xr.Dataset:
-    """write the Y-factor corrections of the collected captures to `path`.
+    """write the Y-factor corrections computed from the collected captures to `path`.
 
     The captures are concatenated and re-indexed by `calibration_fields`, one
-    dimension per field. The corrections of `compute_y_factor_corrections` at `enr_dB`
-    are written to `path` as netCDF with a ``calibration_fields`` attr, and a summary
-    per port is printed to stdout.
+    dimension per field. The corrections computed by `compute_y_factor_corrections` at
+    `enr_dB`
+    are written to `path` as netCDF with a ``calibration_fields`` attr. A summary per
+    port is printed to stdout.
 
     Args:
         data: one dataset per capture
@@ -191,7 +192,7 @@ def save_yfactor_corrections(
         enr_dB: the excess noise ratio (dB) of the noise diode
 
     Returns:
-        the saved corrections
+        the dataset written to `path`, with the ``calibration_fields`` attr
 
     Raises:
         KeyError: if a calibration field is neither a coordinate nor a data variable
@@ -199,8 +200,8 @@ def save_yfactor_corrections(
     """
     fields = list(calibration_fields)
 
-    # re-index by radio setting rather than by capture. The diode state is a data
-    # variable from `extra_data`, and the other fields are capture coordinates
+    # set_xindex accepts only coordinates, so a calibration field that is a data
+    # variable (e.g., the diode state) is set as a coordinate
     capture_data = xr.concat(data, compute.CAPTURE_DIM).drop_vars(
         _DROP_FIELDS, errors='ignore'
     )

@@ -125,8 +125,8 @@ class Preprocessor(sa.Preprocessor):
     """the sensor signal path of one acquisition, memoized stage by stage.
 
     An instance holds a weak reference to the acquisition and memoizes the stages of
-    that acquisition alone. Each stage runs on the first call that needs the stage,
-    and `x` of the acquisition must not change after that call.
+    only that acquisition. Each stage runs only on the first call that needs the
+    stage, so `x` of the acquisition must not change after that call.
     """
 
     def __init__(self, iq: specs.AcquiredIQ) -> None:
@@ -301,9 +301,8 @@ def _unfiltered_stage(pp: Preprocessor) -> Array:
 def _filtered_stage(pp: Preprocessor) -> Array:
     """return the low-passed waveform from the lead offset, with the tail overlap.
 
-    The FIR runs on the full resampled record, and the transient lies within the lead
-    overlap. When `needs_analysis_filter` is false, the return value is the
-    unfiltered stage object.
+    When `needs_analysis_filter` returns False for the acquisition, the return value
+    is the array returned by `_unfiltered_stage`.
     """
     if pp.filtered is not None:
         return pp.filtered
@@ -336,10 +335,10 @@ def _filtered_stage(pp: Preprocessor) -> Array:
 
 
 def trigger_shifts(iq: specs.AcquiredIQ) -> Array:
-    """return the per-port alignment shift of `iq`, in samples at the capture rate.
+    """return the alignment shift of `iq` at each receiver port, in output samples.
 
-    `iq.trigger_shifts` is returned when set. Otherwise the trigger of the
-    acquisition runs, and `iq.preprocess` memoizes the result.
+    `iq.trigger_shifts` is returned when set. Otherwise the return value is the shift
+    memoized by `iq.preprocess` from the trigger of the acquisition.
 
     Raises:
         TypeError: if `iq.capture` is not a `SensorCapture`
@@ -704,15 +703,18 @@ def _scale_only(
 def _resample(
     iq: specs.AcquiredIQ, overwrite_x: bool, min_overlap: int, axis: int
 ) -> tuple[Array, int | None]:
-    """return `iq.x` resampled to `capture.sample_rate` and the lead pad.
+    """return `iq.x` resampled to `capture.sample_rate`, with the lead pad.
 
-    The waveform begins with the lead pad and ends with the resampled tail pad, and
-    the returned lead is in output samples. The `lo_offset` of the resampler design
-    is shifted to 0 Hz. `iq.x` is consumed in place when `overwrite_x` is set.
+    The resampled waveform is shifted in frequency by the `lo_offset` of
+    `iq.resampler`. `iq.x` is consumed in place when `overwrite_x` is set.
+
+    Returns:
+        the resampled waveform and the lead pad of that waveform (in output samples)
 
     Raises:
-        ValueError: if the record does not resample to a whole number of output
-            samples, or the LO offset is not a whole number of bins of the record
+        ValueError: if `iq.x` does not resample to a whole number of output samples,
+            or the `lo_offset` of `iq.resampler` is not a whole number of DFT bins
+            of `iq.x` at the source sample rate
     """
     x = iq.x
     source_spec = iq.source_spec
@@ -837,8 +839,8 @@ def _get_oaresample_overlaps(
     nfft = design['nfft']
     nfft_out = design['nfft_out']
 
-    # the call to design_oafilter supplies the COLA overlap fraction alone, and the
-    # size argument sizes only the padding internal to design_oafilter
+    # only the COLA overlap fraction is read from design_oafilter. The array_size
+    # argument sets only the zero pad, so nfft is passed in place of the record size
     overlap_scale = sw.fourier.design_oafilter(
         nfft, window=design['window'], nfft_out=nfft_out, nfft=nfft, extend=True
     )[2]
@@ -876,14 +878,15 @@ def _get_resample_overlap(
 ) -> tuple[int, int]:
     """return the (lead, tail) source-rate pad around the record of `capture`.
 
-    The padded record is a whole number of resampler FFTs, and that number is a fast
-    FFT length for `setup.array_backend`. The lead is a whole number of output
+    The padded record is a whole number of blocks, with a block count that is a fast
+    FFT length for `setup.array_backend`. A block is a whole number of resampler
+    FFTs. The lead is a whole number of output
     samples after resampling. The FIR transient is counted at `capture.sample_rate`
     and converted to source-rate samples through the ``nfft / nfft_out`` ratio of
     the resampler.
 
     Args:
-        min_overlap: tail (in source-rate samples) reserved beyond the filter
+        min_overlap: tail (in source-rate samples) reserved beyond the FIR
             transient for a trigger shift
 
     Returns:
@@ -917,8 +920,8 @@ def _get_resample_overlap(
         if tail >= tail_min:
             return (lead, tail)
 
-        # rounding the lead to a multiple of q leaves the tail short, and one more
-        # block adds at least q
+        # rounding the lead up to a multiple of q leaves the tail short by less than
+        # q samples, but one more block adds at least q samples
         min_blocks = pad_blocks + 1
 
 

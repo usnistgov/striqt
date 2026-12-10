@@ -139,8 +139,8 @@ class MATSource(base.VirtualSource[specs.MATSource, specs.FileCapture]):
             spec.path,
             format=spec.file_format,
             dtype='complex64',
-            # the receive buffer is host memory on every backend, and `cast_iq`
-            # moves the acquisition to the device as for a radio
+            # the file is read into host memory under either `array_backend`, because
+            # `cast_iq` copies the acquisition to cupy when `array_backend` is 'cupy'
             xp=np,
             loop=spec.loop,
             backend_sample_rate=spec.master_clock_rate,

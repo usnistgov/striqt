@@ -106,15 +106,15 @@ class NoSource(SourceBackend[specs.NoSource, specs.SensorCapture]):
 class VirtualSource(SourceBackend[SS, SC]):
     """a source that reads samples from `get_waveform` on a synthetic time base.
 
-    The time base is 0 at the first `arm`, and `_sync_time_ns` is the time of
-    corrected sample 0 of the armed capture. A re-arm continues the time base: the
-    first sample read after `arm` is stamped at the end time of the samples read
-    before the re-arm.
+    The time base is 0 at corrected sample 0 of the first armed capture. A re-arm
+    continues the time base: the first sample read after `arm` is stamped at the end
+    time of the samples read before the re-arm.
     """
 
     setup_spec: SS
     _samples_elapsed = 0
     _sync_time_ns = 0
+    """the time (in ns) of corrected sample 0 of the armed capture"""
     _stream_end_ns = 0
     _origin_pending = False
     _overlaps: tuple[int, int] = (0, 0)

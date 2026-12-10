@@ -65,8 +65,9 @@ def peripheral_result(pending: specs.PendingExtraData) -> dict[str, Any]:
 def resolve_extra_data(dd: DelayedDataset) -> dict[str, Any]:
     """return the complete `extra_data` of `dd`.
 
-    A peripheral entry overrides an entry of `dd.extra_data` with the same key, and an
-    `override` entry of the pending read overrides the peripheral entry. The call
+    Where several sources set the same key, the value from the last source is kept,
+    in the order `dd.extra_data`, the peripheral read, and the `override` of the
+    pending read. The call
     blocks until a pending peripheral read completes.
 
     Raises:
