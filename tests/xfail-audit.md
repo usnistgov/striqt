@@ -353,10 +353,6 @@ and `[tuple_key]`
   function sources never check the flag; `test_sensor_actions_core.py` consumes
   `iterate_sweep` in a worker thread to observe the interrupt.
 
-- **`ZarrTimeAppendSink` concatenates along time only within a batch.**
-  Separate batches are still appended along `capture` by `sa.dump`'s default
-  `append_dim`; tested with `batch_size == len(captures)`.
-
 - **`isolated_extension_import` does not restore `ss.lib.bindings.registry`.**
   `tests/conftest.py` snapshots `sys.path` and `sys.modules` around an extension
   import but not the binding registry, so a binding registered by one test stays

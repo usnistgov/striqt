@@ -456,9 +456,7 @@ at `close` for a `.zarr.zip`, which is written in place, so no store key is writ
 twice. `close` writes the partial chunks, trims the arrays to the rows written, and
 consolidates the metadata. A row group written for a re-acquired burst segment stays in
 the store (see `on_gap` above). `ZarrSink.batched_write_count` is deprecated and ignored.
-`ZarrTimeAppendSink` instead appends along the spectrogram time axis and is reached only
-by passing an instance through `iterate_sweep(res, sink=...)`; `Zipper` remains for the
-`zip-zarr` CLI.
+`Zipper` remains for the `zip-zarr` CLI.
 
 ### Timestamps and the trigger strobe
 
