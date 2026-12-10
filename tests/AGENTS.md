@@ -168,6 +168,12 @@ mechanism and stays verbatim once written. A fix turns the xfail into an unexpec
 remove the marker and retire the item in the same change, and update the item when a rename
 or fold changes a node id it names. A run with any xpass is a failed run.
 
+An item whose code is scheduled for removal has the disposition "not planned": it keeps its
+strict xfail and its section, is listed in the ledger's "Not planned" table and section in
+place of the priority ranking, and is retired by the commit that removes the code, not by a
+fix. Do not fix a not-planned item or propose its fix; the `adjust_captures` remap items in
+`tests/sensor/test_sensor_actions_legacy.py` are the current set.
+
 ## Verifying a test change
 
 Run both interpreters (pytest and hypothesis versions differ) and pass `tests` explicitly,

@@ -54,22 +54,26 @@ Every xfail reason was found to be accurate.
   an argument nothing passes.
 - **D**: cosmetic (message text, class name, log formatting).
 
-Priority is the joint ranking: A before B before C before D, and within a tier
-High confidence before Medium, then by severity of the consequence. No Tier A
-item is open.
+### Disposition
+
+- **Planned**: the default. The item is fixed in place, and the fix retires it.
+- **Not planned**: the code that holds the defect is scheduled for removal, so
+  the defect is not fixed. The item keeps its strict xfail and its section,
+  names the code whose removal retires it, and is retired in the commit that
+  removes that code and its tests.
+
+Priority is the joint ranking of the planned items: A before B before C before
+D, and within a tier High confidence before Medium, then by severity of the
+consequence. No Tier A item is open. A not-planned item has no priority.
 
 ## Summary table
 
 | # | Test | Confidence | Impact | Fix |
 | --- | --- | --- | --- | --- |
 | 6 | `test_subframe_cp_layout[15kHz]`, `[60kHz]`; `test_lte_and_5g_agree_at_15khz` | High | B (spec default) | moderate |
-| 8 | `test_adjust_captures_missing_required_default_lookup_raises` | High | B | trivial |
-| 9 | `test_remap_keyed_on_an_unknown_field_is_rejected` | High | B | trivial |
 | 44 | `TestLookupPowerCorrection::test_recovers_the_receiver_gain[single_frequency_calibration]` | High | B | trivial |
-| 16 | `test_remap_keyed_on_a_fixed_numeric_alias_accepts_numeric_keys` | High | B | trivial |
 | 62 | `test_three_deep_adjust_analysis_is_hashable` | High | B | small |
 | 65 | `test_no_overlap_roundtrip_is_identity` | High | B | design |
-| 10 | `test_chained_remap_declared_before_its_key_resolves` | Medium | B | moderate |
 | 45 | `TestLookupPowerCorrection::test_recovers_the_receiver_gain[calibration_without_a_lo_shift_loop]` | Medium | B | easy |
 | 82 | `test_zarr_resampler_pins_file_rate` | High | C | design |
 | 88 | `test_build_capture_coords_adds_a_window_loop_coordinate` | High | C | moderate |
@@ -78,6 +82,15 @@ item is open.
 | 55 | `TestHardwareTimeSync::test_call_returns_the_sync_time` | High | C | trivial |
 | 23 | `test_second_directory_with_the_same_import_name_is_imported` | High | C | design |
 | 92 | `TestFilterDesign::test_rect_window_filters_without_overlap` | High | C | design decision |
+
+Not planned (see "Not planned: retired with `adjust_captures`"):
+
+| # | Test | Retired with |
+| --- | --- | --- |
+| 8 | `test_adjust_captures_missing_required_default_lookup_raises` | `sensor/lib/actions/legacy.py` |
+| 9 | `test_remap_keyed_on_an_unknown_field_is_rejected` | `sensor/lib/actions/legacy.py` |
+| 16 | `test_remap_keyed_on_a_fixed_numeric_alias_accepts_numeric_keys` | `sensor/lib/actions/legacy.py` |
+| 10 | `test_chained_remap_declared_before_its_key_resolves` | `sensor/lib/actions/legacy.py` |
 
 ## Tier B: reachable from plausible YAML or a spec default
 
@@ -119,38 +132,6 @@ layout table draws the marks from the module's `scs_cp_layout` builder
   related inconsistency not covered by an xfail: `generation='4G'` at 30 or
   60 kHz scales the LTE table and gives 40/36 instead of 44/36.
 
-### 8. Required `defaults` remaps are silently omitted on a miss
-
-`tests/sensor/test_sensor_actions_legacy.py::test_adjust_captures_missing_required_default_lookup_raises`
-
-- **Mechanism.** `helpers.py:286`: the `elif required: return msgspec.UNSET`
-  and `else: raise KeyError` arms are inverted. A `defaults` remap is its own
-  `field_default`, so `required=True` takes the silent arm. The per-port
-  lookup path routes through the same two arms, so it has the same gap.
-- **Why the test is right.** `CaptureRemap.required` defaults to `True`, the
-  `KeyError` text already exists, and the sibling
-  `test_adjust_captures_missing_required_source_lookup_raises` shows the
-  source-block case raising as intended.
-- **Impact.** `sites/global.yaml` `antenna_index` (required, no default) is
-  this shape: a port outside `{0, 1}` produces a capture with
-  `antenna_index=None` instead of an error.
-- **Fix.** Swap the two arms. Trivial.
-
-### 9. A remap keyed on an unknown field is pruned, not rejected
-
-`tests/sensor/test_sensor_actions_legacy.py::test_remap_keyed_on_an_unknown_field_is_rejected[scalar_key]`
-and `[tuple_key]`
-
-- **Mechanism.** `sensor/lib/actions/legacy.py` `_convert_label_lookup_keys`:
-  `continue` precedes the `raise msgspec.ValidationError(...)` in
-  both the scalar and tuple-key branches, so the raise is unreachable.
-- **Why the test is right.** The dead error messages show validation was
-  intended; an unknown field name in the same table raises a few lines above,
-  and the sweep structs are `forbid_unknown_fields=True` everywhere else.
-- **Impact.** A typo such as `centre_frequency` deletes the whole remap and the
-  coordinate goes missing from the output with no diagnostic.
-- **Fix.** Delete the two `continue` lines. Trivial.
-
 ### 44. A single-frequency calibration cannot be looked up
 
 `tests/sensor/test_sensor_compute_cal_lookups.py::TestLookupPowerCorrection::test_recovers_the_receiver_gain[single_frequency_calibration]`
@@ -163,22 +144,6 @@ and `[tuple_key]`
 - **Impact.** A calibration sweep with one `center_frequency` value.
 - **Fix.** `dropna` first, or squeeze every dimension except
   `center_frequency`. Trivial.
-
-### 16. Remaps keyed on a fixed numeric alias reject numeric keys
-
-`tests/sensor/test_sensor_actions_legacy.py::test_remap_keyed_on_a_fixed_numeric_alias_accepts_numeric_keys`
-
-- **Mechanism.** `helpers.py:832` and `:872` set `lookup_types[field] = str`
-  after a fixed value or a remap is processed, overriding the real field type
-  that `lookup_types` was initialized from. Later keys are converted with
-  `msgspec.convert(k, str, strict=False)`, which rejects an int.
-- **Why the test is right.** `SwitchInput` is `Annotated[int, ...]` in the
-  extensions module; forcing `str` contradicts the schema.
-- **Impact.** A site that pins `switch_input: 1` and keys `antenna_index` on
-  it fails at decode with an "Expected lookup keys matching the type of capture
-  field" error. The in-tree files
-  avoid it because `switch_input` is looped, not fixed.
-- **Fix.** Delete both assignments. Trivial.
 
 ### 62. `SpecBase` freezes `dict[str, Any]` fields to depth 2 only
 
@@ -207,24 +172,6 @@ and `[tuple_key]`
 - **Impact.** Measurements use `norm='power'`, which is consistent across
   overlaps; the raw path is exposed through the public `stft`.
 - **Fix.** Decide which scale is the contract and apply it on both paths.
-
-### 10. Chained remaps resolve only in declaration order
-
-`tests/sensor/test_sensor_actions_legacy.py::test_chained_remap_declared_before_its_key_resolves`
-
-- **Mechanism.** `helpers.py:298` iterates the merged fields once with
-  `ChainMap(ret, capture)`; a remap keyed on an alias declared later sees the
-  capture's raw value and misses silently.
-- **Why the test is right.** Nothing documents order dependence for
-  `adjust_captures`. The legacy `coord_aliases` prose in
-  `doc/reference-sweep.yaml:49` did say "previously defined aliases", so
-  Medium confidence: this may have been an accepted constraint that was never
-  carried into the new format's documentation.
-- **Impact.** `sites/global.yaml` and `sites/radio02.yaml` chain
-  `antenna_model` on `antenna_name` on `port`, and work because the files
-  happen to be ordered. Reordering a YAML block silently drops coordinates.
-- **Fix.** Iterate to a fixpoint or topologically sort by `key`, with cycle
-  detection. Moderate.
 
 ### 45. Lookups require every exact-match field to be a dimension
 
@@ -462,6 +409,80 @@ and the tests of the freeze depth:
   or move the registry check from `SoapySource.__post_init__` to
   `Source.__post_init__`; either way add `KeyError` to the exceptions
   `validation_path` converts. Easy.
+
+## Not planned: retired with `adjust_captures`
+
+`adjust_captures` and its remaps are to be deprecated and removed in favor of a
+static specification structure. The 4 items below are defects of that code and
+are not fixed. They are removed from the ledger in the commit that deletes
+`sensor/lib/actions/legacy.py` and `tests/sensor/test_sensor_actions_legacy.py`.
+Each item was ranked Impact B, and returns to Tier B if the removal is cancelled.
+
+### 8. Required `defaults` remaps are silently omitted on a miss
+
+`tests/sensor/test_sensor_actions_legacy.py::test_adjust_captures_missing_required_default_lookup_raises`
+
+- **Mechanism.** `helpers.py:286`: the `elif required: return msgspec.UNSET`
+  and `else: raise KeyError` arms are inverted. A `defaults` remap is its own
+  `field_default`, so `required=True` takes the silent arm. The per-port
+  lookup path routes through the same two arms, so it has the same gap.
+- **Why the test is right.** `CaptureRemap.required` defaults to `True`, the
+  `KeyError` text already exists, and the sibling
+  `test_adjust_captures_missing_required_source_lookup_raises` shows the
+  source-block case raising as intended.
+- **Impact.** `sites/global.yaml` `antenna_index` (required, no default) is
+  this shape: a port outside `{0, 1}` produces a capture with
+  `antenna_index=None` instead of an error.
+- **Fix.** Swap the two arms. Trivial.
+
+### 9. A remap keyed on an unknown field is pruned, not rejected
+
+`tests/sensor/test_sensor_actions_legacy.py::test_remap_keyed_on_an_unknown_field_is_rejected[scalar_key]`
+and `[tuple_key]`
+
+- **Mechanism.** `sensor/lib/actions/legacy.py` `_convert_label_lookup_keys`:
+  `continue` precedes the `raise msgspec.ValidationError(...)` in
+  both the scalar and tuple-key branches, so the raise is unreachable.
+- **Why the test is right.** The dead error messages show validation was
+  intended; an unknown field name in the same table raises a few lines above,
+  and the sweep structs are `forbid_unknown_fields=True` everywhere else.
+- **Impact.** A typo such as `centre_frequency` deletes the whole remap and the
+  coordinate goes missing from the output with no diagnostic.
+- **Fix.** Delete the two `continue` lines. Trivial.
+
+### 16. Remaps keyed on a fixed numeric alias reject numeric keys
+
+`tests/sensor/test_sensor_actions_legacy.py::test_remap_keyed_on_a_fixed_numeric_alias_accepts_numeric_keys`
+
+- **Mechanism.** `helpers.py:832` and `:872` set `lookup_types[field] = str`
+  after a fixed value or a remap is processed, overriding the real field type
+  that `lookup_types` was initialized from. Later keys are converted with
+  `msgspec.convert(k, str, strict=False)`, which rejects an int.
+- **Why the test is right.** `SwitchInput` is `Annotated[int, ...]` in the
+  extensions module; forcing `str` contradicts the schema.
+- **Impact.** A site that pins `switch_input: 1` and keys `antenna_index` on
+  it fails at decode with an "Expected lookup keys matching the type of capture
+  field" error. The in-tree files
+  avoid it because `switch_input` is looped, not fixed.
+- **Fix.** Delete both assignments. Trivial.
+
+### 10. Chained remaps resolve only in declaration order
+
+`tests/sensor/test_sensor_actions_legacy.py::test_chained_remap_declared_before_its_key_resolves`
+
+- **Mechanism.** `helpers.py:298` iterates the merged fields once with
+  `ChainMap(ret, capture)`; a remap keyed on an alias declared later sees the
+  capture's raw value and misses silently.
+- **Why the test is right.** Nothing documents order dependence for
+  `adjust_captures`. The legacy `coord_aliases` prose in
+  `doc/reference-sweep.yaml:49` did say "previously defined aliases", so
+  Medium confidence: this may have been an accepted constraint that was never
+  carried into the new format's documentation.
+- **Impact.** `sites/global.yaml` and `sites/radio02.yaml` chain
+  `antenna_model` on `antenna_name` on `port`, and work because the files
+  happen to be ordered. Reordering a YAML block silently drops coordinates.
+- **Fix.** Iterate to a fixpoint or topologically sort by `key`, with cycle
+  detection. Moderate.
 
 ## Observations without an xfail
 
