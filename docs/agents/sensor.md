@@ -419,7 +419,8 @@ complex dtype) in the tail. `sweep_template` raises `ValueError` when 2 measurem
 share such a dimension at different lengths. `analysis/lib/io.py:allocate_store` writes
 the metadata and resizes the arrays. A variable is stored without compression unless the
 measurement is registered with `store_compressed`. `compute/datasets.py:rounded_output_encoding`
-replaces that rule for a measurement with a rounded output (`iq_waveform` with a
+replaces that rule for a measurement with a rounded output (a measurement for which
+`register.rounds_output` returns True, which is `iq_waveform` with a
 `resolution_margin` that is not None, from a source for which
 `specs.structs.has_dynamic_range` is True): `sweep_template` returns the Blosc zstd
 bit-shuffle encoding of `io.bitshuffle_encoding` for the variable, so the cleared
@@ -429,8 +430,9 @@ analysis adjustments of a capture, and is the same for every capture of the swee
 The number of mantissa bits kept in a rounded output follows the dynamic range (dB) of
 each acquisition, which is the ratio of the largest sample power to the noise power in
 the capture bandwidth (`analysis_bandwidth` when finite, otherwise `sample_rate`).
-`sa.dataarrays.output_mantissa_bits` returns the smallest bit count with a rounding SNR
-(at least `6.02 * count + 10.79` dB) that exceeds the dynamic range by `resolution_margin`.
+`measurements/waveforms.py:iq_waveform_mantissa_bits`, the `mantissa_bits` function
+registered with `iq_waveform`, returns the smallest bit count with a rounding SNR (at
+least `6.02 * count + 10.79` dB) that exceeds the dynamic range by `resolution_margin`.
 `specs.structs.capture_dynamic_range` returns the dynamic range by the first of 4 rules
 that applies:
 
