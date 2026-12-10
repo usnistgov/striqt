@@ -75,7 +75,6 @@ consequence. No Tier A item is open. A not-planned item has no priority.
 | 65 | `stft(noverlap=0)` is scaled by `1/nfft` relative to the overlapped path | High | B | design |
 | 82 | `ZarrIQSource.get_resampler` lets the design pick a rate the file cannot supply | High | C | design |
 | 88 | An analysis loop over an un-inferable field breaks `from_delayed` | High | C | moderate |
-| 20 | Variable-length tuple fields are not frozen on direct construction | High | C | trivial |
 | 23 | A second extensions directory with the same module name is never imported | High | C | design |
 | 92 | `design_oafilter` gives a rect window a hop of 0 samples | High | C | design decision |
 | 93 | `design_cola_resampler` rounds the LO offset for the window argument but returns `'hann'` | High | C | small |
@@ -197,30 +196,6 @@ layout table draws the marks from the module's `scs_cp_layout` builder
 - **Impact.** C, B if the downstream project loops over one of these fields.
 - **Fix.** Give the registry an object-dtype fallback for un-inferable fields.
   Moderate; analysis package.
-
-### 20. Variable-length tuple fields are not frozen on direct construction
-
-`tests/sensor/test_sensor_specs_structs.py::TestSoapyCapture::test_list_port_direct_is_frozen`;
-`tests/analysis/test_analysis_specs_structs.py::TestSpecBaseFreezing::test_var_tuple_list_is_frozen_on_direct_construction`;
-and the tests of the freeze depth:
-`tests/analysis/test_analysis_specs_helpers.py::test_freeze_depths_count_dict_list_and_tuple_nesting`,
-`::test_freeze_depths_of_real_specs`, and
-`tests/analysis/test_analysis_specs_structs.py::TestSpecBaseFreezing::test_direct_struct_with_list_validates_and_replaces`
-
-- **Mechanism.** `_inspect_container_depth` (`analysis/specs/helpers.py:341`)
-  handles `TupleType` but not `VarTupleType`, so `tuple[T, ...]` fields get
-  depth 0 and `SpecBase.__post_init__` never freezes them. Affected fields
-  include `port`, `center_frequency`, `gain`, `subcarrier_spacings`,
-  `power_detectors`, `captures`, `loops`, `CaptureRemap.key`, and the
-  extensions module's `antenna_index`.
-- **Why the test is right.** The sibling fixed-tuple test passes, and
-  `SoapyCapture(port=[0, 1])` keeps the list, so the capture is unhashable and
-  `split_capture_ports` (an `lru_cache`) raises "unhashable type" on it.
-- **Impact.** YAML and `from_dict` go through `msgspec.convert`, which yields
-  tuples, so sweeps are unaffected. Only `Controller.arm(port=[...])` and
-  hand-built specs hit it.
-- **Fix.** Add the `VarTupleType` branch. Trivial, but it also changes which
-  fields `to_dict(unfreeze=True)` emits as lists in zarr attrs.
 
 ### 23. A second extensions directory with the same module name is never imported
 

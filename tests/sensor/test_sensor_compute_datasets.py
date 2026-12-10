@@ -105,7 +105,7 @@ def test_from_delayed_one_row_per_port_with_split_fields():
 def test_from_delayed_attrs_hold_the_sweep_but_not_the_coordinates():
     ds = compute.from_delayed(two_port_run()[0])
     assert ds.attrs['sensor_binding'] == 'single_tone'
-    assert ds.attrs['loops'] == tuple(loop.to_dict() for loop in LOOPS)
+    assert ds.attrs['loops'] == [loop.to_dict() for loop in LOOPS]
     assert set(ds.attrs).isdisjoint(ds.coords)
 
 

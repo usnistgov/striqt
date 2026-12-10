@@ -854,8 +854,8 @@ def _inspect_container_depth(type_: msgspec.inspect.Type) -> int:
     """return the greatest depth of nested container types in `type_`.
 
     Returns:
-        the count of nested dict, list, and fixed-length tuple levels, 0 for a type
-        that is none of the 3
+        the count of nested dict, list, and tuple levels in `type_`, 0 for a type
+        with no such level
     """
     from msgspec import inspect as mi
 
@@ -866,7 +866,7 @@ def _inspect_container_depth(type_: msgspec.inspect.Type) -> int:
         return 1 + _inspect_container_depth(type_.value_type)
     elif isinstance(type_, mi.TupleType):
         return 1 + max(_inspect_container_depth(t) for t in type_.item_types)
-    elif isinstance(type_, mi.ListType):
+    elif isinstance(type_, (mi.ListType, mi.VarTupleType)):
         return 1 + _inspect_container_depth(type_.item_type)
     elif isinstance(type_, mi.Metadata):
         return _inspect_container_depth(type_.type)
@@ -881,7 +881,7 @@ def inspect_freeze_depths(spec_cls: type[msgspec.Struct]) -> dict[str, int]:
     """return the container nesting depth of each container field of `spec_cls`.
 
     Returns:
-        the depth of nested dict, list, and fixed-length tuple types in the field
+        the depth of nested dict, list, and tuple types in the field
         annotation, keyed by field name; a field with depth 0 has no key
     """
 

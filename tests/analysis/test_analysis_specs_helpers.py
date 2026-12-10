@@ -59,12 +59,6 @@ from striqt.analysis.specs.helpers import (
 from striqt.analysis.specs.types import PerPort
 from striqt.sensor.lib.actions import legacy
 
-VAR_TUPLE_DEPTH_XFAIL = pytest.mark.xfail(
-    strict=True,
-    reason='_inspect_container_depth (analysis/specs/helpers.py:341) handles '
-    'TupleType but not VarTupleType, so tuple[T, ...] fields get depth 0',
-)
-
 # the 4 `json_trees` properties cost 0.8 s at the default 100 examples; 25 examples
 # still reach every container type at depth 4
 JSON_TREE_EXAMPLES = settings(max_examples=25)
@@ -202,7 +196,6 @@ class DepthProbe(msgspec.Struct):
     i: fractions.Fraction
 
 
-@VAR_TUPLE_DEPTH_XFAIL
 def test_freeze_depths_count_dict_list_and_tuple_nesting():
     # sets and scalars contribute no depth, and freeze() does not convert sets
     assert inspect_freeze_depths(DepthProbe) == {
@@ -215,7 +208,6 @@ def test_freeze_depths_count_dict_list_and_tuple_nesting():
     }
 
 
-@VAR_TUPLE_DEPTH_XFAIL
 def test_freeze_depths_of_real_specs(synthetic_sweep):
     assert inspect_freeze_depths(ss.specs.SingleToneCapture) == {
         'port': 1,
