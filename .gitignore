@@ -65,7 +65,8 @@ pixi.lock
 .python-version
 
 # AI/IDEs
-.claude/
+.claude/*
+!.claude/settings.json
 .cospec/
 .vscode
 
