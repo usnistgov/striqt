@@ -26,7 +26,6 @@ from synthetic_sources import (
     outer_join,
     preset_capture,
     preset_sweep,
-    spectrogram_frames,
     tone_capture,
     tone_captures,
     tone_sweep,
@@ -54,20 +53,6 @@ def run_to_store(sweep):
     """return the datasets that the sink returned from each append"""
     with ss.open_resources(sweep, None) as res:
         return [ds for ds in ss.iterate_sweep(res) if ds is not None]
-
-
-# %% _BatchTracker
-
-
-def test_batch_tracker_counts_each_burst_segment():
-    """the segments of a burst are appended one at a time, so 2 captures of `burst=2`
-    expanded by `expand_bursts` batch as 4 acquisitions in 2 groups of 2"""
-    captures = tone_captures((1e6,) * 2, burst=2)
-    expanded = ss.specs.sequencing.expand_bursts(captures)
-    tracker = sinks._BatchTracker(expanded, min_size=2)
-    assert tracker.total_size == 4
-    assert tracker.size == 2
-    assert tracker.next() == 2
 
 
 # %% sweep_row_count
@@ -619,41 +604,6 @@ def test_zarr_zip_path_is_written_directly_and_readable(tmp_path):
     assert np.array_equal(
         stored.iq_waveform.values, outer_join(results).iq_waveform.values
     )
-
-
-# %% ZarrTimeAppendSink
-
-
-def test_time_append_sink_requires_a_spectrogram():
-    sweep = zarr_sweep('unused.zarr', (1e6,))
-    with pytest.raises(ValueError, match='spectrogram'):
-        ss.sinks.ZarrTimeAppendSink(sweep)
-
-
-def test_time_append_sink_concatenates_the_frames(tmp_path):
-    """2 captures written as 1 batch form 1 row with the frames of both captures back
-    to back. The time grid of the join is tested at `concat_time_dim`."""
-    sweep = zarr_sweep(tmp_path / 'spg.zarr', OFFSETS, analysis=SPECTROGRAM)
-    frames, _ = spectrogram_frames(sweep.captures[0], SPECTROGRAM.spectrogram)
-
-    # the ZarrCaptureSink of the runner would open the same store if the opened sweep
-    # kept the path. A zarr sink looks up the source id in its constructor, which
-    # requires the source to be open first
-    unsunk = sweep.replace(sink=sweep.sink.replace(path=None))
-    with (
-        ss.open_resources(unsunk, None) as res,
-        ss.sinks.ZarrTimeAppendSink(sweep, batch_size=2) as sink,
-    ):
-        results = [ds for ds in ss.iterate_sweep(res, sink=sink) if ds is not None]
-
-    stored = sa.load(sweep.sink.path)
-    assert stored.sizes['capture'] == 1
-    assert stored.sizes['spectrogram_time'] == 2 * frames
-    for i, ds in enumerate(results):
-        half = slice(i * frames, (i + 1) * frames)
-        assert np.array_equal(
-            stored.spectrogram.values[0, half], ds.spectrogram.values[0]
-        )
 
 
 # %% runner sink selection

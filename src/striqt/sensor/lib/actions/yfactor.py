@@ -89,32 +89,51 @@ def _limit_nyquist_bandwidth(data: xr.DataArray) -> xr.DataArray:
 
 
 def compute_y_factor_corrections(
-    dataset: xr.Dataset, enr_dB: float, Tref: float = 290.0
+    dataset: xr.Dataset, calibration: specs.ManualYFactorSpec, Tref: float = 290.0
 ) -> xr.Dataset:
-    """return the Y-factor noise figure and power correction of each grid point.
+    """return the noise figure (dB) and power correction (mW/FS) at each calibration grid point.
 
-    The variables of `dataset` are `channel_power_time_series` (dB, ``rms`` and
-    ``peak`` detectors over ``time_elapsed``), `analysis_bandwidth` (Hz), and
-    `backend_sample_rate` (S/s). The ``rms`` detector is averaged in linear power over
+    The power from the ``rms`` detector is averaged in linear units over
     ``time_elapsed`` before the Y-factor is formed. An infinite `analysis_bandwidth`
-    counts as the backend sample rate.
+    is replaced by `backend_sample_rate` as the noise bandwidth of `power_correction`.
+
+    The noise temperature of the source with the diode off is
+    `calibration.ambient_temperature`. The noise temperature with the diode on
+    exceeds that temperature by `Tref` times the linear `calibration.enr` (Agilent
+    AN 57-2 eq. 4-15). The effective input noise temperature is computed from the 2
+    source temperatures and the Y-factor. The noise figure is that temperature
+    referred to `Tref` (Arthur 1974 eqs. 74 to 80).
 
     Args:
         dataset: the collected captures, with the calibration fields and
-            ``noise_diode_enabled`` as dimensions
-        enr_dB: the excess noise ratio (dB) of the noise diode
+            ``noise_diode_enabled`` as dimensions, the variable
+            `channel_power_time_series` (dB, ``rms`` and ``peak`` detectors over
+            ``time_elapsed``), and the coordinates `analysis_bandwidth` (Hz) and
+            `backend_sample_rate` (S/s)
+        calibration: the excess noise ratio (dB) of the noise diode and the physical
+            temperature (K) of the noise source
         Tref: the reference temperature (K) of the ENR and the noise figure
 
     Returns:
         a dataset over the calibration fields with `noise_figure` (dB),
-        `temperature` (K), `power_correction` (mW per full-scale power unit), the
-        linear powers `p_on` and `p_off`, and the diagnostics `papr_on` and `papr_off`
-        (dB)
+        `temperature` (K), `power_correction` (mW per full-scale power unit), `p_on`
+        and `p_off` (power with the diode on and off, in full-scale units), and the
+        diagnostics `papr_on` and `papr_off` (dB); the attrs `ambient_temperature` and `reference_temperature` (K) are
+        `calibration.ambient_temperature` and `Tref`
+
+    References:
+        Agilent Technologies, "Noise Figure Measurement Accuracy: The Y-Factor
+        Method," Application Note 57-2, 5952-3706E, 2014.
+
+        M. G. Arthur, "The Measurement of Noise Performance Factors: A Metrology
+        Guide," NBS Monograph 142, National Bureau of Standards, 1974.
     """
     from scipy.constants import Boltzmann
 
     k = Boltzmann * 1000  # W/K -> mW/K
-    enr = 10 ** (enr_dB / 10.0)
+    enr = 10 ** (calibration.enr / 10.0)
+    Tc = calibration.ambient_temperature
+    Th = Tref * enr + Tc
 
     pvt = dataset.channel_power_time_series.drop_vars('capture_index')
     power = (
@@ -133,30 +152,33 @@ def compute_y_factor_corrections(
     Poff = power.sel(noise_diode_enabled=False, drop=True)
     Y = Pon / Poff
 
-    noise_figure = enr_dB - 10 * np.log10(Y - 1)
-    noise_figure.name = 'Noise figure'
-    noise_figure.attrs = {'units': 'dB'}
-
-    Te = Tref * (10 ** (noise_figure / 10) - 1)
+    Te = (Th - Y * Tc) / (Y - 1)
     Te.name = 'Effective noise temperature'
     Te.attrs = {'units': 'K'}
 
+    noise_figure = 10 * np.log10(1 + Te / Tref)
+    noise_figure.name = 'Noise figure'
+    noise_figure.attrs = {'units': 'dB'}
+
     B = _limit_nyquist_bandwidth(Te)
 
-    power_correction = (k * (enr * Tref) * B) / (Pon - Poff)
+    power_correction = (k * (Th - Tc) * B) / (Pon - Poff)
     power_correction.name = 'Power scaling correction'
     # FS: the full-scale power unit of the uncalibrated detector, 0 dBFS
     power_correction.attrs = {'units': 'mW/FS'}
 
-    return xr.Dataset({
-        'temperature': Te,
-        'noise_figure': noise_figure,
-        'power_correction': power_correction,
-        'p_on': Pon,
-        'p_off': Poff,
-        'papr_on': papr.sel(noise_diode_enabled=True, drop=True),
-        'papr_off': papr.sel(noise_diode_enabled=False, drop=True),
-    })
+    return xr.Dataset(
+        {
+            'temperature': Te,
+            'noise_figure': noise_figure,
+            'power_correction': power_correction,
+            'p_on': Pon,
+            'p_off': Poff,
+            'papr_on': papr.sel(noise_diode_enabled=True, drop=True),
+            'papr_off': papr.sel(noise_diode_enabled=False, drop=True),
+        },
+        attrs={'ambient_temperature': float(Tc), 'reference_temperature': float(Tref)},
+    )
 
 
 _DROP_FIELDS = (
@@ -173,30 +195,32 @@ def save_yfactor_corrections(
     data: Sequence[xr.Dataset],
     calibration_fields: Sequence[str],
     path: Path,
-    *,
-    enr_dB: float,
+    calibration: specs.ManualYFactorSpec,
 ) -> xr.Dataset:
     """write the Y-factor corrections computed from the collected captures to `path`.
 
-    The captures are concatenated and re-indexed by `calibration_fields`, one
-    dimension per field. The corrections computed by `compute_y_factor_corrections` at
-    `enr_dB`
-    are written to `path` as netCDF with a ``calibration_fields`` attr. A summary per
-    port is printed to stdout.
+    The corrections computed by `compute_y_factor_corrections` with `calibration` are
+    written to `path` as netCDF with a ``calibration_fields`` attr. A summary for each
+    `port` is printed to stdout.
 
     Args:
         data: one dataset per capture
         calibration_fields: the capture coordinates and data variables that index
             the corrections
         path: the netCDF output path; missing parent directories are created
-        enr_dB: the excess noise ratio (dB) of the noise diode
+        calibration: the spec with the `enr` (dB) and `ambient_temperature` (K) from
+            which the corrections are computed
 
     Returns:
-        the dataset written to `path`, with the ``calibration_fields`` attr
+        the dataset returned by `compute_y_factor_corrections`, with one dimension
+        per calibration field other than ``noise_diode_enabled``, and with the
+        ``calibration_fields`` attr
 
     Raises:
         KeyError: if a calibration field is neither a coordinate nor a data variable
-            of the collected datasets
+            of the collected datasets, or is one of ``sweep_start_time``,
+            ``start_time``, ``delay``, ``host_resample``, ``duration``, and
+            ``sample_rate``
     """
     fields = list(calibration_fields)
 
@@ -214,7 +238,7 @@ def save_yfactor_corrections(
     by_field = capture_data.unstack(compute.CAPTURE_DIM)
     by_field[DIODE_FIELD] = by_field[DIODE_FIELD].astype('bool')
 
-    corrections = compute_y_factor_corrections(by_field, enr_dB)
+    corrections = compute_y_factor_corrections(by_field, calibration)
     corrections = corrections.assign_attrs(calibration_fields=fields)
 
     io.save_calibration(path, corrections)
@@ -498,5 +522,5 @@ class ManualYFactorRunner(Generic[SS, SP, SC, SA, PS, PC]):
             sink.pop(),
             calibration_fields(self.spec, self.sweep),
             corrections_path(self.sweep, resources['format_path']),
-            enr_dB=self.spec.calibration.enr,
+            self.spec.calibration,
         )

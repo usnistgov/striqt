@@ -169,13 +169,6 @@ class TestSoapyCapture:
         ):
             assert capture.label == label
 
-    @pytest.mark.xfail(
-        strict=True,
-        reason=(
-            'port is a VarTuple union that SpecBase never freezes on direct '
-            'construction; the capture keeps the list'
-        ),
-    )
     def test_list_port_direct_is_frozen(self):
         capture = SoapyCapture(port=[0, 1], gain=0.0, **BASE)
         assert capture.port == (0, 1)

@@ -341,16 +341,17 @@ def open_resources(
     On entry, the source, peripherals, sink, calibration file, and log file open
     concurrently for the `sweep` of the action runner built from `spec`, while the
     compute warmup runs in the calling thread. The manager yields the open
-    `Resources` and closes the source, the peripherals, and the sink on exit. The
-    caller sets the hooks with `ConnectionManager.set_callbacks` before entry.
+    `Resources` and closes the source, the peripherals, and the sink on exit. A
+    caller that sets `SweepCallbacks` hooks must call
+    `ConnectionManager.set_callbacks` before entry.
     Entry logs on the ``sweep`` logger at INFO when the resources start to open.
 
     Args:
         spec: the action spec that selects the action runner and the sensor binding
         spec_path: the file from which `spec` was read, the source of the
             ``{spec_name}`` and ``{parent_name}`` path fields and of the process
-            working directory set on entry; None leaves the directory and those
-            fields unset
+            working directory between entry and exit; None leaves the directory and
+            those fields unset
         test_only: if True, open `NoPeripherals` in place of the peripherals and
             skip the compute warmup
 
@@ -384,11 +385,16 @@ def _open(conn: ConnectionManager[SS, SP, SC, SA, PS, PC]) -> None:
     fmt = specs.paths.PathFormatter(spec, spec_path=spec_path)
 
     if spec_path is not None:
+        conn.callback(os.chdir, os.getcwd())
         os.chdir(str(Path(spec_path).parent))
 
-    runner = actions.registry.lookup(spec)(spec)
-    sweep = runner.sweep
-    ctrl_cls = bindings.get_controller(spec)
+    try:
+        runner = actions.registry.lookup(spec)(spec)
+        sweep = runner.sweep
+        ctrl_cls = bindings.get_controller(spec)
+    except BaseException:
+        conn.close()
+        raise
     conn._resources['sweep_spec'] = sweep
 
     exc = util.ExceptionStack('failed to open resources', cancel_on_except=True)

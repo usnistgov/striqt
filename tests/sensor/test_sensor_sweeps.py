@@ -14,7 +14,6 @@ from __future__ import annotations
 
 import ast
 import math
-import os
 import re
 from fractions import Fraction
 
@@ -182,8 +181,6 @@ CLI_SWEEPS = {
 @pytest.mark.parametrize('name', list(CLI_SWEEPS), ids=list(CLI_SWEEPS))
 def test_cli_run(name, tmp_path, monkeypatch, subtests):
     path = CLI_SWEEPS[name]
-    # open_resources chdirs into the spec directory and does not change back
-    monkeypatch.chdir(os.getcwd())
     out_path = tmp_path / 'out.zarr.zip'
 
     sensor_sweep.run(str(path), output_path=str(out_path))
@@ -225,8 +222,6 @@ def test_check_sweep_prints_the_error_budget(monkeypatch, capsys):
     """one row per measurement with a registered tolerance: rtol, then the on-peak
     and off-peak rms and peak bounds, each finite"""
     path = SWEEP_DIR / 'synthetic.yaml'
-    # open_resources chdirs into the spec directory and does not change back
-    monkeypatch.chdir(os.getcwd())
 
     check_sweep.run(str(path))
 
@@ -268,8 +263,6 @@ def test_check_sweep_formats_the_default_sink_path(write_yaml, monkeypatch, caps
           iq_waveform: {}
         """,
     )
-    # open_resources chdirs into the spec directory and does not change back
-    monkeypatch.chdir(os.getcwd())
 
     check_sweep.run(str(path))
 
@@ -311,8 +304,6 @@ def test_check_sweep_lists_the_looped_field_over_its_adjustment(
           path: out.zarr.zip
         """,
     )
-    # open_resources chdirs into the spec directory and does not change back
-    monkeypatch.chdir(os.getcwd())
 
     check_sweep.run(str(path))
 
@@ -352,8 +343,6 @@ def test_check_sweep_reports_the_sink_output_under_the_spec_directory(
     """the store path is the resolved zip store beside the spec, and the check
     writes no store"""
     path = write_yaml('sink-output.yaml', SINK_SPEC)
-    # open_resources chdirs into the spec directory and does not change back
-    monkeypatch.chdir(os.getcwd())
 
     check_sweep.run(str(path))
 
@@ -369,8 +358,6 @@ def test_check_sweep_reads_the_json_written_by_convert_spec(
     path = write_yaml('sink-output.yaml', SINK_SPEC)
     json_path = convert_spec.run(str(path), yaml=False)
     assert json_path.suffix == '.json'
-    # open_resources chdirs into the spec directory and does not change back
-    monkeypatch.chdir(os.getcwd())
 
     check_sweep.run(str(json_path))
 
@@ -407,8 +394,6 @@ def test_check_sweep_budgets_the_derived_cellular_analysis(
     `analysis:` section of the document, budgeted as the derived measurement. The
     cellular blocks register no tolerance of their own."""
     path = SITE_CELLULAR_SPEC
-    # open_resources chdirs into the spec directory and does not change back
-    monkeypatch.chdir(os.getcwd())
 
     check_sweep.run(str(path))
 
@@ -430,8 +415,6 @@ def test_cli_run_cellular(fake_soapy, tmp_path, monkeypatch):
     derived measurements, the `cell_channels` of the document as an attr, and attrs
     that rebuild the document."""
     path = FAKE_SOAPY_CELLULAR_SPEC
-    # open_resources chdirs into the spec directory and does not change back
-    monkeypatch.chdir(os.getcwd())
     out_path = tmp_path / 'out.zarr.zip'
 
     sensor_sweep.run(str(path), output_path=str(out_path))
@@ -666,8 +649,6 @@ def test_mixed_analysis_bandwidth_store_resolves_bandwidth_per_capture(
     from the coordinates: the finite `analysis_bandwidth`, else the `sample_rate`."""
     from striqt.figures import util as figures_util
 
-    # open_resources chdirs into the spec directory and does not change back
-    monkeypatch.chdir(os.getcwd())
     captures = (tone_capture(ONE_PORT), tone_capture(ONE_PORT, analysis_bandwidth=5e6))
     path = tmp_path / 'out.zarr'
     sweep = preset_sweep(

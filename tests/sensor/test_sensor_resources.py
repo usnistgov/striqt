@@ -4,7 +4,6 @@ from __future__ import annotations
 
 import logging
 import math
-import os
 from pathlib import Path
 
 import fake_soapy
@@ -28,14 +27,30 @@ def test_cwd_is_unchanged_without_a_spec_path(tmp_path, monkeypatch):
         assert Path.cwd().resolve() == tmp_path.resolve()
 
 
-def test_cwd_follows_the_spec_directory(tmp_path, monkeypatch):
-    # open_resources does not change back, so monkeypatch restores the directory at
-    # teardown
-    monkeypatch.chdir(os.getcwd())
+def test_cwd_follows_the_spec_directory_until_exit(tmp_path, monkeypatch):
+    monkeypatch.chdir(tmp_path)
     spec_dir = tmp_path / 'sub'
     spec_dir.mkdir()
     with ss.open_resources(tone_sweep(OFFSETS), spec_dir / 'sweep.yaml'):
         assert Path.cwd().resolve() == spec_dir.resolve()
+    assert Path.cwd().resolve() == tmp_path.resolve()
+
+
+def test_cwd_is_restored_when_a_resource_fails_to_open(tmp_path, monkeypatch):
+    monkeypatch.chdir(tmp_path)
+    spec_dir = tmp_path / 'sub'
+    spec_dir.mkdir()
+
+    def fail(self, fmt):
+        raise RuntimeError('simulated sink failure')
+
+    monkeypatch.setattr(ss.lib.actions.SweepRunner, 'open_sink', fail)
+    with (
+        pytest.raises(RuntimeError, match='simulated sink failure'),
+        ss.open_resources(tone_sweep(OFFSETS), spec_dir / 'sweep.yaml'),
+    ):
+        pass
+    assert Path.cwd().resolve() == tmp_path.resolve()
 
 
 # %% test_only

@@ -354,7 +354,6 @@ def test_survey_loops_expand(site_survey_sweep):
     assert type(c.azimuth_repeat) is int
     assert dict(c.adjust_analysis) == {
         'time_statistic': ('mean', 'max'),
-        'frame_slots': None,
         'frequency_offset': -46.08e6,
     }
     assert c.frequency_offset == pytest.approx(-3e6)

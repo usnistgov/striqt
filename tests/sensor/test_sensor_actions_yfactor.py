@@ -20,7 +20,7 @@ from sweep_strategies import (
     INF,
     PORT_LOOP,
     SOURCE,
-    YFACTOR_ENR_DB,
+    T_REF,
     YFACTOR_GRID,
     CalSweepCls,
     QuickAnalyses,
@@ -34,6 +34,7 @@ from sweep_strategies import (
     make_yfactor_dataset,
     quick_binding,
     yfactor_rms_power,
+    yfactor_spec,
 )
 
 import striqt.sensor as ss
@@ -62,13 +63,37 @@ class TestYFactorCorrections:
         """an infinite analysis bandwidth is evaluated at the backend sample rate"""
         model = RECEIVER_MODELS[case]
         corrections = yfactor.compute_y_factor_corrections(
-            make_yfactor_dataset(**model), YFACTOR_ENR_DB
+            make_yfactor_dataset(**model), yfactor_spec()
         )
         assert_corrections_match(corrections, expected_yfactor(**model))
 
+    @pytest.mark.parametrize('ambient', [294.5389, 310.0])
+    def test_recovers_the_receiver_model_with_a_source_off_the_reference(self, ambient):
+        corrections = yfactor.compute_y_factor_corrections(
+            make_yfactor_dataset(ambient=ambient), yfactor_spec(ambient=ambient)
+        )
+        assert_corrections_match(corrections, expected_yfactor())
+        assert corrections.attrs['ambient_temperature'] == ambient
+        assert corrections.attrs['reference_temperature'] == T_REF
+
+    def test_a_source_taken_as_290_K_reads_the_noise_figure_high(self):
+        # the diode-off output power is G*k*B*(T_amb + Te), so the noise factor
+        # estimated with ambient_temperature=T_REF is (T_amb + Te)/(T_REF + Te) times
+        # the noise factor of the receiver
+        ambient = 310.0
+        corrections = yfactor.compute_y_factor_corrections(
+            make_yfactor_dataset(ambient=ambient), yfactor_spec(ambient=T_REF)
+        )
+        expected = expected_yfactor()
+        Te = expected.temperature
+        bias_dB = 10 * np.log10((ambient + Te) / (T_REF + Te))
+        biased = expected.assign(noise_figure=expected.noise_figure + bias_dB)
+        names = ('noise_figure', 'power_correction')
+        assert_corrections_match(corrections, biased, names=names)
+
     def test_output_is_indexed_by_the_calibration_fields(self):
         corrections = yfactor.compute_y_factor_corrections(
-            make_yfactor_dataset(), YFACTOR_ENR_DB
+            make_yfactor_dataset(), yfactor_spec()
         )
         assert set(corrections.dims) == set(YFACTOR_GRID)
         assert 'noise_diode_enabled' not in corrections.coords
@@ -77,7 +102,7 @@ class TestYFactorCorrections:
 
     def test_papr_and_raw_powers(self):
         ds = make_yfactor_dataset(papr_dB=7.5)
-        corrections = yfactor.compute_y_factor_corrections(ds, YFACTOR_ENR_DB)
+        corrections = yfactor.compute_y_factor_corrections(ds, yfactor_spec())
         assert corrections.papr_on.values == pytest.approx(7.5)
         assert corrections.papr_off.values == pytest.approx(7.5)
         p_off = yfactor_rms_power(0.0, 5.0, 40e6, diode_on=False)
@@ -463,10 +488,10 @@ def test_iterate_prompts_through_the_callbacks_hook(monkeypatch, no_stdin):
 
 
 def _run_passes_into_a_memory_sink(runner, monkeypatch, scripted_input):
-    """run every pass of `runner` with no acquisitions into a `MemoryCacheSink`.
+    """run every pass of `runner` into a `MemoryCacheSink` without an acquisition.
 
     Returns:
-        the `path` and `enr_dB` of each call to `save_yfactor_corrections`
+        the `path` and `calibration` of each call to `save_yfactor_corrections`
     """
     scripted_input['answers'] += ['y'] + [''] * len(
         yfactor.calibration_passes(runner.spec)
@@ -476,8 +501,8 @@ def _run_passes_into_a_memory_sink(runner, monkeypatch, scripted_input):
     def fake_iterate_captures(resources, **kws):
         yield from ()
 
-    def record_save(data, calibration_fields, path, *, enr_dB):
-        saves.append({'path': path, 'enr_dB': enr_dB})
+    def record_save(data, calibration_fields, path, calibration):
+        saves.append({'path': path, 'calibration': calibration})
 
     monkeypatch.setattr(yfactor.core, 'iterate_captures', fake_iterate_captures)
     monkeypatch.setattr(yfactor, 'save_yfactor_corrections', record_save)
@@ -505,7 +530,7 @@ def test_sink_path_is_saved_once_after_the_last_pass(
     path = tmp_path / 'cal.nc'
     runner = make_calibration_runner(sink=ss.specs.Sink(path=str(path)))
     saves = _run_passes_into_a_memory_sink(runner, monkeypatch, scripted_input)
-    assert saves == [{'path': path, 'enr_dB': runner.spec.calibration.enr}]
+    assert saves == [{'path': path, 'calibration': runner.spec.calibration}]
 
 
 def test_iterate_does_not_loop():

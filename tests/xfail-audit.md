@@ -71,17 +71,12 @@ consequence. No Tier A item is open. A not-planned item has no priority.
 | # | Defect | Confidence | Impact | Fix |
 | --- | --- | --- | --- | --- |
 | 6 | `Phy3GPP` cyclic-prefix layout is wrong at 15 kHz and 60 kHz | High | B (spec default) | moderate |
-| 44 | A single-frequency calibration cannot be looked up | High | B | trivial |
-| 62 | `SpecBase` freezes `dict[str, Any]` fields to depth 2 only | High | B | small |
 | 65 | `stft(noverlap=0)` is scaled by `1/nfft` relative to the overlapped path | High | B | design |
-| 45 | Lookups require every exact-match field to be a dimension | Medium | B | easy |
 | 82 | `ZarrIQSource.get_resampler` lets the design pick a rate the file cannot supply | High | C | design |
 | 88 | An analysis loop over an un-inferable field breaks `from_delayed` | High | C | moderate |
-| 20 | Variable-length tuple fields are not frozen on direct construction | High | C | trivial |
 | 23 | A second extensions directory with the same module name is never imported | High | C | design |
 | 92 | `design_oafilter` gives a rect window a hop of 0 samples | High | C | design decision |
 | 93 | `design_cola_resampler` rounds the LO offset for the window argument but returns `'hann'` | High | C | small |
-| 96 | A measurement name as `signal_trigger` escapes the cellular trigger check | High | C | easy |
 
 Not planned (see "Not planned: retired with `adjust_captures`"):
 
@@ -132,32 +127,6 @@ layout table draws the marks from the module's `scs_cp_layout` builder
   related inconsistency not covered by an xfail: `generation='4G'` at 30 or
   60 kHz scales the LTE table and gives 40/36 instead of 44/36.
 
-### 44. A single-frequency calibration cannot be looked up
-
-`tests/sensor/test_sensor_compute_cal_lookups.py::TestLookupPowerCorrection::test_recovers_the_receiver_gain[single_frequency_calibration]`
-
-- **Mechanism.** `compute/cal_lookups.py:572` calls `squeeze(drop=True)` before
-  `dropna('center_frequency')`, so a length-1 `center_frequency` dimension
-  is gone by the time it is named, and xarray raises `ValueError`.
-- **Why the test is right.** The exact-match branch below it
-  (`sel(center_frequency=...)`) would otherwise succeed for that frequency.
-- **Impact.** A calibration sweep with one `center_frequency` value.
-- **Fix.** `dropna` first, or squeeze every dimension except
-  `center_frequency`. Trivial.
-
-### 62. `SpecBase` freezes `dict[str, Any]` fields to depth 2 only
-
-`tests/analysis/test_analysis_specs_helpers.py::test_three_deep_adjust_analysis_is_hashable`
-
-- **Mechanism.** `SpecBase.__post_init__` (`analysis/specs/structs.py:82-86`)
-  freezes `Any`-typed leaves two levels down, so
-  `SingleToneCapture(port=0, adjust_analysis={'spectrogram': {'window': ['kaiser', 8]}})`
-  keeps the inner list and `validate()` raises "unhashable frozendict entry".
-- **Why the test is right.** The YAML path is safe only because
-  `_YAMLFrozenLoader` pre-converts sequences to tuples; a spec built in
-  Python (the extensions module, notebooks) should behave the same.
-- **Fix.** Freeze `Any` leaves to full depth (`max_depth=None`). Small.
-
 ### 65. `stft(noverlap=0)` is scaled by `1/nfft` relative to the overlapped path
 
 `tests/waveform/test_waveform_fourier_stft.py::TestIstft::test_no_overlap_roundtrip_is_identity`
@@ -172,26 +141,6 @@ layout table draws the marks from the module's `scs_cp_layout` builder
 - **Impact.** Measurements use `norm='power'`, which is consistent across
   overlaps; the raw path is exposed through the public `stft`.
 - **Fix.** Decide which scale is the contract and apply it on both paths.
-
-### 45. Lookups require every exact-match field to be a dimension
-
-`tests/sensor/test_sensor_compute_cal_lookups.py::TestLookupPowerCorrection::test_recovers_the_receiver_gain[calibration_without_a_lo_shift_loop]`
-
-- **Mechanism.** `compute/cal_lookups.py:554` selects the exact-match fields with
-  `sel`, which needs an index. `lo_shift` is a dimension only when it was
-  looped; otherwise it is a scalar (or multi-dimensional) coordinate,
-  `sel` raises `KeyError`, and `_describe_missing_data` then iterates the
-  0-d coordinate at `compute/cal_lookups.py:521` and raises `TypeError`. xarray
-  2026.7 raises `ValueError` from `sel` itself
-  instead; the xfail accepts either.
-- **Why the test is right.** The scalar coordinate carries exactly the value
-  being matched; the lookup has the information it needs. Medium: it is
-  possible the design intends every calibration sweep to loop `lo_shift`,
-  which `doc/calibration-sweep.yaml:48` does.
-- **Impact.** A calibration sweep without a `lo_shift` loop produces a file
-  that no measurement can use, with an unrelated error message.
-- **Fix.** Compare scalar coordinates with `==` and only `sel` on
-  dimensions; make `_describe_missing_data` use `np.atleast_1d`. Easy.
 
 ## Tier C: Python API only, dead code, or GPU-latent
 
@@ -232,30 +181,6 @@ layout table draws the marks from the module's `scs_cp_layout` builder
 - **Impact.** C, B if the downstream project loops over one of these fields.
 - **Fix.** Give the registry an object-dtype fallback for un-inferable fields.
   Moderate; analysis package.
-
-### 20. Variable-length tuple fields are not frozen on direct construction
-
-`tests/sensor/test_sensor_specs_structs.py::TestSoapyCapture::test_list_port_direct_is_frozen`;
-`tests/analysis/test_analysis_specs_structs.py::TestSpecBaseFreezing::test_var_tuple_list_is_frozen_on_direct_construction`;
-and the tests of the freeze depth:
-`tests/analysis/test_analysis_specs_helpers.py::test_freeze_depths_count_dict_list_and_tuple_nesting`,
-`::test_freeze_depths_of_real_specs`, and
-`tests/analysis/test_analysis_specs_structs.py::TestSpecBaseFreezing::test_direct_struct_with_list_validates_and_replaces`
-
-- **Mechanism.** `_inspect_container_depth` (`analysis/specs/helpers.py:341`)
-  handles `TupleType` but not `VarTupleType`, so `tuple[T, ...]` fields get
-  depth 0 and `SpecBase.__post_init__` never freezes them. Affected fields
-  include `port`, `center_frequency`, `gain`, `subcarrier_spacings`,
-  `power_detectors`, `captures`, `loops`, `CaptureRemap.key`, and the
-  extensions module's `antenna_index`.
-- **Why the test is right.** The sibling fixed-tuple test passes, and
-  `SoapyCapture(port=[0, 1])` keeps the list, so the capture is unhashable and
-  `split_capture_ports` (an `lru_cache`) raises "unhashable type" on it.
-- **Impact.** YAML and `from_dict` go through `msgspec.convert`, which yields
-  tuples, so sweeps are unaffected. Only `Controller.arm(port=[...])` and
-  hand-built specs hit it.
-- **Fix.** Add the `VarTupleType` branch. Trivial, but it also changes which
-  fields `to_dict(unfreeze=True)` emits as lists in zarr attrs.
 
 ### 23. A second extensions directory with the same module name is never imported
 
@@ -315,31 +240,6 @@ and the tests of the freeze depth:
 - **Fix.** Round `lo_offset` with the divisor of the returned window, or return
   `window=None` once item 92 lets `oaresample` accept it. Small, once the
   intended default window is decided.
-
-### 96. A measurement name as `signal_trigger` escapes the cellular trigger check
-
-`tests/sensor/test_sensor_actions_cellular.py::test_measurement_name_trigger_with_its_block_is_rejected_at_the_trigger_field`
-
-- **Mechanism.** `sensor/lib/actions/cellular.py` `cellular_analysis` accepts a
-  string `signal_trigger` that names any enabled block (`trigger not in
-  result`), and the base `Source.__post_init__` (`sensor/specs/structs.py`) does
-  not check the trigger registry (only `SoapySource.__post_init__` does). A
-  `signal_trigger: spectrogram` with a `spectrogram` block reaches
-  `registry.signal_trigger[name]` in `Trigger.from_spec`
-  (`analysis/lib/register.py`) through `validate_sweep`, and the `KeyError`
-  passes `validation_path` (`analysis/specs/helpers.py`), which converts
-  `ValueError`, `TypeError`, and `msgspec.ValidationError` only.
-- **Why the test is right.** The cellular error text states that a string
-  trigger must be `cellular_5g_pss_sync` or the struct form, `validate_sweep`
-  documents a `SpecValidationError` at `$.source.signal_trigger` for trigger
-  problems, and `SoapySource` rejects the same name at the field.
-- **Impact.** On a function, file, or virtual source the sweep fails at
-  construction with `KeyError: 'spectrogram'` and no field path; a soapy source
-  is unaffected.
-- **Fix.** Compare the string against `PSS_SYNC_TRIGGER` in `cellular_analysis`,
-  or move the registry check from `SoapySource.__post_init__` to
-  `Source.__post_init__`; either way add `KeyError` to the exceptions
-  `validation_path` converts. Easy.
 
 ## Not planned: retired with `adjust_captures`
 
@@ -417,25 +317,6 @@ and `[tuple_key]`
 
 ## Observations without an xfail
 
-- **Ambient temperature is not used.** `actions/yfactor.py:compute_y_factor_corrections`
-  takes the ENR and `Tref` (290 K) as arguments and reads nothing else from the
-  `calibration:` block; `ManualYFactorSpec.ambient_temperature` is recorded in the
-  spec and nowhere else. The value is not a per-capture data variable; whether it
-  should replace `Tref` is still open.
-
-- **`open_resources` never restores the working directory.**
-  `resources.py:200` `chdir`s to the spec directory and nothing undoes it, so
-  the CLI and every test that runs a sweep inherit that cwd. `ZarrCaptureSink`
-  opens its directory or zip store at `open`, with the path resolved then, so
-  restoring the cwd after the sink opens would not move output;
-  `test_sensor_sweeps` restores the cwd itself.
-
-- **`summarize_calibration` labels a linear column as dB.** `compute/cal_lookups.py:39`
-  names the column `Power Corr (dB)` but `_summarize_calibration_field`
-  returns `power_correction` unchanged (units `mW/FS`). Whether the label or
-  the value is the mistake is a judgment call, so the xfail that recorded it
-  (item 47) was withdrawn; the mismatch itself remains.
-
 - **`cast_iq` widens int16 in place over overlapping memory.** The cupy branch of
   `buffers.py:cast_iq` copies the int16 view into a float32 view of the same
   device buffer with `xp.copyto`. No corruption was observed on the Jetson
@@ -454,26 +335,12 @@ and `[tuple_key]`
   behavior in `test_sensor_sources_buffers.py`; alignment within one sample and
   the lower bound are the asserted contract.
 
-- **`cancel_threads()` from a peripheral does not stop a main-thread sweep.**
-  `propagate_thread_interrupts` is a no-op on the main thread by design and the
-  function sources never check the flag; `test_sensor_actions_core.py` consumes
-  `iterate_sweep` in a worker thread to observe the interrupt.
-
-- **`ZarrTimeAppendSink` concatenates along time only within a batch.**
-  Separate batches are still appended along `capture` by `sa.dump`'s default
-  `append_dim`; tested with `batch_size == len(captures)`.
-
 - **`isolated_extension_import` does not restore `ss.lib.bindings.registry`.**
   `tests/conftest.py` snapshots `sys.path` and `sys.modules` around an extension
   import but not the binding registry, so a binding registered by one test stays
   registered for the rest of the session. `tests/sensor/site_strategies.py` is
   coupled to that leak: it guards its own registration with
   `if 'site_single_tone' not in ss.lib.bindings.registry`.
-
-- **`fragments/captures/tone.yaml` sets an `adjust_analysis` key no measurement
-  carries.** `frame_slots: null` at `:14` is not a field of any measurement in
-  `fragments/analysis/quick.yaml`, so every `site-cpu` run logs an unused-key
-  warning.
 
 - **`MatplotlibBackend.line` and `fill_between` draw before rejecting a missing
   facet.** `_facet_subsets` is a generator, so facets before the one the data

@@ -60,13 +60,6 @@ class TestSpecBaseFreezing:
         assert isinstance(spec.guard_bandwidths, tuple)
         hash(spec)
 
-    @pytest.mark.xfail(
-        strict=True,
-        reason=(
-            '_inspect_container_depth handles TupleType but not VarTupleType, so '
-            'tuple[float, ...] fields are skipped by SpecBase.__post_init__'
-        ),
-    )
     def test_var_tuple_list_is_frozen_on_direct_construction(self):
         spec = CCA(subcarrier_spacings=[15e3, 30e3])
         assert spec.subcarrier_spacings == (15e3, 30e3)
@@ -77,13 +70,6 @@ class TestSpecBaseFreezing:
         assert spec.subcarrier_spacings == (15e3, 30e3)
         hash(spec)
 
-    @pytest.mark.xfail(
-        strict=True,
-        reason=(
-            '_inspect_container_depth handles TupleType but not VarTupleType, so '
-            'the list is never frozen and the lru-cached _validate cannot hash it'
-        ),
-    )
     def test_direct_struct_with_list_validates_and_replaces(self):
         spec = CCA(subcarrier_spacings=[15e3])
         assert spec.validate() == spec

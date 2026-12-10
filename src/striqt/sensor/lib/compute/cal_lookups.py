@@ -31,7 +31,7 @@ def summarize_calibration(corrections: xr.Dataset, **sel: Any) -> pd.DataFrame:
             grid (``port=0``), passed to ``Dataset.sel``
 
     Returns:
-        a `DataFrame` with the columns ``'NF (dB)'`` and ``'Power Corr (dB)'``, which
+        a `DataFrame` with the columns ``'NF (dB)'`` and ``'Power Corr (mW/FS)'``, which
         hold the `noise_figure` and `power_correction` values as stored, indexed by
         the remaining grid coordinates as a ``condition`` MultiIndex; a row that is
         ``nan`` in the noise figure is dropped
@@ -41,7 +41,7 @@ def summarize_calibration(corrections: xr.Dataset, **sel: Any) -> pd.DataFrame:
     """
     summaries = {
         'NF (dB)': _summarize_calibration_field(corrections, 'noise_figure', **sel),
-        'Power Corr (dB)': _summarize_calibration_field(
+        'Power Corr (mW/FS)': _summarize_calibration_field(
             corrections, 'power_correction', **sel
         ),
     }
@@ -197,27 +197,59 @@ def _summarize_calibration_field(
     return stacked.to_dataframe()[field_name]
 
 
-def _describe_missing_data(cal_data: xr.DataArray, exact_matches: dict):
-    misses = []
-    cal = cal_data.copy()
+def _select_exact_matches(
+    cal_data: xr.DataArray, exact_matches: dict[str, Any]
+) -> xr.DataArray:
+    """return `cal_data` at the coordinate values in `exact_matches`.
 
-    invalid_matches = dict(exact_matches)
-    # remove the valid matches
+    A field that is a dimension of `cal_data` is selected at its value, and a field
+    that is a scalar coordinate is compared with its value.
+
+    Raises:
+        KeyError: if a value in `exact_matches` is not a value of the coordinate in
+            `cal_data` with the same name, or if a field is neither a dimension nor
+            a scalar coordinate of `cal_data`
+    """
+    indexed = {k: v for k, v in exact_matches.items() if k in cal_data.dims}
+    sel = cal_data.sel(indexed, drop=True)
+
+    for field, value in exact_matches.items():
+        if field in indexed:
+            continue
+        if field not in sel.coords or sel[field].ndim != 0:
+            raise KeyError(field)
+        if sel[field].item() != value:
+            raise KeyError(value)
+
+    return sel
+
+
+def _describe_missing_data(
+    cal_data: xr.DataArray, exact_matches: dict[str, Any]
+) -> str:
+    cal = cal_data
+    invalid_matches = {}
     for field, value in exact_matches.items():
         try:
-            cal = cal.sel({field: value}, drop=True)
+            cal = _select_exact_matches(cal, {field: value})
         except KeyError:
-            pass
-        else:
-            del invalid_matches[field]
+            invalid_matches[field] = value
 
+    misses = []
     for field, value in invalid_matches.items():
-        try:
-            cal.sel({field: value})
-        except KeyError:
-            available = ', '.join([str(v) for v in cal[field].values])
-            misses += [f'{value!r} in {field!r} (available: {available})']
+        if field in cal.coords:
+            values = np.atleast_1d(cal[field].values).ravel()
+            available = ', '.join([str(v) for v in values])
+        else:
+            available = 'no values'
+        misses += [f'{value!r} in {field!r} (available: {available})']
     return '; '.join(misses)
+
+
+def _squeeze_except(data: xr.DataArray, keep: str) -> xr.DataArray:
+    """return `data` without its length-1 dimensions other than `keep`."""
+    dims = [d for d, size in data.sizes.items() if size == 1 and d != keep]
+    return data.squeeze(dims, drop=True)
 
 
 def _lookup_calibration_var(
@@ -246,7 +278,7 @@ def _lookup_calibration_var(
 
         try:
             # there is still one more dim to drop
-            sel = cal_var.sel(**exact_matches, drop=True)
+            sel = _select_exact_matches(cal_var, exact_matches)
         except KeyError:
             misses = _describe_missing_data(cal_var, exact_matches)
             exc = KeyError(f'calibration is not available for this capture: {misses}')
@@ -255,7 +287,7 @@ def _lookup_calibration_var(
             exc = None
 
         if PORT_DIM in sel.coords:
-            sel = sel.dropna(PORT_DIM).squeeze()
+            sel = _squeeze_except(sel.dropna(PORT_DIM), 'center_frequency')
 
         if exc is not None:
             raise exc
@@ -264,7 +296,7 @@ def _lookup_calibration_var(
             if name in sel.coords:
                 sel = sel.drop_vars(name)
 
-        sel = sel.squeeze(drop=True).dropna('center_frequency')
+        sel = _squeeze_except(sel, 'center_frequency').dropna('center_frequency')
 
         if sel.size == 0:
             raise ValueError(

@@ -313,11 +313,13 @@ def loop_fields(sweep) -> list:
 
 # %% y-factor calibration model
 #
-# A receiver with power gain G after a noise source at temperature Tsource, with
-# effective input noise temperature Te, has rms output power in full-scale units
+# The modeled receiver has power gain G and effective input noise temperature Te. With
+# a noise source at noise temperature Tsource, the rms output power in full-scale units
+# is
 #   P = G * k * (Tsource + Te) * B
-# so the Y-factor method recovers noise_figure == nf_dB and
-# power_correction == 1/G exactly.
+# so the Y-factor method recovers noise_figure == nf_dB and power_correction == 1/G.
+# With the diode off, Tsource is the physical temperature of the source. With the
+# diode on, Tsource is T_REF * ENR above the physical temperature.
 
 BOLTZMANN_MW = 1.380649e-23 * 1e3
 T_REF = 290.0
@@ -347,13 +349,25 @@ def noise_figure_lookup(nf_dB, port, center_frequency) -> float:
     return value
 
 
+def yfactor_spec(enr_dB=YFACTOR_ENR_DB, ambient=T_REF) -> ss.specs.ManualYFactorSpec:
+    return ss.specs.ManualYFactorSpec(enr=enr_dB, ambient_temperature=ambient)
+
+
 def yfactor_rms_power(
-    gain_dB, nf_dB, bandwidth, *, diode_on, enr_dB=YFACTOR_ENR_DB, T0=T_REF, **gain_kws
+    gain_dB,
+    nf_dB,
+    bandwidth,
+    *,
+    diode_on,
+    enr_dB=YFACTOR_ENR_DB,
+    T0=T_REF,
+    ambient=T_REF,
+    **gain_kws,
 ):
     """return the rms output power (full-scale units) of the modeled receiver in
-    `bandwidth` (Hz)."""
+    `bandwidth` (Hz), for a noise source at the physical temperature `ambient` (K)."""
     Te = T0 * (10 ** (nf_dB / 10) - 1)
-    Tsource = T0 + np.where(diode_on, T0 * 10 ** (enr_dB / 10), 0.0)
+    Tsource = ambient + np.where(diode_on, T0 * 10 ** (enr_dB / 10), 0.0)
     return (
         receiver_gain(gain_dB, **gain_kws) * BOLTZMANN_MW * (Tsource + Te) * bandwidth
     )
@@ -375,6 +389,7 @@ def make_yfactor_dataset(
     nf_dB=YFACTOR_NF_DB,
     *,
     enr_dB=YFACTOR_ENR_DB,
+    ambient=T_REF,
     papr_dB=10.0,
     time_count=4,
     **gain_kws,
@@ -402,7 +417,13 @@ def make_yfactor_dataset(
     bandwidth = bandwidth.broadcast_like(template)
     diode_on = fields.noise_diode_enabled.broadcast_like(template)
     rms_power = yfactor_rms_power(
-        gain, nf, bandwidth, diode_on=diode_on, enr_dB=enr_dB, **gain_kws
+        gain,
+        nf,
+        bandwidth,
+        diode_on=diode_on,
+        enr_dB=enr_dB,
+        ambient=ambient,
+        **gain_kws,
     )
     rms_dB = 10 * np.log10(rms_power)
 
@@ -466,8 +487,9 @@ def save_yfactor_calibration(
     from striqt.sensor.lib import io
     from striqt.sensor.lib.actions import yfactor
 
+    spec = yfactor_spec(kws.get('enr_dB', YFACTOR_ENR_DB), kws.get('ambient', T_REF))
     corrections = yfactor.compute_y_factor_corrections(
-        make_yfactor_dataset(grid, nf_dB, **kws), kws.get('enr_dB', YFACTOR_ENR_DB)
+        make_yfactor_dataset(grid, nf_dB, **kws), spec
     )
     io.save_calibration(path, corrections)
     return str(path)

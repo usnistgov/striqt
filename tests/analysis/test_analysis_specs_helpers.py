@@ -59,12 +59,6 @@ from striqt.analysis.specs.helpers import (
 from striqt.analysis.specs.types import PerPort
 from striqt.sensor.lib.actions import legacy
 
-VAR_TUPLE_DEPTH_XFAIL = pytest.mark.xfail(
-    strict=True,
-    reason='_inspect_container_depth (analysis/specs/helpers.py:341) handles '
-    'TupleType but not VarTupleType, so tuple[T, ...] fields get depth 0',
-)
-
 # the 4 `json_trees` properties cost 0.8 s at the default 100 examples; 25 examples
 # still reach every container type at depth 4
 JSON_TREE_EXAMPLES = settings(max_examples=25)
@@ -202,7 +196,6 @@ class DepthProbe(msgspec.Struct):
     i: fractions.Fraction
 
 
-@VAR_TUPLE_DEPTH_XFAIL
 def test_freeze_depths_count_dict_list_and_tuple_nesting():
     # sets and scalars contribute no depth, and freeze() does not convert sets
     assert inspect_freeze_depths(DepthProbe) == {
@@ -215,7 +208,6 @@ def test_freeze_depths_count_dict_list_and_tuple_nesting():
     }
 
 
-@VAR_TUPLE_DEPTH_XFAIL
 def test_freeze_depths_of_real_specs(synthetic_sweep):
     assert inspect_freeze_depths(ss.specs.SingleToneCapture) == {
         'port': 1,
@@ -461,21 +453,15 @@ class DictField(sa.specs.SpecBase, frozen=True):
     d: dict[str, Any] = msgspec.field(default_factory=dict)
 
 
-def test_spec_dict_fields_are_frozen_to_their_depth(construct):
+def test_spec_dict_fields_are_frozen_below_the_annotated_depth(construct):
     spec = construct(DictField, d={'a': [1, {'b': 2}]})
     assert isinstance(spec.d, frozendict)
     assert type(spec.d['a']) is tuple
-    # the freeze depth of the field is 1, so the dict inside the tuple stays a dict
     assert spec.d == {'a': (1, {'b': 2})}
-    assert type(spec.d['a'][1]) is dict
-    hash(construct(DictField, d={'a': [1]}))
+    assert type(spec.d['a'][1]) is frozendict
+    hash(spec)
 
 
-@pytest.mark.xfail(
-    strict=True,
-    reason='SpecBase.__post_init__ (analysis/specs/structs.py:82-86) freezes a '
-    'dict[str, Any] field to depth 2, so a list nested 3 deep stays a list',
-)
 def test_three_deep_adjust_analysis_is_hashable():
     spec = ss.specs.SingleToneCapture(
         port=0, adjust_analysis={'spectrogram': {'window': ['kaiser', 8]}}

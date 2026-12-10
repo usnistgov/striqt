@@ -37,6 +37,7 @@ from sweep_strategies import (
     receiver_gain,
     save_yfactor_calibration,
     yfactor_rms_power,
+    yfactor_spec,
 )
 
 import striqt.sensor as ss
@@ -55,7 +56,7 @@ TOGGLE = 'noise_diode_enabled'
 def model_corrections():
     nf = {0: {1e9: 5.0, 2e9: 7.0}, 1: 8.0}
     return yfactor.compute_y_factor_corrections(
-        make_yfactor_dataset(nf_dB=nf), YFACTOR_ENR_DB
+        make_yfactor_dataset(nf_dB=nf), yfactor_spec()
     )
 
 
@@ -68,7 +69,7 @@ def test_summarize_selects_the_port_at_maximum_gain(
     model_corrections, port, expected_nf
 ):
     summary = cal_lookups.summarize_calibration(model_corrections, port=port)
-    assert list(summary.columns) == ['NF (dB)', 'Power Corr (dB)']
+    assert list(summary.columns) == ['NF (dB)', 'Power Corr (mW/FS)']
     assert 'gain' not in summary.index.names
     assert 'port' not in summary.index.names
     assert set(summary.index.names) >= {'center_frequency'}
@@ -133,26 +134,11 @@ class TestLookupPowerCorrection:
                 lf('single_frequency_nc'),
                 {},
                 id='single_frequency_calibration',
-                marks=pytest.mark.xfail(
-                    strict=True,
-                    raises=ValueError,
-                    reason='_lookup_calibration_var squeezes before '
-                    'dropna(center_frequency), so a calibration at one center '
-                    'frequency has no such dimension',
-                ),
             ),
             pytest.param(
                 lf('squeezed_lo_shift_nc'),
                 {},
                 id='calibration_without_a_lo_shift_loop',
-                marks=pytest.mark.xfail(
-                    strict=True,
-                    raises=(TypeError, ValueError),
-                    reason='exact-match fields are selected with sel(), which needs '
-                    'an index; a scalar lo_shift coordinate makes '
-                    '_describe_missing_data iterate a 0-d array (xarray >= 2025 '
-                    'raises ValueError from sel() before that)',
-                ),
             ),
         ],
     )
@@ -253,6 +239,15 @@ def test_describe_missing_data_lists_only_the_misses(model_corrections):
     assert "'port'" not in text and "'center_frequency'" not in text
 
 
+def test_describe_missing_data_compares_a_scalar_coordinate(model_corrections):
+    cal = model_corrections.noise_figure.squeeze('lo_shift')
+    assert cal.lo_shift.ndim == 0
+    text = cal_lookups._describe_missing_data(cal, {'port': 0, 'lo_shift': 'left'})
+    assert "'left' in 'lo_shift'" in text and "'port'" not in text
+    match = {'port': 0, 'lo_shift': cal.lo_shift.item()}
+    assert not cal_lookups._describe_missing_data(cal, match)
+
+
 def test_describe_missing_data_is_empty_when_everything_matches(model_corrections):
     exact = {'port': 0, 'gain': 0.0}
     assert (
@@ -337,7 +332,7 @@ def _flush_model_captures(path):
         data,
         yfactor.calibration_fields(runner.spec, runner.sweep),
         yfactor.corrections_path(runner.sweep, None),
-        enr_dB=YFACTOR_ENR_DB,
+        yfactor_spec(),
     )
     return runner.spec
 
