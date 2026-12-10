@@ -318,14 +318,15 @@ def unstack_dataset(
 
     When `dim_coords` includes ``'sweep_start_time'`` or ``'sweep_index'``, a
     coordinate that spans the other new dimensions is replaced by its values at
-    index 0 of ``sweep_start_time``.
+    index 0 of that sweep dimension.
 
     Args:
         ds: the sensor dataset to unstack
-        dim_coords: the coordinate names that become dimensions, under the constraint
-            of `index_coords` in `index_dataset`
-        chunks: a chunk size or ``'auto'`` backs the result with dask arrays
-            (`xarray.Dataset.chunk`), and None keeps the arrays of `ds`
+        dim_coords: the coordinate names that become dimensions; the names together
+            must select exactly one capture
+        chunks: the chunk size of the dask arrays in the returned dataset, or
+            ``'auto'`` for the size chosen by `xarray.Dataset.chunk`; None keeps the
+            arrays of `ds`
 
     Returns:
         the dataset with one dimension per entry of `dim_coords` in place of
@@ -349,7 +350,7 @@ def unstack_dataset(
         # the sweep dimension is for repeats. assume capture coordinates
         # are invariant and remove this dimension
         other_dims = [d for d in dim_coords if d != sweep_dim]
-        for name, coord in unstacked.isel(sweep_start_time=0).coords.items():
+        for name, coord in unstacked.isel({sweep_dim: 0}).coords.items():
             if name == sweep_dim:
                 continue
             elif any(d in coord.dims for d in other_dims):

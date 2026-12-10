@@ -83,7 +83,6 @@ consequence. No Tier A item is open. A not-planned item has no priority.
 | 23 | A second extensions directory with the same module name is never imported | High | C | design |
 | 92 | `design_oafilter` gives a rect window a hop of 0 samples | High | C | design decision |
 | 93 | `design_cola_resampler` rounds the LO offset for the window argument but returns `'hann'` | High | C | small |
-| 95 | `unstack_dataset` selects sweep 0 on `sweep_start_time` for a `sweep_index` dimension | High | C | trivial |
 | 96 | A measurement name as `signal_trigger` escapes the cellular trigger check | High | C | easy |
 
 Not planned (see "Not planned: retired with `adjust_captures`"):
@@ -342,25 +341,6 @@ and the tests of the freeze depth:
 - **Fix.** Round `lo_offset` with the divisor of the returned window, or return
   `window=None` once item 92 lets `oaresample` accept it. Small, once the
   intended default window is decided.
-
-### 95. `unstack_dataset` selects sweep 0 on `sweep_start_time` for a `sweep_index` dimension
-
-`tests/sensor/test_sensor_compute_datasets.py::test_unstack_dataset_drops_the_sweep_index_from_the_capture_coordinates`
-
-- **Mechanism.** `sensor/lib/compute/datasets.py` `unstack_dataset` resolves
-  `sweep_dim` to `'sweep_start_time'` or `'sweep_index'` and then calls
-  `unstacked.isel(sweep_start_time=0)` for both, so a `dim_coords` with
-  `sweep_index` and without `sweep_start_time` raises `ValueError` in xarray at
-  the `isel`.
-- **Why the test is right.** The `elif 'sweep_index'` branch and the docstring
-  accept `sweep_index`, and the datasets of every non-soapy source carry
-  `sweep_index` and no `sweep_start_time` (`AcquisitionIndexer.apply` sets
-  `sweep_start_time` on a `SoapyAcquisitionInfo` only), so `sweep_index` is the
-  only sweep dimension they can be unstacked over.
-- **Impact.** `unstack_dataset` (re-exported by `striqt.figures`) cannot unstack
-  a repeated sweep from a function, file, or virtual source along its sweep
-  dimension; a soapy dataset works through `sweep_start_time`.
-- **Fix.** `unstacked.isel({sweep_dim: 0})`. Trivial.
 
 ### 96. A measurement name as `signal_trigger` escapes the cellular trigger check
 

@@ -347,13 +347,6 @@ def test_unstack_dataset_forms_the_2x2_grid():
     assert np.array_equal(cell.values, ds.iq_waveform.values[3])
 
 
-@pytest.mark.xfail(
-    strict=True,
-    raises=ValueError,
-    reason='unstack_dataset selects the first sweep with `isel(sweep_start_time=0)` '
-    'for both sweep dimensions, so a `sweep_index` dimension without '
-    '`sweep_start_time` raises in xarray',
-)
 def test_unstack_dataset_drops_the_sweep_index_from_the_capture_coordinates():
     """an acquisition from a function source carries `sweep_index` and no
     `sweep_start_time`, so `sweep_index` is the only sweep dimension of the dataset.
