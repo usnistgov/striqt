@@ -82,6 +82,10 @@ consequence. No Tier A item is open. A not-planned item has no priority.
 | 55 | `HardwareTimeSync.__call__` returns `None` | High | C | trivial |
 | 23 | A second extensions directory with the same module name is never imported | High | C | design |
 | 92 | `design_oafilter` gives a rect window a hop of 0 samples | High | C | design decision |
+| 93 | `design_cola_resampler` rounds the LO offset for the window argument but returns `'hann'` | High | C | small |
+| 94 | The repeated-parameter type check of `register.measurement` never runs | High | C | small |
+| 95 | `unstack_dataset` selects sweep 0 on `sweep_start_time` for a `sweep_index` dimension | High | C | trivial |
+| 96 | A measurement name as `signal_trigger` escapes the cellular trigger check | High | C | easy |
 
 Not planned (see "Not planned: retired with `adjust_captures`"):
 
@@ -347,7 +351,7 @@ and the tests of the freeze depth:
 - **Mechanism.** `analysis/lib/register.py` `measurement` tests `coord_default`,
   the zero value of the field type from `infer_coord_info`, for membership in
   the field-name keys of `parameter_defaults`, and compares its type with
-  `type(self.parameter_defaults)`, the `dict` class. The membership test holds
+  `type(registry.parameter_defaults)`, the `dict` class. The membership test holds
   for no field name in use, so the `TypeError` is never raised and a repeated
   field name falls to the `else` branch, where the later `FieldInfo` replaces
   the earlier entry of `parameter_fields`.
@@ -361,7 +365,7 @@ and the tests of the freeze depth:
   sweep loop over that field takes the dtype of whichever measurement
   registered last. No in-tree pair conflicts on a non-numeric type.
 - **Fix.** Key the check on `field.name` and compare with
-  `type(self.parameter_defaults[field.name])`. The live registry then conflicts
+  `type(registry.parameter_defaults[field.name])`. The live registry then conflicts
   on `window_fill` (`Spectrogram.window_fill: fractions.Fraction` against the
   `float` `types.WindowFill` of the sync specs), so the fix also unifies that
   declaration or treats the numeric zero values as one type. Small.
