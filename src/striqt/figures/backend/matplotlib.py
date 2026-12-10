@@ -15,7 +15,7 @@ from .. import specs, util
 from .protocol import PlotBackend
 
 if typing.TYPE_CHECKING:
-    from collections.abc import Generator, Iterator
+    from collections.abc import Generator
     from multiprocessing.synchronize import RLock
 
     import matplotlib as mpl
@@ -524,16 +524,20 @@ def _set_axis_vars(grid: xarray.plot.FacetGrid, x: str, y: str | None) -> None:
 
 def _facet_subsets(
     grid: xarray.plot.FacetGrid, data: xr.DataArray
-) -> Iterator[tuple[matplotlib.axes.Axes, xr.DataArray]]:
-    """yield each named facet axis of `grid` with the subset of `data` on that facet.
+) -> list[tuple[matplotlib.axes.Axes, xr.DataArray]]:
+    """return each named facet axis of `grid` with the subset of `data` on that facet.
 
-    The subset is `data` at the `grid.name_dicts` entry of the facet, selected by
-    label, or by position on a dimension without coordinate values. The padding axes
-    of a wrapped grid have no name and are skipped.
+    `data` is selected at the `grid.name_dicts` entry of each facet, by label on a
+    dimension with coordinate values and by position otherwise. A padding axis of a
+    wrapped grid has no name, so the return value has no pair for that axis.
+
+    Returns:
+        one ``(axis, subset)`` pair per named facet, in `grid.axs.flat` order
 
     Raises:
         ValueError: if `data` lacks a facet dimension or value of `grid`
     """
+    subsets: list[tuple[matplotlib.axes.Axes, xr.DataArray]] = []
     for name_dict, ax in zip(grid.name_dicts.flat, grid.axs.flat):
         if name_dict is None:
             continue
@@ -543,7 +547,8 @@ def _facet_subsets(
             raise ValueError(
                 f'{data.name!r} has no facet {name_dict!r} of the target grid'
             ) from ex
-        yield ax, sub
+        subsets.append((ax, sub))
+    return subsets
 
 
 def _facet_values(

@@ -335,8 +335,3 @@ and `[tuple_key]`
   registered for the rest of the session. `tests/sensor/site_strategies.py` is
   coupled to that leak: it guards its own registration with
   `if 'site_single_tone' not in ss.lib.bindings.registry`.
-
-- **`MatplotlibBackend.line` and `fill_between` draw before rejecting a missing
-  facet.** `_facet_subsets` is a generator, so facets before the one the data
-  lacks are drawn on the `target` grid before the `ValueError`. The figures
-  tests keep function-scoped grids for those cases.
