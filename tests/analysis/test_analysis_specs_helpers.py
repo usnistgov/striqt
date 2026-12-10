@@ -453,21 +453,15 @@ class DictField(sa.specs.SpecBase, frozen=True):
     d: dict[str, Any] = msgspec.field(default_factory=dict)
 
 
-def test_spec_dict_fields_are_frozen_to_their_depth(construct):
+def test_spec_dict_fields_are_frozen_below_the_annotated_depth(construct):
     spec = construct(DictField, d={'a': [1, {'b': 2}]})
     assert isinstance(spec.d, frozendict)
     assert type(spec.d['a']) is tuple
-    # the freeze depth of the field is 1, so the dict inside the tuple stays a dict
     assert spec.d == {'a': (1, {'b': 2})}
-    assert type(spec.d['a'][1]) is dict
-    hash(construct(DictField, d={'a': [1]}))
+    assert type(spec.d['a'][1]) is frozendict
+    hash(spec)
 
 
-@pytest.mark.xfail(
-    strict=True,
-    reason='SpecBase.__post_init__ (analysis/specs/structs.py:82-86) freezes a '
-    'dict[str, Any] field to depth 2, so a list nested 3 deep stays a list',
-)
 def test_three_deep_adjust_analysis_is_hashable():
     spec = ss.specs.SingleToneCapture(
         port=0, adjust_analysis={'spectrogram': {'window': ['kaiser', 8]}}

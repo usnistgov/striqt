@@ -113,10 +113,12 @@ class SpecBase(
         return _validate(self)
 
     def __post_init__(self):
-        for name, depth in helpers.inspect_freeze_depths(type(self)).items():
+        for name in helpers.inspect_freeze_depths(type(self)):
             v = getattr(self, name)
             if isinstance(v, (tuple, dict, list, helpers.frozendict)):
-                frozen = helpers.freeze(v, depth + 1)
+                # freeze converts every level, because a value annotated `Any` can
+                # hold containers below the depth from inspect_freeze_depths
+                frozen = helpers.freeze(v)
                 msgspec.structs.force_setattr(self, name, frozen)
 
 

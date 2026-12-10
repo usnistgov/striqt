@@ -71,7 +71,6 @@ consequence. No Tier A item is open. A not-planned item has no priority.
 | # | Defect | Confidence | Impact | Fix |
 | --- | --- | --- | --- | --- |
 | 6 | `Phy3GPP` cyclic-prefix layout is wrong at 15 kHz and 60 kHz | High | B (spec default) | moderate |
-| 62 | `SpecBase` freezes `dict[str, Any]` fields to depth 2 only | High | B | small |
 | 65 | `stft(noverlap=0)` is scaled by `1/nfft` relative to the overlapped path | High | B | design |
 | 82 | `ZarrIQSource.get_resampler` lets the design pick a rate the file cannot supply | High | C | design |
 | 88 | An analysis loop over an un-inferable field breaks `from_delayed` | High | C | moderate |
@@ -128,19 +127,6 @@ layout table draws the marks from the module's `scs_cp_layout` builder
   `[4]*7 + [8]*7`, so that path needs a design decision too. Moderate. A
   related inconsistency not covered by an xfail: `generation='4G'` at 30 or
   60 kHz scales the LTE table and gives 40/36 instead of 44/36.
-
-### 62. `SpecBase` freezes `dict[str, Any]` fields to depth 2 only
-
-`tests/analysis/test_analysis_specs_helpers.py::test_three_deep_adjust_analysis_is_hashable`
-
-- **Mechanism.** `SpecBase.__post_init__` (`analysis/specs/structs.py:82-86`)
-  freezes `Any`-typed leaves two levels down, so
-  `SingleToneCapture(port=0, adjust_analysis={'spectrogram': {'window': ['kaiser', 8]}})`
-  keeps the inner list and `validate()` raises "unhashable frozendict entry".
-- **Why the test is right.** The YAML path is safe only because
-  `_YAMLFrozenLoader` pre-converts sequences to tuples; a spec built in
-  Python (the extensions module, notebooks) should behave the same.
-- **Fix.** Freeze `Any` leaves to full depth (`max_depth=None`). Small.
 
 ### 65. `stft(noverlap=0)` is scaled by `1/nfft` relative to the overlapped path
 
