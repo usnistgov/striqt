@@ -96,6 +96,7 @@ if TYPE_CHECKING:
         typing_extensions.TypedDict,
         Generic[SS, SP, SC, SA, PS, PC],
         total=False,
+        closed=True,
     ):
         """`Resources` with every key optional"""
 
@@ -131,7 +132,7 @@ else:
         format_path: specs.paths.PathFormatter | None
         callbacks: typing_extensions.NotRequired[SweepCallbacks]
 
-    class AnyResources(typing_extensions.TypedDict, total=False):
+    class AnyResources(typing_extensions.TypedDict, total=False, closed=True):
         """`Resources` with every key optional"""
 
         source: controller.Controller

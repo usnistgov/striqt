@@ -7,6 +7,7 @@ from __future__ import annotations as __
 import contextlib
 import dataclasses
 import functools
+import numbers
 import typing
 from fractions import Fraction
 from typing import TYPE_CHECKING, Any, Callable, Literal, cast
@@ -447,6 +448,27 @@ class Registry:
 registry = Registry()
 
 
+def _same_coordinate_kind(a: Any, b: Any) -> bool:
+    """return whether 2 default coordinate values have the same coordinate kind.
+
+    Args:
+        a: a default value from `specs.helpers.infer_coord_info`, or None for a field
+            type without a coordinate value
+        b: the default value to compare with `a`
+
+    Returns:
+        True for 2 real numbers other than bool, and otherwise True only for 2 values
+        of the same type
+    """
+    kinds = [
+        numbers.Real
+        if isinstance(v, numbers.Real) and not isinstance(v, bool)
+        else type(v)
+        for v in (a, b)
+    ]
+    return kinds[0] is kinds[1]
+
+
 def measurement(
     spec_type: type[specs.Analysis],
     *,
@@ -638,25 +660,27 @@ def measurement(
         registry.names.add(name)
 
         for field in msgspec.structs.fields(spec_type):
-            if field.name is None:
+            field_name = field.name
+            if field_name is None:
                 continue
             try:
                 _, coord_default = specs.helpers.infer_coord_info(
                     field.type, allow_timestamps=False
                 )
             except TypeError:
-                registry.parameter_fields[field.name] = None
-                registry.parameter_defaults[field.name] = None
-                continue
+                loop_field, coord_default = None, None
             else:
-                if coord_default in registry.parameter_defaults:
-                    if type(coord_default) != type(registry.parameter_defaults):
-                        raise TypeError(
-                            f'another measurement already has parameter {field.name} with a different type'
-                        )
-                else:
-                    registry.parameter_fields[field.name] = field
-                    registry.parameter_defaults[field.name] = coord_default
+                loop_field = field
+
+            if field_name not in registry.parameter_defaults:
+                registry.parameter_fields[field_name] = loop_field
+                registry.parameter_defaults[field_name] = coord_default
+            elif not _same_coordinate_kind(
+                coord_default, registry.parameter_defaults[field_name]
+            ):
+                raise TypeError(
+                    f'another measurement already has parameter {field_name} with a different type'
+                )
 
         if caches is None:
             pass

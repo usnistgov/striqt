@@ -7,62 +7,9 @@ records, for each open one, why the failing test is believed to describe a real
 defect rather than a wrong expectation, and how much it matters to the way the
 library is actually used.
 
-Items are numbered in the order they were found: 1 to 41 on 2026-09-14 (branch
-`expand-waveform-tests`), 42 to 61 on 2026-09-15 and 16 from the SoapySDR and
-Y-factor calibration test build-out (branch `test-soapy-and-cals`, confirmed
-against the closed-form receiver model in `sweep_strategies` and the fake
-`SoapySDR` module, not on hardware), and 62 to 73 on 2026-09-16 from the value
-audit of the pre-existing tests, which inverted passing tests that had pinned
-defective behavior into xfails against the intended behavior (that audit's own
-write-up was retired on 2026-09-18 once its actions had all landed; its three
-remaining observations are in the list at the end of this file). Items 74 to 76
-were added on 2026-09-17 while writing the first direct tests of the
-`striqt.analysis` measurements, and all three were fixed on 2026-09-17 and 18.
-Items 77 to 89 were added on 2026-09-18 by the refocus of `tests/sensor/` on the
-sensor signal path (uniform time origin, conditioning stage values, buffers,
-controller, pipeline, sinks, file sources), which also fixed thirteen defects in
-the same change without giving them a number (listed under "Fixed on 2026-09-18
-without a ledger number" below). Item 90 was added on 2026-09-23 by the
-sweep-validation pass, and item 91 on 2026-09-24 as the first entry under "Tool
-limitations": a gap in the type checker rather than in striqt, kept as a strict
-xfail so that the `ty` upgrade that closes it surfaces as an xpass. Items 39
-and 41 were fixed on 2026-10-21 by the actions refactor of `striqt.sensor`
-(`sensor/lib/actions/`), and items 14 and 48 retired with it the same day: the
-calibration runner now acquires each port with the diode off and on itself, so no
-loop is inserted (14), and `save_yfactor_corrections` assigns `calibration_fields` to the
-saved corrections (48). Items 22 and 86 were fixed on 2026-10-22 by replacing the
-`msgspec.defstruct`-generated `BundledAnalysis`/`BundledTriggers` with the hand-written
-`specs.BuiltinAnalyses`/`specs.BuiltinTriggers` (the old names are aliases):
-`Source.signal_trigger` is annotated with the trigger bundle, `SoapySource.__post_init__`
-accepts it when exactly one trigger is enabled, and `striqt.analysis.measurements` checks
-at import that the registry and the bundles agree (`xfailed` 43 to 41 on both
-interpreters; 35 to 33 markers). Item 67 was retired on 2026-11-05. The cyclic-prefix
-correlation moved onto the array API (735aa631), which deleted the numba CUDA kernel
-`comms/cp_cuda_jit.py:_corr_at_indices` and the test class of item 67 (33 to 32
-markers). On 2026-11-06 (branch `audit-test-suite`) the test-suite audit folded the
-item 6 tests (`xfailed` 41 to 35; 32 markers unchanged) and added item 92
-(`xfailed` 36; 33 markers); the suite then ran 2417 passed, 276 skipped, 36
-xfailed on py39 (3044 to 2729 collected items) and 2417, 274, 36 on py315. On
-2026-11-07 (branch `prose-pass-2026-11`) the defect verification after the prose pass
-added items 93 to 96 and parametrized item 9 over both of its branches (`xfailed` 36
-to 41; 33 to 37 markers), and fixed 5 defects without a ledger number (listed under
-"Fixed on 2026-11-07 without a ledger number" below); the suite then ran 2431 passed,
-276 skipped, 41 xfailed on py39 and 2431, 274, 41 on py315. Item 52 was retired on
-2026-11-13 when `SoapySource.close` was fixed (`xfailed` 40), and item 70 on
-2026-11-13 when `validate_ports` was added, which checks every `PerPort` field at
-capture construction (`xfailed` 39). Item 58 was retired on 2026-11-17 (branch
-`finalize-backend-at-exit`) when the print in `RxStream.close` was deleted (`xfailed`
-38; 35 to 34 markers); the suite then ran 2615 passed, 279 skipped, 38 xfailed on py39
-and 2624, 274, 38 on py315. Items are listed in priority order, not numeric order.
-
-Item 97 was added on 2026-12-09 (branch `measurement-dims`) with the tests of `dims=`
-on `register.measurement` (`xfailed` 39). Items 53 and 54 were retired on 2026-12-09
-(branch `source-validation-hooks`) when the `stream_all_rx_ports` tweak was removed.
-`SoapySource.arm` passes the ports of each capture to `RxStream.setup`, so
-`capture_changes_port` and the test of item 53 were deleted. `SoapySource.setup`
-passes `rx_ports` to `RxStream.setup`, so the test of item 54 was folded into
-`TestSoapySourceSetup::test_initial_ports_set_up_the_stream` (`xfailed` 39 to 37; 35
-to 33 markers).
+Item numbers are stable identifiers in the order the items were found, and the number
+of a retired item is not reused. The record of a fixed item is the commit that removed
+its marker. Items are listed in priority order, not numeric order.
 
 Every strict xfail becomes an unexpected pass when its defect is fixed and must
 have its marker removed in the same change.
@@ -107,51 +54,53 @@ Every xfail reason was found to be accurate.
   an argument nothing passes.
 - **D**: cosmetic (message text, class name, log formatting).
 
-Priority is the joint ranking: A before B before C before D, and within a tier
-High confidence before Medium, then by severity of the consequence. No Tier A
-item is open.
+### Disposition
+
+- **Planned**: the default. The item is fixed in place, and the fix retires it.
+- **Not planned**: the code that holds the defect is scheduled for removal, so
+  the defect is not fixed. The item keeps its strict xfail and its section,
+  names the code whose removal retires it, and is retired in the commit that
+  removes that code and its tests.
+
+Priority is the joint ranking of the planned items: A before B before C before
+D, and within a tier High confidence before Medium, then by severity of the
+consequence. No Tier A item is open. A not-planned item has no priority.
 
 ## Summary table
 
-| # | Test | Confidence | Impact | Fix |
+| # | Defect | Confidence | Impact | Fix |
 | --- | --- | --- | --- | --- |
-| 6 | `test_subframe_cp_layout[15kHz]`, `[60kHz]`; `test_lte_and_5g_agree_at_15khz` | High | B (spec default) | moderate |
-| 8 | `test_adjust_captures_missing_required_default_lookup_raises` | High | B | trivial |
-| 9 | `test_remap_keyed_on_an_unknown_field_is_rejected` | High | B | trivial |
-| 44 | `TestLookupPowerCorrection::test_recovers_the_receiver_gain[single_frequency_calibration]` | High | B | trivial |
-| 16 | `test_remap_keyed_on_a_fixed_numeric_alias_accepts_numeric_keys` | High | B | trivial |
-| 62 | `test_three_deep_adjust_analysis_is_hashable` | High | B | small |
-| 65 | `test_no_overlap_roundtrip_is_identity` | High | B | design |
-| 59 | `test_probe_soapy_info_with_a_channel_sensor` | High | B (latent) | trivial |
-| 10 | `test_chained_remap_declared_before_its_key_resolves` | Medium | B | moderate |
-| 45 | `TestLookupPowerCorrection::test_recovers_the_receiver_gain[calibration_without_a_lo_shift_loop]` | Medium | B | easy |
-| 82 | `test_zarr_resampler_pins_file_rate` | High | C | design |
-| 88 | `test_build_capture_coords_adds_a_window_loop_coordinate` | High | C | moderate |
-| 20 | `test_list_port_direct_is_frozen`; `test_var_tuple_list_is_frozen_on_direct_construction`; `test_freeze_depths_count_dict_list_and_tuple_nesting`; `test_freeze_depths_of_real_specs`; `test_direct_struct_with_list_validates_and_replaces` | High | C | trivial |
-| 24 | `test_recurses_into_frozendict` | High | C | trivial |
-| 49 | `test_port_info_round_trips_as_probed`; `test_arg_info_validate_round_trips` | High | C | trivial |
-| 55 | `TestHardwareTimeSync::test_call_returns_the_sync_time` | High | C | trivial |
-| 57 | `TestRxStreamRead::test_read_without_an_enable_delay` | High | C | trivial |
-| 23 | `test_second_directory_with_the_same_import_name_is_imported` | High | C | design |
-| 46 | `TestLookupPowerCorrection::test_out_of_range_message_shows_the_limit_in_mhz` | High | D | trivial |
-| 71 | `TestCaptureRemap::test_multi_key_undecodable_key_is_a_validation_error[text]`, `[int]` | High | D | trivial |
-| 56 | `TestHardwareTimeSync::test_unsupported_source_names_itself` | High | D | trivial |
-| 92 | `TestFilterDesign::test_rect_window_filters_without_overlap` | High | C | design decision |
-| 97 | `test_a_coordinate_named_differently_from_its_dim_is_built` | High | C | small |
-| 91 | `test_unknown_keyword_through_unpack_is_flagged` | High | tool (none on striqt) | `ty` upgrade |
+| 6 | `Phy3GPP` cyclic-prefix layout is wrong at 15 kHz and 60 kHz | High | B (spec default) | moderate |
+| 44 | A single-frequency calibration cannot be looked up | High | B | trivial |
+| 62 | `SpecBase` freezes `dict[str, Any]` fields to depth 2 only | High | B | small |
+| 65 | `stft(noverlap=0)` is scaled by `1/nfft` relative to the overlapped path | High | B | design |
+| 45 | Lookups require every exact-match field to be a dimension | Medium | B | easy |
+| 82 | `ZarrIQSource.get_resampler` lets the design pick a rate the file cannot supply | High | C | design |
+| 88 | An analysis loop over an un-inferable field breaks `from_delayed` | High | C | moderate |
+| 20 | Variable-length tuple fields are not frozen on direct construction | High | C | trivial |
+| 23 | A second extensions directory with the same module name is never imported | High | C | design |
+| 92 | `design_oafilter` gives a rect window a hop of 0 samples | High | C | design decision |
+| 93 | `design_cola_resampler` rounds the LO offset for the window argument but returns `'hann'` | High | C | small |
+| 96 | A measurement name as `signal_trigger` escapes the cellular trigger check | High | C | easy |
+
+Not planned (see "Not planned: retired with `adjust_captures`"):
+
+| # | Defect | Retired with |
+| --- | --- | --- |
+| 8 | Required `defaults` remaps are silently omitted on a miss | `sensor/lib/actions/legacy.py` |
+| 9 | A remap keyed on an unknown field is pruned, not rejected | `sensor/lib/actions/legacy.py` |
+| 16 | Remaps keyed on a fixed numeric alias reject numeric keys | `sensor/lib/actions/legacy.py` |
+| 10 | Chained remaps resolve only in declaration order | `sensor/lib/actions/legacy.py` |
 
 ## Tier B: reachable from plausible YAML or a spec default
 
 ### 6. `Phy3GPP` cyclic-prefix layout is wrong at 15 kHz and 60 kHz
 
 `tests/waveform/test_waveform_comms_phy_3gpp.py::TestPhy3GPP::test_subframe_cp_layout[15kHz]`,
-`[60kHz]` (added 2026-09-16: tiles `cp_sizes` over a 1 ms subframe and
-asserts the TS 38.211 5.3.1 rule directly; since 2026-11-06 the test also
-asserts that the slots tile the 10 ms frame, the check of
-`test_slots_tile_the_frame[15kHz]`, `[60kHz]`; that fold retired the test and
-the two `reason` wordings of the test); and
+`[60kHz]` (tiles `cp_sizes` over a 1 ms subframe, asserts the TS 38.211 5.3.1
+rule directly, and asserts that the slots tile the 10 ms frame); and
 `tests/waveform/test_waveform_comms_phy_3gpp.py::TestPhy3GPP::test_lte_and_5g_agree_at_15khz`
-(one sample rate, 15.36 MS/s, since 2026-11-06; 5 sample rates before). The
+(one sample rate, 15.36 MS/s). The
 layout table draws the marks from the module's `scs_cp_layout` builder
 
 - **Mechanism.** `comms/phy_3gpp.py:176` adds the extra `16κ` CP samples once per 14
@@ -183,38 +132,6 @@ layout table draws the marks from the module's `scs_cp_layout` builder
   related inconsistency not covered by an xfail: `generation='4G'` at 30 or
   60 kHz scales the LTE table and gives 40/36 instead of 44/36.
 
-### 8. Required `defaults` remaps are silently omitted on a miss
-
-`tests/sensor/test_sensor_actions_legacy.py::test_adjust_captures_missing_required_default_lookup_raises`
-
-- **Mechanism.** `helpers.py:286`: the `elif required: return msgspec.UNSET`
-  and `else: raise KeyError` arms are inverted. A `defaults` remap is its own
-  `field_default`, so `required=True` takes the silent arm. The per-port
-  lookup path routes through the same two arms, so it has the same gap.
-- **Why the test is right.** `CaptureRemap.required` defaults to `True`, the
-  `KeyError` text already exists, and the sibling
-  `test_adjust_captures_missing_required_source_lookup_raises` shows the
-  source-block case raising as intended.
-- **Impact.** `sites/global.yaml` `antenna_index` (required, no default) is
-  this shape: a port outside `{0, 1}` produces a capture with
-  `antenna_index=None` instead of an error.
-- **Fix.** Swap the two arms. Trivial.
-
-### 9. A remap keyed on an unknown field is pruned, not rejected
-
-`tests/sensor/test_sensor_actions_legacy.py::test_remap_keyed_on_an_unknown_field_is_rejected[scalar_key]`
-and `[tuple_key]`
-
-- **Mechanism.** `sensor/lib/actions/legacy.py` `_convert_label_lookup_keys`:
-  `continue` precedes the `raise msgspec.ValidationError(...)` in
-  both the scalar and tuple-key branches, so the raise is unreachable.
-- **Why the test is right.** The dead error messages show validation was
-  intended; an unknown field name in the same table raises a few lines above,
-  and the sweep structs are `forbid_unknown_fields=True` everywhere else.
-- **Impact.** A typo such as `centre_frequency` deletes the whole remap and the
-  coordinate goes missing from the output with no diagnostic.
-- **Fix.** Delete the two `continue` lines. Trivial.
-
 ### 44. A single-frequency calibration cannot be looked up
 
 `tests/sensor/test_sensor_compute_cal_lookups.py::TestLookupPowerCorrection::test_recovers_the_receiver_gain[single_frequency_calibration]`
@@ -227,22 +144,6 @@ and `[tuple_key]`
 - **Impact.** A calibration sweep with one `center_frequency` value.
 - **Fix.** `dropna` first, or squeeze every dimension except
   `center_frequency`. Trivial.
-
-### 16. Remaps keyed on a fixed numeric alias reject numeric keys
-
-`tests/sensor/test_sensor_actions_legacy.py::test_remap_keyed_on_a_fixed_numeric_alias_accepts_numeric_keys`
-
-- **Mechanism.** `helpers.py:832` and `:872` set `lookup_types[field] = str`
-  after a fixed value or a remap is processed, overriding the real field type
-  that `lookup_types` was initialized from. Later keys are converted with
-  `msgspec.convert(k, str, strict=False)`, which rejects an int.
-- **Why the test is right.** `SwitchInput` is `Annotated[int, ...]` in the
-  extensions module; forcing `str` contradicts the schema.
-- **Impact.** A site that pins `switch_input: 1` and keys `antenna_index` on
-  it fails at decode with an "Expected lookup keys matching the type of capture
-  field" error. The in-tree files
-  avoid it because `switch_input` is looped, not fixed.
-- **Fix.** Delete both assignments. Trivial.
 
 ### 62. `SpecBase` freezes `dict[str, Any]` fields to depth 2 only
 
@@ -271,38 +172,6 @@ and `[tuple_key]`
 - **Impact.** Measurements use `norm='power'`, which is consistent across
   overlaps; the raw path is exposed through the public `stft`.
 - **Fix.** Decide which scale is the contract and apply it on both paths.
-
-### 59. `_probe_channel` indexes a sensor `ArgInfo`
-
-`tests/sensor/test_sensor_sources_soapy.py::test_probe_soapy_info_with_a_channel_sensor`
-
-- **Mechanism.** `soapy.py:176` calls `getSensorInfo(*args, key)[0]`;
-  `SoapySDR.Device.getSensorInfo` returns one `ArgInfo`, which is not
-  indexable, so `TypeError`. The line above (`.name`) and the global-sensor
-  path in `probe_soapy_info` (`soapy.py:239`) use it without indexing.
-- **Impact.** A device that lists any per-channel sensor cannot be opened
-  (`probe_soapy_info` runs from `SoapySource.setup`). The Airstack evidently
-  lists none, since sweeps run on it; other SoapySDR drivers (bladeRF, USRP
-  via UHD) do expose per-channel sensors. Latent.
-- **Fix.** Drop the `[0]`. Trivial.
-
-### 10. Chained remaps resolve only in declaration order
-
-`tests/sensor/test_sensor_actions_legacy.py::test_chained_remap_declared_before_its_key_resolves`
-
-- **Mechanism.** `helpers.py:298` iterates the merged fields once with
-  `ChainMap(ret, capture)`; a remap keyed on an alias declared later sees the
-  capture's raw value and misses silently.
-- **Why the test is right.** Nothing documents order dependence for
-  `adjust_captures`. The legacy `coord_aliases` prose in
-  `doc/reference-sweep.yaml:49` did say "previously defined aliases", so
-  Medium confidence: this may have been an accepted constraint that was never
-  carried into the new format's documentation.
-- **Impact.** `sites/global.yaml` and `sites/radio02.yaml` chain
-  `antenna_model` on `antenna_name` on `port`, and work because the files
-  happen to be ordered. Reordering a YAML block silently drops coordinates.
-- **Fix.** Iterate to a fixpoint or topologically sort by `key`, with cycle
-  detection. Moderate.
 
 ### 45. Lookups require every exact-match field to be a dimension
 
@@ -338,8 +207,7 @@ and `[tuple_key]`
 - **Why the test is right.** A file has one rate; with it pinned the design is
   `fs_sdr = FS`, `nfft = 516`, `nfft_out = 258`.
 - **Impact.** C. Any host-resampled `zarr_iq` capture yields wrong timing and
-  frequency. The bindings were not instantiable at all before 2026-09-18 (see
-  the fixes list), so nothing has used them yet.
+  frequency.
 - **Fix.** The one-line `design_resampler(capture, fs, backend_sample_rate=fs)`
   fixes the design, but `_get_resample_overlap` (`corrections.py:430`) and
   `buffers.get_read_count` (`buffers.py:136`) derive `nfft`/`fs_sdr` from
@@ -369,7 +237,7 @@ and `[tuple_key]`
 
 `tests/sensor/test_sensor_specs_structs.py::TestSoapyCapture::test_list_port_direct_is_frozen`;
 `tests/analysis/test_analysis_specs_structs.py::TestSpecBaseFreezing::test_var_tuple_list_is_frozen_on_direct_construction`;
-added 2026-09-16, formerly passing tests that pinned the depth-0 result:
+and the tests of the freeze depth:
 `tests/analysis/test_analysis_specs_helpers.py::test_freeze_depths_count_dict_list_and_tuple_nesting`,
 `::test_freeze_depths_of_real_specs`, and
 `tests/analysis/test_analysis_specs_structs.py::TestSpecBaseFreezing::test_direct_struct_with_list_validates_and_replaces`
@@ -389,57 +257,6 @@ added 2026-09-16, formerly passing tests that pinned the depth-0 result:
 - **Fix.** Add the `VarTupleType` branch. Trivial, but it also changes which
   fields `to_dict(unfreeze=True)` emits as lists in zarr attrs.
 
-### 24. `freeze` does not recurse into an existing `frozendict`
-
-`tests/analysis/test_analysis_specs_helpers.py::TestFreeze::test_recurses_into_frozendict`
-
-- **Mechanism.** `helpers.py:265` branches on `dict`, and `frozendict` is a
-  `Mapping`, so it is returned as-is with any lists inside it; `unfreeze`
-  handles both.
-- **Why the test is right.** Asymmetry with `unfreeze` and the hashability
-  guarantee of `SpecBase`.
-- **Impact.** YAML never produces the pattern; only hand-built frozendicts
-  with lists inside reach it.
-- **Fix.** `isinstance(obj, (dict, frozendict))` in `freeze` and in
-  `SpecBase.__post_init__`. Trivial.
-
-### 49. Capability struct annotations disagree with the probed values
-
-`tests/sensor/test_sensor_sources_soapy.py::test_port_info_round_trips_as_probed`,
-`::test_arg_info_validate_round_trips`
-
-- **Mechanism.** `soapy.py:104` and `:106` annotate `full_freq_range` and
-  `backend_sample_rate_range` as `_SoapyRange`, but `_probe_channel` fills
-  them with `from_soapy_tuple` (the `# type: ignore` comments mark the
-  spot), so `validate()` raises. `soapy.py:56` annotates
-  `_SoapyArgInfo.range` as a bare `tuple`, so `validate()` decodes the
-  `_SoapyRange` entries as dicts and the struct is not equal to itself
-  after a round trip.
-- **Impact.** `SoapyInfo` is built once per source and read as attributes;
-  nothing validates or serializes it today.
-- **Fix.** `tuple[_SoapyRange, ...]` in both places. Trivial.
-
-### 55. `HardwareTimeSync.__call__` returns `None`
-
-`tests/sensor/test_sensor_sources_soapy.py::TestHardwareTimeSync::test_call_returns_the_sync_time`
-
-- **Mechanism.** `soapy.py:509` is annotated `-> int | None` and both
-  branches assign `self.last_sync_time` without returning it.
-- **Impact.** The two call sites (`SoapySource.setup`, `trigger`) ignore the
-  return value.
-- **Fix.** `return self.last_sync_time`. Trivial.
-
-### 57. `RxStream.read` cannot handle `rx_enable_delay = None`
-
-`tests/sensor/test_sensor_sources_soapy.py::TestRxStreamRead::test_read_without_an_enable_delay`
-
-- **Mechanism.** `RxStream.enable` (`soapy.py:411`) treats `None` as "no
-  delayed activation", but `soapy.py:437` adds the delay to the timeout
-  unguarded and raises `TypeError`.
-- **Impact.** Every in-tree spec sets a float. A subclass that opts out of
-  the delayed start cannot read.
-- **Fix.** `(self.source_spec.rx_enable_delay or 0)`. Trivial.
-
 ### 23. A second extensions directory with the same module name is never imported
 
 `tests/sensor/test_sensor_io.py::test_second_directory_with_the_same_import_name_is_imported`
@@ -456,7 +273,6 @@ added 2026-09-16, formerly passing tests that pinned the depth-0 result:
 ### 92. `design_oafilter` gives a rect window a hop of 0 samples
 
 `tests/waveform/test_waveform_fourier_filters.py::TestFilterDesign::test_rect_window_filters_without_overlap`
-(added 2026-11-06 by the test-suite audit)
 
 - **Mechanism.** `fourier/filters.py` `design_oafilter` returns `overlap_scale=1`
   and `noverlap=nfft_out` for `window='rect'` and `window=None`, so the input hop
@@ -476,7 +292,6 @@ added 2026-09-16, formerly passing tests that pinned the depth-0 result:
 ### 93. `design_cola_resampler` rounds the LO offset for the window argument but returns `'hann'`
 
 `tests/waveform/test_waveform_fourier_resamplers.py::TestColaResamplerDesign::test_default_window_design_is_accepted_by_oaresample`
-(added 2026-11-07 by the defect verification after the prose pass)
 
 - **Mechanism.** `fourier/resamplers.py` `design_cola_resampler` takes the frames
   per hop from `_COLA_WINDOW_SIZE_DIVISOR[window]`, 1 for the default
@@ -501,57 +316,9 @@ added 2026-09-16, formerly passing tests that pinned the depth-0 result:
   `window=None` once item 92 lets `oaresample` accept it. Small, once the
   intended default window is decided.
 
-### 94. The repeated-parameter type check of `register.measurement` never runs
-
-`tests/analysis/test_analysis_register.py::test_a_repeated_parameter_name_of_another_type_is_rejected`
-(added 2026-11-07 by the defect verification after the prose pass)
-
-- **Mechanism.** `analysis/lib/register.py` `measurement` tests `coord_default`,
-  the zero value of the field type from `infer_coord_info`, for membership in
-  the field-name keys of `parameter_defaults`, and compares its type with
-  `type(self.parameter_defaults)`, the `dict` class. The membership test holds
-  for no field name in use, so the `TypeError` is never raised and a repeated
-  field name falls to the `else` branch, where the later `FieldInfo` replaces
-  the earlier entry of `parameter_fields`.
-- **Why the test is right.** `_coords_template`
-  (`sensor/lib/compute/datasets.py`) builds the coordinate of an analysis loop
-  from the one `parameter_fields` entry of the loop field, so two measurements
-  that share a field name must agree on its type; the message of the dead
-  branch states that contract.
-- **Impact.** Python API: an extension that registers a measurement with a
-  field name already in the registry under another type is accepted, and a
-  sweep loop over that field takes the dtype of whichever measurement
-  registered last. No in-tree pair conflicts on a non-numeric type.
-- **Fix.** Key the check on `field.name` and compare with
-  `type(self.parameter_defaults[field.name])`. The live registry then conflicts
-  on `window_fill` (`Spectrogram.window_fill: fractions.Fraction` against the
-  `float` `types.WindowFill` of the sync specs), so the fix also unifies that
-  declaration or treats the numeric zero values as one type. Small.
-
-### 95. `unstack_dataset` selects sweep 0 on `sweep_start_time` for a `sweep_index` dimension
-
-`tests/sensor/test_sensor_compute_datasets.py::test_unstack_dataset_drops_the_sweep_index_from_the_capture_coordinates`
-(added 2026-11-07 by the defect verification after the prose pass)
-
-- **Mechanism.** `sensor/lib/compute/datasets.py` `unstack_dataset` resolves
-  `sweep_dim` to `'sweep_start_time'` or `'sweep_index'` and then calls
-  `unstacked.isel(sweep_start_time=0)` for both, so a `dim_coords` with
-  `sweep_index` and without `sweep_start_time` raises `ValueError` in xarray at
-  the `isel`.
-- **Why the test is right.** The `elif 'sweep_index'` branch and the docstring
-  accept `sweep_index`, and the datasets of every non-soapy source carry
-  `sweep_index` and no `sweep_start_time` (`AcquisitionIndexer.apply` sets
-  `sweep_start_time` on a `SoapyAcquisitionInfo` only), so `sweep_index` is the
-  only sweep dimension they can be unstacked over.
-- **Impact.** `unstack_dataset` (re-exported by `striqt.figures`) cannot unstack
-  a repeated sweep from a function, file, or virtual source along its sweep
-  dimension; a soapy dataset works through `sweep_start_time`.
-- **Fix.** `unstacked.isel({sweep_dim: 0})`. Trivial.
-
 ### 96. A measurement name as `signal_trigger` escapes the cellular trigger check
 
 `tests/sensor/test_sensor_actions_cellular.py::test_measurement_name_trigger_with_its_block_is_rejected_at_the_trigger_field`
-(added 2026-11-07 by the defect verification after the prose pass)
 
 - **Mechanism.** `sensor/lib/actions/cellular.py` `cellular_analysis` accepts a
   string `signal_trigger` that names any enabled block (`trigger not in
@@ -574,105 +341,94 @@ added 2026-09-16, formerly passing tests that pinned the depth-0 result:
   `Source.__post_init__`; either way add `KeyError` to the exceptions
   `validation_path` converts. Easy.
 
-### 97. A coordinate named differently from its dim is not built
+## Not planned: retired with `adjust_captures`
 
-`tests/analysis/test_analysis_register.py::test_a_coordinate_named_differently_from_its_dim_is_built`
-(added 2026-12-09 with the tests of `dims=` on `register.measurement`)
+`adjust_captures` and its remaps are to be deprecated and removed in favor of a
+static specification structure. The 4 items below are defects of that code and
+are not fixed. They are removed from the ledger in the commit that deletes
+`sensor/lib/actions/legacy.py` and `tests/sensor/test_sensor_actions_legacy.py`.
+Each item was ranked Impact B, and returns to Tier B if the removal is cancelled.
 
-- **Mechanism.** `register.coordinates` accepts `dims=` and stores the names on
-  `CoordInfo.dims`. `build_dataarray` (`analysis/lib/dataarrays.py`) writes the
-  coordinate values through `coord.indexes[factory_info.dims[0]]`, but xarray
-  creates an index only for a coordinate with the same name as its dim. The
-  lookup raises `KeyError` for a coordinate registered with another dim name or
-  with 2 dims.
-- **Why the test is right.** `register.coordinates` accepts `dims=` that name
-  the dimensions of the coordinate.
-- **Impact.** Every built-in coordinate has the same name as its dim, so the
-  built-in measurements are not affected.
-- **Fix.** Assign the values as a `(dims, values, attrs)` variable in
-  `build_dataarray` instead of writing through an index.
+### 8. Required `defaults` remaps are silently omitted on a miss
 
-## Tier D: cosmetic
+`tests/sensor/test_sensor_actions_legacy.py::test_adjust_captures_missing_required_default_lookup_raises`
 
-### 46. Range error text embeds a DataArray repr
+- **Mechanism.** `helpers.py:286`: the `elif required: return msgspec.UNSET`
+  and `else: raise KeyError` arms are inverted. A `defaults` remap is its own
+  `field_default`, so `required=True` takes the silent arm. The per-port
+  lookup path routes through the same two arms, so it has the same gap.
+- **Why the test is right.** `CaptureRemap.required` defaults to `True`, the
+  `KeyError` text already exists, and the sibling
+  `test_adjust_captures_missing_required_source_lookup_raises` shows the
+  source-block case raising as intended.
+- **Impact.** `sites/global.yaml` `antenna_index` (required, no default) is
+  this shape: a port outside `{0, 1}` produces a capture with
+  `antenna_index=None` instead of an error.
+- **Fix.** Swap the two arms. Trivial.
 
-`tests/sensor/test_sensor_compute_cal_lookups.py::TestLookupPowerCorrection::test_out_of_range_message_shows_the_limit_in_mhz`
+### 9. A remap keyed on an unknown field is pruned, not rejected
 
-- **Mechanism.** `compute/cal_lookups.py:580` and `:584` format
-  `sel.center_frequency.max() / 1e6`, a 0-d `DataArray`, so the message
-  reads `exceeds calibration max <xarray.DataArray ...> array(2000.) MHz`.
-- **Fix.** Wrap in `float()`. Trivial.
+`tests/sensor/test_sensor_actions_legacy.py::test_remap_keyed_on_an_unknown_field_is_rejected[scalar_key]`
+and `[tuple_key]`
 
-### 71. `CaptureRemap.__post_init__` leaks msgspec decode errors
+- **Mechanism.** `sensor/lib/actions/legacy.py` `_convert_label_lookup_keys`:
+  `continue` precedes the `raise msgspec.ValidationError(...)` in
+  both the scalar and tuple-key branches, so the raise is unreachable.
+- **Why the test is right.** The dead error messages show validation was
+  intended; an unknown field name in the same table raises a few lines above,
+  and the sweep structs are `forbid_unknown_fields=True` everywhere else.
+- **Impact.** A typo such as `centre_frequency` deletes the whole remap and the
+  coordinate goes missing from the output with no diagnostic.
+- **Fix.** Delete the two `continue` lines. Trivial.
 
-`tests/sensor/test_sensor_actions_legacy.py::TestCaptureRemap::test_multi_key_undecodable_key_is_a_validation_error[text]`, `[int]`
+### 16. Remaps keyed on a fixed numeric alias reject numeric keys
 
-- **Mechanism.** The multi-key form decodes each key with
-  `msgspec.json.decode`, and a non-JSON or non-string key surfaces as
-  `DecodeError` or `TypeError` ("bytes-like object") rather than a
-  `ValidationError` naming the lookup key.
-- **Fix.** Catch and re-raise as `ValidationError` with the key. Trivial.
+`tests/sensor/test_sensor_actions_legacy.py::test_remap_keyed_on_a_fixed_numeric_alias_accepts_numeric_keys`
 
-### 56. Unsupported time source message is not an f-string
+- **Mechanism.** `helpers.py:832` and `:872` set `lookup_types[field] = str`
+  after a fixed value or a remap is processed, overriding the real field type
+  that `lookup_types` was initialized from. Later keys are converted with
+  `msgspec.convert(k, str, strict=False)`, which rejects an int.
+- **Why the test is right.** `SwitchInput` is `Annotated[int, ...]` in the
+  extensions module; forcing `str` contradicts the schema.
+- **Impact.** A site that pins `switch_input: 1` and keys `antenna_index` on
+  it fails at decode with an "Expected lookup keys matching the type of capture
+  field" error. The in-tree files
+  avoid it because `switch_input` is looped, not fixed.
+- **Fix.** Delete both assignments. Trivial.
 
-`tests/sensor/test_sensor_sources_soapy.py::TestHardwareTimeSync::test_unsupported_source_names_itself`
+### 10. Chained remaps resolve only in declaration order
 
-- **Mechanism.** `soapy.py:515` reads `'unsupported time source
-  {self.time_source!r}'` literally.
-- **Impact.** Unreachable through specs: `types.TimeSource` is a `Literal`.
-- **Fix.** Add the `f`. Trivial.
+`tests/sensor/test_sensor_actions_legacy.py::test_chained_remap_declared_before_its_key_resolves`
 
-## Tool limitations
-
-Gaps in the checkers and test tooling the suite relies on, not in striqt. They are
-strict xfails for the same reason as the defects: the run that gains the fix (here,
-a `ty` release) must fail with an xpass so that the marker is removed and the guard
-it was standing in for is enabled.
-
-### 91. ty 1.0.0 accepts unknown keywords through `Unpack[TypedDict]`
-
-`tests/test_typing.py::test_unknown_keyword_through_unpack_is_flagged` (the probe
-`tests/ty_probes/xfail_unpack_unknown_keyword.py`)
-
-- **Mechanism.** `ty` 1.0.0 (the `dev` pin) lowers a `**kwargs:
-  Unpack[SomeTypedDict]` parameter to `**kwargs: object`: `reveal_type` of
-  `sensor/lib/compute/corrections.py:185` `design_resampler` ends in
-  `..., window: str = ..., **kwargs: object`, and `sensor/lib/actions/core.py:21`
-  `iterate_sweep` in `..., **replace: object`. The known keys keep their
-  declared types, so a wrong value (`bw_lo='x'`, `sink=3`) and a missing required
-  key are reported, but a keyword that is not in the TypedDict
-  (`design_resampler(cap, 1e6, bogus=1)`) matches the `object` catch-all and
-  produces no diagnostic.
-- **Why the test is right.** PEP 692 specifies that a call passing a keyword the
-  unpacked TypedDict does not declare is a type error, exactly as for an
-  explicit keyword-only parameter list. `ty` already applies that rule to a
-  TypedDict literal (`invalid-key`) and to a plain signature (`unknown-argument`),
-  which is the rule the test expects.
-- **Impact.** None on striqt's behavior. The two call sites that forward
-  `**kwargs: Unpack[...]` (`design_resampler` to `sw.design_cola_resampler`,
-  `iterate_sweep` to the `Resources` replacement) are the places where a
-  mistyped keyword is not caught statically; at runtime the misspelt key still
-  reaches the callee and raises there.
-- **Fix.** Nothing in striqt; the test flips to an unexpected pass when the `ty`
-  pin in `pyproject.toml` moves to a release that checks unpacked TypedDict
-  keys, and the marker comes off then.
+- **Mechanism.** `helpers.py:298` iterates the merged fields once with
+  `ChainMap(ret, capture)`; a remap keyed on an alias declared later sees the
+  capture's raw value and misses silently.
+- **Why the test is right.** Nothing documents order dependence for
+  `adjust_captures`. The legacy `coord_aliases` prose in
+  `doc/reference-sweep.yaml:49` did say "previously defined aliases", so
+  Medium confidence: this may have been an accepted constraint that was never
+  carried into the new format's documentation.
+- **Impact.** `sites/global.yaml` and `sites/radio02.yaml` chain
+  `antenna_model` on `antenna_name` on `port`, and work because the files
+  happen to be ordered. Reordering a YAML block silently drops coordinates.
+- **Fix.** Iterate to a fixpoint or topologically sort by `key`, with cycle
+  detection. Moderate.
 
 ## Observations without an xfail
 
 - **Ambient temperature is not used.** `actions/yfactor.py:compute_y_factor_corrections`
   takes the ENR and `Tref` (290 K) as arguments and reads nothing else from the
   `calibration:` block; `ManualYFactorSpec.ambient_temperature` is recorded in the
-  spec and nowhere else. Resolved on 2026-10-21 to the extent that the value no
-  longer rides along as a per-capture data variable; whether it should replace
-  `Tref` is still open.
+  spec and nowhere else. The value is not a per-capture data variable; whether it
+  should replace `Tref` is still open.
 
 - **`open_resources` never restores the working directory.**
   `resources.py:200` `chdir`s to the spec directory and nothing undoes it, so
-  the CLI and every test that runs a sweep inherit that cwd. Not fixed on
-  2026-09-16. Since 2026-10-30 `ZarrCaptureSink` opens its directory or zip
-  store at `open`, with the path resolved then, so restoring the cwd after the
-  sink opens would no longer move output; `test_sensor_sweeps` restores the cwd
-  itself.
+  the CLI and every test that runs a sweep inherit that cwd. `ZarrCaptureSink`
+  opens its directory or zip store at `open`, with the path resolved then, so
+  restoring the cwd after the sink opens would not move output;
+  `test_sensor_sweeps` restores the cwd itself.
 
 - **`summarize_calibration` labels a linear column as dB.** `compute/cal_lookups.py:39`
   names the column `Power Corr (dB)` but `_summarize_calibration_field`
@@ -682,7 +438,7 @@ it was standing in for is enabled.
 
 - **`cast_iq` widens int16 in place over overlapping memory.** The cupy branch of
   `buffers.py:cast_iq` copies the int16 view into a float32 view of the same
-  device buffer with `xp.copyto`. No corruption observed on the Jetson 2026-11-05
+  device buffer with `xp.copyto`. No corruption was observed on the Jetson
   in `test_cast_iq_cupy_int16_widening_is_exact_across_many_thread_blocks` (2 ports
   x 2**21 pairs, 3 seeds). The numpy branch casts into a fresh array.
 
@@ -697,11 +453,6 @@ it was standing in for is enabled.
   one extra period (up to `min_holdoff + 2*strobe`). Pinned as current
   behavior in `test_sensor_sources_buffers.py`; alignment within one sample and
   the lower bound are the asserted contract.
-
-- **`mock_binding(register=False)` extended the tagged union** until 2026-10-21.
-  `bind_sensor` now adds a tagged class to `tagged_sweeps` only when it registers
-  the binding, so a YAML with `sensor_binding: mock_warmup_single_tone` no longer
-  decodes after a warmup (`test_unregistered_binding_stays_out_of_the_union`).
 
 - **`cancel_threads()` from a peripheral does not stop a main-thread sweep.**
   `propagate_thread_interrupts` is a no-op on the main thread by design and the
@@ -719,11 +470,6 @@ it was standing in for is enabled.
   coupled to that leak: it guards its own registration with
   `if 'site_single_tone' not in ss.lib.bindings.registry`.
 
-- **`tests/sensor/sweeps/outputs/` holds 2.0 GB of stale stores.** Gitignored, 662
-  entries, written by sweep tests that no longer exist; nothing writes there since
-  the 2026-09-18 refocus. `sweeps/air7101b.yaml:7` still names
-  `calibration: outputs/calibration.nc`, which is not among them.
-
 - **`fragments/captures/tone.yaml` sets an `adjust_analysis` key no measurement
   carries.** `frame_slots: null` at `:14` is not a field of any measurement in
   `fragments/analysis/quick.yaml`, so every `site-cpu` run logs an unused-key
@@ -732,35 +478,4 @@ it was standing in for is enabled.
 - **`MatplotlibBackend.line` and `fill_between` draw before rejecting a missing
   facet.** `_facet_subsets` is a generator, so facets before the one the data
   lacks are drawn on the `target` grid before the `ValueError`. The figures
-  tests keep function-scoped grids for those cases (noted 2026-11-06).
-
-- **Fixed on 2026-11-07 without a ledger number.** `compute.analyze(as_xarray=False)`
-  is annotated as the `dict[str, DelayedDataArray]` it returns. The plotly
-  `heatmap` with `vstep` sets `zmin` and `zmax` to the rounded level edges, so the
-  bands fall on multiples of `vstep` as the matplotlib `BoundaryNorm` bands do
-  (`test_figures_backend_plotly.py::test_heatmap_vstep_bands_fall_on_multiples_of_vstep`).
-  The `Phy802_16` sampling-factor table mixed MHz and Hz keys, so every bandwidth
-  took 28/25 and a 3.5 MHz channel got 3.92 MS/s; the table is in Hz with the
-  1.75 MHz rule first (IEEE Std 802.16-2017 §8.4.2.4;
-  `test_waveform_comms_phy_802_16.py`). `null_lo` ignored its `nfft` argument,
-  which is removed. `oafilter` sized the hop check on `x.size` and discarded the
-  pad under `extend`; the design reads the axis length and `extend` zero pads a
-  partial hop (`test_waveform_fourier_filters.py::TestOafilter::test_extend_pads_a_partial_hop`).
-  The `stft` normalization error names the accepted values.
-
-- **Fixed on 2026-11-06 without a ledger number.** `cellular_stft_window_fractions('extended')`
-  returned `(11/24, 13/24)`; 12 symbols of `2560 kappa 2^-mu` span the 15 subcarrier
-  periods of a slot, so the window fill at half the subcarrier spacing is 5/8 and the
-  overlap 3/8 (`test_analysis_measurements_cellular.py::test_window_fractions_hop_one_symbol_per_window`
-  derives both from TS 38.211 §5.3.1). The `io.py` filter for the `zipfile`
-  `Duplicate name` warning never matched (`zipfile` warns with `stacklevel=3`, so
-  the warning is attributed to zarr) and was removed; the warning came from
-  `allocate_store` on an unstaged `ZipStore`, which the production sink never
-  passes, and the io test harness now stages metadata as the sink does. The
-  doubled word in the old-xarray warning of `compute/datasets.py` was fixed.
-  `ZarrCaptureSink` read `Controller.power_units` through `lookup.instance` after a
-  separate `lookup.id` call, so a registered controller without a backend raised
-  `AttributeError` in the sink thread whenever `lookup.id` did not block (the test
-  fixtures stub it; seen on the Jetson on 2026-11-06). `lookup.power_units` now waits
-  on the id slot itself
-  (`test_sensor_sinks.py::test_zarr_capture_sink_waits_for_the_backend_of_a_pending_source`).
+  tests keep function-scoped grids for those cases.

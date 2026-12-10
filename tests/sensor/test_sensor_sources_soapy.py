@@ -5,7 +5,6 @@ from __future__ import annotations
 
 import math
 
-import msgspec
 import numpy as np
 import pytest
 from fake_soapy import CONSTANTS, ERROR_NAMES, RX, ArgInfo, Range, StreamResult
@@ -24,12 +23,6 @@ OVERFLOW = CONSTANTS['SOAPY_SDR_OVERFLOW']
 # %% _SoapyRange and _SoapyArgInfo
 
 
-@pytest.mark.xfail(
-    strict=True,
-    raises=AssertionError,
-    reason='_SoapyArgInfo.range is annotated as a bare tuple, so validate() leaves '
-    'the _SoapyRange entries as dicts',
-)
 def test_arg_info_validate_round_trips():
     info = soapy._SoapyArgInfo.from_soapy(
         ArgInfo('gain', units='dB', value='0', options=('a', 'b'))
@@ -37,12 +30,6 @@ def test_arg_info_validate_round_trips():
     assert info.validate() == info
 
 
-@pytest.mark.xfail(
-    strict=True,
-    raises=msgspec.ValidationError,
-    reason='_SoapyPortInfo annotates full_freq_range and backend_sample_rate_range as '
-    '_SoapyRange, but _probe_channel fills them from from_soapy_tuple',
-)
 def test_port_info_round_trips_as_probed():
     span = soapy._SoapyRange.from_soapy(Range(-30.0, 0.0, 0.5))
     full_freq_range = soapy._SoapyRange.from_soapy_tuple((Range(300e6, 6e9),))
@@ -302,12 +289,6 @@ def test_probe_soapy_info_derives_port_counts_ranges_and_retries(soapy_device):
     )
 
 
-@pytest.mark.xfail(
-    strict=True,
-    raises=TypeError,
-    reason='_probe_channel indexes getSensorInfo(...)[0], but the API returns a '
-    'single ArgInfo (as the global-sensor path beside it assumes)',
-)
 def test_probe_soapy_info_with_a_channel_sensor(soapy_device):
     soapy_device.channel_sensors['rssi'] = '-40.0'
     info = soapy.probe_soapy_info(soapy_device)
@@ -545,12 +526,6 @@ class TestRxStreamRead:
         count, _ = _read8(stream, soapy_device)
         assert count == 0
 
-    @pytest.mark.xfail(
-        strict=True,
-        raises=TypeError,
-        reason='RxStream.read adds rx_enable_delay to the timeout unguarded, while '
-        'enable accepts None',
-    )
     def test_read_without_an_enable_delay(self, soapy_device):
         stream = _stream(soapy_device, source_spec(rx_enable_delay=None))
         stream.setup(soapy_device, ports=(0,))
@@ -611,11 +586,6 @@ class TestHardwareTimeSync:
             soapy.time.time(), abs=0.05
         )
 
-    @pytest.mark.xfail(
-        strict=True,
-        raises=AssertionError,
-        reason='HardwareTimeSync.__call__ stores the sync time but returns None',
-    )
     def test_call_returns_the_sync_time(self, soapy_device):
         sync = soapy.HardwareTimeSync('host')
         assert sync(soapy_device) == sync.last_sync_time
@@ -644,12 +614,6 @@ class TestHardwareTimeSync:
         with pytest.raises(RuntimeError, match='no pps input'):
             soapy.HardwareTimeSync('gps').to_external_pps(soapy_device)
 
-    @pytest.mark.xfail(
-        strict=True,
-        raises=AssertionError,
-        reason='the TypeError message is not an f-string, so the source name is '
-        'not interpolated',
-    )
     def test_unsupported_source_names_itself(self, soapy_device):
         with pytest.raises(TypeError) as exc_info:
             soapy.HardwareTimeSync('bogus')(soapy_device)

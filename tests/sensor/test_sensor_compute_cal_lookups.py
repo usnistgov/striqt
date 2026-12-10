@@ -196,11 +196,6 @@ class TestLookupPowerCorrection:
         with pytest.raises(ValueError, match='below calibration min'):
             _lookup_pc(calibration_nc, soapy_capture(center_frequency=0.5e9))
 
-    @pytest.mark.xfail(
-        strict=True,
-        reason='the range error message interpolates a DataArray repr rather than '
-        'the frequency value',
-    )
     def test_out_of_range_message_shows_the_limit_in_mhz(self, calibration_nc):
         with pytest.raises(ValueError, match=r'exceeds calibration max 2000\.0 MHz'):
             _lookup_pc(calibration_nc, soapy_capture(center_frequency=3e9))

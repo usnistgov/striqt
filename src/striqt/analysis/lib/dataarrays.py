@@ -164,15 +164,15 @@ def dataarray_stub(
     return stub
 
 
-def _reraise_coord_error(*, exc, coord, factory_info, data, name):
-    template_shape = []
-    for d in factory_info.dims:
-        shape = coord.indexes[d].shape
-        if isinstance(shape, tuple):
-            template_shape.extend(shape)
-        else:
-            template_shape.append(shape)
-    template_shape = tuple(template_shape)
+def _reraise_coord_error(
+    *,
+    exc: ValueError,
+    sizes: typing.Mapping[typing.Hashable, int],
+    factory_info: register.CoordInfo,
+    data: np.ndarray,
+    name: str,
+) -> typing.NoReturn:
+    template_shape = tuple(sizes[d] for d in factory_info.dims)
 
     data_shape = np.array(data).shape
 
@@ -392,9 +392,28 @@ def measurement_shape(
 def build_dataarray(
     delayed: DelayedDataArray,
     *,
-    expand_dims=None,
+    expand_dims: tuple[str, ...] | None = None,
 ) -> xr.DataArray:
-    """build an `xarray.DataArray` from an ndarray, capture information, and channel analysis keyword arguments"""
+    """return the `xarray.DataArray` built from the measurement result in `delayed`.
+
+    Args:
+        delayed: the measurement result as a numpy array, with the registration,
+            capture, spec, and attrs of the measurement
+        expand_dims: the names of the leading dimensions of `delayed.result`, before
+            the registered dims of the measurement; None selects no leading
+            dimension
+
+    Raises:
+        TypeError: if `delayed.result` is a dict
+        ValueError: if the number of dimensions of `delayed.result` is not 1 more
+            than the number of registered dims, unless both numbers are 0
+        ValueError: if the length of `delayed.result` along a dim registered with
+            `register.dimension` differs from the registered length
+        ValueError: if the values from a coordinate factory cannot be cast to the
+            registered dtype, or differ in shape from the dims of the coordinate
+        msgspec.ValidationError: if a field of `delayed.spec` does not satisfy the
+            annotated type or constraints
+    """
 
     template = dataarray_stub(
         measurement_dims(delayed.info),
@@ -441,23 +460,22 @@ def build_dataarray(
         qualname = f'{delayed.info.name}.{factory_info.name}'
 
         try:
-            idx = coord.indexes[factory_info.dims[0]]
-            idx._values[:] = values
+            if factory_info.dims == (factory_info.name,):
+                # xarray builds an index for a coordinate assigned with the name of
+                # its dim, so the values are written into the index of the padded
+                # template
+                coord.indexes[factory_info.name]._values[:] = values
+                da[factory_info.name] = coord.assign_attrs(attrs)
+            else:
+                da.coords[factory_info.name] = (factory_info.dims, values, attrs)
         except ValueError as ex:
-            exc = ex
-        else:
-            exc = None
-
-        if exc is not None:
             _reraise_coord_error(
-                exc=exc,
-                coord=coord,
+                exc=ex,
+                sizes=da.sizes,
                 factory_info=factory_info,
                 data=values,
                 name=qualname,
             )
-
-        da[factory_info.name] = coord.assign_attrs(attrs)
 
     return da.assign_attrs(
         measurement_attrs(

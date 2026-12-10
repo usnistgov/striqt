@@ -945,16 +945,6 @@ class StrScaleSpec(sa.specs.Analysis, frozen=True, kw_only=True):
     scale: str = 'a'
 
 
-@pytest.mark.xfail(
-    strict=True,
-    reason=(
-        'the repeated-parameter check of measurement() tests the zero value of the '
-        'field type against the field-name keys of parameter_defaults and compares '
-        'its type with the dict type, so the TypeError for a repeated parameter name '
-        'of another type is never raised and the later field replaces the earlier '
-        'one in parameter_fields'
-    ),
-)
 @pytest.mark.usefixtures('isolated_analysis_registry')
 def test_a_repeated_parameter_name_of_another_type_is_rejected():
     """a registration raises `TypeError` when a field of the spec type has the name of
@@ -962,12 +952,14 @@ def test_a_repeated_parameter_name_of_another_type_is_rejected():
     is built from the `parameter_fields` entry of the loop field, and
     `parameter_fields` has one entry per field name."""
 
+    dimension = toy_dimension()
+
     @register.measurement(
         IntScaleSpec,
         dtype='float32',
         standard_name='Toy',
         long_name='Toy',
-        coord_factories=[toy_dimension()],
+        coord_factories=[dimension],
     )
     def int_scale(iq, capture, **kwargs):
         return np.zeros((1, 2), dtype='float32')
@@ -979,7 +971,7 @@ def test_a_repeated_parameter_name_of_another_type_is_rejected():
             dtype='float32',
             standard_name='Toy',
             long_name='Toy',
-            coord_factories=[toy_dimension()],
+            coord_factories=[dimension],
         )
         def str_scale(iq, capture, **kwargs):
             return np.zeros((1, 2), dtype='float32')
@@ -1206,13 +1198,6 @@ def test_a_body_that_returns_another_length_along_a_dimension_is_rejected():
         toy(np.zeros((1, 100), dtype='complex64'), CAPTURE, as_xarray=True)
 
 
-@pytest.mark.xfail(
-    strict=True,
-    raises=KeyError,
-    reason='build_dataarray writes coordinate values through the index of the first '
-    'dim of the coordinate, and a coordinate named differently from its dim has no '
-    'index (xfail-audit item 97)',
-)
 @pytest.mark.usefixtures('isolated_analysis_registry')
 def test_a_coordinate_named_differently_from_its_dim_is_built():
     @register.coordinates(dtype='float64', standard_name='Alias', dims='aa')
@@ -1234,6 +1219,22 @@ def test_a_coordinate_named_differently_from_its_dim_is_built():
     assert da.dims == ('port', 'aa')
     assert da['alias'].dims == ('aa',)
     assert np.array_equal(da['alias'].values, [0.0, 0.5])
+
+
+@pytest.mark.usefixtures('isolated_analysis_registry')
+def test_a_coordinate_with_2_dims_is_built():
+    grid = np.arange(6.0).reshape(2, 3)
+
+    @register.coordinates(dtype='float64', standard_name='Grid', dims=('aa', 'bb'))
+    def grid_label(capture, spec):
+        return grid
+
+    toy = register_dims_toy([grid_label])
+    da = toy(np.zeros((1, 100), dtype='complex64'), CAPTURE)
+
+    assert da.dims == ('port', 'aa', 'bb')
+    assert da['grid_label'].dims == ('aa', 'bb')
+    assert np.array_equal(da['grid_label'].values, grid)
 
 
 # %% generated docstrings

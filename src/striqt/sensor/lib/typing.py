@@ -12,11 +12,10 @@ from typing import (
     Generic,
     Optional,
     Protocol,
-    TypedDict,
     runtime_checkable,
 )
 
-from typing_extensions import ParamSpec, Self, TypeAlias, TypeVar, Unpack
+from typing_extensions import ParamSpec, Self, TypeAlias, TypedDict, TypeVar, Unpack
 
 import striqt.analysis as sa
 import striqt.waveform as sw
@@ -170,7 +169,7 @@ if typing.TYPE_CHECKING:
 
     # %% base.py
 
-    class ResamplerKws(TypedDict, total=False):
+    class ResamplerKws(TypedDict, total=False, closed=True):
         bw_lo: float
         min_oversampling: float
         window: str
@@ -189,7 +188,7 @@ if typing.TYPE_CHECKING:
 
     PromptCallback: TypeAlias = Callable[[str], str]
 
-    class SweepCallbacksKws(TypedDict, total=False):
+    class SweepCallbacksKws(TypedDict, total=False, closed=True):
         """the hooks of `SweepCallbacks`, as the keywords of `ConnectionManager.set_callbacks`"""
 
         on_source_opened: Optional[SourceOpenCallback]

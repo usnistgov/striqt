@@ -115,7 +115,7 @@ class SpecBase(
     def __post_init__(self):
         for name, depth in helpers.inspect_freeze_depths(type(self)).items():
             v = getattr(self, name)
-            if isinstance(v, (tuple, dict, list)):
+            if isinstance(v, (tuple, dict, list, helpers.frozendict)):
                 frozen = helpers.freeze(v, depth + 1)
                 msgspec.structs.force_setattr(self, name, frozen)
 

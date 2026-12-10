@@ -55,15 +55,6 @@ def test_probe_checks_clean(probe: pathlib.Path) -> None:
     assert_checks_clean(probe)
 
 
-@pytest.mark.xfail(
-    strict=True,
-    reason='ty 1.0.0 lowers **kwargs: Unpack[TypedDict] to **kwargs: object and '
-    'accepts unknown keywords',
-)
-def test_unknown_keyword_through_unpack_is_flagged() -> None:
-    assert_checks_clean(PROBE_DIR / 'xfail_unpack_unknown_keyword.py')
-
-
 # %% hint_keywords
 def measurement_call(
     func: str, required: list[str], *extra: str, iq: str = 'iq'

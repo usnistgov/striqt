@@ -53,7 +53,7 @@ class _SoapyArgInfo(specs.SpecBase, kw_only=True, frozen=True, cache_hash=True):
     units: str
     type: int
     value: str
-    range: tuple
+    range: tuple[_SoapyRange, ...]
     options: tuple[str, ...]
 
     @classmethod
@@ -101,9 +101,9 @@ class _SoapyPortInfo(specs.SpecBase, kw_only=True, frozen=True, cache_hash=True)
     gains: dict[str, _SoapyRange]
     full_gain_range: _SoapyRange
     frequencies: dict[str, tuple[_SoapyRange, ...]]
-    full_freq_range: _SoapyRange
+    full_freq_range: tuple[_SoapyRange, ...]
     tune_args: dict[str, _SoapyArgInfo]
-    backend_sample_rate_range: _SoapyRange
+    backend_sample_rate_range: tuple[_SoapyRange, ...]
     master_clock_rates: tuple[float, ...]
     bandwidths: tuple[_SoapyRange, ...]
     sensors: dict[str, _SoapySensorReading]
@@ -170,14 +170,14 @@ def _probe_channel(
         for name in device.listFrequencies(*args)
     }
 
-    sensors = {
-        key: _SoapySensorReading(
-            name=device.getSensorInfo(*args, key).name,
-            info=_SoapyArgInfo.from_soapy(device.getSensorInfo(*args, key)[0]),
+    sensors = {}
+    for key in device.listSensors(*args):
+        sensor_info = device.getSensorInfo(*args, key)
+        sensors[key] = _SoapySensorReading(
+            name=sensor_info.name,
+            info=_SoapyArgInfo.from_soapy(sensor_info),
             reading=device.readSensor(*args, key),
         )
-        for key in device.listSensors(*args)
-    }
 
     return _SoapyPortInfo(
         port_info=dict(device.getChannelInfo(*args)),
@@ -191,11 +191,11 @@ def _probe_channel(
         gains=gains,
         full_gain_range=_SoapyRange.from_soapy(device.getGainRange(*args)),
         frequencies=freqs,
-        full_freq_range=_SoapyRange.from_soapy_tuple(device.getFrequencyRange(*args)),  # type: ignore
+        full_freq_range=_SoapyRange.from_soapy_tuple(device.getFrequencyRange(*args)),
         tune_args=_SoapyArgInfo.from_soapy_map(device.getFrequencyArgsInfo(*args)),
         backend_sample_rate_range=_SoapyRange.from_soapy_tuple(
             device.getSampleRateRange(*args)
-        ),  # type: ignore
+        ),
         master_clock_rates=tuple(device.getMasterClockRates()),
         bandwidths=_SoapyRange.from_soapy_tuple(device.getBandwidthRange(*args)),
         sensors=sensors,
@@ -493,7 +493,8 @@ class RxStream:
                 `last_sync_time`, or on first samples without a time stamp after a
                 tolerated overflow
         """
-        total_timeout = self.source_spec.tweaks.rx_enable_delay + timeout_sec + 0.5
+        enable_delay = self.source_spec.tweaks.rx_enable_delay or 0
+        total_timeout = enable_delay + timeout_sec + 0.5
 
         offset_bufs = self._stream_buffers(buffers, offset, count)
         t0 = time.perf_counter()
@@ -607,7 +608,8 @@ class HardwareTimeSync:
         elif self.time_source in ('gps', 'external'):
             self.last_sync_time = self.to_external_pps(device)
         else:
-            raise TypeError('unsupported time source {self.time_source!r}')
+            raise TypeError(f'unsupported time source {self.time_source!r}')
+        return self.last_sync_time
 
     def to_host_os(self, device: SoapySDR.Device) -> int | None:
         if not device.hasHardwareTime():
