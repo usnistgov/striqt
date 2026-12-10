@@ -302,12 +302,6 @@ def test_probe_soapy_info_derives_port_counts_ranges_and_retries(soapy_device):
     )
 
 
-@pytest.mark.xfail(
-    strict=True,
-    raises=TypeError,
-    reason='_probe_channel indexes getSensorInfo(...)[0], but the API returns a '
-    'single ArgInfo (as the global-sensor path beside it assumes)',
-)
 def test_probe_soapy_info_with_a_channel_sensor(soapy_device):
     soapy_device.channel_sensors['rssi'] = '-40.0'
     info = soapy.probe_soapy_info(soapy_device)

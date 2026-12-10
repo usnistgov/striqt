@@ -69,7 +69,6 @@ item is open.
 | 16 | `test_remap_keyed_on_a_fixed_numeric_alias_accepts_numeric_keys` | High | B | trivial |
 | 62 | `test_three_deep_adjust_analysis_is_hashable` | High | B | small |
 | 65 | `test_no_overlap_roundtrip_is_identity` | High | B | design |
-| 59 | `test_probe_soapy_info_with_a_channel_sensor` | High | B (latent) | trivial |
 | 10 | `test_chained_remap_declared_before_its_key_resolves` | Medium | B | moderate |
 | 45 | `TestLookupPowerCorrection::test_recovers_the_receiver_gain[calibration_without_a_lo_shift_loop]` | Medium | B | easy |
 | 82 | `test_zarr_resampler_pins_file_rate` | High | C | design |
@@ -210,20 +209,6 @@ and `[tuple_key]`
 - **Impact.** Measurements use `norm='power'`, which is consistent across
   overlaps; the raw path is exposed through the public `stft`.
 - **Fix.** Decide which scale is the contract and apply it on both paths.
-
-### 59. `_probe_channel` indexes a sensor `ArgInfo`
-
-`tests/sensor/test_sensor_sources_soapy.py::test_probe_soapy_info_with_a_channel_sensor`
-
-- **Mechanism.** `soapy.py:176` calls `getSensorInfo(*args, key)[0]`;
-  `SoapySDR.Device.getSensorInfo` returns one `ArgInfo`, which is not
-  indexable, so `TypeError`. The line above (`.name`) and the global-sensor
-  path in `probe_soapy_info` (`soapy.py:239`) use it without indexing.
-- **Impact.** A device that lists any per-channel sensor cannot be opened
-  (`probe_soapy_info` runs from `SoapySource.setup`). The Airstack evidently
-  lists none, since sweeps run on it; other SoapySDR drivers (bladeRF, USRP
-  via UHD) do expose per-channel sensors. Latent.
-- **Fix.** Drop the `[0]`. Trivial.
 
 ### 10. Chained remaps resolve only in declaration order
 

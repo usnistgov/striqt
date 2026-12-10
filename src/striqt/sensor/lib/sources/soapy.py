@@ -170,14 +170,14 @@ def _probe_channel(
         for name in device.listFrequencies(*args)
     }
 
-    sensors = {
-        key: _SoapySensorReading(
-            name=device.getSensorInfo(*args, key).name,
-            info=_SoapyArgInfo.from_soapy(device.getSensorInfo(*args, key)[0]),
+    sensors = {}
+    for key in device.listSensors(*args):
+        sensor_info = device.getSensorInfo(*args, key)
+        sensors[key] = _SoapySensorReading(
+            name=sensor_info.name,
+            info=_SoapyArgInfo.from_soapy(sensor_info),
             reading=device.readSensor(*args, key),
         )
-        for key in device.listSensors(*args)
-    }
 
     return _SoapyPortInfo(
         port_info=dict(device.getChannelInfo(*args)),
