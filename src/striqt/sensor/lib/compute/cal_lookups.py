@@ -270,13 +270,17 @@ def _lookup_calibration_var(
             raise ValueError(
                 'no calibration data is available for this combination of sampling parameters'
             )
-        elif c.center_frequency > sel.center_frequency.max():
+        fc_min = float(sel.center_frequency.min())
+        fc_max = float(sel.center_frequency.max())
+        if c.center_frequency > fc_max:
             raise ValueError(
-                f'center_frequency {c.center_frequency / 1e6} MHz exceeds calibration max {sel.center_frequency.max() / 1e6} MHz'
+                f'center_frequency {c.center_frequency / 1e6} MHz exceeds '
+                f'calibration max {fc_max / 1e6} MHz'
             )
-        elif c.center_frequency < sel.center_frequency.min():
+        elif c.center_frequency < fc_min:
             raise ValueError(
-                f'center_frequency {c.center_frequency / 1e6} MHz is below calibration min {sel.center_frequency.min() / 1e6} MHz'
+                f'center_frequency {c.center_frequency / 1e6} MHz is below '
+                f'calibration min {fc_min / 1e6} MHz'
             )
 
         # allow interpolation between sample points in these fields
