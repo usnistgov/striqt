@@ -11,10 +11,6 @@ Item numbers are stable identifiers in the order the items were found, and the n
 of a retired item is not reused. The record of a fixed item is the commit that removed
 its marker. Items are listed in priority order, not numeric order.
 
-On 2026-12-10 (branch `fix-cosmetic-xfails`) the suite ran 2933 passed, 309 skipped, 32
-xfailed on py39 and 2942 passed, 304 skipped, 32 xfailed on py315, with 29 `xfail`
-markers.
-
 Every strict xfail becomes an unexpected pass when its defect is fixed and must
 have its marker removed in the same change.
 
@@ -85,20 +81,16 @@ item is open.
 | 57 | `TestRxStreamRead::test_read_without_an_enable_delay` | High | C | trivial |
 | 23 | `test_second_directory_with_the_same_import_name_is_imported` | High | C | design |
 | 92 | `TestFilterDesign::test_rect_window_filters_without_overlap` | High | C | design decision |
-| 91 | `test_unknown_keyword_through_unpack_is_flagged` | High | tool (none on striqt) | `ty` upgrade |
 
 ## Tier B: reachable from plausible YAML or a spec default
 
 ### 6. `Phy3GPP` cyclic-prefix layout is wrong at 15 kHz and 60 kHz
 
 `tests/waveform/test_waveform_comms_phy_3gpp.py::TestPhy3GPP::test_subframe_cp_layout[15kHz]`,
-`[60kHz]` (added 2026-09-16: tiles `cp_sizes` over a 1 ms subframe and
-asserts the TS 38.211 5.3.1 rule directly; since 2026-11-06 the test also
-asserts that the slots tile the 10 ms frame, the check of
-`test_slots_tile_the_frame[15kHz]`, `[60kHz]`; that fold retired the test and
-the two `reason` wordings of the test); and
+`[60kHz]` (tiles `cp_sizes` over a 1 ms subframe, asserts the TS 38.211 5.3.1
+rule directly, and asserts that the slots tile the 10 ms frame); and
 `tests/waveform/test_waveform_comms_phy_3gpp.py::TestPhy3GPP::test_lte_and_5g_agree_at_15khz`
-(one sample rate, 15.36 MS/s, since 2026-11-06; 5 sample rates before). The
+(one sample rate, 15.36 MS/s). The
 layout table draws the marks from the module's `scs_cp_layout` builder
 
 - **Mechanism.** `comms/phy_3gpp.py:176` adds the extra `16κ` CP samples once per 14
@@ -285,8 +277,7 @@ and `[tuple_key]`
 - **Why the test is right.** A file has one rate; with it pinned the design is
   `fs_sdr = FS`, `nfft = 516`, `nfft_out = 258`.
 - **Impact.** C. Any host-resampled `zarr_iq` capture yields wrong timing and
-  frequency. The bindings were not instantiable at all before 2026-09-18 (see
-  the fixes list), so nothing has used them yet.
+  frequency.
 - **Fix.** The one-line `design_resampler(capture, fs, backend_sample_rate=fs)`
   fixes the design, but `_get_resample_overlap` (`corrections.py:430`) and
   `buffers.get_read_count` (`buffers.py:136`) derive `nfft`/`fs_sdr` from
@@ -316,7 +307,7 @@ and `[tuple_key]`
 
 `tests/sensor/test_sensor_specs_structs.py::TestSoapyCapture::test_list_port_direct_is_frozen`;
 `tests/analysis/test_analysis_specs_structs.py::TestSpecBaseFreezing::test_var_tuple_list_is_frozen_on_direct_construction`;
-added 2026-09-16, formerly passing tests that pinned the depth-0 result:
+and the tests of the freeze depth:
 `tests/analysis/test_analysis_specs_helpers.py::test_freeze_depths_count_dict_list_and_tuple_nesting`,
 `::test_freeze_depths_of_real_specs`, and
 `tests/analysis/test_analysis_specs_structs.py::TestSpecBaseFreezing::test_direct_struct_with_list_validates_and_replaces`
@@ -403,7 +394,6 @@ added 2026-09-16, formerly passing tests that pinned the depth-0 result:
 ### 92. `design_oafilter` gives a rect window a hop of 0 samples
 
 `tests/waveform/test_waveform_fourier_filters.py::TestFilterDesign::test_rect_window_filters_without_overlap`
-(added 2026-11-06 by the test-suite audit)
 
 - **Mechanism.** `fourier/filters.py` `design_oafilter` returns `overlap_scale=1`
   and `noverlap=nfft_out` for `window='rect'` and `window=None`, so the input hop
@@ -423,7 +413,6 @@ added 2026-09-16, formerly passing tests that pinned the depth-0 result:
 ### 93. `design_cola_resampler` rounds the LO offset for the window argument but returns `'hann'`
 
 `tests/waveform/test_waveform_fourier_resamplers.py::TestColaResamplerDesign::test_default_window_design_is_accepted_by_oaresample`
-(added 2026-11-07 by the defect verification after the prose pass)
 
 - **Mechanism.** `fourier/resamplers.py` `design_cola_resampler` takes the frames
   per hop from `_COLA_WINDOW_SIZE_DIVISOR[window]`, 1 for the default
@@ -451,7 +440,6 @@ added 2026-09-16, formerly passing tests that pinned the depth-0 result:
 ### 94. The repeated-parameter type check of `register.measurement` never runs
 
 `tests/analysis/test_analysis_register.py::test_a_repeated_parameter_name_of_another_type_is_rejected`
-(added 2026-11-07 by the defect verification after the prose pass)
 
 - **Mechanism.** `analysis/lib/register.py` `measurement` tests `coord_default`,
   the zero value of the field type from `infer_coord_info`, for membership in
@@ -478,7 +466,6 @@ added 2026-09-16, formerly passing tests that pinned the depth-0 result:
 ### 95. `unstack_dataset` selects sweep 0 on `sweep_start_time` for a `sweep_index` dimension
 
 `tests/sensor/test_sensor_compute_datasets.py::test_unstack_dataset_drops_the_sweep_index_from_the_capture_coordinates`
-(added 2026-11-07 by the defect verification after the prose pass)
 
 - **Mechanism.** `sensor/lib/compute/datasets.py` `unstack_dataset` resolves
   `sweep_dim` to `'sweep_start_time'` or `'sweep_index'` and then calls
@@ -498,7 +485,6 @@ added 2026-09-16, formerly passing tests that pinned the depth-0 result:
 ### 96. A measurement name as `signal_trigger` escapes the cellular trigger check
 
 `tests/sensor/test_sensor_actions_cellular.py::test_measurement_name_trigger_with_its_block_is_rejected_at_the_trigger_field`
-(added 2026-11-07 by the defect verification after the prose pass)
 
 - **Mechanism.** `sensor/lib/actions/cellular.py` `cellular_analysis` accepts a
   string `signal_trigger` that names any enabled block (`trigger not in
@@ -521,57 +507,20 @@ added 2026-09-16, formerly passing tests that pinned the depth-0 result:
   `Source.__post_init__`; either way add `KeyError` to the exceptions
   `validation_path` converts. Easy.
 
-## Tool limitations
-
-Gaps in the checkers and test tooling the suite relies on, not in striqt. They are
-strict xfails for the same reason as the defects: the run that gains the fix (here,
-a `ty` release) must fail with an xpass so that the marker is removed and the guard
-it was standing in for is enabled.
-
-### 91. ty 1.0.0 accepts unknown keywords through `Unpack[TypedDict]`
-
-`tests/test_typing.py::test_unknown_keyword_through_unpack_is_flagged` (the probe
-`tests/ty_probes/xfail_unpack_unknown_keyword.py`)
-
-- **Mechanism.** `ty` 1.0.0 (the `dev` pin) lowers a `**kwargs:
-  Unpack[SomeTypedDict]` parameter to `**kwargs: object`: `reveal_type` of
-  `sensor/lib/compute/corrections.py:185` `design_resampler` ends in
-  `..., window: str = ..., **kwargs: object`, and `sensor/lib/actions/core.py:21`
-  `iterate_sweep` in `..., **replace: object`. The known keys keep their
-  declared types, so a wrong value (`bw_lo='x'`, `sink=3`) and a missing required
-  key are reported, but a keyword that is not in the TypedDict
-  (`design_resampler(cap, 1e6, bogus=1)`) matches the `object` catch-all and
-  produces no diagnostic.
-- **Why the test is right.** PEP 692 specifies that a call passing a keyword the
-  unpacked TypedDict does not declare is a type error, exactly as for an
-  explicit keyword-only parameter list. `ty` already applies that rule to a
-  TypedDict literal (`invalid-key`) and to a plain signature (`unknown-argument`),
-  which is the rule the test expects.
-- **Impact.** None on striqt's behavior. The two call sites that forward
-  `**kwargs: Unpack[...]` (`design_resampler` to `sw.design_cola_resampler`,
-  `iterate_sweep` to the `Resources` replacement) are the places where a
-  mistyped keyword is not caught statically; at runtime the misspelt key still
-  reaches the callee and raises there.
-- **Fix.** Nothing in striqt; the test flips to an unexpected pass when the `ty`
-  pin in `pyproject.toml` moves to a release that checks unpacked TypedDict
-  keys, and the marker comes off then.
-
 ## Observations without an xfail
 
 - **Ambient temperature is not used.** `actions/yfactor.py:compute_y_factor_corrections`
   takes the ENR and `Tref` (290 K) as arguments and reads nothing else from the
   `calibration:` block; `ManualYFactorSpec.ambient_temperature` is recorded in the
-  spec and nowhere else. Resolved on 2026-10-21 to the extent that the value no
-  longer rides along as a per-capture data variable; whether it should replace
-  `Tref` is still open.
+  spec and nowhere else. The value is not a per-capture data variable; whether it
+  should replace `Tref` is still open.
 
 - **`open_resources` never restores the working directory.**
   `resources.py:200` `chdir`s to the spec directory and nothing undoes it, so
-  the CLI and every test that runs a sweep inherit that cwd. Not fixed on
-  2026-09-16. Since 2026-10-30 `ZarrCaptureSink` opens its directory or zip
-  store at `open`, with the path resolved then, so restoring the cwd after the
-  sink opens would no longer move output; `test_sensor_sweeps` restores the cwd
-  itself.
+  the CLI and every test that runs a sweep inherit that cwd. `ZarrCaptureSink`
+  opens its directory or zip store at `open`, with the path resolved then, so
+  restoring the cwd after the sink opens would not move output;
+  `test_sensor_sweeps` restores the cwd itself.
 
 - **`summarize_calibration` labels a linear column as dB.** `compute/cal_lookups.py:39`
   names the column `Power Corr (dB)` but `_summarize_calibration_field`
@@ -581,7 +530,7 @@ it was standing in for is enabled.
 
 - **`cast_iq` widens int16 in place over overlapping memory.** The cupy branch of
   `buffers.py:cast_iq` copies the int16 view into a float32 view of the same
-  device buffer with `xp.copyto`. No corruption observed on the Jetson 2026-11-05
+  device buffer with `xp.copyto`. No corruption was observed on the Jetson
   in `test_cast_iq_cupy_int16_widening_is_exact_across_many_thread_blocks` (2 ports
   x 2**21 pairs, 3 seeds). The numpy branch casts into a fresh array.
 
@@ -621,4 +570,4 @@ it was standing in for is enabled.
 - **`MatplotlibBackend.line` and `fill_between` draw before rejecting a missing
   facet.** `_facet_subsets` is a generator, so facets before the one the data
   lacks are drawn on the `target` grid before the `ValueError`. The figures
-  tests keep function-scoped grids for those cases (noted 2026-11-06).
+  tests keep function-scoped grids for those cases.
