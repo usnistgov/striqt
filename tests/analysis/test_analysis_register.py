@@ -945,16 +945,6 @@ class StrScaleSpec(sa.specs.Analysis, frozen=True, kw_only=True):
     scale: str = 'a'
 
 
-@pytest.mark.xfail(
-    strict=True,
-    reason=(
-        'the repeated-parameter check of measurement() tests the zero value of the '
-        'field type against the field-name keys of parameter_defaults and compares '
-        'its type with the dict type, so the TypeError for a repeated parameter name '
-        'of another type is never raised and the later field replaces the earlier '
-        'one in parameter_fields'
-    ),
-)
 @pytest.mark.usefixtures('isolated_analysis_registry')
 def test_a_repeated_parameter_name_of_another_type_is_rejected():
     """a registration raises `TypeError` when a field of the spec type has the name of
@@ -962,12 +952,14 @@ def test_a_repeated_parameter_name_of_another_type_is_rejected():
     is built from the `parameter_fields` entry of the loop field, and
     `parameter_fields` has one entry per field name."""
 
+    dimension = toy_dimension()
+
     @register.measurement(
         IntScaleSpec,
         dtype='float32',
         standard_name='Toy',
         long_name='Toy',
-        coord_factories=[toy_dimension()],
+        coord_factories=[dimension],
     )
     def int_scale(iq, capture, **kwargs):
         return np.zeros((1, 2), dtype='float32')
@@ -979,7 +971,7 @@ def test_a_repeated_parameter_name_of_another_type_is_rejected():
             dtype='float32',
             standard_name='Toy',
             long_name='Toy',
-            coord_factories=[toy_dimension()],
+            coord_factories=[dimension],
         )
         def str_scale(iq, capture, **kwargs):
             return np.zeros((1, 2), dtype='float32')

@@ -83,7 +83,6 @@ consequence. No Tier A item is open. A not-planned item has no priority.
 | 23 | A second extensions directory with the same module name is never imported | High | C | design |
 | 92 | `design_oafilter` gives a rect window a hop of 0 samples | High | C | design decision |
 | 93 | `design_cola_resampler` rounds the LO offset for the window argument but returns `'hann'` | High | C | small |
-| 94 | The repeated-parameter type check of `register.measurement` never runs | High | C | small |
 | 95 | `unstack_dataset` selects sweep 0 on `sweep_start_time` for a `sweep_index` dimension | High | C | trivial |
 | 96 | A measurement name as `signal_trigger` escapes the cellular trigger check | High | C | easy |
 
@@ -343,32 +342,6 @@ and the tests of the freeze depth:
 - **Fix.** Round `lo_offset` with the divisor of the returned window, or return
   `window=None` once item 92 lets `oaresample` accept it. Small, once the
   intended default window is decided.
-
-### 94. The repeated-parameter type check of `register.measurement` never runs
-
-`tests/analysis/test_analysis_register.py::test_a_repeated_parameter_name_of_another_type_is_rejected`
-
-- **Mechanism.** `analysis/lib/register.py` `measurement` tests `coord_default`,
-  the zero value of the field type from `infer_coord_info`, for membership in
-  the field-name keys of `parameter_defaults`, and compares its type with
-  `type(registry.parameter_defaults)`, the `dict` class. The membership test holds
-  for no field name in use, so the `TypeError` is never raised and a repeated
-  field name falls to the `else` branch, where the later `FieldInfo` replaces
-  the earlier entry of `parameter_fields`.
-- **Why the test is right.** `_coords_template`
-  (`sensor/lib/compute/datasets.py`) builds the coordinate of an analysis loop
-  from the one `parameter_fields` entry of the loop field, so two measurements
-  that share a field name must agree on its type; the message of the dead
-  branch states that contract.
-- **Impact.** Python API: an extension that registers a measurement with a
-  field name already in the registry under another type is accepted, and a
-  sweep loop over that field takes the dtype of whichever measurement
-  registered last. No in-tree pair conflicts on a non-numeric type.
-- **Fix.** Key the check on `field.name` and compare with
-  `type(registry.parameter_defaults[field.name])`. The live registry then conflicts
-  on `window_fill` (`Spectrogram.window_fill: fractions.Fraction` against the
-  `float` `types.WindowFill` of the sync specs), so the fix also unifies that
-  declaration or treats the numeric zero values as one type. Small.
 
 ### 95. `unstack_dataset` selects sweep 0 on `sweep_start_time` for a `sweep_index` dimension
 
