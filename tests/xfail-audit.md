@@ -62,7 +62,7 @@ on `register.measurement` (`xfailed` 39). Items 53 and 54 were retired on 2026-1
 `capture_changes_port` and the test of item 53 were deleted. `SoapySource.setup`
 passes `rx_ports` to `RxStream.setup`, so the test of item 54 was folded into
 `TestSoapySourceSetup::test_initial_ports_set_up_the_stream` (`xfailed` 39 to 37; 35
-to 33 markers). Item 46 was retired on 2026-12-10 (branch `fix-cosmetic-xfails`) when `_lookup_calibration_var` formatted the calibration limits as floats (`xfailed` 36; 32 markers). Item 71 was retired on 2026-12-10 when `CaptureRemap.__post_init__` raised `SpecValidationError` at ``$.lookup`` for a lookup key that is not a JSON array string (`xfailed` 34; 31 markers). Item 56 was retired on 2026-12-10 when the `TypeError` message of `HardwareTimeSync.__call__` became an f-string (`xfailed` 33; 30 markers).
+to 33 markers). Item 46 was retired on 2026-12-10 (branch `fix-cosmetic-xfails`) when `_lookup_calibration_var` formatted the calibration limits as floats (`xfailed` 36; 32 markers). Item 71 was retired on 2026-12-10 when `CaptureRemap.__post_init__` raised `SpecValidationError` at ``$.lookup`` for a lookup key that is not a JSON array string (`xfailed` 34; 31 markers). Item 56 was retired on 2026-12-10 when the `TypeError` message of `HardwareTimeSync.__call__` became an f-string (`xfailed` 33; 30 markers). Item 97 was retired on 2026-12-10 when `build_dataarray` assigned a coordinate that has another name than its dim, or 2 dims, as a variable (`xfailed` 32; 29 markers).
 
 Every strict xfail becomes an unexpected pass when its defect is fixed and must
 have its marker removed in the same change.
@@ -134,7 +134,6 @@ item is open.
 | 57 | `TestRxStreamRead::test_read_without_an_enable_delay` | High | C | trivial |
 | 23 | `test_second_directory_with_the_same_import_name_is_imported` | High | C | design |
 | 92 | `TestFilterDesign::test_rect_window_filters_without_overlap` | High | C | design decision |
-| 97 | `test_a_coordinate_named_differently_from_its_dim_is_built` | High | C | small |
 | 91 | `test_unknown_keyword_through_unpack_is_flagged` | High | tool (none on striqt) | `ty` upgrade |
 
 ## Tier B: reachable from plausible YAML or a spec default
@@ -570,24 +569,6 @@ added 2026-09-16, formerly passing tests that pinned the depth-0 result:
   or move the registry check from `SoapySource.__post_init__` to
   `Source.__post_init__`; either way add `KeyError` to the exceptions
   `validation_path` converts. Easy.
-
-### 97. A coordinate named differently from its dim is not built
-
-`tests/analysis/test_analysis_register.py::test_a_coordinate_named_differently_from_its_dim_is_built`
-(added 2026-12-09 with the tests of `dims=` on `register.measurement`)
-
-- **Mechanism.** `register.coordinates` accepts `dims=` and stores the names on
-  `CoordInfo.dims`. `build_dataarray` (`analysis/lib/dataarrays.py`) writes the
-  coordinate values through `coord.indexes[factory_info.dims[0]]`, but xarray
-  creates an index only for a coordinate with the same name as its dim. The
-  lookup raises `KeyError` for a coordinate registered with another dim name or
-  with 2 dims.
-- **Why the test is right.** `register.coordinates` accepts `dims=` that name
-  the dimensions of the coordinate.
-- **Impact.** Every built-in coordinate has the same name as its dim, so the
-  built-in measurements are not affected.
-- **Fix.** Assign the values as a `(dims, values, attrs)` variable in
-  `build_dataarray` instead of writing through an index.
 
 ## Tier D: cosmetic
 

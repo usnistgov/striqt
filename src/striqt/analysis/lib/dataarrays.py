@@ -164,15 +164,15 @@ def dataarray_stub(
     return stub
 
 
-def _reraise_coord_error(*, exc, coord, factory_info, data, name):
-    template_shape = []
-    for d in factory_info.dims:
-        shape = coord.indexes[d].shape
-        if isinstance(shape, tuple):
-            template_shape.extend(shape)
-        else:
-            template_shape.append(shape)
-    template_shape = tuple(template_shape)
+def _reraise_coord_error(
+    *,
+    exc: ValueError,
+    sizes: typing.Mapping[typing.Hashable, int],
+    factory_info: register.CoordInfo,
+    data: np.ndarray,
+    name: str,
+) -> typing.NoReturn:
+    template_shape = tuple(sizes[d] for d in factory_info.dims)
 
     data_shape = np.array(data).shape
 
@@ -441,23 +441,22 @@ def build_dataarray(
         qualname = f'{delayed.info.name}.{factory_info.name}'
 
         try:
-            idx = coord.indexes[factory_info.dims[0]]
-            idx._values[:] = values
+            if factory_info.dims == (factory_info.name,):
+                # xarray builds an index for a coordinate assigned with the name of
+                # its dim, so the values are written into the index of the padded
+                # template
+                coord.indexes[factory_info.name]._values[:] = values
+                da[factory_info.name] = coord.assign_attrs(attrs)
+            else:
+                da.coords[factory_info.name] = (factory_info.dims, values, attrs)
         except ValueError as ex:
-            exc = ex
-        else:
-            exc = None
-
-        if exc is not None:
             _reraise_coord_error(
-                exc=exc,
-                coord=coord,
+                exc=ex,
+                sizes=da.sizes,
                 factory_info=factory_info,
                 data=values,
                 name=qualname,
             )
-
-        da[factory_info.name] = coord.assign_attrs(attrs)
 
     return da.assign_attrs(
         measurement_attrs(

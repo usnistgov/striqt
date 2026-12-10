@@ -1206,13 +1206,6 @@ def test_a_body_that_returns_another_length_along_a_dimension_is_rejected():
         toy(np.zeros((1, 100), dtype='complex64'), CAPTURE, as_xarray=True)
 
 
-@pytest.mark.xfail(
-    strict=True,
-    raises=KeyError,
-    reason='build_dataarray writes coordinate values through the index of the first '
-    'dim of the coordinate, and a coordinate named differently from its dim has no '
-    'index (xfail-audit item 97)',
-)
 @pytest.mark.usefixtures('isolated_analysis_registry')
 def test_a_coordinate_named_differently_from_its_dim_is_built():
     @register.coordinates(dtype='float64', standard_name='Alias', dims='aa')
@@ -1234,6 +1227,22 @@ def test_a_coordinate_named_differently_from_its_dim_is_built():
     assert da.dims == ('port', 'aa')
     assert da['alias'].dims == ('aa',)
     assert np.array_equal(da['alias'].values, [0.0, 0.5])
+
+
+@pytest.mark.usefixtures('isolated_analysis_registry')
+def test_a_coordinate_with_2_dims_is_built():
+    grid = np.arange(6.0).reshape(2, 3)
+
+    @register.coordinates(dtype='float64', standard_name='Grid', dims=('aa', 'bb'))
+    def grid_label(capture, spec):
+        return grid
+
+    toy = register_dims_toy([grid_label])
+    da = toy(np.zeros((1, 100), dtype='complex64'), CAPTURE)
+
+    assert da.dims == ('port', 'aa', 'bb')
+    assert da['grid_label'].dims == ('aa', 'bb')
+    assert np.array_equal(da['grid_label'].values, grid)
 
 
 # %% generated docstrings
