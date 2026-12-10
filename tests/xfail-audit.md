@@ -77,7 +77,6 @@ consequence. No Tier A item is open. A not-planned item has no priority.
 | 23 | A second extensions directory with the same module name is never imported | High | C | design |
 | 92 | `design_oafilter` gives a rect window a hop of 0 samples | High | C | design decision |
 | 93 | `design_cola_resampler` rounds the LO offset for the window argument but returns `'hann'` | High | C | small |
-| 96 | A measurement name as `signal_trigger` escapes the cellular trigger check | High | C | easy |
 
 Not planned (see "Not planned: retired with `adjust_captures`"):
 
@@ -241,31 +240,6 @@ layout table draws the marks from the module's `scs_cp_layout` builder
 - **Fix.** Round `lo_offset` with the divisor of the returned window, or return
   `window=None` once item 92 lets `oaresample` accept it. Small, once the
   intended default window is decided.
-
-### 96. A measurement name as `signal_trigger` escapes the cellular trigger check
-
-`tests/sensor/test_sensor_actions_cellular.py::test_measurement_name_trigger_with_its_block_is_rejected_at_the_trigger_field`
-
-- **Mechanism.** `sensor/lib/actions/cellular.py` `cellular_analysis` accepts a
-  string `signal_trigger` that names any enabled block (`trigger not in
-  result`), and the base `Source.__post_init__` (`sensor/specs/structs.py`) does
-  not check the trigger registry (only `SoapySource.__post_init__` does). A
-  `signal_trigger: spectrogram` with a `spectrogram` block reaches
-  `registry.signal_trigger[name]` in `Trigger.from_spec`
-  (`analysis/lib/register.py`) through `validate_sweep`, and the `KeyError`
-  passes `validation_path` (`analysis/specs/helpers.py`), which converts
-  `ValueError`, `TypeError`, and `msgspec.ValidationError` only.
-- **Why the test is right.** The cellular error text states that a string
-  trigger must be `cellular_5g_pss_sync` or the struct form, `validate_sweep`
-  documents a `SpecValidationError` at `$.source.signal_trigger` for trigger
-  problems, and `SoapySource` rejects the same name at the field.
-- **Impact.** On a function, file, or virtual source the sweep fails at
-  construction with `KeyError: 'spectrogram'` and no field path; a soapy source
-  is unaffected.
-- **Fix.** Compare the string against `PSS_SYNC_TRIGGER` in `cellular_analysis`,
-  or move the registry check from `SoapySource.__post_init__` to
-  `Source.__post_init__`; either way add `KeyError` to the exceptions
-  `validation_path` converts. Easy.
 
 ## Not planned: retired with `adjust_captures`
 

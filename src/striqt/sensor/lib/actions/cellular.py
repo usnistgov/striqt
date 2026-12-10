@@ -14,6 +14,7 @@ import msgspec
 
 import striqt.analysis as sa
 import striqt.waveform as sw
+from striqt.analysis.lib import register as sa_register
 from striqt.analysis.lib.util import xr
 from striqt.analysis.specs.helpers import SpecValidationError, spec_subset
 
@@ -325,21 +326,21 @@ check_all_blocks()
 def cellular_analysis(
     spec: specs.Cellular5GNRSweep[Any, Any, Any, Any], subcarrier_spacing: float
 ) -> specs.AnalysisGroup:
-    """return the `Sweep` analysis that `spec.analysis` and `subcarrier_spacing` select.
+    """return the `Sweep` analysis group expanded from the blocks of `spec.analysis`.
 
-    The result is an instance of the analysis group of the binding of `spec`. Each
-    enabled block is expanded into the measurement of the same name, with the exposed
-    parameters copied, the `FIXED` parameters computed from the spacing, and a None
-    `DEFAULTED` parameter replaced by the derived value. A struct-form
-    `signal_trigger` is accepted with or without the block of the same name.
+    Each enabled block becomes the measurement spec with the same name as the block.
+    A string `signal_trigger` requires the enabled block of the trigger measurement,
+    but a struct-form `signal_trigger` does not require a block.
 
     Args:
         spec: the cellular sweep spec with the blocks to expand
-        subcarrier_spacing: the one subcarrier spacing (Hz) of the channels
+        subcarrier_spacing: the subcarrier spacing (Hz) from which the derived
+            measurement parameters are computed
 
     Raises:
-        SpecValidationError: if `spec.source.signal_trigger` is a string that names
-            no enabled block
+        SpecValidationError: if `spec.source.signal_trigger` is a string that is not
+            a registered trigger, or a registered trigger without an enabled block
+            for its measurement
     """
     scs = subcarrier_spacing
     result: dict[str, dict[str, Any]] = {}
@@ -358,18 +359,28 @@ def cellular_analysis(
     # so the analysis must enable that measurement. A struct-form signal_trigger
     # includes the spec
     trigger = spec.source.signal_trigger
-    if isinstance(trigger, str) and trigger not in result:
-        if trigger == PSS_SYNC_TRIGGER:
-            raise SpecValidationError(
-                f'Expected a `{PSS_SYNC_TRIGGER}` block, since the source triggers '
-                f'on {PSS_SYNC_TRIGGER!r}',
-                ('.analysis', f'.{PSS_SYNC_TRIGGER}'),
+    if isinstance(trigger, str):
+        if trigger not in sa_register.registry.signal_trigger:
+            names = sorted(
+                k for k in sa_register.registry.signal_trigger if isinstance(k, str)
             )
-        raise SpecValidationError(
-            f'Expected {PSS_SYNC_TRIGGER!r}, the trigger the cellular analysis '
-            f'generates, or the struct form of signal_trigger, got {trigger!r}',
-            ('.source', '.signal_trigger'),
-        )
+            raise SpecValidationError(
+                f'Expected one of the registered triggers {names!r}, or the struct '
+                f'form of signal_trigger, got {trigger!r}',
+                ('.source', '.signal_trigger'),
+            )
+        block = sa_register.get_signal_trigger_measurement_name(trigger)
+        if block not in specs.Cellular5GNRAnalysis.__struct_fields__:
+            raise SpecValidationError(
+                f'The cellular analysis has no `{block}` block for the trigger '
+                f'{trigger!r}; use the struct form of signal_trigger',
+                ('.source', '.signal_trigger'),
+            )
+        if block not in result:
+            raise SpecValidationError(
+                f'Expected a `{block}` block, since the source triggers on {trigger!r}',
+                ('.analysis', f'.{block}'),
+            )
 
     return specs.action.analysis_group_type(spec).from_dict(result)
 
