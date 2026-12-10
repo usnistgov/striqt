@@ -323,13 +323,6 @@ and `[tuple_key]`
   spec and nowhere else. The value is not a per-capture data variable; whether it
   should replace `Tref` is still open.
 
-- **`open_resources` never restores the working directory.**
-  `resources.py:200` `chdir`s to the spec directory and nothing undoes it, so
-  the CLI and every test that runs a sweep inherit that cwd. `ZarrCaptureSink`
-  opens its directory or zip store at `open`, with the path resolved then, so
-  restoring the cwd after the sink opens would not move output;
-  `test_sensor_sweeps` restores the cwd itself.
-
 - **`cast_iq` widens int16 in place over overlapping memory.** The cupy branch of
   `buffers.py:cast_iq` copies the int16 view into a float32 view of the same
   device buffer with `xp.copyto`. No corruption was observed on the Jetson
