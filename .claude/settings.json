@@ -1,0 +1,17 @@
+{
+  "hooks": {
+    "PreToolUse": [
+      {
+        "matcher": "Bash",
+        "hooks": [
+          {
+            "type": "command",
+            "command": "python3 \"$CLAUDE_PROJECT_DIR/tests/prose_gate.py\"",
+            "timeout": 900,
+            "statusMessage": "Checking code prose against AGENTS.md"
+          }
+        ]
+      }
+    ]
+  }
+}

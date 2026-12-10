@@ -1,7 +1,6 @@
 """deterministic checks of docstrings and comments against the prose rules of AGENTS.md.
 
-The module imports only the standard library, because `chores/prose_gate.py` runs it
-under the system interpreter.
+The module imports only the standard library.
 """
 
 from __future__ import annotations
