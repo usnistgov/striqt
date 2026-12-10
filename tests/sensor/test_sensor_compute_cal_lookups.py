@@ -138,14 +138,6 @@ class TestLookupPowerCorrection:
                 lf('squeezed_lo_shift_nc'),
                 {},
                 id='calibration_without_a_lo_shift_loop',
-                marks=pytest.mark.xfail(
-                    strict=True,
-                    raises=(TypeError, ValueError),
-                    reason='exact-match fields are selected with sel(), which needs '
-                    'an index; a scalar lo_shift coordinate makes '
-                    '_describe_missing_data iterate a 0-d array (xarray >= 2025 '
-                    'raises ValueError from sel() before that)',
-                ),
             ),
         ],
     )
@@ -244,6 +236,15 @@ def test_describe_missing_data_lists_only_the_misses(model_corrections):
     text = cal_lookups._describe_missing_data(model_corrections.noise_figure, exact)
     assert "'gain'" in text and "'lo_shift'" in text
     assert "'port'" not in text and "'center_frequency'" not in text
+
+
+def test_describe_missing_data_compares_a_scalar_coordinate(model_corrections):
+    cal = model_corrections.noise_figure.squeeze('lo_shift')
+    assert cal.lo_shift.ndim == 0
+    text = cal_lookups._describe_missing_data(cal, {'port': 0, 'lo_shift': 'left'})
+    assert "'left' in 'lo_shift'" in text and "'port'" not in text
+    match = {'port': 0, 'lo_shift': cal.lo_shift.item()}
+    assert not cal_lookups._describe_missing_data(cal, match)
 
 
 def test_describe_missing_data_is_empty_when_everything_matches(model_corrections):

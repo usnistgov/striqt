@@ -73,7 +73,6 @@ consequence. No Tier A item is open. A not-planned item has no priority.
 | 6 | `Phy3GPP` cyclic-prefix layout is wrong at 15 kHz and 60 kHz | High | B (spec default) | moderate |
 | 62 | `SpecBase` freezes `dict[str, Any]` fields to depth 2 only | High | B | small |
 | 65 | `stft(noverlap=0)` is scaled by `1/nfft` relative to the overlapped path | High | B | design |
-| 45 | Lookups require every exact-match field to be a dimension | Medium | B | easy |
 | 82 | `ZarrIQSource.get_resampler` lets the design pick a rate the file cannot supply | High | C | design |
 | 88 | An analysis loop over an un-inferable field breaks `from_delayed` | High | C | moderate |
 | 20 | Variable-length tuple fields are not frozen on direct construction | High | C | trivial |
@@ -158,26 +157,6 @@ layout table draws the marks from the module's `scs_cp_layout` builder
 - **Impact.** Measurements use `norm='power'`, which is consistent across
   overlaps; the raw path is exposed through the public `stft`.
 - **Fix.** Decide which scale is the contract and apply it on both paths.
-
-### 45. Lookups require every exact-match field to be a dimension
-
-`tests/sensor/test_sensor_compute_cal_lookups.py::TestLookupPowerCorrection::test_recovers_the_receiver_gain[calibration_without_a_lo_shift_loop]`
-
-- **Mechanism.** `compute/cal_lookups.py:554` selects the exact-match fields with
-  `sel`, which needs an index. `lo_shift` is a dimension only when it was
-  looped; otherwise it is a scalar (or multi-dimensional) coordinate,
-  `sel` raises `KeyError`, and `_describe_missing_data` then iterates the
-  0-d coordinate at `compute/cal_lookups.py:521` and raises `TypeError`. xarray
-  2026.7 raises `ValueError` from `sel` itself
-  instead; the xfail accepts either.
-- **Why the test is right.** The scalar coordinate carries exactly the value
-  being matched; the lookup has the information it needs. Medium: it is
-  possible the design intends every calibration sweep to loop `lo_shift`,
-  which `doc/calibration-sweep.yaml:48` does.
-- **Impact.** A calibration sweep without a `lo_shift` loop produces a file
-  that no measurement can use, with an unrelated error message.
-- **Fix.** Compare scalar coordinates with `==` and only `sel` on
-  dimensions; make `_describe_missing_data` use `np.atleast_1d`. Easy.
 
 ## Tier C: Python API only, dead code, or GPU-latent
 
