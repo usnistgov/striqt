@@ -30,11 +30,12 @@ import click
 def cli(zarr_input: str, zarr_output: str | None, chunk_size, compression):
     """rechunk and recompress the zarr store at ZARR_INPUT into ZARR_OUTPUT.
 
-    ZARR_INPUT is a `.zarr` directory or `.zarr.zip` archive. ZARR_OUTPUT is the
-    output store; when omitted, the output is written beside ZARR_INPUT with a
-    timestamp suffix from the first `start_time` in the data. Each chunk holds
-    `--chunk-size` MB, and a `--compression` level above 1 selects blosc zstd at
-    that level.
+    ZARR_INPUT is a `.zarr` directory or `.zarr.zip` archive. Without ZARR_OUTPUT,
+    the output for a `.zarr` input is written beside ZARR_INPUT with a timestamp
+    suffix from the first `start_time` in the data, while the output for a
+    `.zarr.zip` input is the `.zarr` directory with the same stem. The command
+    fails when the output path exists. A `--compression` level above 1 selects
+    blosc zstd at that level.
     """
     import warnings
 

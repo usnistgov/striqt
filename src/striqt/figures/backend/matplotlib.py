@@ -353,10 +353,10 @@ class MatplotlibBackend(PlotBackend['xarray.plot.FacetGrid']):
 
         With `output_dir` set, the figure file named by `opts.filename_fmt` is written
         there at the dpi between 120 and 300 that resolves each sample of the drawn
-        data, and a record is logged on the ``analysis`` logger at INFO. Interactive
-        pyplot mode is turned on when `interactive` is True. The figure is shown in
-        the terminal and closed when `interactive` names a terminal graphics
-        protocol. `target` is kept as `last_grid`.
+        data. The method logs on the ``analysis`` logger at INFO when the file is
+        written. Interactive pyplot mode is turned on when `interactive` is True. The
+        figure is shown in the terminal and closed when `interactive` names a
+        terminal graphics protocol. `target` is kept as `last_grid`.
 
         Args:
             target: the grid returned by a drawing method of this backend
