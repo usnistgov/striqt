@@ -341,11 +341,6 @@ and `[tuple_key]`
   behavior in `test_sensor_sources_buffers.py`; alignment within one sample and
   the lower bound are the asserted contract.
 
-- **`cancel_threads()` from a peripheral does not stop a main-thread sweep.**
-  `propagate_thread_interrupts` is a no-op on the main thread by design and the
-  function sources never check the flag; `test_sensor_actions_core.py` consumes
-  `iterate_sweep` in a worker thread to observe the interrupt.
-
 - **`isolated_extension_import` does not restore `ss.lib.bindings.registry`.**
   `tests/conftest.py` snapshots `sys.path` and `sys.modules` around an extension
   import but not the binding registry, so a binding registered by one test stays

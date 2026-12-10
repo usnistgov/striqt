@@ -49,11 +49,25 @@ def share_thread_interrupts():
         _cancel_threads.clear()
 
 
-def cancel_threads():
+def cancel_threads() -> None:
+    """request that each worker thread stop at its next interrupt check.
+
+    `propagate_thread_interrupts` does not raise in the main thread, so the request
+    does not end a sweep iterated in the main thread. The request is cleared on exit
+    from the enclosing `share_thread_interrupts` context.
+    """
     _cancel_threads.set()
 
 
-def propagate_thread_interrupts():
+def propagate_thread_interrupts() -> None:
+    """raise `ThreadInterruptRequest` in a worker thread after `cancel_threads`.
+
+    A call in the main thread returns without raising.
+
+    Raises:
+        ThreadInterruptRequest: in a worker thread, while a request from
+            `cancel_threads` is set
+    """
     if threading.current_thread() == threading.main_thread():
         return
 
