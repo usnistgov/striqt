@@ -230,8 +230,8 @@ def test_line_on_target_adds_lines_to_the_existing_figure() -> None:
 
 @pytest.mark.parametrize('method', ['line', 'fill_between'])
 def test_target_with_a_facet_the_data_lacks_raises(method: str) -> None:
-    """`line` and `fill_between` raise `ValueError` for data with 2 captures on a
-    `target` grid of 3 captures."""
+    """`line` and `fill_between` raise `ValueError` when the data has 2 of the 3
+    captures of the `target` grid, and do not draw on a facet of the grid."""
     import matplotlib.pyplot as plt
 
     low, mean, high = cyclic_statistics()
@@ -248,6 +248,10 @@ def test_target_with_a_facet_the_data_lacks_raises(method: str) -> None:
 
     with pytest.raises(ValueError, match='capture'):
         call()
+
+    for ax in data_axes(grid):
+        assert len(ax.get_lines()) == len(POWER_DETECTORS)
+        assert len(ax.collections) == 0
 
     plt.close(grid.fig)
 

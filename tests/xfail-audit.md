@@ -317,12 +317,6 @@ and `[tuple_key]`
 
 ## Observations without an xfail
 
-- **`cast_iq` widens int16 in place over overlapping memory.** The cupy branch of
-  `buffers.py:cast_iq` copies the int16 view into a float32 view of the same
-  device buffer with `xp.copyto`. No corruption was observed on the Jetson
-  in `test_cast_iq_cupy_int16_widening_is_exact_across_many_thread_blocks` (2 ports
-  x 2**21 pairs, 3 seeds). The numpy branch casts into a fresh array.
-
 - **`read_iq`'s silent `break` is unreachable today.** `controller.py:501-504`
   drops the tail of the buffer if `received + request > buffer_count`. With the
   virtual sources `buffer_count == output_count` and the loop invariant keeps
@@ -341,8 +335,3 @@ and `[tuple_key]`
   registered for the rest of the session. `tests/sensor/site_strategies.py` is
   coupled to that leak: it guards its own registration with
   `if 'site_single_tone' not in ss.lib.bindings.registry`.
-
-- **`MatplotlibBackend.line` and `fill_between` draw before rejecting a missing
-  facet.** `_facet_subsets` is a generator, so facets before the one the data
-  lacks are drawn on the `target` grid before the `ValueError`. The figures
-  tests keep function-scoped grids for those cases.

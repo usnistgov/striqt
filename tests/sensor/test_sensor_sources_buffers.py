@@ -276,8 +276,8 @@ def test_cast_iq_cupy_returns_a_device_array(xp):
 @pytest.mark.parametrize('start', [0, 1023], ids=['row_head', 'odd_start'])
 def test_cast_iq_cupy_int16_equals_the_host_cast(xp, start):
     """the device cast of int16 pairs from a pinned buffer wider than the read equals
-    the host cast, from the head of the row and from an odd `start`. 2**21 samples per
-    port spread the in-place widening over many thread blocks."""
+    the host cast, from the head of the row and from an odd `start`.
+    """
     source = source_spec(transport_dtype='int16', array_backend='cupy')
     ports, acquired = 2, 1 << 21
     width = start + acquired + 4096

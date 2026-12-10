@@ -344,18 +344,20 @@ def cast_iq(
         xp = sw.arrays.cp
         assert xp is not None, ImportError('cupy is not installed')
         out = xp.empty((ports, acquired_count), dtype='complex64')
-        sw.arrays.pinned_array_as_cupy(src, out=out)
+        if dtype_in.kind == 'i':
+            # the cast writes float32 element j from int16 element j. With the int16
+            # pairs at the head of the buffer of `out`, float32 element j would
+            # overwrite the unread int16 elements 2j and 2j + 1 of that buffer, so
+            # the int16 pairs are copied to a separate device array
+            device_src = xp.empty((ports, 2 * acquired_count), dtype='int16')
+        else:
+            device_src = out
+        sw.arrays.pinned_array_as_cupy(src, out=device_src)
         # the asynchronous H2D copy must complete before a later read fills the same
         # pinned buffer
         xp.cuda.get_current_stream().synchronize()
         if dtype_in.kind == 'i':
-            # the int16 pairs are at the head of each row of `out`, and the widening
-            # cast in place avoids a second device allocation and copy
-            xp.copyto(
-                out.view('float32'),
-                out.view('int16')[:, : 2 * acquired_count],
-                casting='unsafe',
-            )
+            xp.copyto(out.view('float32'), device_src, casting='unsafe')
     elif dtype_in.kind == 'i':
         out = np.empty((ports, acquired_count), dtype='complex64')
         np.copyto(out.view('float32'), src, casting='unsafe')
