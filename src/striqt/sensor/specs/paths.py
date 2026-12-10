@@ -16,8 +16,12 @@ from . import structs
 def get_format_fields(s: str, exclude: tuple[str, ...] = ()) -> list[str]:
     """list the field names of a `str.format` template in order of use.
 
-    An auto-numbered ``{}`` appears as ``''``, a repeated field appears once per use,
-    and names in `exclude` are skipped.
+    An auto-numbered ``{}`` is listed as ``''``. A repeated field is listed once per
+    use.
+
+    Args:
+        s: the template, in `str.format` syntax
+        exclude: field names omitted from the list
     """
     formatter = string.Formatter()
     return [

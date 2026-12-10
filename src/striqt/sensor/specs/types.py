@@ -134,7 +134,12 @@ ReceiveRetries = Annotated[
     int, Meta('number of acquisition retry attempts on stream error', ge=0)
 ]
 SNR = Annotated[
-    float, Meta('Add circular white gaussian noise to achieve this SNR', 'dB')
+    float,
+    Meta(
+        'ratio of the tone power to the power of the added circular white Gaussian '
+        'noise; None adds no noise',
+        'dB',
+    ),
 ]
 SourceID = Annotated[str, Meta('Source UUID string')]
 StartTime = Annotated[

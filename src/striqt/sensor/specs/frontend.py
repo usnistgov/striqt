@@ -298,8 +298,8 @@ def _json_default(value: Any) -> Any:
 def _raw_default(info: msgspec.structs.FieldInfo) -> Any:
     """return the default of `info`, from the default factory when one is set.
 
-    A factory that raises `TypeError` or `ValueError` gives None, and a required
-    field gives `msgspec.NODEFAULT`.
+    The return value is None for a factory that raises `TypeError` or `ValueError`,
+    and is `msgspec.NODEFAULT` for a required field.
     """
     if info.default_factory is not msgspec.NODEFAULT:
         factory = typing.cast('typing.Callable[[], Any]', info.default_factory)

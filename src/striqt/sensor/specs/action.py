@@ -1,9 +1,4 @@
-"""validation of an action spec after construction.
-
-A spec is validated at the end of `__post_init__`, and a constructed spec is
-therefore a validated one. Each error is a `SpecValidationError` located at the
-failing field of the spec, with the loop point for an expanded capture.
-"""
+"""validation of action specs and of the loops, captures, and analysis of a `Sweep`"""
 
 from __future__ import annotations as __
 
@@ -440,8 +435,7 @@ def _located_in_sweep(
 ) -> Generator[None, None, None]:
     """re-raise a validation failure at the origin entry and loop point of `capture`.
 
-    Only `SpecValidationError` is intercepted, and any other exception propagates
-    unchanged.
+    An exception other than `SpecValidationError` propagates unchanged.
 
     Raises:
         SpecValidationError: the caught error with the locations from
