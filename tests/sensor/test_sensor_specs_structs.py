@@ -317,16 +317,16 @@ def test_frequency_bin_range_endpoints_are_inclusive():
 
 
 class _Int16Source(SoapySource, frozen=True, kw_only=True):
-    transport_dtype = 'int16'
+    transport_dtype: ss.specs.types.TransportDType = 'int16'
 
 
+@ss.specs.tweak_soapy(dynamic_range=76, dynamic_range_bandwidth=125e6)
 class _RatedSource(SoapySource, frozen=True, kw_only=True):
-    dynamic_range = 76
-    dynamic_range_bandwidth = 125e6
+    pass
 
 
 class _RatedInt16Source(_RatedSource, frozen=True, kw_only=True):
-    transport_dtype = 'int16'
+    transport_dtype: ss.specs.types.TransportDType = 'int16'
 
 
 def _rate_capture(analysis_bandwidth=math.inf):
@@ -418,6 +418,104 @@ HAS_DYNAMIC_RANGE_CASES = {
 )
 def test_has_dynamic_range(source, expected):
     assert ss.specs.structs.has_dynamic_range(source) is expected
+
+
+# %% SourceTweaks, SoapyTweaks, and tweak_soapy
+
+
+@ss.specs.tweak_soapy(rx_enable_delay=0.35, shared_internal_rx_lo=True)
+class _TweakedSource(SoapySource, frozen=True, kw_only=True):
+    pass
+
+
+@ss.specs.tweak_soapy(rx_enable_delay=1.4)
+class _TweakedChild(_TweakedSource, frozen=True, kw_only=True):
+    pass
+
+
+def test_tweak_soapy_sets_the_named_fields_and_inherits_the_others():
+    defaults = SoapySource.tweaks
+    assert defaults == ss.specs.SoapyTweaks()
+
+    parent = _TweakedSource.tweaks
+    assert (parent.rx_enable_delay, parent.shared_internal_rx_lo) == (0.35, True)
+    assert parent.transient_holdoff_time == defaults.transient_holdoff_time
+
+    child = _TweakedChild.tweaks
+    assert (child.rx_enable_delay, child.shared_internal_rx_lo) == (1.4, True)
+    assert _TweakedChild(**MCR).tweaks is child
+
+
+def test_tweak_soapy_rejects_an_unknown_name_and_another_class():
+    class Plain(SoapySource, frozen=True, kw_only=True):
+        pass
+
+    with pytest.raises(TypeError, match='rx_enabel_delay'):
+        ss.specs.tweak_soapy(rx_enabel_delay=0.35)(Plain)  # ty: ignore[unknown-argument]
+    with pytest.raises(TypeError, match='SoapySource'):
+        ss.specs.tweak_soapy(rx_enable_delay=0.35)(ss.specs.FunctionSource)
+    assert Plain.tweaks is SoapySource.tweaks
+
+
+@pytest.mark.parametrize(
+    ('base', 'name'),
+    [
+        (SoapySource, 'rx_enable_delay'),
+        (SoapySource, 'transient_holdoff_time'),
+        (ss.specs.FunctionSource, 'dynamic_range'),
+    ],
+    ids=['soapy_tweak', 'shared_tweak_on_soapy', 'shared_tweak_on_function'],
+)
+def test_a_tweak_name_as_a_class_attribute_is_rejected(base, name):
+    with pytest.raises(TypeError, match=name):
+        type(base)('Misplaced', (base,), {name: 0.35}, frozen=True, kw_only=True)
+
+
+def test_tweaks_are_not_spec_fields():
+    plain = SoapySource(**MCR)
+    tweaked = _TweakedSource(**MCR)
+
+    assert 'tweaks' not in plain.to_dict()
+    assert tweaked.to_dict() == plain.to_dict()
+    assert 'tweaks' not in SoapySource.__struct_fields__
+    assert (
+        'tweaks'
+        not in msgspec.json.schema(_TweakedSource)['$defs']['_TweakedSource'][
+            'properties'
+        ]
+    )
+
+
+def test_transport_dtype_is_a_field_of_a_soapy_source_only():
+    assert SoapySource(**MCR).to_dict()['transport_dtype'] == 'float32'
+    assert SoapySource(**MCR, transport_dtype='int16').transport_dtype == 'int16'
+    raises_on_both_paths(
+        SoapySource, ValueError, 'transport_dtype', **MCR, transport_dtype='complex64'
+    )
+
+    function = ss.specs.FunctionSource(**MCR, num_rx_ports=1)
+    assert function.transport_dtype == 'complex64'
+    assert 'transport_dtype' not in function.to_dict()
+
+
+def test_air_t_specs_declare_the_receiver_tweaks():
+    from striqt.sensor.lib.sources import deepwave
+
+    expected = {
+        'Air7101BSourceSpec': 0.35,
+        'Air7201BSourceSpec': 0.35,
+        'Air8201BSourceSpec': 1.4,
+    }
+    for name, delay in expected.items():
+        tweaks = getattr(deepwave, name).tweaks
+        assert tweaks == ss.specs.SoapyTweaks(
+            rx_enable_delay=delay,
+            transient_holdoff_time=2e-3,
+            shared_internal_rx_lo=True,
+            share_stream_across_ports=True,
+            dynamic_range=74,
+            dynamic_range_bandwidth=100e6,
+        )
 
 
 # %% Sink and ZarrSink

@@ -14,7 +14,7 @@ from ... import specs
 from .. import sinks
 from ..compute import gpu
 from ..resources import Resources
-from ..typing import PC, PS, SA, SC
+from ..typing import SA, SC
 
 if TYPE_CHECKING:
     from ..controller import Controller
@@ -127,8 +127,10 @@ def warmup_sweep_for(
 
 
 def open_warmup_resources(
-    runner: ActionRunner[Any, specs.NoSource, specs.NoPeripherals, SC, SA, PS, PC],
-) -> Resources[specs.NoSource, specs.NoPeripherals, SC, SA, PS, PC]:
+    runner: ActionRunner[
+        Any, specs.NoSource, specs.NoPeripherals, specs.SensorCapture, SA, ..., ...
+    ],
+) -> Resources[specs.NoSource, specs.NoPeripherals, specs.SensorCapture, SA, ..., ...]:
     """return the `Resources` of a warmup `runner` with no hardware or files.
 
     The ``source`` entry is a `NoSource` controller for `runner.sweep.source`, not

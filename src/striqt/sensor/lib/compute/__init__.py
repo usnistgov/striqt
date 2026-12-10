@@ -9,6 +9,8 @@ from .corrections import (
     get_correction_overlaps,
     needs_analysis_filter,
     needs_resample,
+    radio_frequencies,
+    radio_frequency_offsets,
     source_record_size,
 )
 from .datasets import (

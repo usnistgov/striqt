@@ -10,9 +10,17 @@ from pathlib import Path
 
 import pytest
 from conftest import SWEEP_DIR
+from soapy_factories import MCR, soapy_capture
 from sweep_strategies import (
+    AIR,
+    PORT_LOOP,
+    RECORDING_SOURCE,
     SOURCE,
     SPG,
+    AirSourceIndependentLO,
+    RecordingSource,
+    SweepCls,
+    air_sweep,
     as_sweep,
     make_capture,
     make_sweep,
@@ -80,13 +88,27 @@ def test_fir_band_errors_name_the_analysis_bandwidth():
         make_sweep(captures=(capture,))
 
 
-def test_design_resampler_errors_name_the_sample_rate():
+def function_sweep_above_the_clock_rate():
     capture = make_capture(
         host_resample=False, sample_rate=2 * SOURCE.master_clock_rate
     )
+    return make_sweep(captures=(capture,))
+
+
+def shared_lo_sweep_above_the_clock_rate():
+    capture = soapy_capture(port=(0, 1), sample_rate=2 * MCR)
+    return AIR.sensor.sweep_spec_cls(source=AIR.schema.source(), captures=(capture,))
+
+
+@pytest.mark.parametrize(
+    'build',
+    [function_sweep_above_the_clock_rate, shared_lo_sweep_above_the_clock_rate],
+    ids=['function_source', 'shared_lo_soapy_source'],
+)
+def test_design_resampler_errors_name_the_sample_rate(build):
     match = re.escape('$.captures[0].sample_rate: upsampling requires host_resample')
     with pytest.raises(SpecValidationError, match=match):
-        make_sweep(captures=(capture,))
+        build()
 
 
 def test_a_looped_capture_is_located_by_its_loop_point():
@@ -117,6 +139,130 @@ def test_reuse_iq_rejects_a_capture_burst():
             options=ss.specs.SweepOptions(reuse_iq=True),
         )
     assert make_sweep(captures=(make_capture(),), loops=loops)
+
+
+@pytest.mark.parametrize(
+    ('source_cls', 'center_frequency', 'external_lo_frequency', 'accepted'),
+    [
+        (AIR.schema.source, (7.35e9, 4.03e9), (11.38e9, None), True),
+        (AIR.schema.source, (3.5e9, 3.75e9), None, False),
+        (AIR.schema.source, (7.35e9, 3.75e9), (10.85e9, None), False),
+        (AIR.schema.source, (3.7e9, 3.7e9), None, True),
+        (AIR.schema.source, 3.7e9, None, True),
+        (AirSourceIndependentLO, (3.5e9, 3.75e9), None, True),
+    ],
+    ids=[
+        'converted_to_the_other_port',
+        'different',
+        'converted_to_another_frequency',
+        'equal_tuple',
+        'scalar',
+        'no_shared_lo',
+    ],
+)
+def test_shared_internal_rx_lo_requires_one_radio_frequency(
+    source_cls, center_frequency, external_lo_frequency, accepted
+):
+    capture = soapy_capture(
+        port=(0, 1),
+        center_frequency=center_frequency,
+        external_lo_frequency=external_lo_frequency,
+    )
+
+    def build():
+        return AIR.sensor.sweep_spec_cls(source=source_cls(), captures=(capture,))
+
+    if accepted:
+        assert build()
+    else:
+        match = (
+            re.escape('$.center_frequency: Expected one frequency requested')
+            + '.*'
+            + re.escape('at $.captures[0]')
+        )
+        with pytest.raises(SpecValidationError, match=match):
+            build()
+
+
+def test_shared_internal_rx_lo_skips_a_capture_without_a_center_frequency():
+    capture = make_capture(port=(0, 1))
+    assert 'center_frequency' not in type(capture).__struct_fields__
+    assert AIR.schema.source.tweaks.shared_internal_rx_lo
+    sweep = SweepCls(source=AIR.schema.source(), captures=(capture,))
+    assert sweep.captures == (capture,)
+
+
+ACCEPTED_PORTS = [
+    pytest.param((0, 1), (), id='single_ports_cycling'),
+    pytest.param(((0, 1), (0, 1)), (), id='one_tuple_in_every_capture'),
+    pytest.param(((0,), 1), (), id='tuple_of_1_port_is_single'),
+    pytest.param((0,), (PORT_LOOP,), id='port_loop_over_scalars'),
+]
+REJECTED_PORTS = [
+    pytest.param(((0, 1), 0), (), '$.captures[1]', id='tuple_then_single'),
+    pytest.param((0, (0, 1)), (), '$.captures[1]', id='single_then_tuple'),
+    pytest.param(((0, 1), (1, 0)), (), '$.captures[1]', id='2_different_tuples'),
+    pytest.param(
+        (0, 1, (0, 1)), (), '$.captures[2]', id='tuple_after_cycling_single_ports'
+    ),
+    pytest.param(
+        (0,),
+        (ss.specs.List(field='port', values=(0, (0, 1))),),
+        "$.loops: {'port': (0, 1)} on $.captures[0]",
+        id='port_loop_over_a_single_and_a_tuple',
+    ),
+]
+
+
+def function_port_sweep(ports, loops):
+    captures = [make_capture(port=p, frequency_offset=i) for i, p in enumerate(ports)]
+    return make_sweep(captures=captures, loops=loops)
+
+
+def soapy_port_sweep(ports, loops):
+    captures = [soapy_capture(port=p, gain=float(i)) for i, p in enumerate(ports)]
+    return air_sweep(*captures, loops=loops)
+
+
+PORT_SWEEPS = pytest.mark.parametrize(
+    'build', [function_port_sweep, soapy_port_sweep], ids=['function', 'soapy']
+)
+
+
+@PORT_SWEEPS
+@pytest.mark.parametrize(('ports', 'loops'), ACCEPTED_PORTS)
+def test_single_ports_or_one_port_tuple_are_accepted(build, ports, loops):
+    sweep = build(ports, loops)
+    expanded = ss.specs.sequencing.loop_captures(sweep)
+    assert len(expanded) == len(ports) * (2 if loops else 1)
+
+
+@PORT_SWEEPS
+@pytest.mark.parametrize(('ports', 'loops', 'location'), REJECTED_PORTS)
+def test_a_change_of_port_count_or_port_tuple_is_rejected(
+    build, ports, loops, location
+):
+    match = re.escape('$.port: Expected') + '.*' + re.escape(f'at {location}')
+    with pytest.raises(SpecValidationError, match=match):
+        build(ports, loops)
+
+
+def test_validate_sweep_calls_the_source_hook_last_with_its_arguments():
+    RecordingSource.calls.clear()
+    sweep = make_sweep(captures=(make_capture(),), source=RECORDING_SOURCE)
+    assert RecordingSource.calls == [(sweep, None, None)]
+
+    info = ss.specs.SourceInfo(num_rx_ports=2)
+    ss.specs.action.validate_sweep(sweep, 'beef', info)
+    assert RecordingSource.calls[1:] == [(sweep, 'beef', info)]
+
+    RecordingSource.calls.clear()
+    with pytest.raises(SpecValidationError, match=re.escape('$.port')):
+        make_sweep(
+            captures=(make_capture(port=(0, 1)), make_capture()),
+            source=RECORDING_SOURCE,
+        )
+    assert RecordingSource.calls == []
 
 
 @pytest.mark.parametrize(

@@ -119,7 +119,7 @@ class KwArgCache:
             *args: P.args,
             **kwargs: P.kwargs,
         ) -> RM:
-            all_kws = dict(kwargs, capture=capture)  # ty: ignore[no-matching-overload]
+            all_kws = dict(kwargs, capture=capture)
             match = self.lookup(x, all_kws)
             if match is not None:
                 return match

@@ -624,7 +624,7 @@ def lru_cache_on_converted(
         def wrapped(*args: Any, **kwargs: Any) -> _R:
             if len(args) < len(spec_types):
                 raise TypeError(
-                    f'{func.__name__} needs its first {len(spec_types)} argument(s) '  # ty: ignore[unresolved-attribute]
+                    f'{func.__name__} needs its first {len(spec_types)} argument(s) '  # ty: ignore[missing-attribute]
                     'passed by position, since they are converted before the cache '
                     'lookup'
                 )
@@ -823,7 +823,7 @@ def unfreeze(
             ret = [unfreeze(v, nd) for v in obj]
             return ret
         else:
-            return list(obj)  # ty: ignore[invalid-return-type]
+            return list(obj)
 
     if isinstance(obj, (dict, frozendict)):
         nd = None if max_depth is None else max_depth - 1

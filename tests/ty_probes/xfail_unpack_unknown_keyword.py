@@ -1,7 +1,7 @@
 """an unknown keyword through `**kwargs: Unpack[TypedDict]` must be rejected.
 
-ty 0.0.81 lowers the unpacked TypedDict to ``**kwargs: object``, so these lines pass
-unflagged and the ignores below are reported unused.
+ty 1.0.0 lowers the unpacked TypedDict to ``**kwargs: object``, so ty reports no
+diagnostic for the 2 calls in `probe` and reports both ignore comments as unused.
 """
 
 from __future__ import annotations

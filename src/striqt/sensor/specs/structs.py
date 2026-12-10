@@ -36,14 +36,17 @@ from striqt.analysis.specs import (
 )
 from striqt.analysis.specs.helpers import SpecValidationError, subset_of
 
-from ..lib.typing import SA, SC, SP, SS, TypeVar
+from ..lib.typing import SA, SC, SP, SS, TypeVar, hint_signature
 from . import types
 
 if TYPE_CHECKING:
     from . import sequencing
 
     _T = TypeVar('_T')
+    _TS = TypeVar('_TS')
     from typing_extensions import Self as _Self
+
+    from ..lib.typing import ClassDecorator
 
 
 # %% Capture specs
@@ -149,8 +152,30 @@ class BurstOptions(SpecBase, frozen=True, kw_only=True):
     trigger_on: types.TriggerOn = 'first'
 
 
+class SourceTweaks(SpecBase, frozen=True, kw_only=True, forbid_unknown_fields=True):
+    """the properties of a source that are fixed for a source class.
+
+    A source class holds one instance in `tweaks`. The values are not fields of the
+    source spec, so a sweep file does not set the values.
+    """
+
+    transient_holdoff_time: types.TransientHoldoffTime = 0
+    dynamic_range: types.DynamicRange = None
+    dynamic_range_bandwidth: types.DynamicRangeBandwidth = None
+
+
+class SoapyTweaks(SourceTweaks, frozen=True, kw_only=True, forbid_unknown_fields=True):
+    """the properties of a SoapySDR device that are fixed for a `SoapySource` class."""
+
+    rx_enable_delay: types.RxEnableDelay = 0.0
+    shared_internal_rx_lo: types.SharedRxLO = False
+    share_stream_across_ports: types.ShareStreamAcrossPorts = False
+
+
 class Source(SpecBase, frozen=True, kw_only=True):
     """run-time characteristics of the radio that are left invariant during a sweep"""
+
+    tweaks: ClassVar[SourceTweaks] = SourceTweaks()
 
     # acquisition
     master_clock_rate: types.MasterClockRate
@@ -165,8 +190,10 @@ class Source(SpecBase, frozen=True, kw_only=True):
     # unannotated so that a subclass can declare this as a schema field. The source
     # implementations read the attribute.
     calibration = None
+    transport_dtype = 'float32'
     if TYPE_CHECKING:
         calibration: str | None
+        transport_dtype: types.TransportDType
 
     def __post_init__(self):
         if isinstance(self.bursts, dict):
@@ -175,12 +202,35 @@ class Source(SpecBase, frozen=True, kw_only=True):
             msgspec.structs.force_setattr(self, 'bursts', bursts)
         super().__post_init__()
 
-    # validation data
-    transient_holdoff_time: ClassVar[float] = 0
-    stream_all_rx_ports: ClassVar[Union[bool, None]] = False
-    transport_dtype: ClassVar[types.TransportDType] = 'float32'
-    dynamic_range: ClassVar[Optional[float]] = None
-    dynamic_range_bandwidth: ClassVar[Optional[float]] = None
+    def check_sweep(
+        self,
+        sweep: Sweep[Any, Any, Any, Any],
+        source_id: Optional[str] = None,
+        info: Optional[SourceInfo] = None,
+    ) -> None:
+        """raise if `sweep` breaks a rule of the source class.
+
+        The base implementation accepts every sweep.
+
+        Args:
+            sweep: the sweep with this source as `source`
+            source_id: the hex id of the open source; None when the source is not
+                open
+            info: the device information of the open source; None when the source
+                is not open
+
+        Raises:
+            SpecValidationError: if a subclass rejects `sweep`
+        """
+
+    def __init_subclass__(cls, **kwargs: Any) -> None:
+        super().__init_subclass__(**kwargs)
+        misplaced = sorted(set(vars(cls)) & set(type(cls.tweaks).__struct_fields__))
+        if misplaced:
+            raise TypeError(
+                f'{cls.__name__} sets {misplaced} as class attributes; set these '
+                f'names in `tweaks`'
+            )
 
 
 class SoapySource(Source, frozen=True, kw_only=True):
@@ -192,7 +242,11 @@ class SoapySource(Source, frozen=True, kw_only=True):
     registered trigger or that does not enable exactly 1 trigger.
     """
 
+    # `SoapyTweaks` is a subclass of the `SourceTweaks` declared on `Source`
+    tweaks: ClassVar[SoapyTweaks] = SoapyTweaks()  # ty: ignore[incompatible-mutable-override]
+
     calibration: Optional[str] = None
+    transport_dtype: types.SoapyTransportDType = 'float32'
     time_source: types.TimeSource = 'host'
     time_sync_at: types.TimeSyncOn = 'acquire'
     clock_source: types.ClockSource = 'internal'
@@ -200,14 +254,13 @@ class SoapySource(Source, frozen=True, kw_only=True):
     adc_overload_limit: types.ADCOverloadLimit = -1
     if_overload_limit: types.IFOverloadLimit = None
 
-    # True when one clock drives acquisition on all RX ports
-    shared_rx_sample_clock = True
-    rx_enable_delay = 0.0
-
     def __post_init__(self):
         from striqt.analysis.lib.register import registry
 
         super().__post_init__()
+
+        if self.transport_dtype not in ('int16', 'float32'):
+            raise ValueError("transport_dtype must be 'int16' or 'float32'")
 
         trigger = self.signal_trigger
         if trigger is None:
@@ -219,6 +272,29 @@ class SoapySource(Source, frozen=True, kw_only=True):
             registered = {k for k in registry.signal_trigger if isinstance(k, str)}
             raise ValueError(f'signal_trigger must be one of {registered!r}')
 
+    def check_sweep(
+        self,
+        sweep: Sweep[Any, Any, Any, Any],
+        source_id: Optional[str] = None,
+        info: Optional[SourceInfo] = None,
+    ) -> None:
+        """raise if `sweep` breaks the `shared_internal_rx_lo` rule of the source class.
+
+        Args:
+            sweep: the sweep with this source as `source`
+            source_id: selects the `adjust_captures` block applied to the captures,
+                by the hex id of the open source; None selects only ``'defaults'``
+            info: the device information of the open source; has no effect
+
+        Raises:
+            SpecValidationError: with the `shared_internal_rx_lo` tweak, if the
+                frequencies requested from the radio differ between the receiver
+                ports of a capture
+        """
+        from . import action
+
+        action.check_soapy_sweep(sweep, source_id, info)
+
 
 class FunctionSource(Source, kw_only=True, frozen=True):
     """the ``source`` block of a sweep for a synthetic waveform generator.
@@ -229,8 +305,7 @@ class FunctionSource(Source, kw_only=True, frozen=True):
 
     # make these configurable, to support matching hardware for warmup sweeps
     num_rx_ports: int
-    stream_all_rx_ports: ClassVar[Union[bool, None]] = False
-    transport_dtype: ClassVar[types.TransportDType] = 'complex64'
+    transport_dtype = 'complex64'
 
 
 class NoSource(Source, frozen=True, kw_only=True):
@@ -242,7 +317,6 @@ class NoSource(Source, frozen=True, kw_only=True):
 
     # make these configurable, to support matching hardware for warmup sweeps
     num_rx_ports: int
-    stream_all_rx_ports: ClassVar[Union[bool, None]] = False
 
 
 class MATSource(Source, kw_only=True, frozen=True):
@@ -258,7 +332,7 @@ class MATSource(Source, kw_only=True, frozen=True):
     file_format: types.Format = 'auto'
     file_metadata: Union[types.FileMetadata, None] = None
     loop: types.FileLoop = False
-    transport_dtype: ClassVar[types.TransportDType] = 'complex64'
+    transport_dtype = 'complex64'
     key: Union[str, None] = None
     power_units: types.PowerUnits = 'a.u.'
 
@@ -271,7 +345,7 @@ class TDMSSource(Source, frozen=True, kw_only=True):
     """
 
     path: types.WaveformInputPath
-    transport_dtype: ClassVar[types.TransportDType] = 'complex64'
+    transport_dtype = 'complex64'
     power_units: types.PowerUnits = 'mW'
 
 
@@ -287,21 +361,48 @@ class ZarrIQSource(Source, frozen=True, kw_only=True):
     path: types.WaveformInputPath
     center_frequency: types.CenterFrequency
     select: types.ZarrSelect = msgspec.field(default_factory=dict)
-    transport_dtype: ClassVar[types.TransportDType] = 'complex64'
+    transport_dtype = 'complex64'
 
 
 # %% Sweep metadata - not used in sweep control flow
+
+
+@hint_signature(SoapyTweaks)
+def tweak_soapy(**kwargs: Any) -> ClassDecorator:
+    """set the named `SoapyTweaks` fields on the decorated `SoapySource` subclass.
+
+    The keywords are the fields of `SoapyTweaks`. A field that is not named has the
+    value from the `tweaks` of the parent class.
+
+    Returns:
+        a class decorator that assigns `tweaks` on the class and returns the class
+
+    Raises:
+        TypeError: from the returned decorator, when the decorated class is not a
+            `SoapySource` subclass or a keyword is not a field of `SoapyTweaks`
+    """
+
+    def decorate(cls: type[_TS]) -> type[_TS]:
+        if not (isinstance(cls, type) and issubclass(cls, SoapySource)):
+            raise TypeError('tweak_soapy decorates a subclass of SoapySource')
+        cls.tweaks = msgspec.structs.replace(cls.tweaks, **kwargs)
+        return cls
+
+    return decorate
 
 
 def has_dynamic_range(source: Source) -> bool:
     """return whether `capture_dynamic_range` can return a value for `source`.
 
     Returns:
-        True when the class of `source` sets `dynamic_range` and
+        True when the `tweaks` of `source` have a `dynamic_range` and a
         `dynamic_range_bandwidth`, when the `transport_dtype` of `source` is
         ``'int16'``, or when `source` has a `calibration` that is not None
     """
-    if source.dynamic_range is not None and source.dynamic_range_bandwidth is not None:
+    if (
+        source.tweaks.dynamic_range is not None
+        and source.tweaks.dynamic_range_bandwidth is not None
+    ):
         return True
     if source.transport_dtype == 'int16':
         return True
@@ -325,24 +426,23 @@ def capture_dynamic_range(
     - `power_scale` and `system_noise` are given: the ratio of ``2 * power_scale``
       to the noise power in the capture bandwidth, at the port with the largest
       ratio
-    - the class of `source` sets `dynamic_range` and `dynamic_range_bandwidth`:
-      `dynamic_range`, scaled by the ratio of `dynamic_range_bandwidth` to the
-      capture bandwidth
+    - the `tweaks` of `source` have a `dynamic_range` and a
+      `dynamic_range_bandwidth`: `dynamic_range`, scaled by the ratio of
+      `dynamic_range_bandwidth` to the capture bandwidth
     - the `transport_dtype` of `source` is ``'int16'``: 98.08 dB, the quantization
       SNR ``6.02 * 16 + 1.76`` of an ideal 16-bit converter
     - otherwise: None
 
     Args:
-        source: the source spec with the class attributes `dynamic_range`,
-            `dynamic_range_bandwidth`, and `transport_dtype`
-        capture: the capture with the `sample_rate` and `analysis_bandwidth`
+        source: selects the rule through its `tweaks` and `transport_dtype`
+        capture: sets the capture bandwidth
         power_scale: the calibrated power (in mW) of an IQ sample of unit magnitude,
             one value per port or a scalar; None when the source is not calibrated
         system_noise: the input-referred noise power density (in dBm/Hz), one value
             per port or a scalar; None when the source is not calibrated
 
     Returns:
-        the dynamic range in dB, or None when no rule applies
+        the dynamic range in dB, or None
     """
     if math.isfinite(capture.analysis_bandwidth):
         bandwidth = capture.analysis_bandwidth
@@ -356,9 +456,12 @@ def capture_dynamic_range(
         noise = np.asarray(system_noise, dtype='float64') + 10 * math.log10(bandwidth)
         return float(np.max(full_scale - noise))
 
-    if source.dynamic_range is not None and source.dynamic_range_bandwidth is not None:
-        scale = source.dynamic_range_bandwidth / bandwidth
-        return source.dynamic_range + 10 * math.log10(scale)
+    if (
+        source.tweaks.dynamic_range is not None
+        and source.tweaks.dynamic_range_bandwidth is not None
+    ):
+        scale = source.tweaks.dynamic_range_bandwidth / bandwidth
+        return source.tweaks.dynamic_range + 10 * math.log10(scale)
 
     if source.transport_dtype == 'int16':
         return 6.02 * 16 + 1.76
@@ -1177,9 +1280,3 @@ class SourceInfo(SpecBase, kw_only=True, frozen=True, cache_hash=True):
 
     num_rx_ports: Union[int, None]
     retries: Union[int, None] = None
-
-    def min_port_count(self, tuple_size: int):
-        if self.num_rx_ports is None:
-            return tuple_size
-        else:
-            return self.num_rx_ports

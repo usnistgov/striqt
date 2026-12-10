@@ -431,7 +431,7 @@ class Controller(Generic[SS, SP, SC, SA, PS, PC]):
         sig = inspect.signature(cls.schema.capture).replace(
             return_annotation=cls.schema.capture
         )
-        cls.arm.__signature__ = sig  # ty: ignore[unresolved-attribute]
+        cls.arm.__signature__ = sig  # ty: ignore[missing-attribute]
         return cls
 
     def _setup(self, spec: SS, config: ControllerConfig) -> Self:
@@ -479,8 +479,17 @@ class Controller(Generic[SS, SP, SC, SA, PS, PC]):
     ) -> Controller[SS, SP, SC, SA, PS, PC]:
         self = cast(Controller[SS, SP, SC, SA, PS, PC], object.__new__(cls))
 
+        # the stream is opened on every receiver port in the captures of the sweep,
+        # because `setupStream` takes seconds on some devices
+        ports = {
+            port
+            for capture in specs.sequencing.loop_captures(spec)
+            for port in specs.captures.ensure_tuple(capture.port)
+        }
+        init_rx_ports = tuple(sorted(ports)) if ports else None
+
         config = ControllerConfig(
-            init_rx_ports=specs.captures.get_unique_ports(spec.captures, spec.loops),
+            init_rx_ports=init_rx_ports,
             reuse_iq=spec.options.reuse_iq,
             analysis=spec.analysis,
             format_path=format_path,

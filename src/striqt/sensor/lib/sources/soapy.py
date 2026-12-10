@@ -7,6 +7,7 @@ import typing
 
 import striqt.analysis as sa
 import striqt.waveform as sw
+from striqt.analysis.lib.util import np
 
 from ... import specs
 from .. import util
@@ -325,14 +326,13 @@ def compute_overload_info(
 class RxStream:
     """manage the state of the RX stream"""
 
-    ports: specs.types.Port
+    ports: tuple[int, ...]
 
     def __init__(
         self,
         source_spec: specs.SoapySource,
         info: SoapyInfo,
         *,
-        ports: tuple[int, ...] = (),
         on_overflow: specs.types.OnOverflow = 'except',
     ):
         self.source_spec = source_spec
@@ -343,27 +343,51 @@ class RxStream:
         self.stream = None
         self._enabled: bool = False
         self._on_overflow: specs.types.OnOverflow = on_overflow
-        self.ports = ports
+        self.ports = ()
+        self.capture_ports: tuple[int, ...] = ()
+        self._scratch: np.ndarray | None = None
 
     @sa.util.stopwatch('stream initialization', 'source')
-    def setup(self, device: SoapySDR.Device, ports: specs.types.Port | None = None):
-        if self.source_spec.stream_all_rx_ports:
-            ports = tuple(range(self.info.num_rx_ports))
-        elif ports is not None:
-            ports = specs.captures.ensure_tuple(ports)
+    def setup(self, device: SoapySDR.Device, ports: specs.types.Port) -> None:
+        """open the stream for a capture on `ports`, or keep the open stream.
 
-        if not ports:
-            raise RuntimeError('ports were not specified and stream_all_rx_ports=False')
+        The open stream is kept or replaced by one of 2 rules, selected by the
+        `share_stream_across_ports` tweak of the source:
 
-        # an open stream on the same ports is kept
-        if self.stream is None:
-            pass
-        elif ports == self.ports:
-            return
-        else:
+        - True: a stream opened on a superset of `ports` is kept. Otherwise the
+          stream is closed, then a stream is opened on the sorted union of the ports
+          of the closed stream and `ports`.
+        - False: a stream opened on the same set of ports is kept. Otherwise the
+          stream is closed, then a stream is opened on the sorted `ports`.
+
+        `read` fills one buffer per entry of `ports`, in that order.
+
+        Args:
+            ports: the receiver ports of the armed capture, at least 1
+
+        Raises:
+            ValueError: when `ports` is empty
+        """
+        ports = specs.captures.ensure_tuple(ports)
+
+        if len(ports) == 0:
+            raise ValueError('an RX stream requires at least one port')
+
+        share = self.source_spec.tweaks.share_stream_across_ports
+        stream_ports = set(ports)
+        if self.stream is not None:
+            open_ports = set(self.ports)
+            if stream_ports == open_ports or (share and stream_ports <= open_ports):
+                self.capture_ports = ports
+                return
+            if share:
+                # `setupStream` takes seconds on the AIR-T, so the ports of the
+                # closed stream are kept in the reopened stream
+                stream_ports |= open_ports
             self.close(device)
 
-        self.ports = ports
+        self.ports = tuple(sorted(stream_ports))
+        self.capture_ports = ports
 
         if self.source_spec.transport_dtype == 'int16':
             stype = SoapySDR.SOAPY_SDR_CS16
@@ -375,7 +399,7 @@ class RxStream:
             )
 
         with self._minimized_rx_gain(device):
-            self.stream = device.setupStream(SoapySDR.SOAPY_SDR_RX, stype, ports)
+            self.stream = device.setupStream(SoapySDR.SOAPY_SDR_RX, stype, self.ports)
 
     @contextlib.contextmanager
     def _minimized_rx_gain(self, device: SoapySDR.Device):
@@ -427,8 +451,8 @@ class RxStream:
             else:
                 kws = {}
 
-            if self.source_spec.rx_enable_delay is not None:
-                delay_ns = round(self.source_spec.rx_enable_delay * 1e9)
+            if self.source_spec.tweaks.rx_enable_delay is not None:
+                delay_ns = round(self.source_spec.tweaks.rx_enable_delay * 1e9)
                 time_ns = device.getHardwareTime('now') + delay_ns
                 kws['timeNs'] = time_ns
 
@@ -469,9 +493,9 @@ class RxStream:
                 `last_sync_time`, or on first samples without a time stamp after a
                 tolerated overflow
         """
-        total_timeout = self.source_spec.rx_enable_delay + timeout_sec + 0.5
+        total_timeout = self.source_spec.tweaks.rx_enable_delay + timeout_sec + 0.5
 
-        offset_bufs = [buf[offset * 2 :] for buf in buffers]
+        offset_bufs = self._stream_buffers(buffers, offset, count)
         t0 = time.perf_counter()
         rx_result = device.readStream(
             self.stream,
@@ -514,6 +538,25 @@ class RxStream:
             self.overflow_before_samples = True
         return result
 
+    def _stream_buffers(self, buffers: list, offset: int, count: int) -> list:
+        """return one buffer per stream port for a read of `count` samples.
+
+        The buffer for a port of the armed capture is the entry of `buffers` for
+        that port, from sample `offset`. The buffer for any other stream port is a
+        scratch array held by the stream.
+        """
+        if self.ports == self.capture_ports:
+            return [buf[offset * 2 :] for buf in buffers]
+
+        by_port = dict(zip(self.capture_ports, buffers))
+        if self._scratch is None or self._scratch.size < 2 * count:
+            self._scratch = np.empty(2 * count, dtype=buffers[0].dtype)
+
+        return [
+            by_port[port][offset * 2 :] if port in by_port else self._scratch
+            for port in self.ports
+        ]
+
     @staticmethod
     def validate_stream_read(
         sr: SoapySDR.StreamResult,
@@ -551,9 +594,6 @@ class RxStream:
     @property
     def is_enabled(self) -> bool:
         return self._enabled
-
-    def capture_changes_port(self, capture: specs.SoapyCapture) -> bool:
-        return specs.captures.ensure_tuple(capture.port) == self.ports
 
 
 class HardwareTimeSync:
@@ -625,7 +665,6 @@ class SoapySource(SourceBackend[SS, specs.SoapyCapture]):
 
     device: SoapySDR.Device
     rx_stream: RxStream
-    _capture: specs.SoapyCapture | None = None
     sync_time: HardwareTimeSync
     _info: SoapyInfo | None = None
 
@@ -664,7 +703,7 @@ class SoapySource(SourceBackend[SS, specs.SoapyCapture]):
         return 'FS' if self.spec.calibration is None else 'mW'
 
     @sa.util.stopwatch('setup radio', 'source', threshold=1)
-    def setup(self, *, rx_ports: tuple[int, ...] | None = None):
+    def setup(self, *, rx_ports: tuple[int, ...] | None = None) -> None:
         for p in range(self.get_info().num_rx_ports):
             self.device.setGainMode(SoapySDR.SOAPY_SDR_RX, p, False)
 
@@ -682,9 +721,7 @@ class SoapySource(SourceBackend[SS, specs.SoapyCapture]):
             self.device.setTimeSource(self.spec.time_source)
             on_overflow = 'except'
 
-        self.rx_stream = RxStream(
-            self.spec, self.get_info(), ports=rx_ports or (), on_overflow=on_overflow
-        )
+        self.rx_stream = RxStream(self.spec, self.get_info(), on_overflow=on_overflow)
 
         self.device.setClockSource(self.spec.clock_source)
         self.device.setMasterClockRate(self.spec.master_clock_rate)
@@ -692,8 +729,10 @@ class SoapySource(SourceBackend[SS, specs.SoapyCapture]):
         if self.spec.time_sync_at == 'open':
             self.sync_time(self.device)
 
-        if rx_ports is not None and len(rx_ports) > 0:
-            self.rx_stream.setup(self.device)
+        # with `share_stream_across_ports` False, `arm` opens the stream on the
+        # receiver ports of each capture
+        if rx_ports and self.spec.tweaks.share_stream_across_ports:
+            self.rx_stream.setup(self.device, rx_ports)
 
     def close(self):
         """deactivate and close the receive stream, then close the device.
@@ -717,23 +756,19 @@ class SoapySource(SourceBackend[SS, specs.SoapyCapture]):
         sa.util.get_logger('source').info('closed')
 
     def arm(self, capture: specs.SoapyCapture) -> specs.SoapyCapture | None:
+        from .. import compute
+
         if self.rx_stream is None:
             return  # not connected
 
         self.rx_stream.enable(self.device, False)
-
-        ports_changed = self.rx_stream.capture_changes_port(capture)
-        if self._capture is None or ports_changed:
-            self.rx_stream.setup(self.device, capture.port)
+        self.rx_stream.setup(self.device, specs.captures.ensure_tuple(capture.port))
 
         rs = self.get_resampler(capture)
+        freqs = compute.radio_frequencies(capture, self.spec.master_clock_rate)
 
         # gain before center frequency to accommodate attenuator settling time
-        for c in specs.captures.split_capture_ports(capture):
-            assert not isinstance(c.center_frequency, tuple)
-            lo_freq = c.external_lo_frequency or 0.0
-            assert isinstance(lo_freq, float)
-            freq = abs(lo_freq - (c.center_frequency - rs['lo_offset']))
+        for c, freq in zip(specs.captures.split_capture_ports(capture), freqs):
             self.device.setGain(SoapySDR.SOAPY_SDR_RX, c.port, c.gain)
             self.device.setFrequency(SoapySDR.SOAPY_SDR_RX, c.port, freq)
             self.device.setSampleRate(SoapySDR.SOAPY_SDR_RX, c.port, rs['fs_sdr'])
@@ -797,6 +832,8 @@ class SoapySource(SourceBackend[SS, specs.SoapyCapture]):
         samples: Array,
         time_ns: int | None,
     ) -> specs.AcquiredIQ:
+        from .. import compute
+
         capture = typing.cast(specs.SoapyCapture, iq.capture)
 
         # timestamps
@@ -818,15 +855,8 @@ class SoapySource(SourceBackend[SS, specs.SoapyCapture]):
         iq.extra_data.update(self.read_peripherals())
         _assign_iq_calibration(iq)
 
-        rs = self.get_resampler(capture)
-
-        # flag conjugating the IQ for any high_side LOs
-        conj = []
-        for c in specs.captures.split_capture_ports(capture):
-            lo_freq = c.external_lo_frequency or 0.0
-            assert isinstance(c.center_frequency, float) and isinstance(lo_freq, float)
-            diff = lo_freq - (c.center_frequency - rs['lo_offset'])
-            conj.append(diff > 0)
-        iq.conjugate = tuple(conj)
+        # a high-side external LO inverts the spectrum
+        offsets = compute.radio_frequency_offsets(capture, self.spec.master_clock_rate)
+        iq.conjugate = tuple(offset > 0 for offset in offsets)
 
         return iq

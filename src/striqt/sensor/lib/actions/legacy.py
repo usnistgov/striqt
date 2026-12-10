@@ -390,7 +390,7 @@ def _convert_label_lookup_keys(
 
     depth = sa.specs.helpers.inspect_freeze_depths(type(sweep))['adjust_captures']
     fixed = msgspec.convert(result, AdjustCapturesType, strict=False)
-    return sa.specs.helpers.freeze(fixed, depth)  # ty: ignore[invalid-return-type]
+    return sa.specs.helpers.freeze(fixed, depth)  # ty: ignore[invalid-explicit-return]
 
 
 @sa.util.lru_cache()

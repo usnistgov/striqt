@@ -21,15 +21,9 @@ CAPTURE_DEFAULTS = {
     'host_resample': False,
 }
 
-# class attributes that SoapySource reads but does not expose as fields, so a preset
-# with a different value has to be a subclass
-_CLASS_ATTRS = (
-    'rx_enable_delay',
-    'stream_all_rx_ports',
-    'transport_dtype',
-    'shared_rx_sample_clock',
-    'transient_holdoff_time',
-)
+# a `SoapyTweaks` field is set on a source class, so `source_spec` builds a subclass
+# of `SoapySource` for an override of a `SoapyTweaks` field
+_TWEAKS = ss.specs.SoapyTweaks.__struct_fields__
 
 
 def soapy_capture(**kws) -> ss.specs.SoapyCapture:
@@ -39,29 +33,27 @@ def soapy_capture(**kws) -> ss.specs.SoapyCapture:
 
 
 @functools.cache
-def _source_preset_cls(class_attrs: tuple):
-    return msgspec.defstruct(
+def _source_preset_cls(tweaks: tuple):
+    cls = msgspec.defstruct(
         'SoapySourcePreset',
         [],
         bases=(ss.specs.SoapySource,),
-        namespace=dict(class_attrs),
         kw_only=True,
         frozen=True,
     )
+    return ss.specs.tweak_soapy(**dict(tweaks))(cls)
 
 
 def source_spec(**overrides) -> ss.specs.SoapySource:
     """return a `SoapySource` at the master clock rate of the fake device.
 
-    Field overrides are passed to the constructor. Overrides of the class attributes
-    `rx_enable_delay`, `stream_all_rx_ports`, `transport_dtype`,
-    `shared_rx_sample_clock`, and `transient_holdoff_time` select a cached
-    `SoapySource` subclass that defines those attributes.
+    A `SoapyTweaks` field in `overrides` selects a cached `SoapySource` subclass
+    with that tweak. Any other entry sets a field of the returned spec.
     """
-    class_attrs = tuple(
-        sorted((k, overrides.pop(k)) for k in list(overrides) if k in _CLASS_ATTRS)
+    tweaks = tuple(
+        sorted((k, overrides.pop(k)) for k in list(overrides) if k in _TWEAKS)
     )
-    cls = _source_preset_cls(class_attrs) if class_attrs else ss.specs.SoapySource
+    cls = _source_preset_cls(tweaks) if tweaks else ss.specs.SoapySource
     return cls(**{'master_clock_rate': MCR, **overrides})
 
 

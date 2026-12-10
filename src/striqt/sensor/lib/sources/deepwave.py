@@ -12,43 +12,49 @@ else:
     psutil = util.lazy_import('psutil')
 
 
+# `dynamic_range` (dB) is estimated from lab tests of the receiver
+@specs.tweak_soapy(
+    rx_enable_delay=0.35,
+    transient_holdoff_time=2e-3,
+    shared_internal_rx_lo=True,
+    share_stream_across_ports=True,
+    dynamic_range=74,
+    dynamic_range_bandwidth=100e6,
+)
 class Air7101BSourceSpec(specs.SoapySource, kw_only=True, frozen=True):
     master_clock_rate: specs.types.MasterClockRate = 125e6
     array_backend: specs.types.ArrayBackend = 'cupy'
     receive_retries: specs.types.ReceiveRetries = 3
 
-    rx_enable_delay = 0.35
-    transient_holdoff_time = 2e-3
-    stream_all_rx_ports = True
-    # `dynamic_range` (dB) is estimated from lab tests of the receiver
-    dynamic_range = 74
-    dynamic_range_bandwidth = 100e6
 
-
+# `dynamic_range` (dB) is estimated from lab tests of the receiver
+@specs.tweak_soapy(
+    rx_enable_delay=0.35,
+    transient_holdoff_time=2e-3,
+    shared_internal_rx_lo=True,
+    share_stream_across_ports=True,
+    dynamic_range=74,
+    dynamic_range_bandwidth=100e6,
+)
 class Air7201BSourceSpec(specs.SoapySource, kw_only=True, frozen=True):
     master_clock_rate: specs.types.MasterClockRate = 125e6
     array_backend: specs.types.ArrayBackend = 'cupy'
     receive_retries: specs.types.ReceiveRetries = 3
 
-    rx_enable_delay = 0.35
-    transient_holdoff_time = 2e-3
-    stream_all_rx_ports = True
-    # `dynamic_range` (dB) is estimated from lab tests of the receiver
-    dynamic_range = 74
-    dynamic_range_bandwidth = 100e6
 
-
+# `dynamic_range` (dB) is estimated from lab tests of the receiver
+@specs.tweak_soapy(
+    rx_enable_delay=1.4,
+    transient_holdoff_time=2e-3,
+    shared_internal_rx_lo=True,
+    share_stream_across_ports=True,
+    dynamic_range=74,
+    dynamic_range_bandwidth=100e6,
+)
 class Air8201BSourceSpec(specs.SoapySource, kw_only=True, frozen=True):
     master_clock_rate: specs.types.MasterClockRate = 125e6
     array_backend: specs.types.ArrayBackend = 'cupy'
     receive_retries: specs.types.ReceiveRetries = 3
-
-    rx_enable_delay = 1.4
-    transient_holdoff_time = 2e-3
-    stream_all_rx_ports = True
-    # `dynamic_range` (dB) is estimated from lab tests of the receiver
-    dynamic_range = 74
-    dynamic_range_bandwidth = 100e6
 
 
 class Airstack1Source(soapy.SoapySource):

@@ -29,7 +29,7 @@ captures:
     host_resample: true
     backend_sample_rate: null
     antenna_polarization: [V, H]
-  - port: 0
+  - port: [0, 1]
     center_frequency: 3900e6 # Hz
     gain: -10 # dB
     duration: 10e-3 # s
@@ -37,7 +37,7 @@ captures:
     snr: 80 # dB
     host_resample: true
     backend_sample_rate: null
-    antenna_polarization: V
+    antenna_polarization: [V, H]
 
 loops:
   - kind: list

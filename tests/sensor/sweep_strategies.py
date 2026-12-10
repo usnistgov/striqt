@@ -4,7 +4,7 @@ from __future__ import annotations
 
 import dataclasses
 import functools
-from typing import Optional
+from typing import ClassVar, Optional
 
 import msgspec
 import numpy as np
@@ -19,12 +19,25 @@ SOURCE = ss.specs.FunctionSource(master_clock_rate=MCR, num_rx_ports=2)
 
 
 class FunctionSourceRated(ss.specs.FunctionSource, kw_only=True, frozen=True):
-    dynamic_range = 40
-    dynamic_range_bandwidth = 15.36e6
+    tweaks = msgspec.structs.replace(
+        ss.specs.FunctionSource.tweaks,
+        dynamic_range=40,
+        dynamic_range_bandwidth=15.36e6,
+    )
 
 
 # `SOURCE` with a declared dynamic range of 40 dB in 15.36 MHz
 SOURCE_RATED = FunctionSourceRated(master_clock_rate=MCR, num_rx_ports=2)
+
+
+class RecordingSource(ss.specs.FunctionSource, kw_only=True, frozen=True):
+    calls: ClassVar[list] = []
+
+    def check_sweep(self, sweep, source_id=None, info=None) -> None:
+        type(self).calls.append((sweep, source_id, info))
+
+
+RECORDING_SOURCE = RecordingSource(master_clock_rate=MCR, num_rx_ports=2)
 CaptureCls = ss.bindings.single_tone.schema.capture
 SweepCls = ss.bindings.single_tone.sensor.sweep_spec_cls
 
@@ -215,6 +228,16 @@ def loop_sets(draw, allow_repeat: bool = True, allow_analysis: bool = True):
 def sweeps(draw, min_captures: int = 1):
     captures = draw(capture_tuples(min_size=min_captures))
     loops = draw(loop_sets())
+
+    if captures:
+        first = ss.specs.captures.ensure_tuple(captures[0].port)
+        if len(first) > 1:
+            captures = tuple(c.replace(port=first) for c in captures)
+        else:
+            captures = tuple(
+                c.replace(port=ss.specs.captures.ensure_tuple(c.port)[0])
+                for c in captures
+            )
 
     # a loop point overwrites its field in every capture, so Sweep rejects captures
     # that disagree on a looped field. capture_kwargs draws those fields freely
@@ -558,6 +581,11 @@ def _restricted_cellular_binding(origin):
 AIR = ss.bindings.air7101b
 
 
+@ss.specs.tweak_soapy(shared_internal_rx_lo=False)
+class AirSourceIndependentLO(AIR.schema.source, frozen=True, kw_only=True):
+    pass
+
+
 def air_sweep(*captures, analysis=None, loops=(), adjust_captures=None, **source_kws):
     """return an `air7101b` sweep of `captures` (one default `soapy_capture` when none
     is given) with `source_kws` forwarded to the source spec, and `analysis`,
@@ -568,7 +596,10 @@ def air_sweep(*captures, analysis=None, loops=(), adjust_captures=None, **source
     if adjust_captures is not None:
         kws['adjust_captures'] = adjust_captures
     return AIR.sensor.sweep_spec_cls(
-        source=AIR.schema.source(**source_kws), captures=captures, loops=loops, **kws
+        source=AirSourceIndependentLO(**source_kws),
+        captures=captures,
+        loops=loops,
+        **kws,
     )
 
 

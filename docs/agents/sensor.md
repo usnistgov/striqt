@@ -67,6 +67,54 @@ of `trigger_strobe` periods, `ManualYFactorCalibration` rejects a `burst` above 
 warmup sweep forces `burst=1`. `specs.sequencing.count_acquisitions` is the number of
 acquisitions of one pass; `expand_bursts` repeats each capture `burst` times.
 
+The properties of a radio that are fixed for a source class are in `Source.tweaks`, a
+class-level `specs.SourceTweaks` struct: `transient_holdoff_time`, `dynamic_range`,
+and `dynamic_range_bandwidth`.
+`SoapySource.tweaks` is a `specs.SoapyTweaks`, which adds `rx_enable_delay`,
+`shared_internal_rx_lo`, and `share_stream_across_ports`. The tweaks are not spec fields, so a sweep file does not set
+them, and the source code reads `source_spec.tweaks.<name>`. `transport_dtype` is not a
+tweak: it is a field of `SoapySource` that a sweep file may set to `'int16'` or
+`'float32'`, and a class value on the other source specs. A
+`SoapySource` subclass sets its tweaks with the class decorator
+`@specs.tweak_soapy(...)`, which takes the `SoapyTweaks` fields as keywords, replaces
+the named fields of the parent class's tweaks, and raises `TypeError` for an unknown
+name. A source subclass that defines a tweaks field name as a class attribute raises
+`TypeError` at class creation.
+
+`specs.action.validate_sweep` runs 8 checks in order: the loops, loop and capture
+collisions, measurement names, bursts, the port sequence, the analysis, the
+conditioning signal path, and last the rules of the source type through the hook
+`sweep.source.check_sweep(sweep, source_id, info)`. The port sequence rule applies to
+every source: each expanded capture has one port (the port may differ between
+captures), or every capture has the same tuple of several ports. `Source.check_sweep`
+does nothing, and `SoapySource.check_sweep` calls `specs.action.check_soapy_sweep`.
+With the `shared_internal_rx_lo` tweak, which the AIR-T specs set, that function
+rejects a capture where `compute.radio_frequencies` differ between ports. The
+frequency requested from the radio for a port is the magnitude of
+`external_lo_frequency` (0 without an external LO) minus `center_frequency` less the
+`lo_offset` of the resampler design, and `SoapySource.arm` and `package_iq` take the
+frequency and the conjugate flag from the same functions. `validate_sweep` runs at
+`Sweep` construction without a source id, and again in `lib/resources.py`
+`_prepare_sweep` once the source is open, with the source id that selects the
+`adjust_captures` block. The second pass passes `info=None`, because the device
+information is probed during the backend setup on another thread.
+
+The `share_stream_across_ports` tweak selects how the Soapy stream follows the ports
+of the captures. `Controller.from_sweep_spec` passes the sorted union of the ports of
+the expanded captures to the backend setup in both cases.
+
+- False (the default): `RxStream.setup` opens the stream on the ports of the armed
+  capture and reopens it when the set of ports changes, so the transport moves only
+  the ports of the capture. The stream is opened at the first `arm`.
+- True (the AIR-T specs, where `setupStream` takes about 6.5 s on an AIR7101B): the
+  stream is opened at setup on every port that the sweep uses and is not reopened.
+  For a controller without a sweep, the stream is reopened on the sorted union of
+  its ports and the ports of the capture when the capture has a port outside the
+  stream. `RxStream.read` passes `readStream` the capture buffer for each port of
+  the capture and a scratch buffer for any other port of the stream.
+
+The receive buffer has one row per capture port, in the order of `capture.port`.
+
 ## Actions and runners
 
 An *action* is an action spec type paired with a runner. `sensor/lib/actions/registry.py`
@@ -388,8 +436,8 @@ that applies:
   calibrated power at full scale on both the real and the imaginary part (2 times the
   `power_correction`, in mW), over the noise power computed from the calibrated noise
   figure in the capture bandwidth
-- a source class that sets `dynamic_range` (dB) and `dynamic_range_bandwidth` (Hz), as
-  the AIR-T specs in `sources/deepwave.py` do: `dynamic_range`, scaled by the ratio of
+- a source class with `dynamic_range` (dB) and `dynamic_range_bandwidth` (Hz) in its
+  `tweaks`, as the AIR-T specs in `sources/deepwave.py` have: `dynamic_range`, scaled by the ratio of
   `dynamic_range_bandwidth` to the capture bandwidth
 - a source with an `int16` `transport_dtype`: 98.08 dB, the quantization SNR
   `6.02 * 16 + 1.76` dB of an ideal 16-bit converter
@@ -431,7 +479,7 @@ than one source sample from a strobe edge (`Controller._log_record_start`).
 
 `Controller.read_iq` passes that stamp and `overlaps[0]` to
 `sources/buffers.py:find_trigger_holdoff`, which returns the number of source samples
-dropped before the record: at least the lead, plus `transient_holdoff_time` after a
+dropped before the record: at least the lead, plus `tweaks.transient_holdoff_time` after a
 re-arm (no carryover), rounded up to the next `trigger_strobe` edge when a strobe is
 set. The record start time is the stamp plus the holdoff. `sources/buffers.py:cast_iq`
 copies the record and overlaps out of the host buffer from the end of the holdoff. The

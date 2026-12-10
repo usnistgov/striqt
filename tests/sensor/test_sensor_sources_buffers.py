@@ -210,7 +210,9 @@ def test_cast_iq_int16_interleaved_pairs_become_unscaled_complex64():
 def test_cast_iq_copies_only_the_acquired_columns(transport):
     """a receive buffer wider than the read adds nothing to the copy that the
     acquisition keeps. A reused or holdoff-padded buffer is wider than the read."""
-    source = source_spec(transport_dtype=transport)
+    source = (
+        SOURCE if transport == 'complex64' else source_spec(transport_dtype=transport)
+    )
     ports, acquired, width = 2, 300, 500
     if transport == 'int16':
         buffer, expected = int16_receive_buffer(ports, acquired, width)
@@ -231,7 +233,9 @@ def test_cast_iq_copies_only_the_acquired_columns(transport):
 def test_cast_iq_start_skips_the_holdoff(transport):
     """the holdoff ahead of the record is dropped from the host buffer, and the copy
     that the acquisition keeps starts at `start` with no view of the buffer"""
-    source = source_spec(transport_dtype=transport)
+    source = (
+        SOURCE if transport == 'complex64' else source_spec(transport_dtype=transport)
+    )
     ports, start, acquired, width = 2, 37, 300, 500
     if transport == 'int16':
         buffer, expected = int16_receive_buffer(ports, acquired, width, start=start)
@@ -442,37 +446,46 @@ def _read_count(capture):
     return buffers.get_read_count(capture, SOURCE, include_holdoff=True)
 
 
-def test_alloc_shape_is_ports_by_read_count_with_one_stream_buffer_per_port():
-    capture = _TWO_PORT
-    all_samples, (samples, streams), _ = buffers._alloc_empty_iq(
-        stub_controller(capture), capture
+@pytest.mark.parametrize(
+    'capture, num_rx_ports',
+    [
+        (_TWO_PORT, None),
+        (_TWO_PORT.replace(port=(1, 0)), 2),
+        (_ONE_PORT.replace(port=1), 2),
+        (_THREE_PORT, 4),
+    ],
+    ids=['two_port', 'reversed', 'one_port_of_2', 'three_ports_of_4'],
+)
+def test_alloc_shape_is_ports_by_read_count_with_one_stream_buffer_per_port(
+    capture, num_rx_ports
+):
+    samples, streams = buffers._alloc_empty_iq(
+        stub_controller(capture, num_rx_ports=num_rx_ports), capture
     )
-    count = _read_count(capture)
-    assert all_samples is samples
-    assert samples.shape == (2, count)
+    ports = _port_count(capture)
+    assert samples.shape == (ports, _read_count(capture))
     assert samples.dtype == np.complex64
-    assert len(streams) == 2
+    assert len(streams) == ports
+
     for i, stream in enumerate(streams):
-        assert np.shares_memory(stream, samples[i])
+        stream[:] = i + 1
+    assert samples[:, 0].tolist() == [i + 1 for i in range(ports)]
+    assert (samples == samples[:, :1]).all()
 
 
-def test_get_next_keeps_the_throwaway_port_buffer_between_reads():
-    """under `stream_all_rx_ports`, the RX port outside a one-port capture streams into
-    a throwaway buffer that is kept between reads. A prior one smaller than the read
-    is replaced."""
-    capture = _ONE_PORT
-    source = source_spec(stream_all_rx_ports=True)
+def test_get_next_returns_int16_views_of_each_port_row():
+    capture = _ONE_PORT.replace(port=1)
+    source = source_spec(transport_dtype='int16')
     rb = buffers.ReceiveBuffers(stub_controller(capture, source, num_rx_ports=2))
-    small = np.empty(1, dtype=source.transport_dtype)
-    rb.extra = small
 
-    samples, first = rb.get_next(capture)
-    _, second = rb.get_next(capture)
+    samples, (stream,) = rb.get_next(capture)
 
-    assert len(first) == 2
-    assert first[1] is second[1] is rb.extra
-    assert rb.extra is not small
-    assert not np.shares_memory(rb.extra, samples)
+    count = buffers.get_read_count(capture, source, include_holdoff=True)
+    assert samples.shape == (1, count)
+    # an int16 (I, Q) pair is half the width of a complex64 slot
+    assert stream.dtype == np.int16
+    assert stream.shape == (4 * count,)
+    assert np.shares_memory(stream, samples[0])
 
 
 def test_alloc_without_holdoff_is_the_bare_read_count():
@@ -485,18 +498,18 @@ def test_alloc_without_holdoff_is_the_bare_read_count():
     padded = buffers.get_read_count(capture, source, include_holdoff=True)
     assert padded > bare
 
-    _, (samples, _), _ = buffers._alloc_empty_iq(ctrl, capture, include_holdoff=False)
+    samples, _ = buffers._alloc_empty_iq(ctrl, capture, include_holdoff=False)
     assert samples.shape == (2, bare)
 
-    prior, _, _ = buffers._alloc_empty_iq(ctrl, capture, include_holdoff=True)
+    prior, _ = buffers._alloc_empty_iq(ctrl, capture, include_holdoff=True)
     assert prior.shape == (2, padded)
-    reused, _, _ = buffers._alloc_empty_iq(ctrl, capture, prior, include_holdoff=False)
+    reused, _ = buffers._alloc_empty_iq(ctrl, capture, prior, include_holdoff=False)
     assert reused is prior
 
 
 def test_alloc_overlaps_extend_the_read_count():
     capture = _TWO_PORT
-    _, (samples, _), _ = buffers._alloc_empty_iq(
+    samples, _ = buffers._alloc_empty_iq(
         stub_controller(capture), capture, overlaps=(100, 200)
     )
     assert samples.shape[1] == _read_count(capture) + 300
@@ -505,9 +518,8 @@ def test_alloc_overlaps_extend_the_read_count():
 def test_alloc_reuses_a_prior_buffer_that_is_large_enough():
     ctrl = stub_controller(_TWO_PORT)
     prior = np.empty((2, _read_count(_LONG)), dtype='complex64')
-    all_samples, (samples, _), _ = buffers._alloc_empty_iq(ctrl, _TWO_PORT, prior)
-    assert all_samples is prior
-    assert np.shares_memory(samples, prior)
+    samples, _ = buffers._alloc_empty_iq(ctrl, _TWO_PORT, prior)
+    assert samples is prior
     assert samples.shape[0] == 2
     assert samples.shape[1] >= _read_count(_TWO_PORT)
 
@@ -532,9 +544,7 @@ def test_alloc_does_not_reuse_a_prior_buffer_of_the_wrong_shape(prior_capture, c
     one row per port and at least the read count of columns."""
     prior = np.empty((2, _read_count(prior_capture)), dtype='complex64')
     ports = _port_count(capture)
-    _, (samples, streams), _ = buffers._alloc_empty_iq(
-        stub_controller(capture), capture, prior
-    )
+    samples, streams = buffers._alloc_empty_iq(stub_controller(capture), capture, prior)
     assert samples.shape[0] == ports
     assert samples.shape[1] >= _read_count(capture)
     assert len(streams) == ports
@@ -545,9 +555,7 @@ def test_alloc_does_not_reuse_a_prior_buffer_of_the_wrong_shape(prior_capture, c
 def test_alloc_for_cupy_is_pinned_host_memory(xp):
     source = SOURCE.replace(array_backend='cupy')
     capture = _TWO_PORT
-    all_samples, _, _ = buffers._alloc_empty_iq(
-        stub_controller(capture, source), capture
-    )
+    all_samples, _ = buffers._alloc_empty_iq(stub_controller(capture, source), capture)
     assert isinstance(all_samples, np.ndarray)
     assert isinstance(all_samples.base, xp.cuda.PinnedMemoryPointer)
 

@@ -442,12 +442,12 @@ class TestFakeMeasurementSweep:
         fake_model.tones[0] = FAKE_TONE
         ds = fake_sweep_runner(FAKE_SOAPY_SPEC, output_name='raw.zarr.zip').results
 
-        assert ds.port.values.tolist() == [0, 1, 0]
-        assert ds.gain.values.tolist() == [0, 0, -10]
-        gain_dB = np.array([50.0, 50.0, 40.0])
+        assert ds.port.values.tolist() == [0, 1, 0, 1]
+        assert ds.gain.values.tolist() == [0, 0, -10, -10]
+        gain_dB = np.array([50.0, 50.0, 40.0, 40.0])
         tone_dBm = _expected_dBm(0, 40e6, tone_mW=1e-6)
         noise_dBm = _expected_dBm(1, 40e6)
-        expected = [tone_dBm, noise_dBm, tone_dBm]
+        expected = [tone_dBm, noise_dBm, tone_dBm, noise_dBm]
         assert _rms_dBm(ds).values == pytest.approx(expected + gain_dB, abs=0.1)
         assert ds.channel_power_time_series.attrs['units'] == 'dBFS'
         assert 'system_noise' not in ds
@@ -470,9 +470,10 @@ class TestFakeMeasurementSweep:
         # a wider tolerance for the noise-only port, where the FIR passband is not
         # exactly 40 MHz
         assert rms[1] == pytest.approx(_expected_dBm(1, 40e6), abs=0.15)
+        assert rms[3] == pytest.approx(_expected_dBm(1, 40e6), abs=0.15)
         assert ds.system_noise.attrs['units'] == 'dBm/Hz'
         assert ds.system_noise.values == pytest.approx(
-            [5.0, 8.0, 5.0] + 10 * np.log10(BOLTZMANN_MW * 290.0), abs=0.1
+            [5.0, 8.0, 5.0, 8.0] + 10 * np.log10(BOLTZMANN_MW * 290.0), abs=0.1
         )
 
     def test_calibrated_power_at_infinite_bandwidth(

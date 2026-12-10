@@ -312,7 +312,7 @@ class FakeDevice:
 
     def setSampleRate(self, direction, channel, value):
         self._record('setSampleRate', direction, channel, value)
-        # one clock drives every RX channel (specs.SoapySource.shared_rx_sample_clock)
+        # the fake stores the same sample rate for every RX channel
         self.sample_rate = value
 
     def setTimeSource(self, source):

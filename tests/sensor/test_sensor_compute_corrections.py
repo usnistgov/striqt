@@ -21,6 +21,7 @@ from numeric_checks import (
     to_numpy,
     tone_frequency,
 )
+from soapy_factories import MCR, soapy_capture
 from sweep_strategies import SOURCE as FUNCTION_SOURCE
 from synthetic_sources import (
     FILTER_ONLY,
@@ -630,6 +631,61 @@ def test_design_resampler_needs_a_clock_rate():
     capture = preset_capture('single_tone', **SCALE_ONLY)
     with pytest.raises(TypeError, match='master_clock_rate'):
         corrections.design_resampler(capture, None)
+
+
+# %% radio_frequency_offsets, radio_frequencies
+
+RADIO_FREQUENCIES = [
+    pytest.param({'center_frequency': 1e9}, (-1e9,), (1e9,), id='no_external_lo'),
+    pytest.param(
+        {'center_frequency': 7.35e9, 'external_lo_frequency': 11.38e9},
+        (4.03e9,),
+        (4.03e9,),
+        id='high_side_lo',
+    ),
+    pytest.param(
+        {'center_frequency': 7.35e9, 'external_lo_frequency': 3.6e9},
+        (-3.75e9,),
+        (3.75e9,),
+        id='low_side_lo',
+    ),
+    pytest.param(
+        {
+            'port': (1, 0),
+            'center_frequency': (7.35e9, 3.5e9),
+            'external_lo_frequency': (11.38e9, None),
+        },
+        (4.03e9, -3.5e9),
+        (4.03e9, 3.5e9),
+        id='lo_on_the_first_of_2_ports',
+    ),
+]
+
+
+@pytest.mark.parametrize(('fields', 'offsets', 'frequencies'), RADIO_FREQUENCIES)
+def test_radio_frequencies_are_the_distance_to_the_external_lo(
+    fields, offsets, frequencies
+):
+    capture = soapy_capture(**fields)
+    assert corrections.radio_frequency_offsets(capture, MCR) == offsets
+    assert corrections.radio_frequencies(capture, MCR) == frequencies
+
+
+@pytest.mark.parametrize('lo_shift', ['left', 'right'])
+def test_radio_frequencies_include_the_lo_shift(lo_shift):
+    fc, lo = 7.35e9, 11.38e9
+    capture = soapy_capture(
+        **{**LO_SHIFT_CAPTURE, 'port': 0},
+        host_resample=True,
+        lo_shift=lo_shift,
+        center_frequency=fc,
+        external_lo_frequency=lo,
+    )
+    lo_offset = corrections.design_resampler(capture, MCR)['lo_offset']
+    assert lo_offset != 0
+
+    assert corrections.radio_frequency_offsets(capture, MCR) == (lo - (fc - lo_offset),)
+    assert corrections.radio_frequencies(capture, MCR) == (abs(lo - (fc - lo_offset)),)
 
 
 # %% validate_fir_band

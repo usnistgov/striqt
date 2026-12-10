@@ -73,16 +73,20 @@ def test_batch_tracker_counts_each_burst_segment():
 # %% sweep_row_count
 
 
-def test_sweep_row_count_sums_ports_times_burst():
-    """one row per port per burst segment: a 1-port capture, a 1-port `burst=3`
-    capture, and a 2-port `burst=2` capture give 1 + 3 + 4 rows"""
-    captures = (
-        *tone_captures((1e6,)),
-        *tone_captures((2e6,), burst=3),
-        tone_capture({**ONE_PORT, 'port': (0, 1)}, burst=2),
-    )
+TWO_PORT = {**ONE_PORT, 'port': (0, 1)}
+
+
+@pytest.mark.parametrize(
+    ('captures', 'rows'),
+    [
+        ((*tone_captures((1e6,)), *tone_captures((2e6,), burst=3)), 1 + 3),
+        ((tone_capture(TWO_PORT), tone_capture(TWO_PORT, burst=2)), 2 + 4),
+    ],
+    ids=['1_port', '2_ports'],
+)
+def test_sweep_row_count_sums_ports_times_burst(captures, rows):
     sweep = tone_sweep((1e6,), analysis=IQ_ONLY).replace(captures=captures)
-    assert compute.datasets.sweep_row_count(sweep, 'x') == 1 + 3 + 4
+    assert compute.datasets.sweep_row_count(sweep, 'x') == rows
 
 
 # %% ZarrCaptureSink

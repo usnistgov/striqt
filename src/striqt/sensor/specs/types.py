@@ -198,6 +198,48 @@ TransportDType = Annotated[
     Literal['int16', 'float32', 'complex64'],
     Meta('data transfer type to use inside the source'),
 ]
+SoapyTransportDType = Annotated[
+    Literal['int16', 'float32'],
+    Meta('sample format requested from the device: CS16 or CF32'),
+]
+TransientHoldoffTime = Annotated[
+    float,
+    Meta('time discarded at the start of a stream while the receiver settles', 's'),
+]
+DynamicRange = Annotated[
+    Optional[float],
+    Meta(
+        'ratio of full-scale power to noise power in `dynamic_range_bandwidth`; '
+        'None when not known',
+        'dB',
+    ),
+]
+DynamicRangeBandwidth = Annotated[
+    Optional[float],
+    Meta('bandwidth of the noise power in `dynamic_range`; None when not known', 'Hz'),
+]
+RxEnableDelay = Annotated[
+    Optional[float],
+    Meta(
+        'delay from the stream activation request to the first sample; None '
+        'activates the stream without a start time',
+        's',
+    ),
+]
+ShareStreamAcrossPorts = Annotated[
+    bool,
+    Meta(
+        'True opens one stream on every receiver port used by the captures of a '
+        'sweep; False opens the stream on the receiver ports of each capture'
+    ),
+]
+SharedRxLO = Annotated[
+    bool,
+    Meta(
+        'True when one internal local oscillator tunes every receiver port of the '
+        'device'
+    ),
+]
 ADCOverloadLimit = Optional[
     Annotated[
         float,

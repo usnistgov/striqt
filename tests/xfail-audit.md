@@ -56,7 +56,13 @@ capture construction (`xfailed` 39). Item 58 was retired on 2026-11-17 (branch
 and 2624, 274, 38 on py315. Items are listed in priority order, not numeric order.
 
 Item 97 was added on 2026-12-09 (branch `measurement-dims`) with the tests of `dims=`
-on `register.measurement` (`xfailed` 39).
+on `register.measurement` (`xfailed` 39). Items 53 and 54 were retired on 2026-12-09
+(branch `source-validation-hooks`) when the `stream_all_rx_ports` tweak was removed.
+`SoapySource.arm` passes the ports of each capture to `RxStream.setup`, so
+`capture_changes_port` and the test of item 53 were deleted. `SoapySource.setup`
+passes `rx_ports` to `RxStream.setup`, so the test of item 54 was folded into
+`TestSoapySourceSetup::test_initial_ports_set_up_the_stream` (`xfailed` 39 to 37; 35
+to 33 markers).
 
 Every strict xfail becomes an unexpected pass when its defect is fixed and must
 have its marker removed in the same change.
@@ -121,8 +127,6 @@ item is open.
 | 45 | `TestLookupPowerCorrection::test_recovers_the_receiver_gain[calibration_without_a_lo_shift_loop]` | Medium | B | easy |
 | 82 | `test_zarr_resampler_pins_file_rate` | High | C | design |
 | 88 | `test_build_capture_coords_adds_a_window_loop_coordinate` | High | C | moderate |
-| 53 | `test_capture_changes_port` | High | C | easy |
-| 54 | `TestSoapySourceSetup::test_initial_ports_on_a_non_stream_all_source` | High | C | trivial |
 | 20 | `test_list_port_direct_is_frozen`; `test_var_tuple_list_is_frozen_on_direct_construction`; `test_freeze_depths_count_dict_list_and_tuple_nesting`; `test_freeze_depths_of_real_specs`; `test_direct_struct_with_list_validates_and_replaces` | High | C | trivial |
 | 24 | `test_recurses_into_frozendict` | High | C | trivial |
 | 49 | `test_port_info_round_trips_as_probed`; `test_arg_info_validate_round_trips` | High | C | trivial |
@@ -360,40 +364,6 @@ and `[tuple_key]`
 - **Impact.** C, B if the downstream project loops over one of these fields.
 - **Fix.** Give the registry an object-dtype fallback for un-inferable fields.
   Moderate; analysis package.
-
-### 53. Port changes do not rebuild the stream
-
-`tests/sensor/test_sensor_sources_soapy.py::test_capture_changes_port`
-
-- **Mechanism.** `capture_changes_port` (`soapy.py:497`) returns `==` rather
-  than `!=`, and `SoapySource.arm` never assigns `self._capture`, so
-  `soapy.py:666` calls `RxStream.setup` on every arm and relies on it to
-  decide whether the port set changed.
-- **Partially fixed 2026-09-24.** `RxStream.setup` had an early return that
-  fired whenever a stream existed, which hid a `self.close()` call missing its
-  `device` argument on the re-open path; both are fixed and
-  `TestRxStreamSetup::test_setup_with_new_ports_closes_and_reopens_the_stream`
-  pins the close-and-reopen sequence. That made
-  `TestSoapySourceArm::test_port_change_rebuilds_the_stream` pass, so its
-  marker was removed (`xfailed` 91 to 90): a port change now rebuilds the
-  stream because `arm` always reaches `setup`, not because
-  `capture_changes_port` is right.
-- **Impact.** Every in-tree Soapy spec sets `stream_all_rx_ports = True`, so
-  the stream always carries every port and the port set never changes. The
-  inverted predicate is now harmless in `arm` but wrong for any other caller.
-- **Fix.** `!=` and record `_capture`. Easy.
-
-### 54. `SoapySource.setup(rx_ports=...)` fails without `stream_all_rx_ports`
-
-`tests/sensor/test_sensor_sources_soapy.py::TestSoapySourceSetup::test_initial_ports_on_a_non_stream_all_source`
-
-- **Mechanism.** `soapy.py:634` calls `self.rx_stream.setup(self.device)`
-  without the ports it just passed to `RxStream(ports=rx_ports)`, and
-  `RxStream.setup` only consults its own `self.ports` in the early-return
-  check, so `soapy.py:338` raises.
-- **Impact.** As item 53: masked by `stream_all_rx_ports` on every in-tree
-  spec. `Controller.from_sweep_spec` always passes `init_rx_ports`.
-- **Fix.** `self.rx_stream.setup(self.device, rx_ports)`. Trivial.
 
 ### 20. Variable-length tuple fields are not frozen on direct construction
 
@@ -659,12 +629,12 @@ strict xfails for the same reason as the defects: the run that gains the fix (he
 a `ty` release) must fail with an xpass so that the marker is removed and the guard
 it was standing in for is enabled.
 
-### 91. ty 0.0.81 accepts unknown keywords through `Unpack[TypedDict]`
+### 91. ty 1.0.0 accepts unknown keywords through `Unpack[TypedDict]`
 
 `tests/test_typing.py::test_unknown_keyword_through_unpack_is_flagged` (the probe
 `tests/ty_probes/xfail_unpack_unknown_keyword.py`)
 
-- **Mechanism.** `ty` 0.0.81 (the `dev` pin) lowers a `**kwargs:
+- **Mechanism.** `ty` 1.0.0 (the `dev` pin) lowers a `**kwargs:
   Unpack[SomeTypedDict]` parameter to `**kwargs: object`: `reveal_type` of
   `sensor/lib/compute/corrections.py:185` `design_resampler` ends in
   `..., window: str = ..., **kwargs: object`, and `sensor/lib/actions/core.py:21`

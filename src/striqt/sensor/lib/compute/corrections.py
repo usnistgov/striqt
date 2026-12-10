@@ -438,6 +438,51 @@ def _get_resampler_overlaps(
         return _get_resample_overlap(capture, setup, min_overlap)
 
 
+def radio_frequency_offsets(
+    capture: specs.SoapyCapture, master_clock_rate: float
+) -> tuple[float, ...]:
+    """return the signed frequency (Hz) from each port's RF band to its external LO.
+
+    The value for a port is ``lo - (center_frequency - lo_offset)``. `lo` is the
+    `external_lo_frequency` of the port, or 0 for None, and `lo_offset` is the
+    `lo_offset` of the resampler design. The value is positive for an
+    `external_lo_frequency` above ``center_frequency - lo_offset``.
+
+    Args:
+        capture: the capture with the per-port `center_frequency` and
+            `external_lo_frequency`
+        master_clock_rate: the master clock rate (S/s) of the source, an input of
+            the resampler design
+
+    Returns:
+        one value per port, in the order of `capture.port`
+    """
+    lo_offset = design_resampler(capture, master_clock_rate)['lo_offset']
+    return tuple(
+        cast(float, c.external_lo_frequency or 0.0)
+        - (cast(float, c.center_frequency) - lo_offset)
+        for c in specs.captures.split_capture_ports(capture)
+    )
+
+
+def radio_frequencies(
+    capture: specs.SoapyCapture, master_clock_rate: float
+) -> tuple[float, ...]:
+    """return the frequency (Hz) requested from the radio for each port of `capture`.
+
+    Args:
+        capture: the capture with the per-port `center_frequency` and
+            `external_lo_frequency`
+        master_clock_rate: the master clock rate (S/s) of the source, an input of
+            the resampler design
+
+    Returns:
+        the magnitude of each `radio_frequency_offsets` value, in the order of
+        `capture.port`
+    """
+    return tuple(abs(f) for f in radio_frequency_offsets(capture, master_clock_rate))
+
+
 def needs_resample(
     analysis_filter: sw.ResamplerDesign, capture: specs.SensorCapture
 ) -> bool:

@@ -35,10 +35,8 @@ from striqt.sensor.lib.compute import summary
 
 AIR = ss.bindings.air7101b
 
-# the capture under test spans 2 ports at 1 GHz and 2 GHz, and the sweep also
-# visits 2 GHz on port 0 at 30 dB more gain
 CAPTURE = soapy_capture(port=(0, 1), center_frequency=(1e9, 2e9), gain=0.0)
-HIGH_GAIN = soapy_capture(port=0, center_frequency=2e9, gain=30.0)
+HIGH_GAIN = soapy_capture(port=(0, 1), center_frequency=(2e9, 3e9), gain=(30.0, 0.0))
 SWEEP = air_sweep(CAPTURE, HIGH_GAIN)
 TONE = preset_capture('single_tone', **SCALE_ONLY)
 TONE_SWEEP = preset_sweep('single_tone', (TONE,))
@@ -75,10 +73,6 @@ def test_adc_overload_is_headroom_at_or_below_zero(headroom, adc):
 
 
 def test_im3_victims_follow_the_im3_rule():
-    """third-order products of a channel visited at higher gain grow 2 dB per dB of
-    gain difference relative to the signal. 10 dB of IF headroom at 0 dB gain is
-    overrun by the 30 dB gain capture at 2 GHz on port 0 (10 + 2/3 * (0 - 30) < 0),
-    but not by the 1 GHz capture at equal gain, nor on port 1."""
     ports = summary.overloads(delayed({'if_headroom': (10.0, 10.0)}))
     assert [p.im3_victims for p in ports] == [(2e9,), ()]
     assert [p.adc for p in ports] == [False, False]
@@ -257,9 +251,11 @@ def test_varying_fields_compare_the_per_port_values_of_one_capture(gain, expecte
 
 
 def test_varying_fields_include_port_when_it_differs_between_captures():
-    """`CAPTURE` spans ports 0 and 1 at 1 GHz and 2 GHz, and `HIGH_GAIN` is port 0 at
-    2 GHz and 30 dB more gain"""
-    assert summary.varying_fields(SWEEP, None) == {'port', 'center_frequency', 'gain'}
+    sweep = air_sweep(
+        soapy_capture(port=0, center_frequency=1e9, gain=0.0),
+        soapy_capture(port=1, center_frequency=2e9, gain=30.0),
+    )
+    assert summary.varying_fields(sweep, None) == {'port', 'center_frequency', 'gain'}
 
 
 def test_varying_fields_follow_the_adjustments_of_the_source_id():

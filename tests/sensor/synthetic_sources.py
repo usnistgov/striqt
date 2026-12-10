@@ -481,7 +481,7 @@ def toy_rows_sweep(durations, *, twin_rate=None, sink=None):
 
     @sa.register.dimension
     def toy_sample(capture: sa.specs.Capture, spec: sa.specs.Analysis) -> int:
-        return round(capture.duration * spec.rate)  # ty: ignore[unresolved-attribute]
+        return round(capture.duration * spec.rate)  # ty: ignore[missing-attribute]
 
     def body(x: np.ndarray, capture: sa.specs.Capture, rate: float) -> np.ndarray:
         return toy_rows_values(round(capture.duration * rate))
