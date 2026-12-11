@@ -447,3 +447,96 @@ class TestLogToFile:
         assert striqt_logger._striqt_handler in striqt_logger.handlers
         assert striqt_logger._striqt_handler.level == logging.WARNING
         first.close()
+
+
+# %% retain_freed_heap
+
+# the (parameter, value) arguments for M_MMAP_MAX (-4), M_TRIM_THRESHOLD (-1), and
+# M_TOP_PAD (-2), with the parameter constants of malloc/malloc.h in glibc
+MALLOPT_SETTINGS = [(-4, 0), (-1, -1), (-2, 268435456)]
+ALLOCATOR_VARIABLES = [
+    'MALLOC_MMAP_MAX_',
+    'MALLOC_TRIM_THRESHOLD_',
+    'MALLOC_TOP_PAD_',
+    'GLIBC_TUNABLES',
+]
+
+
+class FakeMallopt:
+    """a `mallopt` that records its ``(param, value)`` calls and returns `status`."""
+
+    def __init__(self, status: int) -> None:
+        self.status = status
+        self.calls: list[tuple[int, int]] = []
+
+    def __call__(self, param: int, value: int) -> int:
+        self.calls.append((param, value))
+        return self.status
+
+
+class FakeGlibc:
+    def __init__(self, status: int = 1) -> None:
+        self.mallopt = FakeMallopt(status)
+        self.gnu_get_libc_version = lambda: b'2.27'
+
+
+class FakeOtherLibc:
+    def __init__(self) -> None:
+        self.mallopt = FakeMallopt(1)
+
+
+@pytest.fixture
+def patch_libc(monkeypatch):
+    """return a function that patches `ctypes.CDLL`, `sys.platform`, and the
+    allocator variables of the environment for an uncached call of
+    `retain_freed_heap`, and returns the fake C library."""
+    import ctypes
+    import sys
+
+    def patch(lib=None, *, platform: str = 'linux', env: tuple[str, ...] = ()):
+        lib = FakeGlibc() if lib is None else lib
+        monkeypatch.setattr(sys, 'platform', platform)
+        monkeypatch.setattr(ctypes, 'CDLL', lambda name: lib)
+        for name in ALLOCATOR_VARIABLES:
+            monkeypatch.delenv(name, raising=False)
+        for name in env:
+            monkeypatch.setenv(name, '1')
+        return lib
+
+    return patch
+
+
+def test_retain_freed_heap_sets_the_3_mallopt_parameters_on_glibc(patch_libc):
+    lib = patch_libc()
+
+    assert util.retain_freed_heap.__wrapped__() is True
+    assert lib.mallopt.calls == MALLOPT_SETTINGS
+
+
+@pytest.mark.parametrize('name', ALLOCATOR_VARIABLES)
+def test_retain_freed_heap_leaves_an_allocator_set_by_the_environment(patch_libc, name):
+    lib = patch_libc(env=(name,))
+
+    assert util.retain_freed_heap.__wrapped__() is False
+    assert lib.mallopt.calls == []
+
+
+def test_retain_freed_heap_sets_nothing_off_linux(patch_libc):
+    lib = patch_libc(platform='darwin')
+
+    assert util.retain_freed_heap.__wrapped__() is False
+    assert lib.mallopt.calls == []
+
+
+def test_retain_freed_heap_sets_nothing_without_glibc(patch_libc):
+    lib = patch_libc(FakeOtherLibc())
+
+    assert util.retain_freed_heap.__wrapped__() is False
+    assert lib.mallopt.calls == []
+
+
+def test_retain_freed_heap_is_false_when_mallopt_rejects_a_parameter(patch_libc):
+    lib = patch_libc(FakeGlibc(status=0))
+
+    assert util.retain_freed_heap.__wrapped__() is False
+    assert lib.mallopt.calls == MALLOPT_SETTINGS
