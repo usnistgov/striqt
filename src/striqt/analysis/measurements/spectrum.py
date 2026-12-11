@@ -562,13 +562,12 @@ def power_spectral_density(
     newshape[axis] = len(spec.time_statistic)
     psd = xp.empty(newshape, dtype=working_dtype)
 
-    q = [spec.time_statistic[i] for i, flag in enumerate(findquantile) if flag]
-    psd[:, findquantile] = (
-        xp
-        .quantile(spg, q, axis=axis)
-        .swapaxes(0, axis)  # quantile moves the statistic axis to axis 0
-        .astype(working_dtype)
-    )
+    q = [float(spec.time_statistic[i]) for i, flag in enumerate(findquantile) if flag]
+    # `evaluate_spectrogram` with ``dB=False`` returns linear power, so the values of
+    # `spg` are not negative
+    quantiles = sw.arrays.nonnegative_quantile(spg, q, axis=axis)
+    # the quantiles are along axis 0
+    psd[:, findquantile] = quantiles.swapaxes(0, axis).astype(working_dtype)
 
     i_isnt_quantile = np.where(~np.array(findquantile))[0]
     for i in i_isnt_quantile:
