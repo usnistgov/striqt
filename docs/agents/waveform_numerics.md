@@ -28,9 +28,9 @@ float. Paths below are relative to `src/striqt/waveform/` unless qualified.
   development branch share the code of both library calls.
   - `binned_mean` computes the mean of blocks along the last axis with the
     `striqt_block_nanmean` kernel in place of `cupy.nanmean`, when the last axis has a
-    stride of one element. For a contiguous copy of the 149 MB spectrogram blocks the
-    kernel takes 16 ms and `cupy.nanmean` takes 35 ms; the strided view that the
-    spectrogram passes has not been timed. Blocks along another axis go to `nanmean`.
+    stride of one element. For the strided view of 149 MB that the spectrogram passes
+    (blocks of 24), the kernel takes 17 ms and `cupy.nanmean` takes 47 ms. Blocks along
+    another axis go to `nanmean`.
   - `nonnegative_quantile` sorts a float32 array through one 1-D sort of uint64 keys
     (the row in the high word, the float32 bits in the low word), which thrust runs as
     a radix sort. `cupy.quantile` sorts an array of more than 1 dimension by comparison
