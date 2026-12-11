@@ -197,43 +197,53 @@ Four registry features matter when reading a measurement module.
   measurements share `ssb_iq_cache`. Caches are scoped by
   `cache_context(capture)` (`analysis/lib/register.py`), which the sensor wraps
   around each capture.
-- **`prefer_filtered=` / `prefer_aligned=`.** `register.measurement` records the two
-  keywords on `AnalysisInfo`, and the registry wrapper selects the body input `x`
-  before the call. An array passes through. An `AcquiredIQ` answers through
-  `AcquiredIQ.preprocess`. That cached property returns a `Preprocessor`. The
-  `striqt.analysis` base returns `x` for every preference; the sensor subclass
-  conditions the raw waveform on the first call that needs each stage. The two
-  keywords are preferences: an infinite `analysis_bandwidth` yields the unfiltered
-  waveform, and a source without `signal_trigger` yields the unaligned one. The
-  spectrogram family, the SSB spectrogram, and the resource-grid histogram register
-  `prefer_filtered=False` and truncate in the frequency domain instead. The PSS and
-  SSS sync detectors and correlations register both False, and the cyclic
-  autocorrelation registers `prefer_aligned=False`. The power measurements and
-  `iq_waveform` take the defaults. A `signal_trigger` measurement must register
-  `prefer_aligned=False`; `register.signal_trigger` rejects a `prefer_aligned=True`
-  registration at import.
+- **`hooks=` (`MeasurementHooks`).** `register.measurement` records one
+  `MeasurementHooks` object on `AnalysisInfo.hooks`. The object holds the 3 steps of a
+  measurement outside the measurement function:
+  - `input(iq)` selects the function input `x`. An array passes through. An
+    `AcquiredIQ` answers through `AcquiredIQ.preprocess`, called with the
+    `prefer_filtered` and `prefer_aligned` fields of the hooks. That cached property
+    returns a `Preprocessor`. The `striqt.analysis` base returns `x` for every
+    preference; the sensor subclass conditions the raw waveform on the first call that
+    needs each stage. The 2 fields are preferences: an infinite `analysis_bandwidth`
+    yields the unfiltered waveform, and a source without `signal_trigger` yields the
+    unaligned one.
+  - `output(iq, spec, data, attrs)` returns the array and the attrs of the measurement
+    from the return values of the function, for all 3 `as_xarray` modes. The base
+    implementation returns both unchanged.
+  - The `compressible` field and `rounds_output(spec)` select the codec of the stored
+    variable (see "Sweep execution" in `sensor.md`).
+
+  The 4 public instances are named for the input:
+  - `DEFAULT_HOOKS`: the filtered and aligned waveform, for the power measurements.
+  - `UNFILTERED_HOOKS`: for the spectrogram family, the SSB spectrogram, and the
+    resource-grid histogram, which truncate in the frequency domain instead.
+  - `UNALIGNED_HOOKS`: for the cyclic autocorrelation.
+  - `MINIMUM_HOOKS`: the waveform before both stages. The PSS and SSS sync detectors
+    and correlations register `_SSB_SYNC_HOOKS` (`measurements/cellular.py`), which is
+    `MINIMUM_HOOKS` with `compressible=False`.
+
+  A `signal_trigger` measurement must register hooks with `prefer_aligned=False`;
+  `register.signal_trigger` rejects other hooks at import.
   `KwArgCache` keys each entry on the identity of the selected array as well as the
   capture and kwargs. Measurements that share an intermediate through a cache must
   register the same preferences.
-- **Mantissa rounding (`mantissa_bits=`).** `register.measurement` records a
-  `mantissa_bits` function on `AnalysisInfo`, as it records `validate` and
-  `tolerance`. The registry wrapper calls `mantissa_bits(spec, dynamic_range_dB)` when
-  the function is registered and `iq` is an `AcquiredIQ` with an
-  `AcquiredIQ.dynamic_range_dB` that is not None. `dynamic_range_dB` is the ratio (in
-  dB) of the largest sample power to the noise power in the capture bandwidth. For a
-  returned count, `sw.round_mantissa` rounds the array to that count of float32
-  mantissa bits for all 3 `as_xarray` modes, and the wrapper sets the `mantissa_bits`
-  attr to the count. A return value of None selects no rounding. A bare array, or an
-  `AcquiredIQ` with a `dynamic_range_dB` of None, is not rounded.
-  `iq_waveform` is the only builtin measurement registered with the keyword, so the
-  stored `iq_waveform` compresses on disk and the other measurements are not rounded.
+- **Mantissa rounding (`IQWaveformHooks`).** `iq_waveform` registers an instance of
+  `measurements/waveforms.py:IQWaveformHooks` with `compressible=False`, and is the
+  only builtin measurement with a rounded output. `IQWaveformHooks.output` rounds the
+  IQ samples when `iq` is an `AcquiredIQ` with an `AcquiredIQ.dynamic_range_dB` that
+  is not None. `dynamic_range_dB` is the ratio (in dB) of the largest sample power to
+  the noise power in the capture bandwidth.
   `measurements/waveforms.py:iq_waveform_mantissa_bits` returns
   `ceil((dynamic_range_dB + resolution_margin - 10.79) / 6.02)`, at least 1, because
   the rounding SNR with `count` kept bits is at least `6.02 * count + 10.79` dB. The
   function returns None for a `resolution_margin` of None and for a count of 23 or
-  more. `register.rounds_output(info, spec)` returns whether the registered function
-  returns a count for `spec` at a dynamic range of 0 dB, which the sink reads to
-  select the encoding of the variable.
+  more. For a returned count, `sw.round_mantissa` rounds the array to that count of
+  float32 mantissa bits, and the returned attrs have the `mantissa_bits` key set to
+  the count. A bare array, or an `AcquiredIQ` with a `dynamic_range_dB` of None, is
+  not rounded. `IQWaveformHooks.rounds_output(spec)` returns whether
+  `resolution_margin` is not None, which the sink reads to select the encoding of the
+  variable before the first capture.
 - **`register.signal_trigger`.** The decorator registers
   a measurement as a start-of-waveform detector. `Trigger` runs the measurement
   with `as_xarray=False`. The sensor uses the returned lags to align captures when a
