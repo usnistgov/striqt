@@ -170,18 +170,20 @@ def allocate_store(
 ) -> dict[str, typing.Any]:
     """create the arrays of `template` in `store` with `rows` along the `capture` dimension.
 
-    Default compression, when enabled, is to apply Blosc zstd at clevel 1 to
-    variables output by measurements registered with ``store_compressed``.
+    With `compression` True, a variable with a `mantissa_bits` attr is stored with
+    the codec returned by `bitshuffle_encoding`.
 
     Args:
-        store: the open store of the group
+        store: the open zarr store in which the arrays are created
         template: a dataset with ``sizes['capture'] == 0`` and the other coordinates
             populated
         rows: the length of the `capture` dimension in the allocated arrays
         chunks: the chunk shape of each variable, keyed by name, in dimension order
         encoding: xarray encoding entries per variable, applied over the compression
             and chunk entries
-        compression: True to apply light default compression
+        compression: True selects Blosc zstd at clevel 1 for each variable of a
+            measurement registered with `compressible` hooks; False selects no
+            compression
 
     Returns:
         the zarr array of each variable with the `capture` dimension, keyed by name
@@ -890,9 +892,11 @@ def _build_encodings_zarr_v3(data, compression=True):
 
     for name, var in data.variables.items():
         meas_info = info_map.get(name, None)
-        if (
+        if compression is True and 'mantissa_bits' in var.attrs:
+            encodings[name].update(bitshuffle_encoding())
+        elif (
             meas_info is None
-            or not meas_info.store_compressed
+            or not meas_info.hooks.compressible
             or issubclass(var.dtype.type, np.str_)
         ):
             encodings[name]['compressors'] = None
@@ -915,7 +919,9 @@ def _build_encodings_zarr_v2(data, compression=True):
 
     for name in data.data_vars:
         meas_info = info_map.get(name, None)
-        if meas_info is None or not meas_info.store_compressed:
+        if compression is True and 'mantissa_bits' in data[name].attrs:
+            encodings[name].update(bitshuffle_encoding())
+        elif meas_info is None or not meas_info.hooks.compressible:
             encodings[name]['compressor'] = None
         else:
             encodings[name]['compressor'] = compressor

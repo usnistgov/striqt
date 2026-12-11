@@ -9,7 +9,7 @@ from __future__ import annotations
 
 import weakref
 from fractions import Fraction
-from typing import Optional
+from typing import ClassVar, Optional
 
 import msgspec
 import numpy as np
@@ -82,7 +82,7 @@ def build_registry(validate=None, *, spec_type=ToySpec, calls=None, tolerance=No
     return registry, toy
 
 
-# %% prefer_filtered= and prefer_aligned= on measurement registration
+# %% hooks= on measurement registration: the input selected from an acquisition
 
 
 def build_preference_registry(**preferences: bool):
@@ -97,7 +97,7 @@ def build_preference_registry(**preferences: bool):
         standard_name='Toy',
         long_name='Toy',
         coord_factories=[toy_dimension(size=8)],
-        **preferences,
+        hooks=register.MeasurementHooks(**preferences),
     )
     def toy(x, capture, **kwargs):
         received.append(x)
@@ -117,8 +117,30 @@ def build_preference_registry(**preferences: bool):
 @pytest.mark.usefixtures('isolated_analysis_registry')
 def test_registration_records_the_preferences(preferences, expected):
     registry, _, _ = build_preference_registry(**preferences)
-    info = registry.measurements[ToySpec]
-    assert (info.prefer_filtered, info.prefer_aligned) == expected
+    hooks = registry.measurements[ToySpec].hooks
+    assert (hooks.prefer_filtered, hooks.prefer_aligned) == expected
+
+
+@pytest.mark.usefixtures('isolated_analysis_registry')
+def test_a_registration_without_hooks_has_the_default_hooks():
+    registry, _ = build_registry()
+    assert registry.measurements[ToySpec].hooks is register.DEFAULT_HOOKS
+
+
+@pytest.mark.parametrize(
+    ('name', 'expected'),
+    [
+        ('DEFAULT_HOOKS', (True, True)),
+        ('UNFILTERED_HOOKS', (False, True)),
+        ('UNALIGNED_HOOKS', (True, False)),
+        ('MINIMUM_HOOKS', (False, False)),
+    ],
+)
+def test_the_named_hooks_select_the_input_of_their_name(name, expected):
+    hooks = getattr(register, name)
+    assert (hooks.prefer_filtered, hooks.prefer_aligned) == expected
+    assert hooks.compressible
+    assert type(hooks) is register.MeasurementHooks
 
 
 @pytest.mark.usefixtures('isolated_analysis_registry')
@@ -991,7 +1013,7 @@ def test_coordinate_registration_names_itself_and_keeps_its_units():
         register.coordinates(dtype='float64', standard_name='Again')(toy_lag)
 
 
-# %% mantissa rounding of the output by a registered mantissa_bits function
+# %% hooks= on measurement registration: the change applied to the output
 
 
 class KeepBitsToySpec(sa.specs.Analysis, frozen=True, kw_only=True):
@@ -1005,7 +1027,30 @@ class MarginToySpec(sa.specs.Analysis, frozen=True, kw_only=True):
 ROUNDING_X = ((np.arange(8) + 1) / 3 * (1 - 0.7j)).astype('complex64').reshape(1, 8)
 
 
-def build_rounding_toy(spec_type, mantissa_bits=None):
+class RecordingHooks(register.MeasurementHooks):
+    """measurement hooks with a recording `output`."""
+
+    calls: ClassVar[list] = []
+    """the ``(iq, spec, data, attrs)`` arguments of each `output` call"""
+
+    def output(self, iq, spec, data, attrs):
+        """round `data` to ``spec.keepbits`` mantissa bits and set the `mantissa_bits`
+        attr to that count, for a count that is not None."""
+        self.calls.append((iq, spec, data, attrs))
+        if spec.keepbits is None:
+            return data, attrs
+        rounded = sw.round_mantissa(data, spec.keepbits)
+        return rounded, {**attrs, 'mantissa_bits': spec.keepbits}
+
+
+@pytest.fixture
+def recording_hooks():
+    RecordingHooks.calls.clear()
+    yield RecordingHooks()
+    RecordingHooks.calls.clear()
+
+
+def build_output_toy(spec_type, hooks=register.DEFAULT_HOOKS):
     body_attrs = {'extra': 1}
 
     @register.measurement(
@@ -1014,24 +1059,12 @@ def build_rounding_toy(spec_type, mantissa_bits=None):
         standard_name='Toy',
         long_name='Toy',
         coord_factories=[toy_dimension(size=8)],
-        mantissa_bits=mantissa_bits,
+        hooks=hooks,
     )
     def toy(x, capture, **kwargs):
         return x, body_attrs
 
     return toy, body_attrs
-
-
-def recording_policy():
-    """return a `mantissa_bits` function that returns ``spec.keepbits``, and the list
-    of its ``(spec, dynamic_range_dB)`` calls."""
-    calls = []
-
-    def policy(spec, dynamic_range_dB):
-        calls.append((spec, dynamic_range_dB))
-        return spec.keepbits
-
-    return policy, calls
 
 
 def rounding_iq(dynamic_range_dB=74):
@@ -1045,11 +1078,13 @@ def rounding_iq(dynamic_range_dB=74):
 
 @pytest.mark.parametrize('as_xarray', [False, 'delayed', True], ids=repr)
 @pytest.mark.usefixtures('isolated_analysis_registry')
-def test_a_registered_mantissa_bits_count_rounds_the_output(as_xarray):
-    policy, calls = recording_policy()
-    toy, body_attrs = build_rounding_toy(KeepBitsToySpec, policy)
+def test_the_wrapper_returns_the_array_and_attrs_of_the_output_hook(
+    as_xarray, recording_hooks
+):
+    toy, body_attrs = build_output_toy(KeepBitsToySpec, recording_hooks)
+    iq = rounding_iq()
 
-    ret = toy(rounding_iq(), CAPTURE, as_xarray=as_xarray)
+    ret = toy(iq, CAPTURE, as_xarray=as_xarray)
 
     if as_xarray is False:
         data, attrs = ret
@@ -1057,7 +1092,11 @@ def test_a_registered_mantissa_bits_count_rounds_the_output(as_xarray):
         data, attrs = ret.result, ret.attrs
     else:
         data, attrs = ret.values, ret.attrs
-    assert calls == [(KeepBitsToySpec(), 74)]
+    ((hook_iq, hook_spec, hook_data, hook_attrs),) = recording_hooks.calls
+    assert hook_iq is iq
+    assert hook_spec == KeepBitsToySpec()
+    assert hook_data is ROUNDING_X
+    assert hook_attrs == {'extra': 1}
     assert np.array_equal(data, sw.round_mantissa(ROUNDING_X, 14))
     assert not np.array_equal(data, ROUNDING_X)
     assert attrs['mantissa_bits'] == 14
@@ -1065,70 +1104,27 @@ def test_a_registered_mantissa_bits_count_rounds_the_output(as_xarray):
     assert body_attrs == {'extra': 1}
 
 
-@pytest.mark.parametrize(
-    ('dynamic_range_dB', 'kwargs', 'expected_calls'),
-    [(None, {}, 0), (74, {'keepbits': None}, 1)],
-    ids=['no_dynamic_range', 'the_function_returns_none'],
-)
 @pytest.mark.usefixtures('isolated_analysis_registry')
-def test_the_output_is_not_rounded_without_a_count(
-    dynamic_range_dB, kwargs, expected_calls
-):
-    policy, calls = recording_policy()
-    toy, _ = build_rounding_toy(KeepBitsToySpec, policy)
+def test_the_output_hook_receives_a_bare_array(recording_hooks):
+    toy, _ = build_output_toy(KeepBitsToySpec, recording_hooks)
 
-    data, attrs = toy(rounding_iq(dynamic_range_dB), CAPTURE, as_xarray=False, **kwargs)
+    data, attrs = toy(ROUNDING_X, CAPTURE, as_xarray=False, keepbits=None)
 
+    ((hook_iq, _, _, _),) = recording_hooks.calls
+    assert hook_iq is ROUNDING_X
     assert data is ROUNDING_X
     assert attrs == {'extra': 1}
-    assert len(calls) == expected_calls
 
 
 @pytest.mark.usefixtures('isolated_analysis_registry')
-def test_a_bare_array_is_not_rounded():
-    policy, calls = recording_policy()
-    toy, _ = build_rounding_toy(KeepBitsToySpec, policy)
-
-    data, attrs = toy(ROUNDING_X, CAPTURE, as_xarray=False)
-
-    assert data is ROUNDING_X
-    assert attrs == {'extra': 1}
-    assert calls == []
-
-
-@pytest.mark.usefixtures('isolated_analysis_registry')
-def test_a_resolution_margin_field_without_a_registered_function_does_not_round():
-    toy, _ = build_rounding_toy(MarginToySpec)
+def test_the_default_hooks_return_the_output_of_the_function():
+    toy, _ = build_output_toy(MarginToySpec)
 
     data, attrs = toy(rounding_iq(), CAPTURE, as_xarray=False)
 
     assert data is ROUNDING_X
     assert attrs == {'extra': 1}
-
-
-@pytest.mark.parametrize(
-    ('registered', 'keepbits', 'expected'),
-    [(True, 14, True), (True, None, False), (False, 14, False)],
-    ids=['a_count', 'the_function_returns_none', 'no_function'],
-)
-@pytest.mark.usefixtures('isolated_analysis_registry')
-def test_rounds_output_follows_the_registered_function_at_0_dB(
-    registered, keepbits, expected
-):
-    policy, calls = recording_policy()
-    build_rounding_toy(KeepBitsToySpec, policy if registered else None)
-    spec = KeepBitsToySpec(keepbits=keepbits)
-    info = register.registry.measurements[KeepBitsToySpec]
-
-    assert register.rounds_output(info, spec) is expected
-    assert calls == ([(spec, 0.0)] if registered else [])
-
-
-def test_iq_waveform_rounds_its_output_unless_the_margin_is_none():
-    info = register.registry.measurements[sa.specs.IQWaveform]
-
-    assert register.rounds_output(info, sa.specs.IQWaveform())
-    assert not register.rounds_output(info, sa.specs.IQWaveform(resolution_margin=None))
+    assert not register.DEFAULT_HOOKS.rounds_output(MarginToySpec())
 
 
 # %% the output dims declared by coord_factories= on measurement registration
@@ -1435,7 +1431,7 @@ def test_register_decorators_write_to_the_default_registry(
         standard_name='Toy',
         long_name='Toy',
         coord_factories=[toy_lag],
-        prefer_aligned=False,
+        hooks=sa.register.UNALIGNED_HOOKS,
     )
     def toy(iq, capture, **kwargs):
         return np.zeros((1, 2), dtype='float32')
@@ -1462,4 +1458,12 @@ def test_the_registry_object_is_not_in_the_public_namespace():
     ):
         assert getattr(sa.register, name) is getattr(register, name)
         assert getattr(sa.register, name).__name__ == name
-    assert sa.register.KwArgCache is register.KwArgCache
+    for name in (
+        'KwArgCache',
+        'MeasurementHooks',
+        'DEFAULT_HOOKS',
+        'UNFILTERED_HOOKS',
+        'UNALIGNED_HOOKS',
+        'MINIMUM_HOOKS',
+    ):
+        assert getattr(sa.register, name) is getattr(register, name)

@@ -793,9 +793,9 @@ def capture_coords_template(
 def rounded_output_encoding(sweep: specs.Sweep) -> dict[str, dict[str, Any]]:
     """return the xarray encoding of each rounded measurement output in `sweep`.
 
-    A measurement has a rounded output when 2 conditions hold. The measurement is
-    registered with a `mantissa_bits` function that returns a count, at a dynamic
-    range of 0 dB, for the spec of the measurement in `sweep.analysis`. Further,
+    A measurement has a rounded output when 2 conditions hold. The `rounds_output`
+    method of the hooks registered with the measurement returns True for the spec of
+    the measurement in `sweep.analysis`. Further,
     `specs.structs.has_dynamic_range` returns True for `sweep.source`. The analysis
     adjustments of a capture are not read, so a spec field set by an analysis loop
     does not change the encoding. The encoding is the same for every capture.
@@ -812,7 +812,7 @@ def rounded_output_encoding(sweep: specs.Sweep) -> dict[str, dict[str, Any]]:
             continue
         spec = getattr(sweep.analysis, name)
         info = sa_register.registry.measurements.get(type(spec))
-        if info is not None and sa_register.rounds_output(info, spec):
+        if info is not None and info.hooks.rounds_output(spec):
             encoding[name] = sa.lib.io.bitshuffle_encoding()
     return encoding
 

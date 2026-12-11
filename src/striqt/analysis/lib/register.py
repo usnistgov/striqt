@@ -14,8 +14,6 @@ from typing import TYPE_CHECKING, Any, Callable, Literal, cast
 
 import msgspec
 
-import striqt.waveform as sw
-
 from .. import specs
 from . import util
 
@@ -297,9 +295,9 @@ def signal_trigger(
 
     Args:
         meas_spec_type: the spec type of a measurement already registered with
-            ``prefer_aligned=False``
+            hooks that have `prefer_aligned` False
         lag_coord_func: the coordinate factory for the lag axis of the
-            measurement, which returns 2 or more evenly spaced lags (in s)
+            measurement; the factory returns 2 or more evenly spaced lags (in s)
 
     Returns:
         a decorator that registers the measurement wrapper and returns it
@@ -307,9 +305,10 @@ def signal_trigger(
 
     Raises:
         KeyError: from the returned decorator, when `meas_spec_type` is not registered
-        ValueError: from the returned decorator, when the measurement was
-            registered with ``prefer_aligned=True``
-        TypeError: from the returned decorator, when the name is already registered
+        ValueError: from the returned decorator, when the hooks of the measurement
+            have `prefer_aligned` True
+        TypeError: from the returned decorator, when a signal trigger with the name
+            of the measurement is already registered
     """
 
     def wrapper(
@@ -317,10 +316,10 @@ def signal_trigger(
     ) -> WrappedAnalysis[P, RM]:
         sync_name = func.__name__
 
-        if registry.measurements[meas_spec_type].prefer_aligned:
+        if registry.measurements[meas_spec_type].hooks.prefer_aligned:
             raise ValueError(
                 f'the signal_trigger measurement {func.__name__!r} must be '
-                'registered with prefer_aligned=False'
+                'registered with hooks that have prefer_aligned=False'
             )
 
         if sync_name in registry.signal_trigger:
@@ -358,24 +357,6 @@ def hint_keywords(
     return lambda f: f
 
 
-def _select_input(
-    iq: Array | AcquiredIQ, *, prefer_filtered: bool, prefer_aligned: bool
-) -> Array:
-    """return the measurement input array selected from `iq`.
-
-    Returns:
-        `iq` when `iq` is an array, or the waveform that `iq.preprocess` selects for
-        `prefer_filtered` and `prefer_aligned`
-    """
-    from .dataarrays import AcquiredIQ
-
-    if isinstance(iq, AcquiredIQ):
-        return iq.preprocess(
-            prefer_filtered=prefer_filtered, prefer_aligned=prefer_aligned
-        )
-    return iq
-
-
 AnalysisValidator = Callable[['specs.AnalysisCapture', Any], Any]
 
 # func(capture: AnalysisCapture, spec, *, array_backend: ArrayBackend = 'numpy',
@@ -384,10 +365,87 @@ AnalysisValidator = Callable[['specs.AnalysisCapture', Any], Any]
 # ratio
 AnalysisTolerance = Callable[..., 'specs.Tolerance']
 
-# func(spec, dynamic_range_dB: float) -> the count of float32 mantissa bits kept in
-# the output of the measurement run with `spec`. A return value of None selects no
-# rounding.
-AnalysisMantissaBits = Callable[[Any, float], typing.Optional[int]]
+
+@dataclasses.dataclass(frozen=True)
+class MeasurementHooks:
+    """the steps of a measurement outside its function: the selection of the input
+    from an acquisition, the change applied to the output, and the compression of
+    the stored output.
+
+    An instance holds no state of an acquisition, so one instance serves any number
+    of measurements.
+    """
+
+    prefer_filtered: bool = True
+    """False selects the waveform before the `analysis_bandwidth` low-pass, where
+    one is applied"""
+    prefer_aligned: bool = True
+    """False selects the waveform before the signal-trigger shift, where one is
+    applied; a `signal_trigger` measurement requires False"""
+    compressible: bool = True
+    """False selects no compression of the stored output, other than for an output
+    with a `mantissa_bits` attr"""
+
+    def input(self, iq: Array | AcquiredIQ) -> Array:
+        """select the input array of the measurement function from `iq`.
+
+        Returns:
+            `iq` when `iq` is an array, or the waveform that `iq.preprocess` selects
+            for `prefer_filtered` and `prefer_aligned`
+        """
+        from .dataarrays import AcquiredIQ
+
+        if isinstance(iq, AcquiredIQ):
+            return iq.preprocess(
+                prefer_filtered=self.prefer_filtered,
+                prefer_aligned=self.prefer_aligned,
+            )
+        return iq
+
+    def output(
+        self,
+        iq: Array | AcquiredIQ,
+        spec: specs.Analysis,
+        data: Array,
+        attrs: dict[str, Any],
+    ) -> tuple[Array, dict[str, Any]]:
+        """return the output array and attrs of a measurement from the return values
+        of the measurement function.
+
+        The base implementation returns `data` and `attrs` unchanged. An override
+        must return a new dict where the attrs differ from `attrs`.
+
+        Args:
+            iq: the array or the `AcquiredIQ` passed to the measurement wrapper
+            spec: the spec built from the keywords of the measurement call
+            data: the array returned by the measurement function
+            attrs: the attrs returned by the measurement function
+        """
+        return data, attrs
+
+    def rounds_output(self, spec: specs.Analysis) -> bool:
+        """return whether `output` rounds the mantissa of `data` for `spec` and an
+        `AcquiredIQ` with a `dynamic_range_dB` that is not None.
+
+        The base implementation returns False.
+        """
+        return False
+
+
+DEFAULT_HOOKS = MeasurementHooks()
+"""the hooks of a measurement of the filtered and aligned waveform"""
+
+UNFILTERED_HOOKS = MeasurementHooks(prefer_filtered=False)
+"""the hooks of a measurement of the aligned waveform before the
+`analysis_bandwidth` low-pass"""
+
+UNALIGNED_HOOKS = MeasurementHooks(prefer_aligned=False)
+"""the hooks of a measurement of the filtered waveform before the signal-trigger
+shift"""
+
+MINIMUM_HOOKS = MeasurementHooks(prefer_filtered=False, prefer_aligned=False)
+"""the hooks of a measurement of the waveform before the `analysis_bandwidth`
+low-pass and before the signal-trigger shift"""
 
 
 @dataclasses.dataclass(frozen=True, eq=False)
@@ -410,14 +468,10 @@ class AnalysisInfo:
     """keyed ``'standard_name'`` and ``'long_name'``, and ``'units'`` when
     registered with units"""
     depends: Iterable[AnalysisFunc]
-    store_compressed: bool
-    prefer_filtered: bool
-    prefer_aligned: bool
+    hooks: MeasurementHooks
+    """the `hooks` argument of `measurement`"""
     validate: AnalysisValidator | None = None
     tolerance: AnalysisTolerance | None = None
-    mantissa_bits: AnalysisMantissaBits | None = None
-    """the `mantissa_bits` argument of `measurement`; None when the output is never
-    rounded"""
 
 
 @dataclasses.dataclass
@@ -487,12 +541,9 @@ def measurement(
     coord_factories: Iterable[CoordFunc] | CoordFunc | None = None,
     depends: Iterable[Callable] | Callable = (),
     caches: Iterable[KwArgCache] | KwArgCache | None = None,
-    store_compressed: bool = True,
-    prefer_filtered: bool = True,
-    prefer_aligned: bool = True,
+    hooks: MeasurementHooks = DEFAULT_HOOKS,
     validate: AnalysisValidator | None = None,
     tolerance: AnalysisTolerance | None = None,
-    mantissa_bits: AnalysisMantissaBits | None = None,
 ) -> AnalysisFuncWrapper[P]:
     """register the decorated function as the measurement configured by `spec_type`.
 
@@ -503,9 +554,8 @@ def measurement(
 
     The returned wrapper is called as
     ``wrapper(iq, capture, as_xarray=True, **kwargs)`` with the fields of
-    `spec_type` as keywords. An array `iq` is passed to the function as `x`. From an
-    `AcquiredIQ`, `x` is the waveform that `AcquiredIQ.preprocess` selects for
-    `prefer_filtered` and `prefer_aligned`. The wrapper raises
+    `spec_type` as keywords. The function receives the return value of
+    ``hooks.input(iq)`` as `x`. The wrapper raises
     `specs.helpers.SpecValidationError` when `validate` rejects the combination
     of capture and spec. The wrapper returns, by `as_xarray`:
 
@@ -516,12 +566,8 @@ def measurement(
     The attrs of the `xarray.DataArray` are merged from the registered attrs, the
     fields of the spec, and then the attrs returned by the function.
 
-    Where `mantissa_bits` is registered and `iq` is an `AcquiredIQ` with a
-    `dynamic_range_dB` that is not None, the wrapper calls
-    ``mantissa_bits(spec, dynamic_range_dB)``. For a returned count, the wrapper
-    rounds the array to that count of float32 mantissa bits and sets the
-    `mantissa_bits` attr to the count. For a spec that disables the rounding,
-    `mantissa_bits` must return None at every dynamic range.
+    For each value of `as_xarray`, the array and the attrs are the return values of
+    ``hooks.output`` called with the array and the attrs returned by the function.
 
     The docstring of the wrapper is the docstring of the decorated function with
     5 placeholders filled at registration:
@@ -555,21 +601,15 @@ def measurement(
         caches: one `KwArgCache`, or a list or tuple, enabled during the
             evaluation of each capture; a cache listed by several measurements is
             enabled once
-        store_compressed: False to store the output uncompressed in zarr
-        prefer_filtered: False to measure the waveform before the
-            `analysis_bandwidth` low-pass, where one is applied
-        prefer_aligned: False to measure the waveform before the signal-trigger
-            shift, where one is applied; a `signal_trigger` measurement requires
-            False
+        hooks: the `MeasurementHooks` that select the input of the function from
+            `iq`, the change applied to the output, and the compression of the
+            stored output
         validate: a function of ``(capture, spec)`` that raises `ValueError` or
             `TypeError` on a rejected combination, called with the
             `specs.AnalysisCapture` projection of the capture before `iq` is read
         tolerance: a function of ``(capture, spec, *, array_backend,
             input_error)`` that returns the `specs.Tolerance` of the output
             without reading IQ
-        mantissa_bits: a function of ``(spec, dynamic_range_dB)`` that returns the
-            count of float32 mantissa bits kept in the output, from 1 to 22; a
-            return value of None selects no rounding
 
     Returns:
         a decorator that registers the decorated function and returns the wrapper
@@ -593,12 +633,9 @@ def measurement(
             **_registered_attrs(standard_name, units),
             'long_name': long_name,
         },
-        'store_compressed': store_compressed,
-        'prefer_filtered': prefer_filtered,
-        'prefer_aligned': prefer_aligned,
+        'hooks': hooks,
         'validate': validate,
         'tolerance': tolerance,
-        'mantissa_bits': mantissa_bits,
     }
 
     entries: tuple[Any, ...]
@@ -630,7 +667,7 @@ def measurement(
             *args: P.args,
             **kwargs: P.kwargs,
         ) -> Measurement:
-            from .dataarrays import AcquiredIQ, DelayedDataArray
+            from .dataarrays import DelayedDataArray
 
             if as_xarray not in ('delayed', True, False):
                 raise ValueError(
@@ -643,20 +680,10 @@ def measurement(
                 with specs.helpers.validation_path(f'.{info_kws["name"]}'):
                     validate(specs.helpers.to_analysis_capture(capture), spec)
 
-            x = _select_input(
-                iq, prefer_filtered=prefer_filtered, prefer_aligned=prefer_aligned
-            )
-            ret = func(x, capture, *args, **spec.to_dict())
+            ret = func(hooks.input(iq), capture, *args, **spec.to_dict())
 
             data, more_attrs = normalize_factory_return(ret, name=func.__name__)
-
-            keepbits = None
-            dynamic_range = iq.dynamic_range_dB if isinstance(iq, AcquiredIQ) else None
-            if mantissa_bits is not None and dynamic_range is not None:
-                keepbits = mantissa_bits(spec, dynamic_range)
-            if keepbits is not None:
-                data = sw.round_mantissa(data, keepbits)
-                more_attrs = {**more_attrs, 'mantissa_bits': keepbits}
+            data, more_attrs = hooks.output(iq, spec, data, more_attrs)
 
             if not as_xarray:
                 return data, more_attrs
@@ -734,15 +761,6 @@ def measurement(
         return cast('WrappedAnalysis[P, Measurement]', wrapped)
 
     return wrapper
-
-
-def rounds_output(info: AnalysisInfo, spec: specs.Analysis) -> bool:
-    """return whether the measurement of `info` rounds its output when run with `spec`.
-
-    The return value is True when `info.mantissa_bits` is registered and returns a
-    count for `spec` at a dynamic range of 0 dB.
-    """
-    return info.mantissa_bits is not None and info.mantissa_bits(spec, 0.0) is not None
 
 
 def validate_group(capture: specs.Capture, analysis: specs.AnalysisGroup) -> None:

@@ -14,6 +14,7 @@ from analysis_strategies import DURATION, FS, capture, tolerance
 import striqt.analysis as sa
 import striqt.waveform as sw
 from striqt.analysis import testing
+from striqt.analysis.lib import register
 from striqt.analysis.measurements import waveforms
 
 SIZE = round(DURATION * FS)
@@ -200,3 +201,65 @@ def test_iq_waveform_mantissa_bits_is_none_without_rounding(
 def test_iq_waveform_mantissa_bits_is_at_least_one() -> None:
     spec = sa.specs.IQWaveform(resolution_margin=-60)
     assert waveforms.iq_waveform_mantissa_bits(spec, 1) == 1
+
+
+# %% IQWaveformHooks
+
+HOOKS_X = ((np.arange(8) + 1) / 3 * (1 - 0.7j)).astype('complex64').reshape(1, 8)
+
+
+def hooks_iq(dynamic_range_dB: float | None) -> sa.AcquiredIQ:
+    return sa.AcquiredIQ(
+        x=HOOKS_X,
+        capture=capture(),
+        power_units='a.u.',
+        dynamic_range_dB=dynamic_range_dB,
+    )
+
+
+def test_iq_waveform_hooks_round_to_the_count_for_the_dynamic_range() -> None:
+    hooks = waveforms.IQWaveformHooks()
+    attrs = {'extra': 1}
+
+    data, out_attrs = hooks.output(hooks_iq(74), sa.specs.IQWaveform(), HOOKS_X, attrs)
+
+    assert np.array_equal(data, sw.round_mantissa(HOOKS_X, 14))
+    assert not np.array_equal(data, HOOKS_X)
+    assert out_attrs == {'extra': 1, 'mantissa_bits': 14}
+    assert attrs == {'extra': 1}
+
+
+@pytest.mark.parametrize(
+    ('iq', 'spec'),
+    [
+        (hooks_iq(None), sa.specs.IQWaveform()),
+        (hooks_iq(74), sa.specs.IQWaveform(resolution_margin=None)),
+        (HOOKS_X, sa.specs.IQWaveform()),
+        (hooks_iq(124), sa.specs.IQWaveform()),
+    ],
+    ids=['no_dynamic_range', 'no_margin', 'bare_array', '23_bits'],
+)
+def test_iq_waveform_hooks_return_the_output_unchanged_without_a_count(
+    iq, spec
+) -> None:
+    attrs = {'extra': 1}
+
+    data, out_attrs = waveforms.IQWaveformHooks().output(iq, spec, HOOKS_X, attrs)
+
+    assert data is HOOKS_X
+    assert out_attrs is attrs
+
+
+def test_iq_waveform_hooks_round_the_output_unless_the_margin_is_none() -> None:
+    hooks = waveforms.IQWaveformHooks()
+
+    assert hooks.rounds_output(sa.specs.IQWaveform())
+    assert not hooks.rounds_output(sa.specs.IQWaveform(resolution_margin=None))
+
+
+def test_iq_waveform_is_registered_with_uncompressible_default_input_hooks() -> None:
+    hooks = register.registry.measurements[sa.specs.IQWaveform].hooks
+
+    assert isinstance(hooks, waveforms.IQWaveformHooks)
+    assert (hooks.prefer_filtered, hooks.prefer_aligned) == (True, True)
+    assert not hooks.compressible

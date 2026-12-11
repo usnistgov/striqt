@@ -12,6 +12,7 @@ from . import shared
 if typing.TYPE_CHECKING:
     from striqt.waveform.lib.typing import ArrayBackend
 
+    from ..lib.dataarrays import AcquiredIQ
     from ..lib.typing import Array, Measurement
 
 
@@ -112,6 +113,55 @@ def iq_waveform_mantissa_bits(
     return max(keepbits, 1)
 
 
+class IQWaveformHooks(register.MeasurementHooks):
+    """measurement hooks with an output rounded to a limited count of float32
+    mantissa bits."""
+
+    def output(
+        self,
+        iq: Array | AcquiredIQ,
+        spec: specs.Analysis,
+        data: Array,
+        attrs: dict[str, Any],
+    ) -> tuple[Array, dict[str, Any]]:
+        """return `data` rounded to the count of mantissa bits returned by
+        `iq_waveform_mantissa_bits`.
+
+        For a count that is not None, the returned attrs are a copy of `attrs` with
+        the `mantissa_bits` key set to the count.
+        `data` and `attrs` are returned unchanged when `iq` is an array, when the
+        `dynamic_range_dB` of `iq` is None, or when `iq_waveform_mantissa_bits`
+        returns None.
+
+        Args:
+            iq: the array or the `AcquiredIQ` passed to the measurement wrapper
+            spec: the `specs.IQWaveform` of the measurement call
+            data: the IQ samples returned by `iq_waveform`
+            attrs: the attrs returned by `iq_waveform`
+        """
+        from ..lib.dataarrays import AcquiredIQ
+
+        if not isinstance(iq, AcquiredIQ) or iq.dynamic_range_dB is None:
+            return data, attrs
+        keepbits = iq_waveform_mantissa_bits(
+            typing.cast('specs.IQWaveform', spec), iq.dynamic_range_dB
+        )
+        if keepbits is None:
+            return data, attrs
+        return sw.round_mantissa(data, keepbits), {**attrs, 'mantissa_bits': keepbits}
+
+    def rounds_output(self, spec: specs.Analysis) -> bool:
+        """return whether the rounding of the IQ samples by `output` is enabled for
+        `spec`.
+
+        The return value is False for a `resolution_margin` of None.
+        """
+        return typing.cast('specs.IQWaveform', spec).resolution_margin is not None
+
+
+_IQ_WAVEFORM_HOOKS = IQWaveformHooks(compressible=False)
+
+
 @register.dimension
 def iq_index(capture: specs.Capture, spec: specs.IQWaveform) -> int:
     """return the number of IQ samples from `start_time_sec` to `stop_time_sec`."""
@@ -127,9 +177,8 @@ def iq_index(capture: specs.Capture, spec: specs.IQWaveform) -> int:
     standard_name='IQ waveform',
     long_name='IQ waveform',
     units=sw.units.AMPLITUDE,
-    store_compressed=False,
+    hooks=_IQ_WAVEFORM_HOOKS,
     tolerance=iq_waveform_tolerance,
-    mantissa_bits=iq_waveform_mantissa_bits,
 )
 def iq_waveform(x: Array, capture: specs.Capture, **kwargs: Any) -> Measurement:
     """return the IQ samples between `start_time_sec` and `stop_time_sec`.
