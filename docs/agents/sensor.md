@@ -570,7 +570,8 @@ the pages to the kernel when the array is freed, so the copy of each capture wri
 unmapped pages. With cupy 12.3.0, the copy of a 172 MB result takes 169 ms into an array
 from `mmap` and 79 ms into an array with mapped pages.
 
-The page faults are removed by 3 glibc environment variables, set where the sweep
+The page faults are removed by 3 glibc allocator settings. The environment variables
+for the settings are read before the interpreter starts, so they are set where the sweep
 process is started:
 
 ```sh
@@ -585,11 +586,21 @@ ports, 107.52 MS/s, a 241 MB result), the `iq_waveform` stage takes about 270 ms
 captures 1 to 3 with or without the variables. For captures 4 to 6 the stage takes 130 ms
 to 143 ms with the variables, compared to 266 ms to 282 ms without.
 
-The variables apply to the whole process and to glibc only. The heap does not shrink, so
-the resident set is larger: 709 MB compared to 197 MB in a test that allocates only 172 MB
-arrays. The resident set over a long sweep has not been measured, and neither has the
-reuse in a sweep with captures of several durations. The downstream project sets the
-variables in its launch environment.
+The AIR-T backend applies the settings without the variables:
+`sources/deepwave.py:Airstack1Source.__init__` calls `sensor/lib/util.py:retain_freed_heap`,
+which sets the same 3 parameters with `mallopt` (`M_MMAP_MAX` of 0, `M_TRIM_THRESHOLD` of
+-1, which disables trimming, and `M_TOP_PAD` of 268435456). `retain_freed_heap` sets
+nothing when the environment has one of the 3 variables or `GLIBC_TUNABLES`, so the
+variables select other values, and `MALLOC_MMAP_MAX_=65536` restores the glibc default.
+`retain_freed_heap` also sets nothing off Linux or without glibc. A source other than the
+AIR-T needs the variables. The effect of the `mallopt` calls has not been measured on a
+device; the measurements in this section were made with the variables.
+
+The settings apply to the whole process, to glibc only, and are not restored when the
+source closes. The heap does not shrink, so the resident set is larger: 709 MB compared to
+197 MB in a test that allocates only 172 MB arrays. The resident set over a long sweep has
+not been measured, and neither has the reuse in a sweep with captures of several
+durations.
 
 The result is not copied into a pinned host array, because a Tegra X2 does not cache
 pinned host memory on the CPU. The transfer of 172 MB into a pinned array takes 9 ms, but
