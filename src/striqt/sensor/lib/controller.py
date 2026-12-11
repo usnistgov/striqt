@@ -15,6 +15,7 @@ from typing import TYPE_CHECKING, Any, ClassVar, Generic, cast
 import striqt.analysis as sa
 import striqt.waveform as sw
 from striqt.analysis.lib.util import np
+from striqt.waveform.lib import tuning
 
 from .. import specs
 from . import compute, util
@@ -460,8 +461,19 @@ class Controller(Generic[SS, SP, SC, SA, PS, PC]):
             finally:
                 self.close()
         try:
-            if spec.array_backend == 'cupy':
-                sw.arrays.configure_cupy()
+            with sa.util.stage(
+                'tune compute',
+                log_level=sa.util.PERFORMANCE_INFO,
+                logger_suffix='sweep',
+            ):
+                applied = tuning.tune_compute(spec.array_backend)
+            util.log_record(
+                'source',
+                logging.DEBUG,
+                'process settings for compute applied',
+                cupy_configured=applied.cupy_configured,
+                freed_heap_retained=applied.freed_heap_retained,
+            )
             util.propagate_thread_interrupts()
             self.backend.setup(rx_ports=config.init_rx_ports)
             lookup._set_ready(spec, True)

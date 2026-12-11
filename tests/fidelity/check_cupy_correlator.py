@@ -42,6 +42,7 @@ from typing import Any
 import numpy as np
 
 import striqt.waveform as sw
+from striqt.waveform.lib import tuning
 from striqt.waveform.lib.arrays import sliding_window_view
 
 cp: Any = None
@@ -206,7 +207,7 @@ def main() -> int:
     import cupy  # ty: ignore[unresolved-import]
 
     cp = cupy
-    sw.arrays.configure_cupy()
+    tuning.configure_cupy()
     device = cp.cuda.runtime.getDeviceProperties(0)['name'].decode()
     print(
         f'{platform.machine()} numpy {np.__version__} cupy {cp.__version__} '

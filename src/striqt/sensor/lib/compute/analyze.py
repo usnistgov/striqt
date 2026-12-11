@@ -210,12 +210,6 @@ def prepare_compute(
         Otherwise each yield of a `SweepRunner` over the warmup sweep with
         `always_yield` set, and nothing when the warmup sweep has no captures.
     """
-    if spec.source.array_backend == 'cupy':
-        with sa.util.stage(
-            'configure cupy', log_level=sa.util.PERFORMANCE_INFO, logger_suffix='sweep'
-        ):
-            sw.arrays.configure_cupy()
-
     warnings.filterwarnings(
         'ignore',
         category=RuntimeWarning,

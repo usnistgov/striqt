@@ -556,6 +556,69 @@ rewrites every power `units` attr of a result and its coordinates into that fami
 `sweep_template(..., power_units=Controller.power_units)`, and the allocated `units`
 attrs equal the attrs of the appended rows.
 
+### The host copy of the `iq_waveform` result
+
+`DelayedDataArray.compute` copies each result from the device to the host on the thread
+that runs the analysis, inside the `stage` of the measurement. `_results_as_arrays` calls
+`get()` on a cupy array, which allocates a pageable numpy array for the result. A rounded
+`iq_waveform` result is C-contiguous on the device, so the copy is one transfer.
+
+The copy of a result of 100 MB or more has 2 costs on a Jetson TX2 (glibc 2.27, kernel
+4.9 without transparent huge pages): the transfer, and a page fault at the first write to
+each page of the host array. glibc allocates an array of that size with `mmap` and returns
+the pages to the kernel when the array is freed, so the copy of each capture writes to
+unmapped pages. With cupy 12.3.0, the copy of a 172 MB result takes 169 ms into an array
+from `mmap` and 79 ms into an array with mapped pages.
+
+The page faults are removed by 3 glibc allocator settings. The environment variables
+for the settings are read before the interpreter starts, so they are set where the sweep
+process is started:
+
+```sh
+MALLOC_MMAP_MAX_=0 MALLOC_TRIM_THRESHOLD_=8000000000 MALLOC_TOP_PAD_=268435456
+```
+
+`MALLOC_MMAP_MAX_=0` disables allocation with `mmap`, and the other 2 variables keep
+freed heap memory in the process, so a host array reuses the pages of an array that was
+freed after an earlier capture. The reuse starts at the first capture after the sink has
+written and released an earlier result. In a sweep of 6 identical captures (0.14 s, 2
+ports, 107.52 MS/s, a 241 MB result), the `iq_waveform` stage takes about 270 ms for
+captures 1 to 3 with or without the variables. For captures 4 to 6 the stage takes 130 ms
+to 143 ms with the variables, compared to 266 ms to 282 ms without.
+
+The sensor applies the settings without the variables. `Controller` calls
+`waveform/lib/tuning.py:tune_compute` when it opens a source, inside the `tune compute`
+stage.
+`tune_compute` calls `configure_cupy` for the cupy backend, and calls
+`retain_freed_heap` when `has_transparent_huge_pages` returns False, for any source.
+`retain_freed_heap` sets the same 3 parameters with `mallopt` (`M_MMAP_MAX` of 0,
+`M_TRIM_THRESHOLD` of -1, which disables trimming, and `M_TOP_PAD` of 268435456).
+`retain_freed_heap` sets nothing in 3 cases:
+
+- the environment has one of the 3 variables or `GLIBC_TUNABLES`, so the variables
+  select other values, and `MALLOC_MMAP_MAX_=65536` restores the glibc default;
+- the platform is not Linux, or the C library is not glibc;
+- the kernel offers transparent huge pages
+  (`/sys/kernel/mm/transparent_hugepage/enabled` selects `always` or `madvise`).
+
+The huge-page condition limits the settings to the measured case. numpy calls
+`madvise` with `MADV_HUGEPAGE` for an allocation of 4 MiB or more on Linux, which the
+TX2 kernel does not support. The time of the copy on a kernel with huge pages has not
+been measured. The effect of the `mallopt` calls has not been measured on a device
+either; the measurements in this section were made with the variables. The test
+session sets an empty `GLIBC_TUNABLES` in the root conftest, so a controller opened by
+a test leaves the allocator of the session unchanged; a `--benchmark-only` run does not.
+
+The settings apply to the whole process, to glibc only, and are not restored when the
+source closes. The heap does not shrink, so the resident set is larger: 709 MB compared to
+197 MB in a test that allocates only 172 MB arrays. The resident set over a long sweep has
+not been measured, and neither has the reuse in a sweep with captures of several
+durations.
+
+The result is not copied into a pinned host array, because a Tegra X2 does not cache
+pinned host memory on the CPU. The transfer of 172 MB into a pinned array takes 9 ms, but
+a sum over the pinned array takes 398 ms, compared to 42 ms over a pageable array.
+
 ### Warmup
 
 `prepare_compute(sweep)` runs `actions/warmup.py:warmup_sweep_for`. The result is `None`

@@ -58,7 +58,9 @@ class Air8201BSourceSpec(specs.SoapySource, kw_only=True, frozen=True):
 
 
 class Airstack1Source(soapy.SoapySource):
-    def __init__(self, spec: specs.SoapySource, **kwargs):
+    def __init__(self, spec: specs.SoapySource, **kwargs: typing.Any) -> None:
+        """open the AIR-T through the ``SoapyAIRT`` driver with the time and clock
+        sources of `spec`, and set the JESD204B SYSREF delay to 0."""
         # trim script startup time by setting these here
         air_kwargs = dict(
             kwargs,

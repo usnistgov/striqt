@@ -7,6 +7,7 @@ import dataclasses
 import importlib.util
 import os
 import shutil
+import sys
 import tempfile
 import warnings
 from collections import UserDict
@@ -32,6 +33,14 @@ os.environ.setdefault('MPLBACKEND', 'agg')
 if not os.environ.get('MPLCONFIGDIR'):
     (_user_cache_dir / 'matplotlib').mkdir(parents=True, exist_ok=True)
     os.environ['MPLCONFIGDIR'] = str(_user_cache_dir / 'matplotlib')
+
+# `retain_freed_heap` in waveform/lib/tuning.py does not call `mallopt` when
+# GLIBC_TUNABLES is in the environment. The `mallopt` parameters are not restored, so
+# the tests set GLIBC_TUNABLES to an empty string. The benchmarks measure a sweep
+# with the `mallopt` parameters set, so GLIBC_TUNABLES is left as found with
+# `--benchmark-only`.
+if '--benchmark-only' not in sys.argv:
+    os.environ.setdefault('GLIBC_TUNABLES', '')
 
 import msgspec
 import numpy as np
