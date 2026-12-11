@@ -34,7 +34,7 @@ if not os.environ.get('MPLCONFIGDIR'):
     (_user_cache_dir / 'matplotlib').mkdir(parents=True, exist_ok=True)
     os.environ['MPLCONFIGDIR'] = str(_user_cache_dir / 'matplotlib')
 
-# `striqt.waveform.tuning.retain_freed_heap` does not call `mallopt` when
+# `retain_freed_heap` in waveform/lib/tuning.py does not call `mallopt` when
 # GLIBC_TUNABLES is in the environment. The `mallopt` parameters are not restored, so
 # the tests set GLIBC_TUNABLES to an empty string. The benchmarks measure a sweep
 # with the `mallopt` parameters set, so GLIBC_TUNABLES is left as found with

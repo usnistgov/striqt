@@ -23,7 +23,7 @@ float. Paths below are relative to `src/striqt/waveform/` unless qualified.
   starts and lags, then summed over the prefix samples, with complex128 accumulation.
 - coverage.py excludes the fused bodies through `exclude_also` in the
   `[tool.coverage.report]` table of `pyproject.toml`.
-- `lib/tuning.py` (`sw.tuning`) holds the settings of the process that change the
+- `lib/tuning.py` holds the settings of the process that change the
   speed or the memory use of the compute and not its results. `configure_cupy` sets the
   cuFFT plan cache size to 0 and disables the pinned-memory pool. `retain_freed_heap`
   sets the glibc allocator to keep freed memory in the heap. `tune_compute` selects

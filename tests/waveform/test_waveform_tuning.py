@@ -1,4 +1,4 @@
-"""striqt.waveform.tuning: the cupy settings, the glibc heap settings, and the
+"""waveform/lib/tuning.py: the cupy settings, the glibc heap settings, and the
 selection of both by `tune_compute`.
 """
 

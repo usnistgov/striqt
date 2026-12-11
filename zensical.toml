@@ -29,7 +29,6 @@ nav = [
   { "striqt.waveform" = [
       "api/waveform/index.md",
       { "striqt.waveform.units" = "api/waveform/units.md" },
-      { "striqt.waveform.tuning" = "api/waveform/tuning.md" },
   ] },
   { "striqt.analysis" = [
       "api/analysis/index.md",

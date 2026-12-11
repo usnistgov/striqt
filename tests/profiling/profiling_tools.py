@@ -36,7 +36,7 @@ import numpy as np
 
 import striqt.analysis as sa
 import striqt.sensor as ss
-import striqt.waveform as sw
+from striqt.waveform.lib import tuning
 
 cp: Any = None
 """the cupy module after `select_backend('cupy')`, None on numpy"""
@@ -145,7 +145,7 @@ def select_backend(name: str) -> tuple[ModuleType, str]:
     """return the array namespace and the device name selected by `name`.
 
     For ``'cupy'``, the module global `cp` is set to cupy. For ``'cupy'``,
-    `striqt.waveform.tuning.configure_cupy` is also called. `print_banner` prints one
+    `configure_cupy` in waveform/lib/tuning.py is also called. `print_banner` prints one
     line for the selection.
 
     Args:
@@ -163,7 +163,7 @@ def select_backend(name: str) -> tuple[ModuleType, str]:
         import cupy  # ty: ignore[import-not-found]
 
         cp = cupy
-        sw.tuning.configure_cupy()
+        tuning.configure_cupy()
         xp: ModuleType = cupy
         device = cp.cuda.runtime.getDeviceProperties(0)['name'].decode()
     elif name == 'numpy':

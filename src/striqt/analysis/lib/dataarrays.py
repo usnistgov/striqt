@@ -10,6 +10,7 @@ import weakref
 import msgspec
 
 import striqt.waveform as sw
+from striqt.waveform.lib import tuning
 
 from .. import specs
 from . import register, util
@@ -618,7 +619,7 @@ def evaluate_by_spec(
     as_xarray = 'delayed' if options.as_xarray else False
 
     if sw.is_cupy_array(_raw_array(iq)):
-        sw.tuning.configure_cupy()
+        tuning.configure_cupy()
 
     for name in spec_dict:
         meas = register.registry.measurements[type(getattr(spec, name))]

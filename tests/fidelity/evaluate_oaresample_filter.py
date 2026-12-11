@@ -53,6 +53,7 @@ import numpy as np
 import striqt.waveform as sw
 from striqt.analysis import testing
 from striqt.sensor.lib.compute import corrections
+from striqt.waveform.lib import tuning
 
 cp: Any = None
 
@@ -416,7 +417,7 @@ def main() -> None:
         import cupy  # ty: ignore[unresolved-import]
 
         cp = cupy
-        sw.tuning.configure_cupy()
+        tuning.configure_cupy()
         if args.plan_cache:
             cupy.fft.config.get_plan_cache().set_size(16)
         xp: Any = cp

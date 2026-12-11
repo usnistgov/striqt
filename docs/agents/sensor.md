@@ -587,7 +587,8 @@ captures 1 to 3 with or without the variables. For captures 4 to 6 the stage tak
 to 143 ms with the variables, compared to 266 ms to 282 ms without.
 
 The sensor applies the settings without the variables. `Controller` calls
-`sw.tuning.tune_compute` when it opens a source, inside the `tune compute` stage.
+`waveform/lib/tuning.py:tune_compute` when it opens a source, inside the `tune compute`
+stage.
 `tune_compute` calls `configure_cupy` for the cupy backend, and calls
 `retain_freed_heap` when `has_transparent_huge_pages` returns False, for any source.
 `retain_freed_heap` sets the same 3 parameters with `mallopt` (`M_MMAP_MAX` of 0,

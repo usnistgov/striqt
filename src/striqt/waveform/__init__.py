@@ -5,7 +5,6 @@ from . import (
     comms_lte,
     fourier,
     power_analysis,
-    tuning,
     units,
 )
 from .arrays import *

@@ -35,6 +35,7 @@ from synthetic_sources import (
 import striqt.sensor as ss
 import striqt.waveform as sw
 from striqt.sensor.lib.sources import buffers
+from striqt.waveform.lib import tuning
 
 TONE = ss.bindings.single_tone
 
@@ -105,9 +106,9 @@ def test_open_tunes_the_compute_once_for_the_array_backend_of_the_source(
 
     def tune_compute(array_backend):
         calls.append(array_backend)
-        return sw.tuning.ComputeTuning(cupy_configured=False, freed_heap_retained=False)
+        return tuning.ComputeTuning(cupy_configured=False, freed_heap_retained=False)
 
-    monkeypatch.setattr(sw.tuning, 'tune_compute', tune_compute)
+    monkeypatch.setattr(tuning, 'tune_compute', tune_compute)
 
     with TONE.from_source_spec(SOURCE):
         pass
