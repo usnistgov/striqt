@@ -23,6 +23,19 @@ float. Paths below are relative to `src/striqt/waveform/` unless qualified.
   starts and lags, then summed over the prefix samples, with complex128 accumulation.
 - coverage.py excludes the fused bodies through `exclude_also` in the
   `[tool.coverage.report]` table of `pyproject.toml`.
+- 2 functions of `lib/arrays.py` take a cupy path that replaces a cupy library
+  call, measured on a Tegra X2 with cupy 12.3.0. cupy 12.3.0, 14.2.0, and the
+  development branch share the code of both library calls.
+  - `binned_mean` computes the mean of C-contiguous blocks along the last axis with
+    the `striqt_block_nanmean` kernel (16 ms for 149 MB) in place of `cupy.nanmean`
+    (35 ms). Blocks along another axis, and blocks after `reject_extrema`, go to
+    `nanmean`.
+  - `nonnegative_quantile` sorts a float32 array through one 1-D sort of uint64 keys
+    (the row in the high word, the float32 bits in the low word), which thrust runs as
+    a radix sort. `cupy.quantile` sorts an array of more than 1 dimension by comparison
+    of (row, value) pairs (57 ms against 24 ms for a (2, 2799, 277) spectrogram).
+    `power_spectral_density` calls it; the input must have no negative and no NaN
+    element.
 - `lib/tuning.py` holds the settings of the process that change the
   speed or the memory use of the compute and not its results. `configure_cupy` sets the
   cuFFT plan cache size to 0 and disables the pinned-memory pool. `retain_freed_heap`
