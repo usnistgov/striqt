@@ -269,11 +269,11 @@ def binned_mean(
     if (
         is_cupy_array(x)
         and blocks_last
-        and x.flags.c_contiguous
+        and x.strides[-1] == x.itemsize
         and x.dtype.kind == 'f'
     ):
-        # `_block_nanmean_kernel` takes 16 ms and `nanmean` takes 35 ms, for a 149 MB
-        # spectrogram in blocks of 24 on a Tegra X2 with cupy 12.3.0
+        # the kernel reads each block through a pointer to its first element, so
+        # the elements of a block must be adjacent in memory
         ret = xp.empty(x.shape[:-1], dtype=x.dtype)
         _block_nanmean_kernel()(x, np.int32(x.shape[-1]), ret)
         return ret
@@ -285,20 +285,21 @@ def binned_mean(
 def _block_nanmean_kernel() -> cupy.ElementwiseKernel:
     """return the cupy kernel for the mean of each block along the last axis.
 
-    The kernel is called as ``kernel(x, n, out)`` with a C-contiguous `x` of blocks
-    of `n` elements along the last axis, and `out` with the shape of `x` without the
-    last axis. A NaN element is excluded from the mean of its block. A block of only
-    NaN elements has a mean of NaN.
+    The kernel is called as ``kernel(x, n, out)`` with `x` in blocks of `n` elements
+    along the last axis, and `out` with the shape of `x` without the last axis. The
+    last axis of `x` must have a stride of one element. A NaN element is excluded
+    from the mean of its block. A block of only NaN elements has a mean of NaN.
     """
     assert cp is not None
     return cp.ElementwiseKernel(
         'raw T x, int32 n',
         'T y',
         """
+        const T* block = &x[i * n];
         T s = 0;
         int c = 0;
         for (int j = 0; j < n; j++) {
-            T v = x[i * n + j];
+            T v = block[j];
             if (!isnan(v)) {
                 s += v;
                 c++;

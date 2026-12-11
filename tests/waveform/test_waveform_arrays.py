@@ -211,6 +211,18 @@ class TestBinnedMean:
         assert result.dtype == np.dtype(dtype)
         assert_array_equal(result, [[2.0, 5.5, 9.5], [13.5, np.nan, 21.5]])
 
+    def test_blocks_of_a_sliced_array_match_the_blocks_of_its_copy(self, xp):
+        x = gaussian_iq((3, 5, 64), dtype=np.float32)
+        x[1, 2, 9] = np.nan
+        view = as_xp(xp, x)[:, 1:4, 7:55]
+        assert not view.flags.c_contiguous
+
+        result = arrays.binned_mean(view, 12, axis=2, fft=False)
+
+        ref = np.nanmean(x[:, 1:4, 7:55].reshape(3, 3, 4, 12), axis=3)
+        assert result.shape == ref.shape
+        assert_close(result, ref, atol=arrays.mean_atol(x[np.isfinite(x)], 12))
+
     def test_blocks_before_the_last_axis_match_the_last_axis(self, xp):
         x = gaussian_iq((12, 5), dtype=np.float32)
 
