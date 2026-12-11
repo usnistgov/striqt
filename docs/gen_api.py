@@ -117,6 +117,17 @@ PAGES: tuple[Page, ...] = (
         ),
     ),
     Page(
+        'waveform/tuning.md',
+        'striqt.waveform.tuning',
+        (
+            Group(
+                None,
+                'Process settings that change the speed or the memory use of the '
+                'compute: the cupy caches and the glibc heap.',
+            ),
+        ),
+    ),
+    Page(
         'analysis/index.md',
         'striqt.analysis',
         (

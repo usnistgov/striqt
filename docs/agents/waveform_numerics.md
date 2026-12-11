@@ -23,6 +23,13 @@ float. Paths below are relative to `src/striqt/waveform/` unless qualified.
   starts and lags, then summed over the prefix samples, with complex128 accumulation.
 - coverage.py excludes the fused bodies through `exclude_also` in the
   `[tool.coverage.report]` table of `pyproject.toml`.
+- `lib/tuning.py` (`sw.tuning`) holds the settings of the process that change the
+  speed or the memory use of the compute and not its results. `configure_cupy` sets the
+  cuFFT plan cache size to 0 and disables the pinned-memory pool. `retain_freed_heap`
+  sets the glibc allocator to keep freed memory in the heap. `tune_compute` selects
+  both for an array backend. `evaluate_by_spec` calls `configure_cupy` for a cupy
+  array, and the sensor calls `tune_compute` (see "The host copy of the `iq_waveform`
+  result" in `sensor.md`).
 
 ## Fourier package
 

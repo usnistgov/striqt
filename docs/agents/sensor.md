@@ -586,15 +586,27 @@ ports, 107.52 MS/s, a 241 MB result), the `iq_waveform` stage takes about 270 ms
 captures 1 to 3 with or without the variables. For captures 4 to 6 the stage takes 130 ms
 to 143 ms with the variables, compared to 266 ms to 282 ms without.
 
-The AIR-T backend applies the settings without the variables:
-`sources/deepwave.py:Airstack1Source.__init__` calls `sensor/lib/util.py:retain_freed_heap`,
-which sets the same 3 parameters with `mallopt` (`M_MMAP_MAX` of 0, `M_TRIM_THRESHOLD` of
--1, which disables trimming, and `M_TOP_PAD` of 268435456). `retain_freed_heap` sets
-nothing when the environment has one of the 3 variables or `GLIBC_TUNABLES`, so the
-variables select other values, and `MALLOC_MMAP_MAX_=65536` restores the glibc default.
-`retain_freed_heap` also sets nothing off Linux or without glibc. A source other than the
-AIR-T needs the variables. The effect of the `mallopt` calls has not been measured on a
-device; the measurements in this section were made with the variables.
+The sensor applies the settings without the variables. `Controller` calls
+`sw.tuning.tune_compute` when it opens a source, inside the `tune compute` stage.
+`tune_compute` calls `configure_cupy` for the cupy backend, and calls
+`retain_freed_heap` when `has_transparent_huge_pages` returns False, for any source.
+`retain_freed_heap` sets the same 3 parameters with `mallopt` (`M_MMAP_MAX` of 0,
+`M_TRIM_THRESHOLD` of -1, which disables trimming, and `M_TOP_PAD` of 268435456).
+`retain_freed_heap` sets nothing in 3 cases:
+
+- the environment has one of the 3 variables or `GLIBC_TUNABLES`, so the variables
+  select other values, and `MALLOC_MMAP_MAX_=65536` restores the glibc default;
+- the platform is not Linux, or the C library is not glibc;
+- the kernel offers transparent huge pages
+  (`/sys/kernel/mm/transparent_hugepage/enabled` selects `always` or `madvise`).
+
+The huge-page condition limits the settings to the measured case. numpy calls
+`madvise` with `MADV_HUGEPAGE` for an allocation of 4 MiB or more on Linux, which the
+TX2 kernel does not support. The time of the copy on a kernel with huge pages has not
+been measured. The effect of the `mallopt` calls has not been measured on a device
+either; the measurements in this section were made with the variables. The test
+session sets an empty `GLIBC_TUNABLES` in the root conftest, so a controller opened by
+a test leaves the allocator of the session unchanged; a `--benchmark-only` run does not.
 
 The settings apply to the whole process, to glibc only, and are not restored when the
 source closes. The heap does not shrink, so the resident set is larger: 709 MB compared to
