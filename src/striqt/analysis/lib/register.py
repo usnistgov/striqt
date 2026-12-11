@@ -433,19 +433,20 @@ class MeasurementHooks:
 
 
 DEFAULT_HOOKS = MeasurementHooks()
-"""the hooks of a measurement of the filtered and aligned waveform"""
+"""selects the waveform filtered to `capture.analysis_bandwidth` and aligned by the
+signal trigger, where each is available"""
 
 UNFILTERED_HOOKS = MeasurementHooks(prefer_filtered=False)
-"""the hooks of a measurement of the aligned waveform before the
-`analysis_bandwidth` low-pass"""
+"""selects the waveform aligned by the signal trigger, where available, without the
+low-pass to `capture.analysis_bandwidth` that follows resampling"""
 
 UNALIGNED_HOOKS = MeasurementHooks(prefer_aligned=False)
-"""the hooks of a measurement of the filtered waveform before the signal-trigger
-shift"""
+"""selects the waveform filtered to `capture.analysis_bandwidth`, where available,
+without the signal-trigger shift"""
 
 MINIMUM_HOOKS = MeasurementHooks(prefer_filtered=False, prefer_aligned=False)
-"""the hooks of a measurement of the waveform before the `analysis_bandwidth`
-low-pass and before the signal-trigger shift"""
+"""selects the waveform without the low-pass to `capture.analysis_bandwidth` that
+follows resampling, and without the signal-trigger shift"""
 
 
 @dataclasses.dataclass(frozen=True, eq=False)
