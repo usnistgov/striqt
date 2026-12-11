@@ -409,7 +409,7 @@ def spectrogram_tolerance(
     long_name='Spectrogram',
     validate=validated_spectrogram_sizing,
     tolerance=spectrogram_tolerance,
-    prefer_filtered=False,
+    hooks=register.UNFILTERED_HOOKS,
 )
 def spectrogram(x: Array, capture: specs.Capture, **kwargs: Any) -> Measurement:
     """evaluate a power spectrogram of the IQ by STFT.
@@ -504,7 +504,7 @@ def power_spectral_density_tolerance(
     long_name='Power spectral density',
     validate=validated_psd_sizing,
     tolerance=power_spectral_density_tolerance,
-    prefer_filtered=False,
+    hooks=register.UNFILTERED_HOOKS,
 )
 def power_spectral_density(
     x: Array, capture: specs.Capture, **kwargs: Any
@@ -629,7 +629,7 @@ def spectrogram_power_bin(
     standard_name='Fraction of counts',
     long_name='Spectrogram histogram',
     validate=validated_spectrogram_sizing,
-    prefer_filtered=False,
+    hooks=register.UNFILTERED_HOOKS,
 )
 def spectrogram_histogram(
     x: Array, capture: specs.Capture, **kwargs: Any
@@ -719,7 +719,7 @@ def spectrogram_ratio_power_bin(
     standard_name='Fraction of counts',
     long_name='Spectrogram ratio histogram',
     validate=validated_spectrogram_sizing,
-    prefer_filtered=False,
+    hooks=register.UNFILTERED_HOOKS,
 )
 def spectrogram_ratio_histogram(
     x: Array, capture: specs.Capture, **kwargs: Any

@@ -127,6 +127,8 @@ def cellular_ssb_lag(
     return np.arange(offs, offs + params.lag_count) / spec.sample_rate
 
 
+_SSB_SYNC_HOOKS = dataclasses.replace(register.MINIMUM_HOOKS, compressible=False)
+
 _SSB_CORRELATION_COORDS = [
     cellular_cell_id2,
     cellular_ssb_start_time,
@@ -303,13 +305,11 @@ def choose_pss_sync_offsets(
     coord_factories=[],
     dtype='float32',
     caches=(_pss_correlator_cache, ssb_iq_cache, _pss_sync_cache),
-    store_compressed=False,
     standard_name='PSS synchronization delay',
     long_name='Cellular 5G PSS synchronization',
     units='s',
     validate=validated_5g_ssb_sync_params,
-    prefer_filtered=False,
-    prefer_aligned=False,
+    hooks=_SSB_SYNC_HOOKS,
 )
 def cellular_5g_pss_sync(
     x: Array, capture: specs.Capture, **kwargs: Any
@@ -343,12 +343,10 @@ def cellular_5g_pss_sync(
     coord_factories=_SSB_CORRELATION_COORDS,
     dtype='complex64',
     caches=(_pss_correlator_cache, ssb_iq_cache),
-    store_compressed=False,
     standard_name='PSS cross-covariance',
     long_name='Cellular 5G PSS correlation',
     validate=validated_5g_ssb_sync_params,
-    prefer_filtered=False,
-    prefer_aligned=False,
+    hooks=_SSB_SYNC_HOOKS,
 )
 def cellular_5g_pss_correlation(
     x: Array, capture: specs.Capture, **kwargs: Any
@@ -446,13 +444,11 @@ def choose_sss_sync_offsets(
     coord_factories=[],
     dtype='float32',
     caches=(_sss_correlator_cache, ssb_iq_cache, _sss_sync_cache),
-    store_compressed=False,
     standard_name='SSS synchronization delay',
     long_name='Cellular 5G SSS synchronization',
     units='s',
     validate=validated_5g_ssb_sync_params,
-    prefer_filtered=False,
-    prefer_aligned=False,
+    hooks=_SSB_SYNC_HOOKS,
 )
 def cellular_5g_sss_sync(
     x: Array, capture: specs.Capture, **kwargs: Any
@@ -486,12 +482,10 @@ def cellular_5g_sss_sync(
     coord_factories=_SSB_CORRELATION_COORDS,
     dtype='complex64',
     caches=(_sss_correlator_cache, ssb_iq_cache),
-    store_compressed=False,
     standard_name='SSS cross-covariance',
     long_name='Cellular 5G SSS correlation',
     validate=validated_5g_ssb_sync_params,
-    prefer_filtered=False,
-    prefer_aligned=False,
+    hooks=_SSB_SYNC_HOOKS,
 )
 def cellular_5g_sss_correlation(
     x: Array, capture: specs.Capture, **kwargs: Any
@@ -717,7 +711,7 @@ def ssb_spectrogram_tolerance(
     long_name='Cellular 5G SSB spectrogram',
     validate=validated_ssb_spectrogram_sizing,
     tolerance=ssb_spectrogram_tolerance,
-    prefer_filtered=False,
+    hooks=register.UNFILTERED_HOOKS,
 )
 def cellular_5g_ssb_spectrogram(
     x: Array, capture: specs.Capture, **kwargs: Any
@@ -1139,7 +1133,7 @@ def _max_cp_index(
     long_name='Cellular cyclic autocorrelation',
     units=sw.units.POWER,
     validate=validated_autocorrelation_lag_count,
-    prefer_aligned=False,
+    hooks=register.UNALIGNED_HOOKS,
 )
 def cellular_cyclic_autocorrelation(
     x: Array, capture: specs.Capture, **kwargs: Any
@@ -1524,7 +1518,7 @@ def validated_resource_grid_sizing(
     standard_name='Fraction of resource grid',
     long_name='Cellular resource power histogram',
     validate=validated_resource_grid_sizing,
-    prefer_filtered=False,
+    hooks=register.UNFILTERED_HOOKS,
 )
 def cellular_resource_power_histogram(
     x: Array, capture: specs.Capture, **kwargs: Any

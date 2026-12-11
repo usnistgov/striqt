@@ -193,7 +193,8 @@ def test_zarr_capture_sink_stores_a_rounded_noise_waveform_in_fewer_bytes(
     (unrounded,) = materialize(run_to_store(exact))
 
     spec = sweep.analysis.iq_waveform
-    assert sa.dataarrays.output_mantissa_bits(spec, dynamic_range_dB) == keepbits
+    policy = sa.measurements.waveforms.iq_waveform_mantissa_bits
+    assert policy(spec, dynamic_range_dB) == keepbits
     stored = sa.load(sweep.sink.path).iq_waveform.values
     np.testing.assert_array_equal(
         stored, sw.arrays.round_mantissa(unrounded.iq_waveform.values, keepbits)
