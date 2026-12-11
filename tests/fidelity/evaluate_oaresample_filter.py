@@ -416,7 +416,7 @@ def main() -> None:
         import cupy  # ty: ignore[unresolved-import]
 
         cp = cupy
-        sw.arrays.configure_cupy()
+        sw.tuning.configure_cupy()
         if args.plan_cache:
             cupy.fft.config.get_plan_cache().set_size(16)
         xp: Any = cp

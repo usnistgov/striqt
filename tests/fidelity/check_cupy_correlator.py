@@ -206,7 +206,7 @@ def main() -> int:
     import cupy  # ty: ignore[unresolved-import]
 
     cp = cupy
-    sw.arrays.configure_cupy()
+    sw.tuning.configure_cupy()
     device = cp.cuda.runtime.getDeviceProperties(0)['name'].decode()
     print(
         f'{platform.machine()} numpy {np.__version__} cupy {cp.__version__} '

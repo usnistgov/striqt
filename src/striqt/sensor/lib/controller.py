@@ -460,8 +460,19 @@ class Controller(Generic[SS, SP, SC, SA, PS, PC]):
             finally:
                 self.close()
         try:
-            if spec.array_backend == 'cupy':
-                sw.arrays.configure_cupy()
+            with sa.util.stage(
+                'tune compute',
+                log_level=sa.util.PERFORMANCE_INFO,
+                logger_suffix='sweep',
+            ):
+                tuning = sw.tuning.tune_compute(spec.array_backend)
+            util.log_record(
+                'source',
+                logging.DEBUG,
+                'process settings for compute applied',
+                cupy_configured=tuning.cupy_configured,
+                freed_heap_retained=tuning.freed_heap_retained,
+            )
             util.propagate_thread_interrupts()
             self.backend.setup(rx_ports=config.init_rx_ports)
             lookup._set_ready(spec, True)

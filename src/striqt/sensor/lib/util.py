@@ -4,7 +4,6 @@ import contextlib
 import datetime
 import functools
 import logging
-import os
 import sys
 import threading
 import time
@@ -348,65 +347,6 @@ def log_record(name_suffix: str, level: int, msg: str, **fields: Any) -> None:
     extra = dict(logger.extra) if isinstance(logger.extra, dict) else {}
     extra.update(fields)
     logger.logger.log(level, msg, extra=extra)
-
-
-_MALLOC_ENVIRONMENT = (
-    'MALLOC_MMAP_MAX_',
-    'MALLOC_TRIM_THRESHOLD_',
-    'MALLOC_TOP_PAD_',
-    'GLIBC_TUNABLES',
-)
-
-# the (parameter, value) arguments for 3 `mallopt` calls. glibc defines the parameter
-# constants in malloc/malloc.h:
-# - M_MMAP_MAX (-4) set to 0: allocation with mmap is disabled
-# - M_TRIM_THRESHOLD (-1) set to -1: the heap is not trimmed
-# - M_TOP_PAD (-2) set to 1 << 28: each growth of the heap requests 256 MiB of extra
-#   memory
-_MALLOPT_SETTINGS = ((-4, 0), (-1, -1), (-2, 1 << 28))
-
-
-@functools.cache
-def retain_freed_heap() -> bool:
-    """set the glibc allocator of the process to keep freed memory in the heap.
-
-    The call sets 3 `mallopt` parameters: allocation with `mmap` is disabled, the heap
-    is not trimmed, and each growth of the heap requests 256 MiB of extra memory. An
-    allocation after the call reuses the pages of freed memory, so the resident set
-    of the process does not shrink. The parameters are global to the process and are
-    not restored. The parameters are set at the first call in a process. A later call
-    returns the value of the first call without a call to `mallopt`.
-
-    `mallopt` is not called when the platform is not Linux, when the C library is not
-    glibc, or when the environment has one of the variables ``MALLOC_MMAP_MAX_``,
-    ``MALLOC_TRIM_THRESHOLD_``, ``MALLOC_TOP_PAD_``, and ``GLIBC_TUNABLES``.
-
-    Logs on ``striqt.source`` at DEBUG when the parameters are set.
-
-    Returns:
-        True when `mallopt` accepted the 3 parameters, and False otherwise
-    """
-    if not sys.platform.startswith('linux'):
-        return False
-    if any(name in os.environ for name in _MALLOC_ENVIRONMENT):
-        return False
-
-    import ctypes
-
-    libc = ctypes.CDLL(None)
-    if not hasattr(libc, 'gnu_get_libc_version') or not hasattr(libc, 'mallopt'):
-        return False
-
-    libc.mallopt.argtypes = (ctypes.c_int, ctypes.c_int)
-    libc.mallopt.restype = ctypes.c_int
-    accepted = [libc.mallopt(param, value) == 1 for param, value in _MALLOPT_SETTINGS]
-    if all(accepted):
-        log_record(
-            'source',
-            logging.DEBUG,
-            'glibc allocator set to keep freed memory in the heap',
-        )
-    return all(accepted)
 
 
 @contextlib.contextmanager

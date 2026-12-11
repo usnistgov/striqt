@@ -98,6 +98,23 @@ def test_close_is_idempotent():
     assert closes == [1]
 
 
+def test_open_tunes_the_compute_once_for_the_array_backend_of_the_source(
+    isolated_lookup, monkeypatch
+):
+    calls = []
+
+    def tune_compute(array_backend):
+        calls.append(array_backend)
+        return sw.tuning.ComputeTuning(cupy_configured=False, freed_heap_retained=False)
+
+    monkeypatch.setattr(sw.tuning, 'tune_compute', tune_compute)
+
+    with TONE.from_source_spec(SOURCE):
+        pass
+
+    assert calls == [SOURCE.array_backend]
+
+
 def test_repeated_close_of_a_stale_controller_keeps_the_live_one_open():
     stale = TONE.from_source_spec(SOURCE)
     stale.close()

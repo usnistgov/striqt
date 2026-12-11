@@ -776,36 +776,6 @@ def sync_if_cupy(x: Array):
         stream.synchronize()
 
 
-@functools.cache
-def configure_cupy() -> None:
-    """set the cupy FFT plan cache size to 0 and disable the pinned-memory pool.
-
-    Both settings are global to the process: the cuFFT plan cache of the current
-    device holds no plans, and each pinned host allocation is made by the CUDA driver
-    rather than reused from a pool. The settings are applied once per process; later
-    calls, and any call without cupy installed, return with no effect.
-    """
-    if cp is not None:
-        from cupy import fft  # ty: ignore[import-not-found]
-
-        # the FFT plan cache allocates large buffers that striqt does not reuse
-        fft.config.get_plan_cache().set_size(0)
-        cp.cuda.set_pinned_memory_allocator(None)
-
-
-@util.lru_cache()
-def set_cuda_mem_limit(fraction=0.75):
-    if cp is None:
-        return
-
-    cp.get_default_memory_pool().set_limit(fraction=fraction)
-
-    # Alternative: select an absolute amount of memory
-    #
-    # import psutil
-    # available = psutil.virtual_memory().available
-
-
 def is_cupy_array(x: object) -> TypeIsCupy:
     """return whether `x` is a `cupy.ndarray`, without importing cupy.
 

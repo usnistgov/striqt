@@ -144,23 +144,26 @@ ANALYSIS = {
 def select_backend(name: str) -> tuple[ModuleType, str]:
     """return the array namespace and the device name selected by `name`.
 
-    The banner line of `print_banner` is printed.
+    For ``'cupy'``, the module global `cp` is set to cupy. For ``'cupy'``,
+    `striqt.waveform.tuning.configure_cupy` is also called. `print_banner` prints one
+    line for the selection.
 
     Args:
-        name: ``'cupy'`` imports cupy, configures it through
-            `striqt.waveform.arrays.configure_cupy`, and sets the module `cp`;
-            ``'numpy'`` leaves `cp` None
+        name: ``'cupy'`` or ``'numpy'``, the name of the returned array namespace
 
     Returns:
         the array namespace (`cupy` or `numpy`) and the CUDA device name, ``'none'``
         on numpy
+
+    Raises:
+        ValueError: when `name` is neither ``'cupy'`` nor ``'numpy'``
     """
     global cp
     if name == 'cupy':
         import cupy  # ty: ignore[import-not-found]
 
         cp = cupy
-        sw.arrays.configure_cupy()
+        sw.tuning.configure_cupy()
         xp: ModuleType = cupy
         device = cp.cuda.runtime.getDeviceProperties(0)['name'].decode()
     elif name == 'numpy':

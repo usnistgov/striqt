@@ -6,7 +6,7 @@ from __future__ import annotations
 
 import numpy as np
 import pytest
-from conftest import _cupy, as_xp, float_arrays, gaussian_iq, shaped_arrays
+from conftest import as_xp, float_arrays, gaussian_iq, shaped_arrays
 from hypothesis import example, given, settings, strategies as st
 from hypothesis.extra.numpy import array_shapes
 from numeric_checks import assert_close, blocks, dtype_id, to_numpy
@@ -482,14 +482,6 @@ class TestConvertNpToXp:
 
 
 class TestCupyHelpers:
-    @pytest.mark.skipif(
-        _cupy is not None,
-        reason='with a device, set_cuda_mem_limit(1.0) caps the pool for the session',
-    )
-    def test_memory_helpers_run_without_a_device(self):
-        assert arrays.configure_cupy() is None
-        assert arrays.set_cuda_mem_limit(fraction=1.0) is None
-
     def test_pinned_copy_round_trips(self, cupy_available):
         import cupyx
 
