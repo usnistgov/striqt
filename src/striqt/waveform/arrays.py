@@ -11,6 +11,7 @@ from .lib.arrays import (
     is_cupy_array,
     isroundmod,
     mean_atol,
+    nonnegative_quantile,
     pinned_array_as_cupy,
     round_mantissa,
     unit_roundoff,

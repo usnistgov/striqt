@@ -199,11 +199,78 @@ class TestBinnedMean:
         interior = np.sort(x.reshape(nbins, count), axis=1)[:, 1:-1]
         assert_close(result, interior.mean(axis=1), atol=arrays.mean_atol(x, count))
 
-    def test_nan_samples_are_ignored(self):
-        x = np.arange(8, dtype=np.float64)
-        x[0] = np.nan
-        result = arrays.binned_mean(x, 4, fft=False)
-        assert_array_equal(result, [2.0, 5.5])
+    @pytest.mark.filterwarnings('ignore:Mean of empty slice')
+    @pytest.mark.parametrize('dtype', ['float32', 'float64'])
+    def test_nan_samples_are_ignored(self, xp, dtype):
+        x = np.arange(24, dtype=dtype).reshape(2, 12)
+        x[0, 0] = np.nan
+        x[1, 4:8] = np.nan
+
+        result = to_numpy(arrays.binned_mean(as_xp(xp, x), 4, axis=1, fft=False))
+
+        assert result.dtype == np.dtype(dtype)
+        assert_array_equal(result, [[2.0, 5.5, 9.5], [13.5, np.nan, 21.5]])
+
+    def test_blocks_before_the_last_axis_match_the_last_axis(self, xp):
+        x = gaussian_iq((12, 5), dtype=np.float32)
+
+        first = to_numpy(arrays.binned_mean(as_xp(xp, x), 4, axis=0, fft=False))
+        last = to_numpy(
+            arrays.binned_mean(
+                as_xp(xp, np.ascontiguousarray(x.T)), 4, axis=1, fft=False
+            )
+        )
+
+        assert_close(first, last.T, atol=arrays.mean_atol(x, 4))
+
+
+class TestNonnegativeQuantile:
+    Q = (0.0, 0.5, 0.9, 0.95, 0.99, 1.0)
+
+    @pytest.mark.parametrize('axis', [0, 1, 2, -1])
+    def test_quantiles_equal_the_numpy_quantiles_of_the_squared_draws(self, xp, axis):
+        x = gaussian_iq((3, 257, 5), dtype=np.float32) ** 2
+
+        result = arrays.nonnegative_quantile(as_xp(xp, x), self.Q, axis=axis)
+
+        ref = np.quantile(x.astype('float64'), self.Q, axis=axis)
+        assert result.dtype == xp.float32
+        assert result.shape == ref.shape
+        assert_close(result, ref, atol=2 * float(np.finfo('float32').eps) * x.max())
+
+    def test_equal_values_and_zeros_give_those_values(self, xp):
+        x = np.zeros((2, 9), dtype=np.float32)
+        x[1] = 3.5
+
+        result = to_numpy(
+            arrays.nonnegative_quantile(as_xp(xp, x), [0.25, 0.75], axis=1)
+        )
+
+        assert_array_equal(result, [[0.0, 3.5], [0.0, 3.5]])
+
+    def test_a_single_element_axis_returns_the_element(self, xp):
+        x = np.array([[1.0], [4.0]], dtype=np.float32)
+
+        result = to_numpy(
+            arrays.nonnegative_quantile(as_xp(xp, x), [0.0, 0.3, 1.0], axis=1)
+        )
+
+        assert_array_equal(result, [[1.0, 4.0]] * 3)
+
+    def test_no_quantiles_returns_an_empty_leading_axis(self, xp):
+        x = as_xp(xp, np.ones((2, 9, 3), dtype=np.float32))
+
+        result = arrays.nonnegative_quantile(x, [], axis=1)
+
+        assert result.shape == (0, 2, 3)
+
+    def test_a_float64_input_keeps_its_dtype(self, xp):
+        x = gaussian_iq((4, 33), dtype=np.float64) ** 2
+
+        result = arrays.nonnegative_quantile(as_xp(xp, x), [0.5], axis=1)
+
+        assert result.dtype == xp.float64
+        assert_close(result, np.quantile(x, [0.5], axis=1), rtol=1e-12)
 
 
 class TestSlidingWindowView:

@@ -3,7 +3,7 @@ from __future__ import annotations as __
 import functools
 import itertools
 import math
-from collections.abc import Generator
+from collections.abc import Generator, Sequence
 from typing import TYPE_CHECKING, Any, Callable, TypeVar, cast
 
 import array_api_compat
@@ -264,9 +264,99 @@ def binned_mean(
     if reject_extrema:
         x = xp.sort(x, axis=stat_axis)
         x = axis_slice(x, 1, -1, axis=stat_axis)
-    ret = xp.nanmean(x, axis=stat_axis)
 
-    return ret
+    blocks_last = stat_axis in (-1, x.ndim - 1)
+    if (
+        is_cupy_array(x)
+        and blocks_last
+        and x.flags.c_contiguous
+        and x.dtype.kind == 'f'
+    ):
+        # `_block_nanmean_kernel` takes 16 ms and `nanmean` takes 35 ms, for a 149 MB
+        # spectrogram in blocks of 24 on a Tegra X2 with cupy 12.3.0
+        ret = xp.empty(x.shape[:-1], dtype=x.dtype)
+        _block_nanmean_kernel()(x, np.int32(x.shape[-1]), ret)
+        return ret
+
+    return xp.nanmean(x, axis=stat_axis)
+
+
+@functools.cache
+def _block_nanmean_kernel() -> cupy.ElementwiseKernel:
+    """return the cupy kernel for the mean of each block along the last axis.
+
+    The kernel is called as ``kernel(x, n, out)`` with a C-contiguous `x` of blocks
+    of `n` elements along the last axis, and `out` with the shape of `x` without the
+    last axis. A NaN element is excluded from the mean of its block. A block of only
+    NaN elements has a mean of NaN.
+    """
+    assert cp is not None
+    return cp.ElementwiseKernel(
+        'raw T x, int32 n',
+        'T y',
+        """
+        T s = 0;
+        int c = 0;
+        for (int j = 0; j < n; j++) {
+            T v = x[i * n + j];
+            if (!isnan(v)) {
+                s += v;
+                c++;
+            }
+        }
+        y = s / (T)c;
+        """,
+        'striqt_block_nanmean',
+    )
+
+
+def nonnegative_quantile(x: Array, q: Sequence[float], *, axis: int) -> Array:
+    """return the quantiles `q` of `x` along `axis`, for `x` without a negative or a
+    NaN element.
+
+    The quantiles are interpolated linearly between the 2 nearest order statistics,
+    as the default method of `numpy.quantile` does. A negative zero in `x` counts as
+    a negative element.
+
+    Args:
+        x: the array of values that are not negative and not NaN
+        q: the quantiles, each in [0, 1]
+        axis: the axis of `x` over which the quantiles are computed
+
+    Returns:
+        an array with the quantiles along axis 0, followed by the axes of `x` other
+        than `axis`, in the dtype and the array namespace of `x`
+    """
+    xp = array_namespace(x)
+    if not is_cupy_array(x) or x.dtype != xp.float32 or len(q) == 0:
+        q_array = xp.asarray(q, dtype='float64')
+        return xp.quantile(x, q_array, axis=axis).astype(x.dtype, copy=False)
+
+    # `cupy.quantile` sorts an array of more than 1 dimension by comparison of
+    # (row, value) pairs, while thrust sorts a 1-D array of uint64 with a radix
+    # sort. Each uint64 key has the row in the high word and the float32 bits of the
+    # value in the low word. The float32 bits of 2 values that are not negative have
+    # the order of the values, so the sorted keys are ordered by row and then by
+    # value. The uint64 sort takes 24 ms and `cupy.quantile` takes 57 ms, for a
+    # (2, 2799, 277) spectrogram on a Tegra X2 with cupy 12.3.0.
+    rows_last = xp.ascontiguousarray(xp.moveaxis(x, axis, -1))
+    n = rows_last.shape[-1]
+    row_count = rows_last.size // n
+    keys = rows_last.reshape(row_count, n).view(xp.uint32).astype(xp.uint64)
+    keys |= (xp.arange(row_count, dtype=xp.uint64) << xp.uint64(32))[:, None]
+    flat = keys.ravel()
+    flat.sort()
+    low_words = (flat & xp.uint64(0xFFFFFFFF)).astype(xp.uint32)
+    ordered = low_words.view(xp.float32).reshape(rows_last.shape)
+
+    position = xp.asarray(q, dtype='float64') * (n - 1)
+    below = xp.floor(position).astype('int64')
+    above = xp.minimum(below + 1, n - 1)
+    weight = position - below
+    lower = xp.moveaxis(ordered[..., below], -1, 0).astype('float64')
+    upper = xp.moveaxis(ordered[..., above], -1, 0).astype('float64')
+    weight = weight.reshape((-1,) + (1,) * (lower.ndim - 1))
+    return (lower + (upper - lower) * weight).astype(x.dtype)
 
 
 @util.lru_cache()
