@@ -108,9 +108,9 @@ def analyze(
     measurement in the adjusted analysis, and an analysis group in `signal_trigger`
     selects the 1 measurement spec in that group. When set,
     ``options.select_analysis`` receives the capture and the adjusted analysis and
-    returns the analysis to evaluate. The input of a measurement registered with
-    `prefer_aligned` is aligned by the signal trigger whether or not the returned
-    analysis enables the trigger measurement.
+    returns the analysis to evaluate. The signal trigger aligns the input of each
+    measurement for which `MeasurementHooks.prefer_aligned` is True, whether or not
+    the returned analysis enables the trigger measurement.
 
     `iq.x` is overwritten during resampling unless
     ``options.sweep_spec.options.reuse_iq`` is set. cupy arrays in `iq.extra_data`
@@ -123,8 +123,8 @@ def analyze(
     - ``'delayed'`` selects a `DelayedDataset`;
     - True selects an `xr.Dataset`.
 
-    In the `DelayedDataset` and the `xr.Dataset`, the capture fields and acquisition
-    info are coordinates and the entries of `iq.extra_data` are variables.
+    The `DelayedDataset` and the `xr.Dataset` have the capture fields and the
+    acquisition info as coordinates, and the entries of `iq.extra_data` as variables.
 
     Returns:
         a dict of `DelayedDataArray` keyed by measurement name, a `DelayedDataset`,

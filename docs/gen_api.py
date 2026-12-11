@@ -140,7 +140,8 @@ PAGES: tuple[Page, ...] = (
             Group(
                 None,
                 'Decorators that register measurements, coordinate factories, and '
-                'signal triggers, for the built-in measurements and for extensions.',
+                'signal triggers, and the hooks that a measurement registers, for the '
+                'built-in measurements and for extensions.',
             ),
         ),
     ),

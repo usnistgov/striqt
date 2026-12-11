@@ -59,7 +59,7 @@ Four packages under `src/striqt/`, stacked bottom-up: `striqt.waveform` → `str
 
 The architecture guide is in `docs/agents/`, written primarily for ingest by coding agents. Read the page for an area before changing code in that area:
 
-- `docs/agents/architecture.md`: package layout and the re-export shims, spec structs as the YAML/JSON/zarr schema, and the measurement registry (caches, `prefer_filtered`/`prefer_aligned`, signal triggers, the `BuiltinAnalyses` group).
+- `docs/agents/architecture.md`: package layout and the re-export shims, spec structs as the YAML/JSON/zarr schema, and the measurement registry (caches, `MeasurementHooks`, signal triggers, the `BuiltinAnalyses` group).
 - `docs/agents/waveform_numerics.md`: numpy/cupy dispatch, the Fourier package, STFT layout, resampling, the window cache, and the OFDM and 5G NR synchronization models.
 - `docs/agents/sensor.md`: sensor bindings, actions and runners (sweep, Y-factor calibration, cellular sweep), extensions and the downstream project, sweep execution and the per-capture signal path, and logging and concurrency.
 

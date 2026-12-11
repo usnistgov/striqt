@@ -418,19 +418,24 @@ the captures, and each capture is written from position 0 with fill (NaN for a f
 complex dtype) in the tail. `sweep_template` raises `ValueError` when 2 measurements
 share such a dimension at different lengths. `analysis/lib/io.py:allocate_store` writes
 the metadata and resizes the arrays. A variable is stored without compression unless the
-measurement is registered with `store_compressed`. `compute/datasets.py:rounded_output_encoding`
-replaces that rule for a measurement with a rounded output (`iq_waveform` with a
+hooks registered with the measurement are `compressible`. `compute/datasets.py:rounded_output_encoding`
+replaces that rule for a measurement with a rounded output (a measurement for which
+`hooks.rounds_output(spec)` returns True, which is `iq_waveform` with a
 `resolution_margin` that is not None, from a source for which
 `specs.structs.has_dynamic_range` is True): `sweep_template` returns the Blosc zstd
 bit-shuffle encoding of `io.bitshuffle_encoding` for the variable, so the cleared
 mantissa bits are not stored. The encoding is decided from `sweep.analysis`, without the
 analysis adjustments of a capture, and is the same for every capture of the sweep.
+`sa.dump` writes a dataset after the acquisition, so the encoding builders in
+`analysis/lib/io.py` select the same bit-shuffle encoding for a variable with a
+`mantissa_bits` attr.
 
 The number of mantissa bits kept in a rounded output follows the dynamic range (dB) of
 each acquisition, which is the ratio of the largest sample power to the noise power in
 the capture bandwidth (`analysis_bandwidth` when finite, otherwise `sample_rate`).
-`sa.dataarrays.output_mantissa_bits` returns the smallest bit count with a rounding SNR
-(at least `6.02 * count + 10.79` dB) that exceeds the dynamic range by `resolution_margin`.
+`measurements/waveforms.py:iq_waveform_mantissa_bits`, called by
+`IQWaveformHooks.output`, returns the smallest bit count with a rounding SNR (at
+least `6.02 * count + 10.79` dB) that exceeds the dynamic range by `resolution_margin`.
 `specs.structs.capture_dynamic_range` returns the dynamic range by the first of 4 rules
 that applies:
 
@@ -526,15 +531,15 @@ stages, in order:
 3. Low-pass to `analysis_bandwidth`: the response on the STFT bins inside
    `_oaresample`, or the 4001-tap FIR when `STRIQT_USE_OARESAMPLE=0` or the capture
    is not resampled, with the same band edges (`FIR_TRANSITION_BW` centered on half
-   the bandwidth). The FIR runs only for a measurement registered
-   `prefer_filtered=True` on a finite bandwidth; `_oaresample` filters the resampled
+   the bandwidth). The FIR runs only for a measurement registered with
+   hooks that have `prefer_filtered=True`, on a finite bandwidth; `_oaresample` filters the resampled
    waveform for every measurement.
 4. Trim to `duration`.
-5. Run the `signal_trigger` and shift. This stage runs for a measurement registered
-   `prefer_aligned=True` when a trigger is set. The trigger measurement receives the
-   `AcquiredIQ`, and the registry selects the input of the trigger with the
-   preferences registered on the trigger. A trigger registered `prefer_aligned=True`
-   is rejected at import.
+5. Run the `signal_trigger` and shift. This stage runs for a measurement registered with
+   hooks that have `prefer_aligned=True`, when a trigger is set. The trigger
+   measurement receives the `AcquiredIQ`, and the registry selects the input of the
+   trigger with the hooks registered on the trigger. A trigger registered with hooks
+   that have `prefer_aligned=True` is rejected at import.
 
 `compute/analyze.py:analyze` installs the trigger and `overwrite_x` with
 `attach_corrections`, evaluates the measurements, and packs a `DelayedDataset`.

@@ -398,8 +398,6 @@ def zero_row_template() -> xr.Dataset:
     """return a dataset of 2 registered measurements on a fixed coordinate `x` and a
     datetime `start_time` coordinate, with 0 rows along `capture`.
 
-    `channel_power_time_series` is registered with `store_compressed=True` and
-    `iq_waveform` with `store_compressed=False`.
     """
     return xr.Dataset(
         {
@@ -546,6 +544,49 @@ def test_bitshuffle_encoding_selects_blosc_zstd_with_a_bit_shuffle(tmp_path):
         1,
         shuffle,
     )
+    store.close()
+
+
+def blosc_settings(codec):
+    """return the ``(cname, clevel, shuffle)`` of a Blosc codec, with `shuffle` one of
+    ``'shuffle'`` and ``'bitshuffle'``."""
+    if ZARR_MAJOR < 3:
+        import numcodecs
+
+        shuffles = {
+            numcodecs.Blosc.SHUFFLE: 'shuffle',
+            numcodecs.Blosc.BITSHUFFLE: 'bitshuffle',
+        }
+        return (codec.cname, codec.clevel, shuffles[codec.shuffle])
+    names = [getattr(v, 'name', v) for v in (codec.cname, codec.shuffle)]
+    return (names[0], codec.clevel, names[1])
+
+
+@pytest.mark.parametrize('compression', [True, False])
+def test_dump_bit_shuffles_a_variable_with_a_mantissa_bits_attr(tmp_path, compression):
+    """`sa.dump` selects the bit-shuffle codec for a variable with a `mantissa_bits`
+    attr only when `compression` is True."""
+    values = np.zeros((1, 4), 'complex64')
+    data = xr.Dataset(
+        {
+            'rounded': (('capture', 'x'), values, {'mantissa_bits': 14}),
+            'iq_waveform': (('capture', 'x'), values),
+        },
+        coords={'x': ('x', np.arange(4.0))},
+    ).rename({'rounded': 'channel_power_time_series'})
+    store = sa.lib.io.open_store(tmp_path / 'store.zarr', mode='w')
+
+    sa.dump(store, data, compression=compression)
+
+    def stored_codec(name):
+        return codec_of(zarr.open_array(store=store, path=name, mode='r'))
+
+    rounded = stored_codec('channel_power_time_series')
+    if compression:
+        assert blosc_settings(rounded) == ('zstd', 1, 'bitshuffle')
+    else:
+        assert rounded is None
+    assert stored_codec('iq_waveform') is None
     store.close()
 
 
