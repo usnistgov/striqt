@@ -285,19 +285,28 @@ Four registry features matter when reading a measurement module.
   with `as_xarray=False`. The sensor uses the returned lags to align captures when a
   source spec sets `signal_trigger:` (`cellular_5g_pss_sync`,
   `cellular_5g_sss_sync`).
-- **Radio context (`specs.RadioContext`).** `RadioContext` is a struct with 2 optional
-  fields, `center_frequency` and `trigger_strobe`, where None states that the setting
-  is not known. A measurement that depends on the radio settings composes
-  `RadioContext` into its spec as a part (see "Composed measurement specs"), so the
-  spec has both fields. `specs.helpers.has_radio_context(spec_type)` tests for the
-  fields, because a composed struct is not a subclass of its parts, and
-  `specs.helpers.set_radio_context(spec, context)` sets each field that the spec
-  leaves at None. The sensor builds the context from the source spec and the capture
-  (see "Sweep execution" in `sensor.md`). The validator, the coordinate factories,
-  the caches, and the measurement function all read the value from the spec, because
-  the first 3 run without an `AcquiredIQ`. A caller outside the sensor passes the
-  value as a keyword. The PSS and SSS correlation and sync specs compose
-  `RadioContext`, and `center_frequency` selects the candidate count of the SSB
-  case. Every function of `(capture, spec)` receives the `specs.Capture` projection
-  of the capture, which has the fields `duration`, `sample_rate`, and
+- **Radio context (`specs.RadioContext`, `radio_context=`).** `RadioContext` is a
+  struct with 2 optional fields, `center_frequency` and `trigger_strobe`, where None
+  states that the setting is not known. A registered function takes the context only
+  when its registration sets `radio_context=True`:
+  - `register.coordinates(..., radio_context=True)`: the factory is called as
+    `func(capture, spec, radio)`.
+  - `register.measurement(..., radio_context=True)`: the function is called as
+    `func(x, capture, radio, **kwargs)` and `validate` as
+    `validate(capture, spec, radio)`.
+
+  Every measurement wrapper takes `radio=` (None selects a context with both fields
+  None), `EvaluationOptions.radio` is the context that `analyze_by_spec` passes to
+  each wrapper, and `DelayedDataArray.radio` keeps the context for the coordinate
+  factories that run in the sink thread. `register.call_coord_factory`,
+  `dataarrays.measurement_coords`, `dataarrays.measurement_shape`,
+  `register.validate_group`, and the 2 methods of `Trigger` take the context and
+  pass it only to a function registered with the flag. The sensor builds the context
+  from the source spec and the capture (see "Sweep execution" in `sensor.md`). The
+  3 SSB coordinates, the SSB validator, and the PSS and SSS correlation and sync
+  measurements register with the flag, and `center_frequency` selects the candidate
+  count of the SSB case in `sync_params`. A function cached with
+  `lru_cache_on_converted` takes the context as a positional argument, which the
+  cache hashes. Every function of `(capture, spec)` receives the `specs.Capture`
+  projection of the capture, which has the fields `duration`, `sample_rate`, and
   `analysis_bandwidth`.

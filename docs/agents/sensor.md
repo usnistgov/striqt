@@ -258,7 +258,6 @@ construction. A loop over `center_frequency` is rejected by
 
 Known gap: a struct-form `signal_trigger` holds its own measurement spec, which
 `adjust_analysis` does not reach, so the trigger spec receives no channel parameters.
-`get_trigger_from_spec` sets the radio context of that spec for each capture.
 The spec must state `frequency_offset` and `symbol_indexes` in the struct, and one
 struct applies to every channel of the sweep.
 
@@ -298,19 +297,18 @@ keys `action_spec` (the spec passed in), `sweep_spec` (the built sweep), `runner
 `callbacks`.
 
 The analysis of one capture is `specs.sequencing.bind_analysis(sweep.analysis,
-capture, sweep.source)`, in 2 steps. `adjust_analysis` sets each key of
-`capture.adjust_analysis` on the measurement specs with a field of that name. Then
-`set_radio_context` sets the `sa.specs.RadioContext` fields that a measurement spec
-leaves at None from `source.radio_context(capture)`. `Source.radio_context` returns
-`trigger_strobe`; `SoapySource` adds the `center_frequency` of a `SoapyCapture`, and
-`ZarrIQSource` adds its own `center_frequency` field. A source spec for another
-capture type overrides the method. The context is a function of the 2 specs, because
-sweep validation and the sink allocation run before the source is open: the center
-frequency that `TDMSSource` and `MATSource` read from the file at acquisition is not
-in the context. The capture is an expanded capture, after the loops and the
-`adjust_captures` block, so no action converts these fields. Sweep validation, the
-sink allocation, the buffer bound, the controller, and `compute.analyze` all call
-`bind_analysis`.
+capture)`, which sets each key of `capture.adjust_analysis` on the measurement specs
+with a field of that name. The radio context of one capture is
+`source.radio_context(capture)`, a `sa.specs.RadioContext`. `Source.radio_context`
+returns `trigger_strobe`; `SoapySource` adds the `center_frequency` of a
+`SoapyCapture`, and `ZarrIQSource` adds its own `center_frequency` field. A source
+spec for another capture type overrides the method. The context is a function of the
+2 specs, because sweep validation and the sink allocation run before the source is
+open: the center frequency that `TDMSSource` and `MATSource` read from the file at
+acquisition is not in the context. Sweep validation, the sink grids,
+`corrections.py` (the trigger call and its largest lag), and `compute.analyze` (as
+`EvaluationOptions.radio`) pass the context to `striqt.analysis`. The capture is an
+expanded capture, after the loops and the `adjust_captures` block.
 
 A front end registers hooks for one run through `ConnectionManager.set_callbacks`
 before entry, as a `SweepCallbacks` bundle or as keywords (`**SweepCallbacksKws`), each
