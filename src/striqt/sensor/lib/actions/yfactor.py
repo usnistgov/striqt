@@ -262,9 +262,8 @@ def build_calibration_sweep(
 ) -> specs.Sweep[SS, SP, SC, SA]:
     """return the `Sweep` derived from a `ManualYFactorCalibration`.
 
-    Each field declared by both the class of `spec` and the `sweep_cls` of that class
-    is copied from `spec`, other than `sink`, `analysis`, and `mock_source`. The sink
-    is `spec.sink` converted by `ZarrSink.from_spec`, and the analysis is the return
+    The `Sweep` is the `derive_sweep` of `spec` with 3 fields replaced. The sink is
+    `spec.sink` converted by `ZarrSink.from_spec`, and the analysis is the return
     value of `calibration_analysis`. The options are `reuse_iq`, `loop_only_nyquist`,
     and `skip_warmup`, each set to True.
 
@@ -276,18 +275,8 @@ def build_calibration_sweep(
         SpecValidationError: if `calibration_analysis` rejects `spec`, or if the
             `__post_init__` of the `sweep_cls` rejects the derived sweep
     """
-    sweep_cls = type(spec).sweep_cls
-    if sweep_cls is None:
-        raise TypeError('the calibration spec is not bound to a sensor')
-
-    shared = set(type(spec).__struct_fields__) & set(sweep_cls.__struct_fields__)
-    copied = {
-        name: getattr(spec, name)
-        for name in shared - {'sink', 'analysis', 'mock_source'}
-    }
-
-    return sweep_cls(
-        **copied,
+    return core.derive_sweep(
+        spec,
         sink=specs.ZarrSink.from_spec(spec.sink),
         analysis=calibration_analysis(spec),
         # reuse_iq shares one acquisition across the analysis_bandwidth points of a

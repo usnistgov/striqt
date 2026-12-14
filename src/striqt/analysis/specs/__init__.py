@@ -3,7 +3,7 @@
 from .structs import *
 
 # isort: split
-from . import doc, helpers, types
+from . import cellular, doc, helpers, types
 from .helpers import frozendict
 from .types import Meta
 

@@ -137,9 +137,15 @@ exposes:
 - `iterate(resources)`: runs the action and invokes the `on_analyzed` and `on_sink_cached`
   callbacks of `resources['callbacks']`.
 
-Nothing is inherited between runners. Each runner calls `iterate_captures`, the pipeline
-described under Sweep execution below, with the per-capture `extra_data=`
-hook and a shared `indexer=`.
+A runner of an action that runs the derived `Sweep` unchanged subclasses `SweepRunner`
+and overrides only `sweep` (`Cellular5GNRSweepRunner`). Any other runner inherits
+nothing and calls `iterate_captures`, the pipeline described under Sweep execution
+below, with the per-capture `extra_data=` hook and a shared `indexer=`.
+
+A function that derives a `Sweep` calls `core.derive_sweep(spec, **overrides)`, which
+copies each field declared by both the class of the spec and its `sweep_cls`, other
+than the fields named in `overrides` (`build_calibration_sweep`,
+`build_cellular_sweep`).
 
 `ActionSpec.check_schema(schema)` is a classmethod hook that `bind_sensor` calls, so an
 action can reject spec types at bind time. The calibration requires
@@ -214,41 +220,46 @@ channel by `center_frequency`. `check_schema` requires the capture type to have 
 field. The root `cell_channels` table maps a label to a `CellChannel`:
 `channel_bandwidth`, `subcarrier_spacing` (30 kHz only), `ssb_frequency_offset`, the
 guard bands, the TDD pattern, and `min_sample_rate`. The `analysis` is a
-`Cellular5GNRAnalysis` of optional blocks named for the measurements that the blocks
-enable. Each block declares only the free parameters.
+`Cellular5GNRAnalysis` (`analysis/specs/structs.py`) with one optional field per
+measurement. The value of a field is the settings part of the measurement spec with
+the same name, so the value has only the parameters that the channel does not set
+(see "Composed measurement specs" in `architecture.md`).
 
-Each block is declared with `@subset_of(<measurement spec>, without=..., optional=...)`
-(`analysis/specs/helpers.py`). The decorator verifies at class creation that the kept
-fields match the measurement spec in type and default, and records the relation for
-`spec_subset`. `actions/cellular.py` gives the derivations of the omitted parameters in 3
-tables:
+The action is 3 conversions:
 
-- `FIXED`: parameters that the subcarrier spacing fixes.
-- `DEFAULTED`: parameters that stay exposed as `Optional` and take the derived value
-  when None.
-- `PER_CAPTURE`: parameters written into the `adjust_analysis` of each capture from the
-  channel of that capture.
-
-An omitted parameter in none of the tables stays at the measurement default.
-`check_block_fields` verifies at import that the tables agree with the declaration of
-each block.
+1. **Settings and channel to analysis group.** `sa.specs.cellular.cellular_analyses`
+   (`analysis/specs/cellular.py`) constructs the base part of each enabled measurement
+   from the subcarrier spacing and the channel parameters, and merges the base part
+   with the settings part through `to_dict` and `from_dict`: SCS/2 resolution with the
+   13/28 and 15/28 OFDM grid, 1 resource block and 1 subcarrier integration bandwidths,
+   a 10 ms cyclic period, and a 1 symbol detector period. `channel_analysis`
+   (`actions/cellular.py`) passes the `CellChannel` fields as keyword arguments, and
+   converts the result to the analysis group of the binding with `from_spec`. That
+   call is the only place where a `CellChannel` field name maps to a measurement
+   field name.
+2. **Group pair to capture adjustments.** The analysis of the derived `Sweep` is the
+   `channel_analysis` at the channel of the first capture. For each capture,
+   `sequencing.analysis_adjustments` returns the `adjust_analysis` mapping that
+   changes the analysis of the sweep into the `channel_analysis` at the channel of
+   that capture, and raises when a mapping keyed by field name cannot. A capture at
+   the channel of the first capture has an empty mapping. A key that the spec sets in
+   the `adjust_analysis` of a capture is set to the value in the spec.
+3. **Spec to `Sweep`.** `resolve_capture` sets `sample_rate` from
+   `striqt.waveform.comms_5gnr.nr_sample_rate` (the smallest multiple of 896·SCS at or
+   above the channel bandwidth plus the FIR transition band; the 3GPP TS 38.104 table
+   in `phy_3gpp.py` validates the bandwidth) and `analysis_bandwidth` to the channel
+   bandwidth. `core.derive_sweep` copies the remaining fields, including the loops.
 
 `build_cellular_sweep` is cached and runs when the runner's `sweep` is read at spec
-construction. The function resolves each capture against the table:
+construction. A loop over `center_frequency` is rejected by
+`Cellular5GNRSweep.__post_init__`, because the channels are listed as captures.
+`check_signal_trigger` requires the analysis to enable the measurement of a string
+`signal_trigger`.
 
-- `sample_rate` comes from `striqt.waveform.comms_5gnr.nr_sample_rate`: the smallest
-  multiple of 896·SCS at or above the channel bandwidth plus the FIR transition band.
-  The 3GPP TS 38.104 table in `phy_3gpp.py` validates the bandwidth.
-- `analysis_bandwidth` equals the channel bandwidth.
-- The cell parameters are written into `adjust_analysis` under the keys of the capture.
-
-The function then expands the analysis block into an instance of the analysis group of
-the binding from those tables: SCS/2 resolution with the 13/28 and 15/28 OFDM grid, 1
-resource block and 1 subcarrier integration bandwidths, a 10 ms cyclic period, and a 1
-symbol detector period.
-
-`build_cellular_sweep` copies the loops of the spec to the derived `Sweep`. A loop over
-`center_frequency` is rejected, because the channels are listed as captures.
+Known gap: a struct-form `signal_trigger` holds its own measurement spec, which
+`adjust_analysis` does not reach, so the trigger spec receives no channel parameters.
+The spec must state `frequency_offset` and `symbol_indexes` in the struct, and one
+struct applies to every channel of the sweep.
 
 Bind the action with `bind_sensor` and `action=Cellular5GNRSweep`. The built-in keys
 are `air7101b_cellular`, `air7201b_cellular`, and `air8201b_cellular` in

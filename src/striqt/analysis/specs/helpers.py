@@ -13,7 +13,6 @@ import functools
 import re
 import types
 from collections.abc import (
-    Collection,
     Generator,
     ItemsView,
     Iterable,
@@ -415,104 +414,76 @@ def validation_path(*parts: str) -> Generator[None, None, None]:
         raise SpecValidationError(str(ex), parts) from ex
 
 
-# %% struct field subsets
-@dataclasses.dataclass(frozen=True)
-class SpecSubset:
-    """the field relation between a struct decorated with `subset_of` and its base."""
+# %% struct composition
+def compose(base: type[_S], *mixins: type[msgspec.Struct]) -> type[_S]:
+    """return a frozen, keyword-only subclass of `base` with the fields of `mixins`.
 
-    base: type[msgspec.Struct]
-    """the struct type with the reference fields"""
-    without: frozenset[str]
-    """names of the `base` fields that the subset omits"""
-    optional: frozenset[str]
-    """names of the kept fields widened to ``Optional`` with default ``None``"""
-
-
-_spec_subsets: dict[type[msgspec.Struct], SpecSubset] = {}
-
-
-def subset_of(
-    base: type[msgspec.Struct],
-    *,
-    without: Collection[str] = (),
-    optional: Collection[str] = (),
-) -> Callable[[type[_S]], type[_S]]:
-    """verify at class creation that a struct has the fields of `base` except `without`.
-
-    Each field of the decorated struct must match the field of `base` with the same
-    name in annotated type and default. A field named in `optional` is instead
-    annotated ``Optional[<base type>]`` with default ``None``. The decorator records
-    the relation for `spec_subset`.
+    A field that `base` and a mix-in both declare with equal type and default is
+    declared once. Only fields are copied from a mix-in.
 
     Args:
-        base: the struct type with the reference fields
-        without: names of `base` fields that the decorated struct omits
-        optional: names of kept fields that the decorated struct widens to
-            ``Optional`` with a ``None`` default
+        base: the single base class of the returned class
+        mixins: struct types with the fields to add, in the order of the added fields
 
     Returns:
-        a decorator that returns the decorated class unchanged
+        a struct type named for `base` and `mixins`, in the module of `base`
 
     Raises:
-        TypeError: from the returned decorator, when the fields, annotated types, or
-            defaults of the decorated class differ from those of `base` minus
-            `without`, or when `without` or `optional` names a field that does not
-            exist
+        TypeError: when a mix-in declares a field of `base`, or of an earlier mix-in,
+            with a different type or default, or when the class body of a mix-in
+            defines `__post_init__` or a non-field attribute with a name that does
+            not start with ``__``
     """
-    without = frozenset(without)
-    optional = frozenset(optional)
-
-    def decorate(cls: type[_S]) -> type[_S]:
-        base_fields = {f.name: f for f in msgspec.structs.fields(base)}
-        fields = {f.name: f for f in msgspec.structs.fields(cls)}
-        label = f'{cls.__name__} as a subset of {base.__name__}'
-
-        problems: list[str] = []
-        if not without <= set(base_fields):
-            problems.append(
-                f'without names unknown fields {sorted(without - set(base_fields))!r}'
+    declared = {f.name: f for f in msgspec.structs.fields(base)}
+    fields: list[tuple[str, Any, Any]] = []
+    for mixin in mixins:
+        extras = {
+            name
+            for name in vars(mixin)
+            if not name.startswith('__') and name not in mixin.__struct_fields__
+        }
+        if '__post_init__' in vars(mixin):
+            extras.add('__post_init__')
+        if extras:
+            raise TypeError(
+                f'{mixin.__name__} defines {sorted(extras)!r}, which a composed '
+                'struct does not inherit'
             )
-        expected = set(base_fields) - without
-        if not optional <= expected:
-            problems.append(
-                f'optional names fields outside the subset {sorted(optional - expected)!r}'
-            )
-        if missing := expected - set(fields):
-            problems.append(f'missing fields {sorted(missing)!r}')
-        if extra := set(fields) - expected:
-            problems.append(f'unexpected fields {sorted(extra)!r}')
-
-        for name in sorted(expected & set(fields)):
-            field, ref = fields[name], base_fields[name]
-            if name in optional:
-                if field.default is not None or set(get_args(field.type)) != {
-                    ref.type,
-                    type(None),
-                }:
-                    problems.append(
-                        f'{name!r} is not Optional[{ref.type!r}] with default None'
+        for field in msgspec.structs.fields(mixin):
+            ref = declared.setdefault(field.name, field)
+            if ref is not field:
+                if (ref.type, ref.default, ref.default_factory) != (
+                    field.type,
+                    field.default,
+                    field.default_factory,
+                ):
+                    raise TypeError(
+                        f'{mixin.__name__}.{field.name} differs in type or default '
+                        f'from the field already declared for {base.__name__}'
                     )
-            elif field.type != ref.type:
-                problems.append(
-                    f'{name!r} type {field.type!r} differs from {ref.type!r}'
-                )
-            elif field.default != ref.default:
-                problems.append(
-                    f'{name!r} default {field.default!r} differs from {ref.default!r}'
-                )
+                continue
+            kws: dict[str, Any] = {}
+            if field.default is not msgspec.NODEFAULT:
+                kws['default'] = field.default
+            if field.default_factory is not msgspec.NODEFAULT:
+                kws['default_factory'] = field.default_factory
+            if field.encode_name != field.name:
+                kws['name'] = field.encode_name
+            fields.append((field.name, field.type, msgspec.field(**kws)))
 
-        if problems:
-            raise TypeError(f'{label}: ' + '; '.join(problems))
-
-        _spec_subsets[cls] = SpecSubset(base, without, optional)
-        return cls
-
-    return decorate
-
-
-def spec_subset(cls: type[msgspec.Struct]) -> SpecSubset | None:
-    """return the `SpecSubset` that `subset_of` recorded for `cls`, or None."""
-    return _spec_subsets.get(cls)
+    name = '_'.join(
+        ['', base.__name__.lstrip('_'), 'with']
+        + [mixin.__name__.lstrip('_') for mixin in mixins]
+    )
+    cls = msgspec.defstruct(
+        name,
+        fields,
+        bases=(base,),
+        module=base.__module__,
+        kw_only=True,
+        frozen=True,
+    )
+    return cast('type[_S]', cls)
 
 
 def narrow_analysis_group(group: _G, names: Iterable[str]) -> _G:

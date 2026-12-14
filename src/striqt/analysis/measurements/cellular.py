@@ -248,7 +248,10 @@ def cellular_stft_window_fractions(
         prefix of that symbol
     """
     if cyclic_prefix == 'normal':
-        return Fraction(13, 28), Fraction(15, 28)
+        return (
+            specs.cellular.SYMBOL_FRACTIONAL_OVERLAP,
+            specs.cellular.SYMBOL_WINDOW_FILL,
+        )
     else:
         return Fraction(3, 8), Fraction(5, 8)
 

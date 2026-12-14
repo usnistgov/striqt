@@ -610,6 +610,37 @@ def test_indexer_advances_once_per_capture():
     assert starts == [10, 10, 10, 10, 30]
 
 
+# %% derive_sweep
+
+
+def test_derive_sweep_copies_the_shared_fields_and_applies_the_overrides():
+    spec = make_calibration_sweep(
+        description=ss.specs.Description(summary='noise diode'),
+        loops=(ss.specs.List(field='gain', values=(0, -10)),),
+    )
+    sweep_cls = type(spec).sweep_cls
+    analysis = sweep_cls.schema.analysis.from_dict({'iq_waveform': {}})
+    options = ss.specs.SweepOptions(reuse_iq=True)
+
+    sweep = core.derive_sweep(spec, analysis=analysis, options=options)
+
+    assert type(sweep) is sweep_cls
+    assert (sweep.analysis, sweep.options) == (analysis, options)
+    shared = set(type(spec).__struct_fields__) & set(sweep_cls.__struct_fields__)
+    assert {'source', 'captures', 'loops', 'description', 'peripherals'} <= shared
+    for name in shared - {'analysis', 'options'}:
+        assert getattr(sweep, name) == getattr(spec, name), name
+
+
+class _UnboundAction(ss.specs.SpecBase, frozen=True, kw_only=True):
+    sweep_cls: ClassVar[None] = None
+
+
+def test_derive_sweep_requires_a_bound_spec_class():
+    with pytest.raises(TypeError, match='_UnboundAction is not bound to a sensor'):
+        core.derive_sweep(_UnboundAction())
+
+
 # %% open_capture_sink
 
 

@@ -32,9 +32,10 @@ from striqt.analysis.specs import (
     BuiltinAnalyses,
     BuiltinTriggers,
     Capture,
+    Cellular5GNRAnalysis,
     SpecBase,
 )
-from striqt.analysis.specs.helpers import SpecValidationError, subset_of
+from striqt.analysis.specs.helpers import SpecValidationError
 
 from ..lib.typing import SA, SC, SP, SS, TypeVar, hint_signature
 from . import types
@@ -931,217 +932,6 @@ class CellChannel(SpecBase, frozen=True, kw_only=True):
             )
 
 
-@subset_of(
-    sa.specs.Spectrogram,
-    without=(
-        'frequency_resolution',
-        'fractional_overlap',
-        'window_fill',
-        'integration_bandwidth',
-    ),
-)
-class CellularSpectrogramSpec(SpecBase, frozen=True, kw_only=True):
-    """the settings of the `Spectrogram` measurement in a `Cellular5GNRSweep`.
-
-    The fields of `Spectrogram` absent here are set by the sweep from the cell channel.
-    """
-
-    window: types.WindowType
-    lo_bandstop: Optional[types.LOBandstop] = None
-    time_aperture: Optional[float] = None
-    trim_stopband: bool = True
-
-
-@subset_of(
-    sa.specs.PowerSpectralDensity,
-    without=(
-        'frequency_resolution',
-        'fractional_overlap',
-        'window_fill',
-        'integration_bandwidth',
-    ),
-)
-class CellularPowerSpectralDensitySpec(SpecBase, frozen=True, kw_only=True):
-    """the settings of the `PowerSpectralDensity` measurement in a `Cellular5GNRSweep`.
-
-    The fields of `PowerSpectralDensity` absent here are set by the sweep from the cell channel.
-    """
-
-    window: types.WindowType
-    time_statistic: tuple[Union[str, float], ...] = ('mean',)
-    lo_bandstop: Optional[types.LOBandstop] = None
-    trim_stopband: bool = True
-
-
-@subset_of(
-    sa.specs.CellularResourcePowerHistogram,
-    without=(
-        'subcarrier_spacing',
-        'guard_bandwidths',
-        'frame_slots',
-        'special_symbols',
-    ),
-)
-class CellularResourcePowerHistogramSpec(SpecBase, frozen=True, kw_only=True):
-    """the settings of the `CellularResourcePowerHistogram` measurement in a `Cellular5GNRSweep`.
-
-    The fields of `CellularResourcePowerHistogram` absent here are set by the sweep from the cell channel.
-    """
-
-    window: types.WindowType
-    power_low: types.PowerBinMin
-    power_high: types.PowerBinMax
-    power_resolution: types.PowerBinStep
-    average_rbs: types.CellularAverageRBs = False
-    average_slots: types.CellularAverageSlots = False
-    cyclic_prefix: types.CellularCyclicPrefix = 'normal'
-    lo_bandstop: Optional[types.LOBandstop] = None
-
-
-@subset_of(
-    sa.specs.Cellular5GNRPSSCorrelator,
-    without=(
-        'subcarrier_spacing',
-        'sample_rate',
-        'frequency_offset',
-        'symbol_indexes',
-        'max_lag_symbols',
-    ),
-)
-class CellularPSSCorrelationSpec(SpecBase, frozen=True, kw_only=True):
-    """the settings of the `Cellular5GNRPSSCorrelator` measurement in a `Cellular5GNRSweep`.
-
-    The fields of `Cellular5GNRPSSCorrelator` absent here are set by the sweep from the cell channel.
-    """
-
-    discovery_periodicity: float = 20e-3
-    delay: float = 0.0
-    shared_spectrum: bool = False
-    max_block_count: Optional[int] = 1
-
-
-@subset_of(
-    sa.specs.Cellular5GNPSSSync,
-    without=(
-        'subcarrier_spacing',
-        'sample_rate',
-        'frequency_offset',
-        'symbol_indexes',
-        'max_lag_symbols',
-        'window_fill',
-    ),
-)
-class CellularPSSSyncSpec(SpecBase, frozen=True, kw_only=True):
-    """the settings of the `Cellular5GNPSSSync` measurement in a `Cellular5GNRSweep`.
-
-    The fields of `Cellular5GNPSSSync` absent here are set by the sweep from the cell channel.
-    """
-
-    discovery_periodicity: float = 20e-3
-    delay: float = 0.0
-    shared_spectrum: bool = False
-    per_port: types.PerPortSync = False
-    max_beams: Optional[types.MaxBeams] = None
-
-
-@subset_of(
-    sa.specs.Cellular5GNRSSBSpectrogram,
-    without=('subcarrier_spacing', 'sample_rate', 'frequency_offset'),
-)
-class CellularSSBSpectrogramSpec(SpecBase, frozen=True, kw_only=True):
-    """the settings of the `Cellular5GNRSSBSpectrogram` measurement in a `Cellular5GNRSweep`.
-
-    The fields of `Cellular5GNRSSBSpectrogram` absent here are set by the sweep from the cell channel.
-    """
-
-    window: types.WindowType = 'blackmanharris'
-    discovery_periodicity: float = 20e-3
-    max_block_count: Optional[int] = None
-    lo_bandstop: Optional[types.LOBandstop] = None
-
-
-@subset_of(sa.specs.CyclicChannelPower, without=('cyclic_period', 'detector_period'))
-class CellularCyclicChannelPowerSpec(SpecBase, frozen=True, kw_only=True):
-    """the settings of the `CyclicChannelPower` measurement in a `Cellular5GNRSweep`.
-
-    The fields of `CyclicChannelPower` absent here are set by the sweep from the cell channel.
-    """
-
-    power_detectors: types.PowerDetectors = ('rms', 'peak')
-    cyclic_statistics: types.CyclicStatistics = ('min', 'mean', 'max')
-
-
-@subset_of(sa.specs.ChannelPowerTimeSeries, optional=('detector_period',))
-class CellularChannelPowerTimeSeriesSpec(SpecBase, frozen=True, kw_only=True):
-    """the settings of the `ChannelPowerTimeSeries` measurement in a `Cellular5GNRSweep`."""
-
-    detector_period: Optional[types.DetectorPeriod] = None
-    power_detectors: types.PowerDetectors = ('rms', 'peak')
-
-
-@subset_of(sa.specs.ChannelPowerHistogram, optional=('detector_period',))
-class CellularChannelPowerHistogramSpec(SpecBase, frozen=True, kw_only=True):
-    """the settings of the `ChannelPowerHistogram` measurement in a `Cellular5GNRSweep`."""
-
-    power_low: types.PowerBinMin
-    power_high: types.PowerBinMax
-    power_resolution: types.PowerBinStep
-    detector_period: Optional[types.DetectorPeriod] = None
-    power_detectors: types.PowerDetectors = ('rms', 'peak')
-
-
-@subset_of(
-    sa.specs.CellularCyclicAutocorrelator,
-    without=('subcarrier_spacings', 'frame_slots', 'generation'),
-)
-class CellularCyclicAutocorrelationSpec(SpecBase, frozen=True, kw_only=True):
-    """the settings of the `CellularCyclicAutocorrelator` measurement in a `Cellular5GNRSweep`.
-
-    The fields of `CellularCyclicAutocorrelator` absent here are set by the sweep from the cell channel.
-    """
-
-    frame_range: Union[int, tuple[int, int]] = (0, 1)
-    symbol_range: Union[int, tuple[int, Union[int, None]]] = (0, None)
-
-
-@subset_of(sa.specs.IQWaveform)
-class CellularIQWaveformSpec(SpecBase, frozen=True, kw_only=True):
-    """the `IQWaveform` settings that a `Cellular5GNRSweep` sets directly.
-
-    The remaining fields of `IQWaveform` are derived from the cell channel of the
-    sweep.
-    """
-
-    start_time_sec: Optional[float] = None
-    stop_time_sec: Optional[float] = None
-    resolution_margin: types.ResolutionMargin = 20
-
-
-class Cellular5GNRAnalysis(SpecBase, frozen=True, kw_only=True):
-    """the per-measurement settings of a `Cellular5GNRSweep`.
-
-    Each field is named for a measurement, and None disables the measurement. A
-    block enables the measurement and holds only the parameters that the channel
-    does not fix. The remaining parameters are set from the `cell_channels` entry at
-    the center frequency of the capture and from the subcarrier spacing, or stay at
-    the measurement default.
-    """
-
-    spectrogram: Optional[CellularSpectrogramSpec] = None
-    power_spectral_density: Optional[CellularPowerSpectralDensitySpec] = None
-    cellular_resource_power_histogram: Optional[CellularResourcePowerHistogramSpec] = (
-        None
-    )
-    cellular_5g_pss_correlation: Optional[CellularPSSCorrelationSpec] = None
-    cellular_5g_pss_sync: Optional[CellularPSSSyncSpec] = None
-    cellular_5g_ssb_spectrogram: Optional[CellularSSBSpectrogramSpec] = None
-    cyclic_channel_power: Optional[CellularCyclicChannelPowerSpec] = None
-    channel_power_time_series: Optional[CellularChannelPowerTimeSeriesSpec] = None
-    channel_power_histogram: Optional[CellularChannelPowerHistogramSpec] = None
-    cellular_cyclic_autocorrelation: Optional[CellularCyclicAutocorrelationSpec] = None
-    iq_waveform: Optional[CellularIQWaveformSpec] = None
-
-
 class Cellular5GNRSweep(CapturePlan[SS, SP, SC, SA], frozen=True, kw_only=True):
     """the spec of a sweep over 5G NR channels.
 
@@ -1165,7 +955,7 @@ class Cellular5GNRSweep(CapturePlan[SS, SP, SC, SA], frozen=True, kw_only=True):
         # checked before the CapturePlan loop checks, which would otherwise report the
         # same loop with a less specific collision error
         for i, loop in enumerate(self.loops):
-            if getattr(loop, 'field', None) == 'center_frequency':
+            if loop.field == 'center_frequency':
                 raise SpecValidationError(
                     'Expected no loop over center_frequency: list the channels as '
                     'captures',
@@ -1201,7 +991,9 @@ class Cellular5GNRSweep(CapturePlan[SS, SP, SC, SA], frozen=True, kw_only=True):
                 f'but {schema.capture.__name__} has none'
             )
         _require_group_fields(
-            schema.analysis, Cellular5GNRAnalysis.__struct_fields__, cls.__name__
+            schema.analysis,
+            Cellular5GNRAnalysis.__struct_fields__,
+            cls.__name__,
         )
 
 

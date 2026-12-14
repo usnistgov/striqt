@@ -224,7 +224,7 @@ def test_bound_cellular_sections():
     assert channels.schema.kind == 'struct'
     assert by_name(channels.schema.fields)['subcarrier_spacing'].units == 'Hz'
     assert secs['analysis'].kind == 'optional_struct_dict'
-    assert secs['analysis'].schema.cls == qualname(ss.specs.Cellular5GNRAnalysis)
+    assert secs['analysis'].schema.cls == qualname(sa.specs.Cellular5GNRAnalysis)
 
 
 # %% schema_json
