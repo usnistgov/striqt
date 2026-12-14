@@ -413,6 +413,55 @@ def test_has_dynamic_range(source, expected):
     assert ss.specs.structs.has_dynamic_range(source) is expected
 
 
+# %% Source.radio_context
+
+SOAPY_CAPTURE_KWS = {'gain': 0.0, 'duration': 1e-3, 'sample_rate': 1e6}
+RADIO_CONTEXT_CASES = {
+    'function_source_without_strobe': (
+        ss.specs.FunctionSource(num_rx_ports=1, **MCR),
+        make_capture(),
+        sa.specs.RadioContext(),
+    ),
+    'function_source_with_strobe': (
+        ss.specs.FunctionSource(num_rx_ports=1, trigger_strobe=10e-3, **MCR),
+        make_capture(),
+        sa.specs.RadioContext(trigger_strobe=10e-3),
+    ),
+    'soapy_source': (
+        ss.specs.SoapySource(trigger_strobe=20e-3, **MCR),
+        ss.specs.SoapyCapture(port=0, center_frequency=3.5e9, **SOAPY_CAPTURE_KWS),
+        sa.specs.RadioContext(center_frequency=3.5e9, trigger_strobe=20e-3),
+    ),
+    'soapy_source_per_port': (
+        ss.specs.SoapySource(**MCR),
+        ss.specs.SoapyCapture(
+            port=(0, 1),
+            center_frequency=(1e9, 3.5e9),
+            **{**SOAPY_CAPTURE_KWS, 'gain': (0.0, 0.0)},
+        ),
+        sa.specs.RadioContext(center_frequency=(1e9, 3.5e9)),
+    ),
+    'soapy_source_with_another_capture_type': (
+        ss.specs.SoapySource(**MCR),
+        make_capture(),
+        sa.specs.RadioContext(),
+    ),
+    'zarr_iq_source': (
+        ss.specs.ZarrIQSource(path='iq.zarr', center_frequency=2e9, **MCR),
+        ss.specs.FileCapture(port=0, duration=1e-3, sample_rate=1e6),
+        sa.specs.RadioContext(center_frequency=2e9),
+    ),
+}
+
+
+@pytest.mark.parametrize(
+    'case', list(RADIO_CONTEXT_CASES), ids=list(RADIO_CONTEXT_CASES)
+)
+def test_radio_context_reads_the_source_and_the_capture(case):
+    source, capture, expected = RADIO_CONTEXT_CASES[case]
+    assert source.radio_context(capture) == expected
+
+
 # %% SourceTweaks, SoapyTweaks, and tweak_soapy
 
 

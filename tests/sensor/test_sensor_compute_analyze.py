@@ -266,7 +266,7 @@ def test_get_trigger_from_spec(case):
 
 
 def test_get_trigger_from_spec_binds_the_capture_to_a_bundle():
-    source = SOURCE.replace(signal_trigger=PSS_BUNDLE)
+    source = ss.specs.SoapySource(master_clock_rate=125e6, signal_trigger=PSS_BUNDLE)
     capture = ss.specs.SoapyCapture(
         port=0, center_frequency=3.5e9, gain=0.0, duration=10e-3, sample_rate=15.36e6
     )

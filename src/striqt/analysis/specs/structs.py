@@ -146,6 +146,13 @@ class Capture(SpecBase, kw_only=True, frozen=True):
             )
 
 
+class RadioContext(SpecBase, kw_only=True, frozen=True):
+    """the radio settings of an acquisition, each None when not known."""
+
+    center_frequency: Union[types.CenterFrequency, None] = None
+    trigger_strobe: Union[types.TriggerStrobe, None] = None
+
+
 class AnalysisFilter(SpecBase, kw_only=True, frozen=True):
     """the overlap-add filter and resampler design applied to the IQ of a capture.
 
@@ -401,7 +408,6 @@ class SSBCorrelatorBase(SSBBase, kw_only=True, frozen=True):
 
     symbol_indexes: types.CellSSBSymbolIndexes = 'auto'
     max_lag_symbols: Union[types.MaxLagSymbols, None] = None
-    center_frequency: types.BoundCenterFrequency = None
 
 
 class SSBCorrelationSettings(SpecBase, kw_only=True, frozen=True):
@@ -417,12 +423,16 @@ class SSBCorrelationSettings(SpecBase, kw_only=True, frozen=True):
 if TYPE_CHECKING:
 
     class _Cellular5GNRSSBCorrelatorFields(
-        SSBCorrelatorBase, SSBCorrelationSettings, kw_only=True, frozen=True
+        SSBCorrelatorBase,
+        SSBCorrelationSettings,
+        RadioContext,
+        kw_only=True,
+        frozen=True,
     ): ...
 
 else:
     _Cellular5GNRSSBCorrelatorFields = helpers.compose(
-        SSBCorrelatorBase, SSBCorrelationSettings
+        SSBCorrelatorBase, SSBCorrelationSettings, RadioContext
     )
 
 

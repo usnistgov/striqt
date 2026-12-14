@@ -752,10 +752,11 @@ def test_adjust_analysis_warns_about_unused_keys(synthetic_sweep, caplog):
 # %% bind_analysis
 
 
-class StrobedSpec(sa.specs.Analysis, frozen=True, kw_only=True):
+class StrobedBase(sa.specs.Analysis, frozen=True, kw_only=True):
     nfft: int = 16
-    trigger_strobe: sa.specs.types.BoundTriggerStrobe = None
-    center_frequency: sa.specs.types.BoundCenterFrequency = None
+
+
+StrobedSpec = sa.specs.helpers.compose(StrobedBase, sa.specs.RadioContext)
 
 
 class StrobedGroup(
@@ -766,13 +767,14 @@ class StrobedGroup(
 
 
 STROBED = StrobedGroup(strobed=StrobedSpec())
-STROBED_SOURCE = SOURCE.replace(trigger_strobe=20e-3)
+SOAPY_SOURCE = ss.specs.SoapySource(master_clock_rate=125e6)
+STROBED_SOURCE = SOAPY_SOURCE.replace(trigger_strobe=20e-3)
 TUNED_CAPTURE = ss.specs.SoapyCapture(
     port=0, center_frequency=3.5e9, gain=0.0, duration=1e-3, sample_rate=15.36e6
 )
 
 
-def test_bind_analysis_sets_marked_fields_from_the_capture_and_the_source():
+def test_bind_analysis_sets_the_radio_context_of_the_source_and_the_capture():
     bound = S.bind_analysis(STROBED, TUNED_CAPTURE, STROBED_SOURCE)
 
     assert type(bound) is StrobedGroup
@@ -803,12 +805,12 @@ def test_bind_analysis_keeps_a_value_set_by_adjust_analysis():
     assert bound.strobed.trigger_strobe == 10e-3
 
 
-def test_bind_analysis_leaves_none_where_no_struct_has_the_field():
+def test_bind_analysis_leaves_none_for_a_source_without_a_radio_context():
     bound = S.bind_analysis(STROBED, make_capture(), SOURCE)
     assert bound.strobed == StrobedSpec()
 
 
-def test_bind_analysis_leaves_unmarked_and_disabled_measurements():
+def test_bind_analysis_leaves_specs_without_the_part_and_disabled_measurements():
     analysis = StrobedGroup(
         unmarked=sa.specs.Spectrogram(window='hann', frequency_resolution=1e4)
     )
@@ -820,7 +822,7 @@ def test_bind_analysis_sets_center_frequency_on_the_ssb_specs():
     analysis = ss.specs.BuiltinAnalyses.from_dict({
         'cellular_5g_pss_sync': {'subcarrier_spacing': 30e3}
     })
-    bound = S.bind_analysis(analysis, TUNED_CAPTURE, SOURCE)
+    bound = S.bind_analysis(analysis, TUNED_CAPTURE, SOAPY_SOURCE)
     assert bound.cellular_5g_pss_sync.center_frequency == 3.5e9
 
 

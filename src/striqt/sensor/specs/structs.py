@@ -33,6 +33,7 @@ from striqt.analysis.specs import (
     BuiltinTriggers,
     Capture,
     Cellular5GNRAnalysis,
+    RadioContext,
     SpecBase,
 )
 from striqt.analysis.specs.helpers import SpecValidationError
@@ -220,6 +221,18 @@ class Source(SpecBase, frozen=True, kw_only=True):
             SpecValidationError: if a subclass rejects `sweep`
         """
 
+    def radio_context(self, capture: SensorCapture) -> RadioContext:
+        """return the radio context of an acquisition of `capture` from this source.
+
+        The base implementation sets `trigger_strobe` of the context to the
+        `trigger_strobe` of this source, with None in place of 0, and leaves
+        `center_frequency` at None.
+
+        Args:
+            capture: an expanded capture of a sweep with this source as `source`
+        """
+        return RadioContext(trigger_strobe=self.trigger_strobe or None)
+
     def __init_subclass__(cls, **kwargs: Any) -> None:
         super().__init_subclass__(**kwargs)
         misplaced = sorted(set(vars(cls)) & set(type(cls.tweaks).__struct_fields__))
@@ -268,6 +281,20 @@ class SoapySource(Source, frozen=True, kw_only=True):
         elif trigger not in registry.signal_trigger:
             registered = {k for k in registry.signal_trigger if isinstance(k, str)}
             raise ValueError(f'signal_trigger must be one of {registered!r}')
+
+    def radio_context(self, capture: SensorCapture) -> RadioContext:
+        """return the radio context of an acquisition of `capture` from this source.
+
+        The `center_frequency` of the context is `capture.center_frequency` when
+        `capture` is a `SoapyCapture`, and None otherwise.
+
+        Args:
+            capture: an expanded capture of a sweep with this source as `source`
+        """
+        context = super().radio_context(capture)
+        if isinstance(capture, SoapyCapture):
+            return context.replace(center_frequency=capture.center_frequency)
+        return context
 
     def check_sweep(
         self,
@@ -359,6 +386,18 @@ class ZarrIQSource(Source, frozen=True, kw_only=True):
     center_frequency: types.CenterFrequency
     select: types.ZarrSelect = msgspec.field(default_factory=dict)
     transport_dtype = 'complex64'
+
+    def radio_context(self, capture: SensorCapture) -> RadioContext:
+        """return the radio context of an acquisition of `capture` from this source.
+
+        The return value has `trigger_strobe` and the `center_frequency` of this
+        source.
+
+        Args:
+            capture: an expanded capture of a sweep with this source as `source`
+        """
+        context = super().radio_context(capture)
+        return context.replace(center_frequency=self.center_frequency)
 
 
 # %% Sweep metadata - not used in sweep control flow

@@ -50,14 +50,14 @@ def get_trigger_from_spec(
 
     A measurement name in ``setup.signal_trigger`` selects the spec of that
     measurement in `analysis`. An analysis group in ``setup.signal_trigger`` selects
-    the 1 measurement spec in that group, with the acquisition fields set by
-    `specs.sequencing.bind_acquisition_fields` when `capture` is not None.
+    the 1 measurement spec in that group, with the radio context set from
+    ``setup.radio_context(capture)`` when `capture` is not None.
 
     Args:
         analysis: the analysis evaluated on the capture; None is valid only without
             a measurement name in ``setup.signal_trigger``
-        capture: the capture to align, or None to leave the acquisition fields of
-            an analysis group in ``setup.signal_trigger`` unset
+        capture: the capture to align, or None to leave the radio context of an
+            analysis group in ``setup.signal_trigger`` unset
 
     Raises:
         ValueError: if ``setup.signal_trigger`` names a measurement and `analysis`
@@ -71,8 +71,8 @@ def get_trigger_from_spec(
     if isinstance(setup.signal_trigger, specs.AnalysisGroup):
         analysis = setup.signal_trigger
         if capture is not None:
-            analysis = specs.sequencing.bind_acquisition_fields(
-                analysis, capture, setup
+            analysis = specs.sequencing.set_radio_context(
+                analysis, setup.radio_context(capture)
             )
 
     if analysis is None:
