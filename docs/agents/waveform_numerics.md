@@ -119,10 +119,16 @@ shim is `striqt.waveform.fourier`.
   directly when it ends before its first unread source row, and through an 8 MiB
   scratch otherwise. cupy does not detect overlap between the source and the
   destination of a copy. The peak of `oaresample` is the frames, the cuFFT work
-  area, and the output. The overlap-add in `_unstack_stft_windows` adds each strided
-  group of windows into the output span viewed as ``(windows, nfft)`` without a
-  copy. On the TX2i these stages are memory-bound at about 60 GB/s, so each avoided
-  pass over the stacked frames is a measurable fraction of the call.
+  area, and the output. The overlap-add in `_unstack_stft_windows` has 2 forms. With
+  an overlap of half a window, one add writes each hop of the output as the first half
+  of one window plus the second half of the window before it (12 ms for the
+  resampler frames of a 0.1 s, 2-port capture on a Tegra X2 with cupy 12.3.0, against
+  22 ms for the copy and add of the other form). With another overlap, each strided
+  group of windows is added into the output span viewed as ``(windows, nfft)`` without
+  a copy. A complex-by-real kernel for the window multiply or the gain multiply did
+  not shorten either pass (25 ms and 17 ms). On the TX2i these stages are
+  memory-bound at about 60 GB/s, so each avoided pass over the stacked frames is a
+  measurable fraction of the call.
 - `resample` fftshifts in the time domain (`time_fftshift`) so that downsampling
   becomes a slice of the frequency axis.
 
