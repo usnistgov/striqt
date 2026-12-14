@@ -286,3 +286,84 @@ def test_revert_restores_the_applied_section(sweeps_copy, monkeypatch):
     assert reverted['changed_sections'] == []
     assert reverted['applied_differs'] is False
     assert path.read_text() == original
+
+
+# %% session_events
+
+
+class RecordingSocket:
+    """a websocket double that records each text message"""
+
+    def __init__(self):
+        self.messages = []
+
+    async def send_text(self, message):
+        self.messages.append(message)
+
+
+def test_data_ready_returns_during_a_draw_and_the_latest_dataset_is_drawn_next(
+    analyzed, monkeypatch
+):
+    """`data_ready` schedules `broadcast_plot_update` on the loop and returns. The
+    test stores 4 datasets during the draw of the first dataset. After that draw,
+    `broadcast_plot_update` draws only the last of the 4 datasets."""
+    import asyncio
+    import dataclasses
+    from types import SimpleNamespace
+
+    datasets = [dataclasses.replace(analyzed) for _ in range(5)]
+    draws = []
+    started = threading.Event()
+    release = threading.Event()
+    redrawn = threading.Event()
+
+    def blocked_draw(result, plotter, variable, data_select):
+        draws.append(result)
+        started.set()
+        if len(draws) == 2:
+            redrawn.set()
+        if not release.wait(timeout=30):
+            raise TimeoutError('the draw was never released')
+        return []
+
+    state = server.SESSION
+    configured = preview_session(looped_sweep(), available_variables=('spectrogram',))
+    monkeypatch.setattr(state, 'open', configured.open)
+    monkeypatch.setattr(state, 'selected_variable', 'spectrogram')
+    monkeypatch.setattr(state, 'stop', threading.Event())
+    monkeypatch.setattr(state, 'dataset', datasets[0])
+    monkeypatch.setattr(server.CLIENTS, 'websockets', {RecordingSocket()})
+    monkeypatch.setattr(server.CLIENTS, 'broadcast_pending', False)
+    monkeypatch.setattr(server.CLIENTS, 'data_updated', False)
+    monkeypatch.setattr(server, '_prepare_plot_data_sync', blocked_draw)
+
+    async def idle():
+        while server.CLIENTS.broadcast_pending or server.CLIENTS.data_updated:
+            await asyncio.sleep(0.01)
+
+    loop = asyncio.new_event_loop()
+    thread = threading.Thread(target=loop.run_forever, daemon=True)
+    thread.start()
+    try:
+        events = server.session_events(loop, SimpleNamespace())
+        events.data_ready()
+        assert started.wait(timeout=30)
+        for dataset in datasets[1:]:
+            state.dataset = dataset
+            events.data_ready()
+        # the loop runs coroutines in the order scheduled, so the 4 broadcasts have
+        # returned when the `asyncio.sleep(0)` coroutine returns
+        asyncio.run_coroutine_threadsafe(asyncio.sleep(0), loop).result(timeout=30)
+        assert len(draws) == 1
+        release.set()
+        assert redrawn.wait(timeout=30)
+        asyncio.run_coroutine_threadsafe(idle(), loop).result(timeout=30)
+    finally:
+        release.set()
+        loop.call_soon_threadsafe(loop.stop)
+        thread.join(timeout=30)
+        loop.close()
+
+    assert len(draws) == 2
+    assert draws[0] is datasets[0]
+    assert draws[1] is datasets[-1]
