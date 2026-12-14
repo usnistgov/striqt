@@ -183,6 +183,7 @@ def istft(
     overwrite_x=False,
     axis=0,
     fftshift: bool = True,
+    norm: typing.Literal['backward', 'forward'] = 'backward',
 ) -> Array:
     """reconstruct the waveform from the STFT `y` by inverse FFT and overlap-add.
 
@@ -196,12 +197,14 @@ def istft(
         nfft: the FFT size of the STFT, which is the window length in samples
         noverlap: the overlap (in samples) of consecutive windows in the STFT
         out: a buffer of at least the untrimmed output size in the dtype of `y`; a
-            non-contiguous buffer is copied, and the result is then not a view of
-            `out`
+            non-contiguous buffer is copied, so the returned waveform is not a view
+            of that buffer
         overwrite_x: True overwrites `y` with the inverse FFT of each window
         axis: the window axis of `y`
         fftshift: True for bins in the ascending-frequency order returned by `stft`;
-            False for bins in `fftfreq` order
+            False for bins in the order of the FFT output, zero frequency first
+        norm: ``'backward'`` scales the inverse FFT of each window by ``1 / nfft``;
+            ``'forward'`` applies no scale
 
     Returns:
         the waveform on `axis`, in the dtype and array namespace of `y`, of
@@ -217,6 +220,7 @@ def istft(
         axis=axis + 1,
         overwrite_x=overwrite_x,
         out=y if overwrite_x else None,
+        norm=norm,
     )
 
     if fftshift:

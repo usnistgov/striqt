@@ -547,8 +547,10 @@ def oaresample(
         bounds_in = (0, nfft)
         bounds_out = (pad_left, pad_left + nfft)
 
-    # the low-pass, the COLA rate scale, and the caller's scale are one multiply
-    # applied while the bins are copied
+    # `gain` is the product of the low-pass response, the caller's scale, and a
+    # 1 / nfft scale, and is applied in one multiply while the bins are copied. The
+    # 1 / nfft scale is the product of the COLA rate scale nfft_out / nfft and the
+    # 1 / nfft_out scale of the inverse FFT, so `istft` runs with norm='forward'
     if filter_bandwidth is not None and isfinite(filter_bandwidth):
         gain = _fir_lowpass_fft(
             nfft_out,
@@ -561,7 +563,7 @@ def oaresample(
         )
     else:
         gain = xp.ones(nfft_out, dtype=y.dtype)
-    gain = _broadcast_onto(gain * (nfft_out / nfft), y, axis=axis + 1)
+    gain = _broadcast_onto(gain * (1 / nfft), y, axis=axis + 1)
     if np.ndim(scale) == 1:
         # one gain per entry of the axis that is not resampled, as in `resample`
         gain = gain * _broadcast_onto(xp.asarray(scale), y, axis=max(axis - 1, 0))
@@ -586,6 +588,7 @@ def oaresample(
         out=out,
         overwrite_x=True,
         fftshift=False,
+        norm='forward',
     )
 
 

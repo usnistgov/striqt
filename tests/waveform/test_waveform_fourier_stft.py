@@ -164,6 +164,17 @@ class TestIstft:
         sigma = self._roundtrip_sigma(x.dtype)
         assert_close(interior(y, nfft), interior(x, nfft), sigma=sigma)
 
+    def test_forward_norm_returns_nfft_times_the_backward_norm(self):
+        nfft = self.NFFT
+        x = gaussian_iq((16 * nfft,))
+        _, _, X = stft(x, fs=1.0, window='hann', nperseg=nfft, noverlap=nfft // 2)
+
+        scaled = istft(X, nfft=nfft, noverlap=nfft // 2)
+        unscaled = istft(X, nfft=nfft, noverlap=nfft // 2, norm='forward')
+
+        sigma = self._roundtrip_sigma(x.dtype)
+        assert_close(unscaled, nfft * scaled, sigma=sigma)
+
     @pytest.mark.xfail(
         strict=True,
         reason='the no-overlap path of stft scales the window by 1/nfft '

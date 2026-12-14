@@ -233,10 +233,9 @@ def ifft(
     overwrite_x: bool = False,
     plan: typing.Any = None,
     workers: int | None = None,
+    norm: typing.Literal['backward', 'forward'] = 'backward',
 ):
     """return the inverse of `fft` along `axis`, on numpy or cupy.
-
-    The output is scaled by ``1 / n`` so that `ifft` inverts `fft`.
 
     Args:
         x: the input array, real or complex
@@ -246,17 +245,19 @@ def ifft(
         out: on cupy, the buffer written, with the element count of the output and
             its complex dtype; None allocates the output, and numpy ignores a buffer
         overwrite_x: True allows the transform to use `x` as scratch space
-        plan: on cupy, the cuFFT plan of the transform; numpy accepts and ignores a
-            plan
+        plan: on cupy, the cuFFT plan of the transform; None on numpy
         workers: on numpy, the thread count of `scipy.fft`; None selects half the
             CPU count, and cupy ignores the count
+        norm: ``'backward'`` scales the output by ``1 / n``, so that `ifft` inverts
+            `fft`; ``'forward'`` applies no scale
 
     Returns:
         the transform, in the complex dtype of the precision of `x` and the array
         namespace of `x`; on cupy with `out`, a view of `out` with the shape of `x`
 
     Raises:
-        NotImplementedError: on cupy when `n` is not None
+        NotImplementedError: on cupy when `n` is not None, and on numpy when `plan`
+            is not None
     """
     if is_cupy_array(x):
         assert cp is not None, ImportError('cupy is not installed')
@@ -269,12 +270,19 @@ def ifft(
             out=out,
             overwrite_x=overwrite_x,
             plan=plan,
+            norm=norm,
         )
     else:
         if workers is None:
             workers = CPU_COUNT // 2
         return scipy.fft.ifft(
-            x, n=n, axis=axis, workers=workers, overwrite_x=overwrite_x, plan=plan
+            x,
+            n=n,
+            axis=axis,
+            workers=workers,
+            overwrite_x=overwrite_x,
+            plan=plan,
+            norm=norm,
         )
 
 
@@ -286,6 +294,7 @@ def _cupy_fftn_helper(
     out=None,
     overwrite_x=False,
     plan=None,
+    norm=None,
 ):
     """run a cupy FFT along `axis` into `out`, in groups of `MAX_CUPY_FFT_SAMPLES`."""
     assert cp is not None, ImportError('cupy is not installed')
@@ -295,7 +304,7 @@ def _cupy_fftn_helper(
         raise NotImplementedError('implement n here')
 
     kws = {'overwrite_x': overwrite_x, 'plan': plan, 'order': 'C'}
-    args = (None,), (axis,), None, direction
+    args = (None,), (axis,), norm, direction
 
     # `out=` is honored only by the private `_fft._fftn`, not the public `cupy.fft` API
     if out is None:

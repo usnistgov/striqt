@@ -7,7 +7,7 @@ from __future__ import annotations
 
 import numpy as np
 import pytest
-from conftest import iq_waveforms
+from conftest import as_xp, gaussian_iq, iq_waveforms
 from hypothesis import given, settings, strategies as st
 from numeric_checks import (
     ATOL,
@@ -384,6 +384,35 @@ class TestOffPeakFloor:
         )
         out = oaconvolve(xp.asarray(x), xp.asarray(kernel), mode='same')
         self._assert_off_peak_error_spectrum(out, out_ref, sigma)
+
+
+# %% ifft norm
+class TestIfftNorm:
+    N = 64
+
+    @pytest.mark.parametrize('in_place', [False, True], ids=['copy', 'in_place'])
+    def test_forward_norm_leaves_the_inverse_unscaled(self, xp, in_place):
+        x_np = gaussian_iq((2, self.N))
+        ref = np.fft.ifft(x_np.astype('complex128'), axis=1) * self.N
+        x = as_xp(xp, x_np)
+        kws = {'out': x, 'overwrite_x': True} if in_place else {}
+
+        result = ifft(x, axis=1, norm='forward', **kws)
+
+        assert result.dtype == xp.complex64
+        sigma = fft_tolerance_rms('complex64', [self.N])
+        assert_close(result, ref, sigma=sigma)
+
+    def test_backward_norm_is_the_default(self, xp):
+        x_np = gaussian_iq((2, self.N))
+        ref = np.fft.ifft(x_np.astype('complex128'), axis=1)
+
+        default = ifft(as_xp(xp, x_np), axis=1)
+        backward = ifft(as_xp(xp, x_np), axis=1, norm='backward')
+
+        sigma = fft_tolerance_rms('complex64', [self.N])
+        assert_close(default, ref, sigma=sigma)
+        assert_array_equal(to_numpy(backward), to_numpy(default))
 
 
 # %% numpy vs cupy
