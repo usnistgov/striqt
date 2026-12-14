@@ -35,6 +35,7 @@ import striqt.waveform as sw
 from striqt.analysis.specs.helpers import (
     Meta,
     SpecValidationError,
+    compose,
     convert_dict,
     convert_spec,
     convert_spec_cached,
@@ -912,6 +913,125 @@ def test_spec_validation_error_survives_msgspec_decoding(
     assert excinfo.value.path == ('.nfft',)
     assert excinfo.value.locations == expected_locations
     assert str(excinfo.value) == expected_str
+
+
+# %% compose
+
+
+class _Grid(msgspec.Struct, frozen=True, kw_only=True, forbid_unknown_fields=True):
+    frequency_resolution: float
+    window_fill: float = 1.0
+
+    def __post_init__(self) -> None:
+        if self.frequency_resolution <= 0:
+            raise ValueError('frequency_resolution must be positive')
+
+
+class _Taper(msgspec.Struct, frozen=True, kw_only=True):
+    window: str
+    tags: list[str] = msgspec.field(default_factory=list)
+    trim_stopband: bool = msgspec.field(default=True, name='trim')
+
+
+class _TaperAndAperture(_Taper, frozen=True, kw_only=True):
+    time_aperture: Optional[float] = None
+
+
+def test_compose_adds_the_mixin_fields_to_a_subclass_of_the_base():
+    cls = compose(_Grid, _Taper)
+
+    assert cls.__mro__[1] is _Grid
+    assert not issubclass(cls, _Taper)
+    assert cls.__module__ == _Grid.__module__
+    assert cls.__struct_fields__ == (
+        'frequency_resolution',
+        'window_fill',
+        'window',
+        'tags',
+        'trim_stopband',
+    )
+    expected = {f.name: f for f in msgspec.structs.fields(_Taper)}
+    for field in msgspec.structs.fields(cls)[2:]:
+        ref = expected[field.name]
+        assert (
+            field.type,
+            field.default,
+            field.default_factory,
+            field.encode_name,
+        ) == (
+            ref.type,
+            ref.default,
+            ref.default_factory,
+            ref.encode_name,
+        )
+
+
+def test_composed_struct_decodes_validates_and_runs_the_base_post_init():
+    cls = compose(_Grid, _Taper)
+
+    obj = msgspec.json.decode(
+        b'{"frequency_resolution": 2, "window": "hann"}', type=cls
+    )
+    assert obj == cls(frequency_resolution=2.0, window='hann')
+    assert (
+        obj.tags == [] and obj.tags is not cls(frequency_resolution=1, window='x').tags
+    )
+    assert msgspec.json.decode(msgspec.json.encode(obj), type=cls) == obj
+    assert msgspec.to_builtins(obj)['trim'] is True
+
+    with pytest.raises(msgspec.ValidationError, match=r'\$\.window'):
+        msgspec.json.decode(b'{"frequency_resolution": 2, "window": 1}', type=cls)
+    with pytest.raises(msgspec.ValidationError, match='unknown field'):
+        msgspec.json.decode(
+            b'{"frequency_resolution": 2, "window": "hann", "bogus": 1}', type=cls
+        )
+    with pytest.raises(ValueError, match='must be positive'):
+        cls(frequency_resolution=0.0, window='hann')
+    with pytest.raises(TypeError):
+        cls(2.0, 'hann')
+    with pytest.raises(AttributeError):
+        obj.window = 'boxcar'
+
+
+def test_compose_declares_a_field_shared_with_the_base_once():
+    first = compose(_Grid, _Taper)
+    cls = compose(first, _TaperAndAperture)
+
+    assert cls.__struct_fields__ == first.__struct_fields__ + ('time_aperture',)
+
+
+@pytest.mark.parametrize(
+    'fields',
+    [
+        [('window_fill', int, 1)],
+        [('window_fill', float, 0.5)],
+        [('window_fill', float, msgspec.field(default_factory=float))],
+    ],
+    ids=['type', 'default', 'default_factory'],
+)
+def test_compose_rejects_a_field_that_differs_from_the_base(fields):
+    mixin = msgspec.defstruct('Mixin', fields, frozen=True, kw_only=True)
+    with pytest.raises(TypeError, match=r'Mixin\.window_fill differs'):
+        compose(_Grid, mixin)
+
+
+def test_compose_rejects_a_mixin_with_a_method_or_post_init():
+    class WithMethod(msgspec.Struct, frozen=True, kw_only=True):
+        window: str
+
+        def describe(self) -> str:
+            return self.window
+
+    class WithPostInit(msgspec.Struct, frozen=True, kw_only=True):
+        window: str
+
+        def __post_init__(self) -> None:
+            pass
+
+    with pytest.raises(TypeError, match=r"WithMethod defines \['describe'\]"):
+        compose(_Grid, WithMethod)
+    with pytest.raises(TypeError, match=r"WithPostInit defines \['__post_init__'\]"):
+        compose(_Grid, WithPostInit)
 
 
 # %% subset_of and spec_subset

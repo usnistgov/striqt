@@ -415,6 +415,78 @@ def validation_path(*parts: str) -> Generator[None, None, None]:
         raise SpecValidationError(str(ex), parts) from ex
 
 
+# %% struct composition
+def compose(base: type[_S], *mixins: type[msgspec.Struct]) -> type[_S]:
+    """return a frozen, keyword-only subclass of `base` with the fields of `mixins`.
+
+    A field that `base` and a mix-in both declare with equal type and default is
+    declared once. Only fields are copied from a mix-in.
+
+    Args:
+        base: the single base class of the returned class
+        mixins: struct types with the fields to add, in the order of the added fields
+
+    Returns:
+        a struct type named for `base` and `mixins`, in the module of `base`
+
+    Raises:
+        TypeError: when a mix-in declares a field of `base`, or of an earlier mix-in,
+            with a different type or default, or when the class body of a mix-in
+            defines `__post_init__` or a non-field attribute with a name that does
+            not start with ``__``
+    """
+    declared = {f.name: f for f in msgspec.structs.fields(base)}
+    fields: list[tuple[str, Any, Any]] = []
+    for mixin in mixins:
+        extras = {
+            name
+            for name in vars(mixin)
+            if not name.startswith('__') and name not in mixin.__struct_fields__
+        }
+        if '__post_init__' in vars(mixin):
+            extras.add('__post_init__')
+        if extras:
+            raise TypeError(
+                f'{mixin.__name__} defines {sorted(extras)!r}, which a composed '
+                'struct does not inherit'
+            )
+        for field in msgspec.structs.fields(mixin):
+            ref = declared.setdefault(field.name, field)
+            if ref is not field:
+                if (ref.type, ref.default, ref.default_factory) != (
+                    field.type,
+                    field.default,
+                    field.default_factory,
+                ):
+                    raise TypeError(
+                        f'{mixin.__name__}.{field.name} differs in type or default '
+                        f'from the field already declared for {base.__name__}'
+                    )
+                continue
+            kws: dict[str, Any] = {}
+            if field.default is not msgspec.NODEFAULT:
+                kws['default'] = field.default
+            if field.default_factory is not msgspec.NODEFAULT:
+                kws['default_factory'] = field.default_factory
+            if field.encode_name != field.name:
+                kws['name'] = field.encode_name
+            fields.append((field.name, field.type, msgspec.field(**kws)))
+
+    name = '_'.join(
+        ['', base.__name__.lstrip('_'), 'with']
+        + [mixin.__name__.lstrip('_') for mixin in mixins]
+    )
+    cls = msgspec.defstruct(
+        name,
+        fields,
+        bases=(base,),
+        module=base.__module__,
+        kw_only=True,
+        frozen=True,
+    )
+    return cast('type[_S]', cls)
+
+
 # %% struct field subsets
 @dataclasses.dataclass(frozen=True)
 class SpecSubset:
