@@ -28,11 +28,19 @@ bench = importlib.util.module_from_spec(spec)
 sys.modules['prose_gate_bench'] = bench
 spec.loader.exec_module(bench)
 
-# reads the prompt of the gate on stdin and answers every sentence as MODE selects
+# `STUB` reads the prompt of the gate on stdin and answers every sentence as
+# `STUB_MODE` selects. For the mode `once`, `STUB` returns `fail` verdicts in the first
+# run for the text of an item, and `pass` verdicts in each later run.
 STUB = """
-import json, os, sys
-listing = json.loads(sys.stdin.read().split('ITEMS_JSON: ', 1)[1].split('\\n', 1)[0])
+import hashlib, json, os, sys
+prompt = sys.stdin.read()
+listing = json.loads(prompt.split('ITEMS_JSON: ', 1)[1].split('\\n', 1)[0])
 mode = os.environ['STUB_MODE']
+if mode == 'once':
+    text = prompt.split('text:', 1)[1].split('sentences:', 1)[0]
+    seen = os.environ['STUB_LOG'] + '.' + hashlib.sha256(text.encode()).hexdigest()
+    mode = 'pass' if os.path.exists(seen) else 'fail'
+    open(seen, 'w').close()
 if mode == 'crash':
     sys.exit(3)
 verdicts = []
@@ -244,7 +252,7 @@ def test_a_pass_cached_under_one_reviewer_setting_is_not_reused(
         ('fail', 'noun'),
         ('missing', 'no verdict from the reviewer'),
         ('empty', 'a pass without evidence'),
-        ('crash', 'the prose gate failed and denies the commit'),
+        ('crash', 'the prose gate failed and denies the command'),
     ],
 )
 def test_a_review_that_does_not_pass_every_sentence_denies_the_commit(
@@ -256,6 +264,43 @@ def test_a_review_that_does_not_pass_every_sentence_denies_the_commit(
     # a denied review is not cached
     monkeypatch.setenv('STUB_MODE', 'pass')
     assert hook(repo) is None
+
+
+def test_a_rejection_that_a_second_run_does_not_repeat_allows_the_commit(
+    repo, monkeypatch
+):
+    monkeypatch.setenv('STUB_MODE', 'once')
+    stage(repo, 'return 1.')
+    assert hook(repo) is None
+    # the stub runs 2 times for the docstring and 2 times for the commit message
+    assert reviews(repo) == 4
+    record = next((repo / 'claude-outputs' / 'prose-gate').glob('*.md'))
+    assert '**fail**' not in record.read_text()
+
+
+def test_one_rejection_denies_the_commit_without_the_confirm_run(repo, monkeypatch):
+    monkeypatch.setenv('STUB_MODE', 'once')
+    monkeypatch.setenv('STRIQT_PROSE_GATE_CONFIRM', 'off')
+    stage(repo, 'return 1.')
+    assert 'noun' in hook(repo)
+    assert reviews(repo) == 2
+
+
+def test_confirmed_keeps_a_rejection_that_the_second_run_repeats():
+    def verdict(item: int, sentence: int, name: str) -> dict:
+        evidence = 'the gain is `x.gain`, m.py:3'
+        return {
+            'item': item,
+            'sentence': sentence,
+            'verdict': name,
+            'evidence': evidence,
+        }
+
+    first = [verdict(0, 0, 'pass'), verdict(1, 0, 'fail'), verdict(1, 1, 'fail')]
+    second = [verdict(0, 0, 'pass'), verdict(0, 1, 'fail')]
+    merged = prose_gate.confirmed(first, second, [1], {0: ['a'], 1: ['b', 'c']})
+    names = {(v['item'], v['sentence']): v['verdict'] for v in merged}
+    assert names == {(0, 0): 'pass', (1, 0): 'pass', (1, 1): 'fail'}
 
 
 def test_the_off_switch_allows_every_commit(repo, monkeypatch):
@@ -296,7 +341,231 @@ def test_check_reviews_the_prose_changed_on_disk(repo, monkeypatch):
     # the commit message at the commit
     git(repo, 'add', 'm.py')
     assert hook(repo) is None
-    assert reviews(repo) == 3
+    assert reviews(repo) == 4
+
+
+# %% deferred review
+
+
+def gate(repo, *args: str, stdin: str = '') -> subprocess.CompletedProcess:
+    return subprocess.run(
+        [sys.executable, str(repo / 'tests' / 'prose_gate.py'), *args],
+        cwd=repo,
+        input=stdin,
+        capture_output=True,
+        text=True,
+        check=False,
+    )
+
+
+def add_module(repo, name: str, docstring: str) -> None:
+    (repo / name).write_text(f'def f():\n    """{docstring}"""\n    return 1\n')
+    git(repo, 'add', name)
+    git(repo, 'commit', '-q', '-m', f'Add {name[0]}')
+
+
+def subjects(repo) -> list[str]:
+    return prose_gate.run_git(repo, 'log', '--format=%s').splitlines()
+
+
+def open_deferral(repo) -> dict | None:
+    common = (repo / '.git').resolve()
+    return prose_gate.read_deferral(common, prose_gate.current_branch(repo))
+
+
+@pytest.fixture
+def deferred(repo, monkeypatch):
+    """return the scratch repository with a deferral open at the first commit."""
+    for role in ('AUTHOR', 'COMMITTER'):
+        monkeypatch.setenv(f'GIT_{role}_NAME', 't')
+        monkeypatch.setenv(f'GIT_{role}_EMAIL', 't@example.com')
+    assert gate(repo, '--defer').returncode == 0
+    return repo
+
+
+def test_a_commit_under_a_deferral_is_linted_without_a_review(deferred):
+    stage(deferred, 'return 1.')
+    assert 'message-summary' in hook(deferred, 'git commit -m "Add the docstring."')
+    assert hook(deferred) is None
+    stage(deferred, 'return basically 1.')
+    assert 'not-written: basically' in hook(deferred)
+    assert reviews(deferred) == 0
+
+
+def test_a_second_deferral_on_a_branch_is_refused(deferred):
+    assert gate(deferred, '--defer').returncode == 1
+
+
+@pytest.mark.parametrize(
+    'command',
+    [
+        'git push',
+        'git push -u origin HEAD',
+        'git push origin {branch}',
+        'git push origin {branch}:refs/heads/review',
+        'git push --all origin',
+        'git rebase other',
+        'gh pr create --fill',
+        'git checkout -q other && git merge {branch}',
+    ],
+)
+def test_a_command_that_moves_deferred_commits_is_denied(deferred, command):
+    branch = prose_gate.current_branch(deferred)
+    git(deferred, 'branch', 'other')
+    assert '--finish' in hook(deferred, command.format(branch=branch))
+
+
+@pytest.mark.parametrize(
+    'command',
+    [
+        'git log --grep push',
+        'git merge other',
+        'git push origin other',
+        'echo gh pr create',
+        'gh pr view',
+    ],
+)
+def test_a_command_that_moves_no_deferred_commit_is_allowed(deferred, command):
+    git(deferred, 'branch', 'other')
+    assert hook(deferred, command) is None
+
+
+def test_finish_folds_each_fixup_into_the_last_commit_that_changes_the_file(
+    deferred, monkeypatch
+):
+    add_module(deferred, 'a.py', 'return 1.')
+    add_module(deferred, 'b.py', 'return 1.')
+
+    monkeypatch.setenv('STUB_MODE', 'fail')
+    done = gate(deferred, '--finish')
+    assert done.returncode == 1
+    assert 'a.py:2 f [0]' in done.stdout
+    assert 'b.py:2 f [0]' in done.stdout
+    assert open_deferral(deferred) is not None
+
+    (deferred / 'a.py').write_text('def f():\n    """return the int 1."""\n')
+    (deferred / 'b.py').write_text('def f():\n    """return the int 2."""\n')
+    # `finish` reviews the files at `HEAD`, so it rejects a change on disk
+    assert gate(deferred, '--finish').returncode == 1
+    assert gate(deferred, '--fixup', 'a.py', 'b.py').returncode == 0
+    assert set(subjects(deferred)[:2]) == {'fixup! Add a', 'fixup! Add b'}
+    tree = prose_gate.run_git(deferred, 'rev-parse', 'HEAD^{tree}')
+
+    monkeypatch.setenv('STUB_MODE', 'pass')
+    done = gate(deferred, '--finish')
+    assert done.returncode == 0, done.stdout + done.stderr
+    assert subjects(deferred) == ['Add b', 'Add a', 'Add the files']
+    assert 'the int 1' in prose_gate.run_git(deferred, 'show', 'HEAD~1:a.py')
+    assert 'the int 2' in prose_gate.run_git(deferred, 'show', 'HEAD:b.py')
+    assert prose_gate.run_git(deferred, 'rev-parse', 'HEAD^{tree}') == tree
+    assert open_deferral(deferred) is None
+    assert hook(deferred, 'git push') is None
+
+
+def test_finish_reviews_the_message_from_an_amend_commit(deferred):
+    add_module(deferred, 'a.py', 'return 1.')
+    assert gate(deferred, '--reword', 'HEAD', 'Add f.').returncode == 1
+    assert gate(deferred, '--reword', 'HEAD', 'Add f').returncode == 0
+    base = open_deferral(deferred)['base']
+    reviewed, linted = prose_gate.deferred_messages(deferred, base)
+    assert ([item.text for item in reviewed], linted) == (['Add f'], [])
+
+    assert gate(deferred, '--finish').returncode == 0
+    assert subjects(deferred) == ['Add f', 'Add the files']
+
+
+def test_finish_lints_the_message_of_a_commit_without_prose(deferred, monkeypatch):
+    (deferred / 'm.py').write_text('def f():\n    return 2\n')
+    git(deferred, 'commit', '-q', '-a', '-m', 'Return 2 from f.')
+    add_module(deferred, 'a.py', 'return 1.')
+    base = open_deferral(deferred)['base']
+    reviewed, linted = prose_gate.deferred_messages(deferred, base)
+    assert [item.text for item in reviewed] == ['Add a']
+    assert [item.text for item in linted] == ['Return 2 from f.']
+
+    done = gate(deferred, '--finish')
+    assert (done.returncode, 'message-summary' in done.stdout) == (1, True)
+    assert reviews(deferred) == 0
+    assert gate(deferred, '--reword', 'HEAD~1', 'Return 2 from f').returncode == 0
+    assert gate(deferred, '--finish').returncode == 0
+    # the stub runs for the docstring in `a.py` and for the message `Add a`
+    assert reviews(deferred) == 2
+
+
+def test_a_range_on_a_remote_branch_is_not_rewritten(deferred):
+    add_module(deferred, 'a.py', 'return 1.')
+    git(deferred, 'update-ref', 'refs/remotes/origin/review', 'HEAD')
+    (deferred / 'a.py').write_text('def f():\n    """return the int 1."""\n')
+    done = gate(deferred, '--fixup', 'a.py')
+    assert (done.returncode, 'remote' in done.stdout) == (1, True)
+
+    git(deferred, 'add', 'a.py')
+    git(deferred, 'commit', '-q', '--fixup=HEAD')
+    assert gate(deferred, '--finish').returncode == 0
+    assert subjects(deferred)[0] == 'fixup! Add a'
+    assert open_deferral(deferred) is None
+
+
+def test_fixup_refuses_a_path_that_no_deferred_commit_changes(deferred):
+    add_module(deferred, 'a.py', 'return 1.')
+    (deferred / 'm.py').write_text('def f():\n    return 3\n')
+    assert gate(deferred, '--fixup', 'm.py').returncode == 1
+    assert subjects(deferred)[0] == 'Add a'
+
+
+def test_pre_push_rejects_a_branch_with_an_open_deferral(deferred, monkeypatch):
+    branch = prose_gate.current_branch(deferred)
+    line = 'refs/heads/{0} 1234 refs/heads/{0} 5678\n'
+    assert gate(deferred, '--pre-push', stdin=line.format(branch)).returncode == 1
+    assert gate(deferred, '--pre-push', stdin=line.format('other')).returncode == 0
+    monkeypatch.setenv('STRIQT_PROSE_GATE', 'off')
+    assert gate(deferred, '--pre-push', stdin=line.format(branch)).returncode == 0
+
+
+def test_the_installed_hook_rejects_a_push_and_is_installed_once(deferred):
+    assert gate(deferred, '--install-hooks').returncode == 0
+    assert gate(deferred, '--install-hooks').returncode == 0
+    hook_file = deferred / '.git' / 'hooks' / 'pre-push'
+    assert hook_file.read_text().count(prose_gate.HOOK_MARK) == 1
+
+    branch = prose_gate.current_branch(deferred)
+    done = subprocess.run(
+        [str(hook_file), 'origin', 'url'],
+        cwd=deferred,
+        input=f'refs/heads/{branch} 1234 refs/heads/{branch} 5678\n',
+        capture_output=True,
+        text=True,
+        check=False,
+    )
+    assert done.returncode == 1
+    assert '--finish' in done.stderr
+
+
+def test_defer_installs_the_pre_push_hook(deferred):
+    hook_file = deferred / '.git' / 'hooks' / 'pre-push'
+    assert hook_file.read_text().count(prose_gate.HOOK_MARK) == 1
+
+
+def test_defer_names_the_install_command_when_the_hook_is_not_writable(
+    repo, monkeypatch
+):
+    hooks = repo / '.git' / 'hooks'
+    hooks.mkdir(exist_ok=True)
+    hooks.chmod(0o555)
+    try:
+        done = gate(repo, '--defer')
+    finally:
+        hooks.chmod(0o755)
+    assert done.returncode == 0
+    assert '--install-hooks' in done.stdout
+    assert open_deferral(repo) is not None
+    assert not (hooks / 'pre-push').exists()
+
+
+def test_status_lists_the_open_deferral(deferred):
+    add_module(deferred, 'a.py', 'return 1.')
+    branch = prose_gate.current_branch(deferred)
+    assert f'{branch}: 1 commits deferred' in gate(deferred, '--status').stdout
 
 
 # %% the reviewer prompt
