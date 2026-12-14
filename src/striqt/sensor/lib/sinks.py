@@ -615,7 +615,9 @@ class ZarrCaptureSink(ZarrSinkBase):
             delayed = dd.delayed[name]
             result = np.asarray(delayed.result)
             if grid.mixed:
-                index = compute.datasets.row_index(grid, dd.capture, delayed.spec)
+                index = compute.datasets.row_index(
+                    grid, dd.capture, delayed.spec, delayed.radio
+                )
                 result = compute.datasets.scatter_rows(grid, result, index)
             self._push(name, result)
             self._update_attrs(

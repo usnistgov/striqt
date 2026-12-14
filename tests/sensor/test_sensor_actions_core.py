@@ -524,9 +524,9 @@ def test_one_arm_per_capture_and_one_read_per_segment(monkeypatch, isolated_look
 class CountingTrigger(FakeTrigger):
     calls = 0
 
-    def __call__(self, iq, capture):
+    def __call__(self, iq, capture, radio=None):
         type(self).calls += 1
-        return super().__call__(iq, capture)
+        return super().__call__(iq, capture, radio)
 
 
 @pytest.mark.parametrize(
@@ -545,7 +545,7 @@ def test_trigger_on_selects_the_members_that_run_the_trigger(
         monkeypatch.setattr(
             module,
             'get_trigger_from_spec',
-            lambda setup, analysis=None, capture=None: trigger,
+            lambda setup, analysis=None: trigger,
         )
     sweep = burst_sweep(TONE_OFFSETS[:2], burst=3, trigger_on=trigger_on)
     datasets = run_in_memory(sweep)

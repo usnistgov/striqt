@@ -439,11 +439,14 @@ class _AlignedInputTrigger(FakeTrigger):
     """a trigger that selects the aligned waveform while computing the alignment"""
 
     def __call__(
-        self, iq: sw.typing.Array | sa.AcquiredIQ, capture: sa.specs.Capture
+        self,
+        iq: sw.typing.Array | sa.AcquiredIQ,
+        capture: sa.specs.Capture,
+        radio: sa.specs.RadioContext | None = None,
     ) -> sw.typing.Array:
         assert isinstance(iq, sa.AcquiredIQ)
         iq.preprocess(prefer_aligned=True)
-        return super().__call__(iq, capture)
+        return super().__call__(iq, capture, radio)
 
 
 def test_a_trigger_that_selects_aligned_input_is_rejected(xp):

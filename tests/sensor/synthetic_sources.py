@@ -377,13 +377,16 @@ class FakeTrigger:
         self.lags = lags
         self._max_lag = max_lag
 
-    def max_lag(self, capture) -> float:
+    def max_lag(self, capture, radio=None) -> float:
         if self._max_lag is not None:
             return self._max_lag
         return float(np.max(np.abs(self.lags)))
 
     def __call__(
-        self, iq: sw.typing.Array | sa.AcquiredIQ, capture: sa.specs.Capture
+        self,
+        iq: sw.typing.Array | sa.AcquiredIQ,
+        capture: sa.specs.Capture,
+        radio: sa.specs.RadioContext | None = None,
     ) -> sw.typing.Array:
         if isinstance(iq, sa.AcquiredIQ):
             x = iq.preprocess(prefer_aligned=False)

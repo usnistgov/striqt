@@ -322,15 +322,11 @@ def check_soapy_sweep(
         )
 
 
-def _analysis_capture(capture: structs.SensorCapture) -> sa.specs.Capture:
-    return sa.specs.helpers.convert_spec_cached(sa.specs.Capture, capture)
-
-
 def _validate_sweep_analysis(
     sweep: structs.Sweep[Any, Any, SC, Any],
     source_id: types.SourceID | None = None,
 ) -> None:
-    """validate each unique (capture, analysis) combination run by `sweep`.
+    """validate each unique (capture, radio context, analysis) combination of `sweep`.
 
     A sweep with no measurement enabled in `analysis` is not expanded or checked.
 
@@ -342,10 +338,16 @@ def _validate_sweep_analysis(
     if len(sweep.analysis.to_dict()) == 0:
         return
 
-    origins = _unique_capture_origins(sweep, source_id, _analysis_capture)
+    def key(capture: structs.SensorCapture) -> tuple[Any, Any]:
+        projected = sa.specs.helpers.convert_spec_cached(sa.specs.Capture, capture)
+        return projected, sweep.source.radio_context(capture)
+
+    origins = _unique_capture_origins(sweep, source_id, key)
     for capture, analysis, origin in origins:
         with _located_in_sweep(sweep.loops, capture, origin):
-            sa_register.validate_group(capture, analysis)
+            sa_register.validate_group(
+                capture, analysis, sweep.source.radio_context(capture)
+            )
 
 
 def _validate_sweep_corrections(
@@ -419,7 +421,7 @@ def _unique_capture_origins(
     seen = set()
 
     for capture, origin in sequencing.loop_capture_origins(sweep, source_id).items():
-        analysis = sequencing.bind_analysis(sweep.analysis, capture, sweep.source)
+        analysis = sequencing.bind_analysis(sweep.analysis, capture)
         dedupe = (key(capture), analysis)
 
         if dedupe in seen:

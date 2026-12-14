@@ -26,11 +26,16 @@ if typing.TYPE_CHECKING:
 def sync_params(
     spec: _Cellular5GNRSSBCorrelator,
     kind: Literal['pss', 'sss'],
+    radio: specs.RadioContext,
 ) -> sw.comms_5gnr.SyncParams:
     """return the `sw.comms_5gnr.SyncParams` built from `spec` for one sync signal.
 
     Args:
         kind: the sync signal, ``'pss'`` or ``'sss'``
+        radio: the radio settings of the acquisition; `center_frequency` selects
+            4 or 8 candidate SSBs in SSB case A, B, or C with `shared_spectrum`
+            False (3GPP TS 38.213 §4.1), and a `center_frequency` of None selects
+            8 candidate SSBs
     """
     if kind == 'pss':
         build = sw.comms_5gnr.pss_params
@@ -44,7 +49,7 @@ def sync_params(
         shared_spectrum=spec.shared_spectrum,
         max_lag_symbols=spec.max_lag_symbols,
         symbol_indexes=spec.symbol_indexes,
-        center_frequency=spec.center_frequency,
+        center_frequency=radio.center_frequency,
     )
 
 
@@ -79,43 +84,50 @@ def cellular_cell_id2(capture: specs.Capture, spec: Any):
     return values
 
 
-@register.coordinates(dtype='uint16', standard_name='SSB beam index')
+@register.coordinates(
+    dtype='uint16', standard_name='SSB beam index', radio_context=True
+)
 @specs.helpers.lru_cache_on_converted(specs.Capture)
 def cellular_ssb_beam_index(
-    capture: specs.Capture, spec: _Cellular5GNRSSBSync
+    capture: specs.Capture, spec: _Cellular5GNRSSBSync, radio: specs.RadioContext
 ) -> list[int]:
     """index of each candidate sync block in the burst set, in the order of
     `symbol_indexes`"""
     # pss_params and sss_params return the same number of symbol indexes
-    params = sync_params(spec, 'sss')
+    params = sync_params(spec, 'sss', radio)
 
     return list(range(len(params.symbol_indexes)))
 
 
-@register.coordinates(dtype='float32', standard_name='Time elapsed', units='s')
+@register.coordinates(
+    dtype='float32', standard_name='Time elapsed', units='s', radio_context=True
+)
 @specs.helpers.lru_cache_on_converted(specs.Capture)
 def cellular_ssb_start_time(
     capture: specs.Capture,
     spec: specs.Cellular5GNRPSSCorrelator | specs.Cellular5GNRSSSCorrelator,
+    radio: specs.RadioContext,
 ) -> np.ndarray:
     """start time of each sync block in the capture, in steps of
     `discovery_periodicity`, up to `max_block_count` blocks"""
-    params = sync_params(spec, 'pss')
+    params = sync_params(spec, 'pss', radio)
     count = ssb_block_count(params.duration, spec)
 
     return np.arange(count).astype('float32') * spec.discovery_periodicity
 
 
-@register.coordinates(dtype='float32', standard_name='Lag', units='s')
+@register.coordinates(
+    dtype='float32', standard_name='Lag', units='s', radio_context=True
+)
 @specs.helpers.lru_cache_on_converted(specs.Capture)
 def cellular_ssb_lag(
-    capture: specs.Capture, spec: _Cellular5GNRSSBCorrelator
+    capture: specs.Capture, spec: _Cellular5GNRSSBCorrelator, radio: specs.RadioContext
 ) -> np.ndarray:
     """lag of each correlation sample from the start of the IQ, from `delay` in
     steps of one sample at `sample_rate`, spanning `max_lag_symbols` OFDM symbols or
     the SSB when None"""
     # pss_params and sss_params agree on lag_count
-    params = sync_params(spec, 'pss')
+    params = sync_params(spec, 'pss', radio)
     offs = round(spec.sample_rate * spec.delay)
     return np.arange(offs, offs + params.lag_count) / spec.sample_rate
 
@@ -132,7 +144,7 @@ _SSB_CORRELATION_COORDS = [
 
 @specs.helpers.lru_cache_on_converted(specs.Capture, specs.Cellular5GNRSSSCorrelator)
 def validated_5g_ssb_sync_params(
-    capture: specs.Capture, spec: _Cellular5GNRSSBCorrelator
+    capture: specs.Capture, spec: _Cellular5GNRSSBCorrelator, radio: specs.RadioContext
 ) -> sw.comms_5gnr.SyncParams:
     """return the `sw.comms_5gnr.SyncParams` of `capture` under `spec`.
 
@@ -143,7 +155,7 @@ def validated_5g_ssb_sync_params(
             10 ms frames, or if the correlation span of `symbol_indexes` and
             `max_lag_symbols` does not fit in one frame
     """
-    params = sync_params(spec, 'sss')
+    params = sync_params(spec, 'sss', radio)
 
     size_in = shared.capture_sample_count(capture)
     frequency_step = capture.sample_rate / size_in
@@ -192,6 +204,7 @@ def get_5g_ssb_spans(
     capture: specs.Capture,
     spec: _Cellular5GNRSSBCorrelator,
     kind: Literal['pss', 'sss'],
+    radio: specs.RadioContext,
 ) -> Array:
     """return the baseband span of each synchronization block of `iq`.
 
@@ -205,6 +218,7 @@ def get_5g_ssb_spans(
     Args:
         iq: shape (port, sample), at `capture.sample_rate`
         kind: the sync signal, ``'pss'`` or ``'sss'``, which sets the span
+        radio: the radio settings that select the candidate SSBs with `spec`
 
     Returns:
         shape (port, synchronization block, corr_size) at `sample_rate`, in the
@@ -213,7 +227,7 @@ def get_5g_ssb_spans(
 
     return sw.comms_5gnr.get_5g_ssb_spans(
         iq,
-        params=sync_params(spec, kind),
+        params=sync_params(spec, kind, radio),
         fs_in=capture.sample_rate,
         frequency_offset=spec.frequency_offset,
         delay=spec.delay,
@@ -256,12 +270,13 @@ def correlate_5g_pss(
     iq: Array,
     capture: specs.Capture,
     spec: specs.Cellular5GNRPSSCorrelator,
+    radio: specs.RadioContext,
 ) -> Array:
     xp = sw.array_namespace(iq)
 
-    spans = get_5g_ssb_spans(iq, capture=capture, spec=spec, kind='pss')
+    spans = get_5g_ssb_spans(iq, capture=capture, spec=spec, kind='pss', radio=radio)
 
-    params = sync_params(spec, 'pss')
+    params = sync_params(spec, 'pss', radio)
     pss_seq = sw.comms_5gnr.pss_5g_nr(spec.sample_rate, spec.subcarrier_spacing, xp=xp)
 
     return sw.comms_5gnr.correlate_sync_spans(spans, pss_seq, params=params)
@@ -276,13 +291,14 @@ def choose_pss_sync_offsets(
     capture: specs.Capture,
     *,
     spec: specs.Cellular5GNPSSSync,
+    radio: specs.RadioContext,
 ) -> Array:
     # R.shape -> (..., port index, cell Nid2, SSB index, symbol start index, IQ sample index)
 
     corr_spec = specs.Cellular5GNRPSSCorrelator.from_spec(spec).validate()
 
-    r = correlate_5g_pss(iq, capture=capture, spec=corr_spec)
-    params = sync_params(spec, 'pss')
+    r = correlate_5g_pss(iq, capture=capture, spec=corr_spec, radio=radio)
+    params = sync_params(spec, 'pss', radio)
     return sw.comms_5gnr.choose_ssb_offset(
         r,
         params,
@@ -303,10 +319,11 @@ def choose_pss_sync_offsets(
     long_name='Cellular 5G PSS synchronization',
     units='s',
     validate=validated_5g_ssb_sync_params,
+    radio_context=True,
     hooks=_SSB_SYNC_HOOKS,
 )
 def cellular_5g_pss_sync(
-    x: Array, capture: specs.Capture, **kwargs: Any
+    x: Array, capture: specs.Capture, radio: specs.RadioContext, **kwargs: Any
 ) -> Measurement:
     """return the start-of-waveform delay (in s) detected from the PSS correlation.
 
@@ -326,7 +343,7 @@ def cellular_5g_pss_sync(
     """
 
     spec = specs.Cellular5GNPSSSync.from_dict(kwargs).validate()
-    offs = choose_pss_sync_offsets(x, capture=capture, spec=spec)
+    offs = choose_pss_sync_offsets(x, capture=capture, spec=spec, radio=radio)
     delay = round(spec.delay * spec.sample_rate) / spec.sample_rate
     return delay + offs / spec.sample_rate
 
@@ -340,10 +357,11 @@ def cellular_5g_pss_sync(
     standard_name='PSS cross-covariance',
     long_name='Cellular 5G PSS correlation',
     validate=validated_5g_ssb_sync_params,
+    radio_context=True,
     hooks=_SSB_SYNC_HOOKS,
 )
 def cellular_5g_pss_correlation(
-    x: Array, capture: specs.Capture, **kwargs: Any
+    x: Array, capture: specs.Capture, radio: specs.RadioContext, **kwargs: Any
 ) -> Measurement:
     """correlate each port of the IQ against the 5G NR primary synchronization signal.
 
@@ -376,7 +394,7 @@ def cellular_5g_pss_correlation(
 
     spec = specs.Cellular5GNRPSSCorrelator.from_dict(kwargs).validate()
 
-    R = correlate_5g_pss(x, capture=capture, spec=spec)
+    R = correlate_5g_pss(x, capture=capture, spec=spec, radio=radio)
 
     if spec.max_block_count is not None:
         R = sw.arrays.axis_slice(R, 0, spec.max_block_count, axis=-3)
@@ -395,12 +413,13 @@ def correlate_5g_sss(
     iq: Array,
     capture: specs.Capture,
     spec: specs.Cellular5GNRSSSCorrelator,
+    radio: specs.RadioContext,
 ) -> Array:
     xp = sw.array_namespace(iq)
 
-    spans = get_5g_ssb_spans(iq, capture=capture, spec=spec, kind='sss')
+    spans = get_5g_ssb_spans(iq, capture=capture, spec=spec, kind='sss', radio=radio)
 
-    params = sync_params(spec, 'sss')
+    params = sync_params(spec, 'sss', radio)
     sss_seq = sw.comms_5gnr.sss_5g_nr(spec.sample_rate, spec.subcarrier_spacing, xp=xp)
 
     return sw.comms_5gnr.correlate_sync_spans(spans, sss_seq, params=params)
@@ -415,13 +434,14 @@ def choose_sss_sync_offsets(
     capture: specs.Capture,
     *,
     spec: specs.Cellular5GNSSSSync,
+    radio: specs.RadioContext,
 ) -> Array:
     # R.shape -> (..., port index, cell Nid2, SSB index, symbol start index, IQ sample index)
 
     corr_spec = specs.Cellular5GNRSSSCorrelator.from_spec(spec).validate()
 
-    r = correlate_5g_sss(iq, capture=capture, spec=corr_spec)
-    params = sync_params(spec, 'sss')
+    r = correlate_5g_sss(iq, capture=capture, spec=corr_spec, radio=radio)
+    params = sync_params(spec, 'sss', radio)
     return sw.comms_5gnr.choose_ssb_offset(
         r,
         params,
@@ -442,10 +462,11 @@ def choose_sss_sync_offsets(
     long_name='Cellular 5G SSS synchronization',
     units='s',
     validate=validated_5g_ssb_sync_params,
+    radio_context=True,
     hooks=_SSB_SYNC_HOOKS,
 )
 def cellular_5g_sss_sync(
-    x: Array, capture: specs.Capture, **kwargs: Any
+    x: Array, capture: specs.Capture, radio: specs.RadioContext, **kwargs: Any
 ) -> Measurement:
     """return the start-of-waveform delay (in s) detected from the SSS correlation.
 
@@ -465,7 +486,7 @@ def cellular_5g_sss_sync(
     """
 
     spec = specs.Cellular5GNSSSSync.from_dict(kwargs).validate()
-    offs = choose_sss_sync_offsets(x, capture=capture, spec=spec)
+    offs = choose_sss_sync_offsets(x, capture=capture, spec=spec, radio=radio)
     delay = round(spec.delay * spec.sample_rate) / spec.sample_rate
     return delay + offs / spec.sample_rate
 
@@ -479,10 +500,11 @@ def cellular_5g_sss_sync(
     standard_name='SSS cross-covariance',
     long_name='Cellular 5G SSS correlation',
     validate=validated_5g_ssb_sync_params,
+    radio_context=True,
     hooks=_SSB_SYNC_HOOKS,
 )
 def cellular_5g_sss_correlation(
-    x: Array, capture: specs.Capture, **kwargs: Any
+    x: Array, capture: specs.Capture, radio: specs.RadioContext, **kwargs: Any
 ) -> Measurement:
     """correlate each port of the IQ against the 5G NR secondary synchronization signal.
 
@@ -515,7 +537,7 @@ def cellular_5g_sss_correlation(
 
     spec = specs.Cellular5GNRSSSCorrelator.from_dict(kwargs).validate()
 
-    R = correlate_5g_sss(x, capture=capture, spec=spec)
+    R = correlate_5g_sss(x, capture=capture, spec=spec, radio=radio)
 
     if spec.max_block_count is not None:
         R = sw.arrays.axis_slice(R, 0, spec.max_block_count, axis=-3)

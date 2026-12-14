@@ -95,6 +95,7 @@ if TYPE_CHECKING:
             iq: Union[Array, dataarrays.AcquiredIQ],
             capture: specs.Capture,
             as_xarray: Literal[True] = ...,
+            radio: Optional[specs.RadioContext] = ...,
             *args: P.args,
             **kwargs: P.kwargs,
         ) -> xr.DataArray: ...
@@ -105,6 +106,7 @@ if TYPE_CHECKING:
             iq: Union[Array, dataarrays.AcquiredIQ],
             capture: specs.Capture,
             as_xarray: Literal[False],
+            radio: Optional[specs.RadioContext] = ...,
             *args: P.args,
             **kwargs: P.kwargs,
         ) -> R: ...
@@ -115,6 +117,7 @@ if TYPE_CHECKING:
             iq: Union[Array, dataarrays.AcquiredIQ],
             capture: specs.Capture,
             as_xarray: Literal['delayed'],
+            radio: Optional[specs.RadioContext] = ...,
             *args: P.args,
             **kwargs: P.kwargs,
         ) -> dataarrays.DelayedDataArray: ...
@@ -124,6 +127,7 @@ if TYPE_CHECKING:
             iq: Union[Array, dataarrays.AcquiredIQ],
             capture: specs.Capture,
             as_xarray: specs.types.AsXArray = True,
+            radio: Optional[specs.RadioContext] = None,
             *args: P.args,
             **kwargs: P.kwargs,
         ) -> R | dataarrays.DelayedDataArray | xr.DataArray: ...
@@ -140,5 +144,18 @@ if TYPE_CHECKING:
         def __call__(self, capture: TC, spec: TM, /) -> R: ...
 
     CoordFuncWrapper: TypeAlias = Callable[[CoordFunc[TC, TM, R]], CoordFunc[TC, TM, R]]
+
+    class RadioCoordFunc(Protocol[TC, TM, R]):
+        __name__: str
+
+        def __call__(
+            self, capture: TC, spec: TM, radio: specs.RadioContext, /
+        ) -> R: ...
+
+    RadioCoordFuncWrapper: TypeAlias = Callable[
+        [RadioCoordFunc[TC, TM, R]], RadioCoordFunc[TC, TM, R]
+    ]
+
+    AnyCoordFunc: TypeAlias = Union[CoordFunc[TC, TM, R], RadioCoordFunc[TC, TM, R]]
 
     DimFunc: TypeAlias = CoordFunc[TC, TM, int]

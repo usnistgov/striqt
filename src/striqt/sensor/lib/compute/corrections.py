@@ -362,7 +362,7 @@ def _trigger_shifts(pp: Preprocessor) -> Array:
 
     pp.aligning = True
     try:
-        lags = trigger(iq, capture)
+        lags = trigger(iq, capture, iq.source_spec.radio_context(capture))
     finally:
         pp.aligning = False
 
@@ -403,7 +403,7 @@ def get_correction_overlaps(
 
     from .analyze import get_trigger_from_spec
 
-    trigger = get_trigger_from_spec(setup, analysis, capture)
+    trigger = get_trigger_from_spec(setup, analysis)
     max_trigger_lag = _get_max_trigger_lag(setup, capture, trigger)
     return _get_resampler_overlaps(capture, setup, min_overlap=max_trigger_lag)
 
@@ -809,7 +809,7 @@ def _get_max_trigger_lag(
     if trigger is None:
         return 0
 
-    max_lag = trigger.max_lag(capture)
+    max_lag = trigger.max_lag(capture, setup.radio_context(capture))
     lag_pad = ceil(setup.master_clock_rate * max_lag)
 
     return lag_pad

@@ -12,7 +12,6 @@ import itertools
 import logging
 import math
 import re
-from typing import Optional
 
 import msgspec
 import pytest
@@ -23,7 +22,6 @@ from site_strategies import (
     make_site_sweep,
 )
 from sweep_strategies import (
-    SOURCE,
     SPG,
     CaptureCls,
     QuickAnalyses,
@@ -35,7 +33,6 @@ from sweep_strategies import (
     sweeps,
 )
 
-import striqt.analysis as sa
 import striqt.sensor as ss
 from striqt.analysis.specs.helpers import frozendict
 
@@ -747,83 +744,6 @@ def test_adjust_analysis_warns_about_unused_keys(synthetic_sweep, caplog):
         )
     assert result == synthetic_sweep.analysis
     assert any('bogus_key' in record.getMessage() for record in caplog.records)
-
-
-# %% bind_analysis
-
-
-class StrobedBase(sa.specs.Analysis, frozen=True, kw_only=True):
-    nfft: int = 16
-
-
-StrobedSpec = sa.specs.helpers.compose(StrobedBase, sa.specs.RadioContext)
-
-
-class StrobedGroup(
-    sa.specs.AnalysisGroup, frozen=True, kw_only=True, omit_defaults=True
-):
-    strobed: Optional[StrobedSpec] = None
-    unmarked: Optional[sa.specs.Spectrogram] = None
-
-
-STROBED = StrobedGroup(strobed=StrobedSpec())
-SOAPY_SOURCE = ss.specs.SoapySource(master_clock_rate=125e6)
-STROBED_SOURCE = SOAPY_SOURCE.replace(trigger_strobe=20e-3)
-TUNED_CAPTURE = ss.specs.SoapyCapture(
-    port=0, center_frequency=3.5e9, gain=0.0, duration=1e-3, sample_rate=15.36e6
-)
-
-
-def test_bind_analysis_sets_the_radio_context_of_the_source_and_the_capture():
-    bound = S.bind_analysis(STROBED, TUNED_CAPTURE, STROBED_SOURCE)
-
-    assert type(bound) is StrobedGroup
-    assert bound.strobed == StrobedSpec(trigger_strobe=20e-3, center_frequency=3.5e9)
-
-
-def test_bind_analysis_reads_each_capture():
-    other = TUNED_CAPTURE.replace(center_frequency=700e6)
-
-    low = S.bind_analysis(STROBED, other, STROBED_SOURCE)
-    high = S.bind_analysis(STROBED, TUNED_CAPTURE, STROBED_SOURCE)
-
-    assert (low.strobed.center_frequency, high.strobed.center_frequency) == (
-        700e6,
-        3.5e9,
-    )
-
-
-def test_bind_analysis_keeps_a_value_set_in_the_spec():
-    analysis = StrobedGroup(strobed=StrobedSpec(center_frequency=2e9))
-    bound = S.bind_analysis(analysis, TUNED_CAPTURE, STROBED_SOURCE)
-    assert bound.strobed.center_frequency == 2e9
-
-
-def test_bind_analysis_keeps_a_value_set_by_adjust_analysis():
-    capture = TUNED_CAPTURE.replace(adjust_analysis={'trigger_strobe': 10e-3})
-    bound = S.bind_analysis(STROBED, capture, STROBED_SOURCE)
-    assert bound.strobed.trigger_strobe == 10e-3
-
-
-def test_bind_analysis_leaves_none_for_a_source_without_a_radio_context():
-    bound = S.bind_analysis(STROBED, make_capture(), SOURCE)
-    assert bound.strobed == StrobedSpec()
-
-
-def test_bind_analysis_leaves_specs_without_the_part_and_disabled_measurements():
-    analysis = StrobedGroup(
-        unmarked=sa.specs.Spectrogram(window='hann', frequency_resolution=1e4)
-    )
-    bound = S.bind_analysis(analysis, TUNED_CAPTURE, STROBED_SOURCE)
-    assert bound == analysis
-
-
-def test_bind_analysis_sets_center_frequency_on_the_ssb_specs():
-    analysis = ss.specs.BuiltinAnalyses.from_dict({
-        'cellular_5g_pss_sync': {'subcarrier_spacing': 30e3}
-    })
-    bound = S.bind_analysis(analysis, TUNED_CAPTURE, SOAPY_SOURCE)
-    assert bound.cellular_5g_pss_sync.center_frequency == 3.5e9
 
 
 # %% analysis_adjustments

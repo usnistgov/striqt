@@ -284,46 +284,11 @@ def adjust_analysis(
     return sa.specs.helpers.freeze(type(analyses).from_dict(result))
 
 
-@sa.util.lru_cache()
-def set_radio_context(
-    analysis: structs.AnalysisGroup, context: sa.specs.RadioContext
-) -> structs.AnalysisGroup:
-    """return `analysis` with the radio context of each measurement spec set.
-
-    `sa.specs.helpers.set_radio_context` is applied to each enabled measurement
-    spec, so a radio context field with a value other than None is kept.
-
-    Returns:
-        an analysis group with the type of `analysis`
-    """
-    changes: dict[str, Any] = {}
-    for name in analysis.__struct_fields__:
-        spec = getattr(analysis, name)
-        if spec is None:
-            continue
-        bound = sa.specs.helpers.set_radio_context(spec, context)
-        if bound is not spec:
-            changes[name] = bound
-
-    if not changes:
-        return analysis
-    return msgspec.structs.replace(analysis, **changes)
-
-
 def bind_analysis(
-    analysis: structs.AnalysisGroup,
-    capture: structs.SensorCapture,
-    source: structs.Source,
+    analysis: structs.AnalysisGroup, capture: structs.SensorCapture
 ) -> structs.AnalysisGroup:
-    """return `analysis` adjusted for `capture`, with the radio context set.
-
-    The return value is `analysis` after 2 steps: `adjust_analysis` with
-    `capture.adjust_analysis`, then `set_radio_context` with
-    ``source.radio_context(capture)``. A value set by `capture.adjust_analysis` on
-    a radio context field is thus kept.
-    """
-    adjusted = adjust_analysis(analysis, capture.adjust_analysis)
-    return set_radio_context(adjusted, source.radio_context(capture))
+    """return `analysis` with the `adjust_analysis` of `capture` applied."""
+    return adjust_analysis(analysis, capture.adjust_analysis)
 
 
 def analysis_adjustments(

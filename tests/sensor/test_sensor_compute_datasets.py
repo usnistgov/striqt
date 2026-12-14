@@ -7,6 +7,7 @@ from __future__ import annotations
 import dataclasses
 import functools
 import logging
+import types
 from concurrent.futures import Future
 
 import numpy as np
@@ -458,6 +459,35 @@ def test_sweep_template_matches_the_outer_join_geometry(subtests):
         str(k) for k, v in ref.coords.items() if 'capture' in v.dims
     }
     assert encoding == {}
+
+
+def test_measurement_grids_evaluate_coordinates_with_the_radio_context():
+    """SSB case C has 4 candidate blocks at or below 1.88 GHz and 8 above (3GPP TS
+    38.213 §4.1), so the beam grid has 8 entries."""
+    kws = {'port': 0, 'gain': 0.0, 'duration': 20e-3, 'sample_rate': 15.36e6}
+    low, high = (
+        ss.specs.SoapyCapture(center_frequency=fc, **kws) for fc in (1e9, 3.5e9)
+    )
+    analysis = ss.specs.BuiltinAnalyses.from_dict({
+        'cellular_5g_pss_correlation': {
+            'subcarrier_spacing': 30e3,
+            'symbol_indexes': 'c',
+        }
+    })
+    source = ss.specs.SoapySource(master_clock_rate=125e6)
+    # `measurement_grids` reads only these 2 attributes of the sweep
+    sweep = types.SimpleNamespace(analysis=analysis, source=source)
+
+    grids = datasets.measurement_grids(sweep, (low, high), 'mW')
+    grid = grids['cellular_5g_pss_correlation']
+    beams = grid.dims.index('cellular_ssb_beam_index')
+
+    assert grid.mixed
+    assert grid.shape[beams] == 8
+    index = datasets.row_index(
+        grid, low, analysis.cellular_5g_pss_correlation, source.radio_context(low)
+    )
+    assert index[beams].tolist() == [0, 1, 2, 3]
 
 
 def test_sweep_template_capture_coordinates_have_storage_dtypes():

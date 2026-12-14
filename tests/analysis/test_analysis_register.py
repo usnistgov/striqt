@@ -272,6 +272,113 @@ def test_validate_defaults_to_none_and_the_measurement_still_runs():
     assert data.shape == (1, 2)
 
 
+# %% radio_context= on registration
+
+RADIO = sa.specs.RadioContext(center_frequency=3.5e9, trigger_strobe=20e-3)
+
+
+def build_radio_registry(seen):
+    """register a `ToySpec` measurement, a validator, and a coordinate that take the
+    radio context, and return the wrapped measurement.
+
+    Each of the 3 functions appends a label and the radio context to `seen`.
+    """
+
+    @register.coordinates('float32', standard_name='Toy', radio_context=True)
+    def toy_coord(capture, spec, radio):
+        seen.append(('coord', radio))
+        return np.arange(2, dtype='float32')
+
+    def validate(capture, spec, radio):
+        seen.append(('validate', radio))
+
+    @register.measurement(
+        ToySpec,
+        dtype='float32',
+        standard_name='Toy',
+        long_name='Toy',
+        coord_factories=[toy_coord],
+        validate=validate,
+        radio_context=True,
+    )
+    def toy(x, capture, radio, **kwargs):
+        seen.append(('body', radio))
+        return np.zeros((1, 2), dtype='float32')
+
+    return toy
+
+
+@pytest.mark.usefixtures('isolated_analysis_registry')
+def test_radio_context_reaches_the_validator_the_body_and_the_coordinate():
+    seen = []
+    toy = build_radio_registry(seen)
+
+    toy(np.zeros((1, 100), dtype='complex64'), CAPTURE, radio=RADIO)
+
+    assert seen == [('validate', RADIO), ('body', RADIO), ('coord', RADIO)]
+
+
+@pytest.mark.usefixtures('isolated_analysis_registry')
+def test_radio_context_defaults_to_unknown_settings():
+    seen = []
+    toy = build_radio_registry(seen)
+
+    toy(np.zeros((1, 100), dtype='complex64'), CAPTURE)
+
+    assert {radio for _, radio in seen} == {sa.specs.RadioContext()}
+
+
+@pytest.mark.usefixtures('isolated_analysis_registry')
+def test_delayed_result_evaluates_its_coordinates_with_the_radio_context():
+    seen = []
+    toy = build_radio_registry(seen)
+
+    delayed = toy(
+        np.zeros((1, 100), dtype='complex64'), CAPTURE, as_xarray='delayed', radio=RADIO
+    )
+    assert delayed.compute().radio == RADIO
+    assert [name for name, _ in seen] == ['validate', 'body']
+
+    delayed.to_xarray(expand_dims=('port',))
+    assert seen[-1] == ('coord', RADIO)
+
+
+@pytest.mark.usefixtures('isolated_analysis_registry')
+def test_validate_group_passes_the_radio_context():
+    seen = []
+    build_radio_registry(seen)
+
+    register.validate_group(CAPTURE, ToyGroup(toy=ToySpec()), RADIO)
+
+    assert seen == [('validate', RADIO)]
+
+
+@pytest.mark.usefixtures('isolated_analysis_registry')
+def test_analyze_by_spec_passes_the_radio_context_of_the_options():
+    seen = []
+    build_radio_registry(seen)
+    options = sa.EvaluationOptions(as_xarray=False, radio=RADIO)
+
+    sa.analyze_by_spec(
+        np.zeros((1, 100), dtype='complex64'), ToyGroup(toy=ToySpec()), CAPTURE, options
+    )
+
+    assert seen == [('validate', RADIO), ('body', RADIO)]
+
+
+@pytest.mark.usefixtures('isolated_analysis_registry')
+def test_a_measurement_without_radio_context_keeps_its_call_forms():
+    calls = []
+    _, toy = build_registry(lambda capture, spec: calls.append('validate'), calls=calls)
+
+    toy(np.zeros((1, 100), dtype='complex64'), CAPTURE, as_xarray=False, radio=RADIO)
+
+    assert [call if isinstance(call, str) else call[0] for call in calls] == [
+        'validate',
+        'body',
+    ]
+
+
 # %% validate_group
 
 

@@ -594,47 +594,6 @@ def test_convert_spec_cached_collapses_fields_the_analysis_layer_ignores():
     assert hash(low) == hash(high)
 
 
-# %% has_radio_context and set_radio_context
-
-
-class ToyBase(sa.specs.Analysis, kw_only=True, frozen=True):
-    nfft: int = 16
-
-
-ToyWithRadio = sa.specs.helpers.compose(ToyBase, sa.specs.RadioContext)
-RADIO = sa.specs.RadioContext(center_frequency=3.5e9, trigger_strobe=20e-3)
-
-
-def test_has_radio_context_requires_every_field_of_the_part():
-    class StrobeOnly(sa.specs.Analysis, kw_only=True, frozen=True):
-        trigger_strobe: Optional[float] = None
-
-    assert sa.specs.helpers.has_radio_context(ToyWithRadio)
-    assert sa.specs.helpers.has_radio_context(sa.specs.Cellular5GNPSSSync)
-    assert not sa.specs.helpers.has_radio_context(StrobeOnly)
-    assert not sa.specs.helpers.has_radio_context(ToyBase)
-
-
-def test_set_radio_context_sets_the_fields_left_at_none():
-    spec = sa.specs.helpers.set_radio_context(ToyWithRadio(nfft=32), RADIO)
-    assert spec == ToyWithRadio(nfft=32, center_frequency=3.5e9, trigger_strobe=20e-3)
-
-
-def test_set_radio_context_keeps_a_value_set_in_the_spec():
-    spec = ToyWithRadio(center_frequency=(1e9, 2e9))
-    bound = sa.specs.helpers.set_radio_context(spec, RADIO)
-    assert (bound.center_frequency, bound.trigger_strobe) == ((1e9, 2e9), 20e-3)
-
-
-@pytest.mark.parametrize(
-    ('spec', 'context'),
-    [(ToyBase(), RADIO), (ToyWithRadio(), sa.specs.RadioContext())],
-    ids=['spec_without_the_part', 'empty_context'],
-)
-def test_set_radio_context_returns_an_unchanged_spec_itself(spec, context):
-    assert sa.specs.helpers.set_radio_context(spec, context) is spec
-
-
 # %% lru_cache_on_converted
 
 

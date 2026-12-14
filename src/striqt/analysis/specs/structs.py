@@ -423,16 +423,12 @@ class SSBCorrelationSettings(SpecBase, kw_only=True, frozen=True):
 if TYPE_CHECKING:
 
     class _Cellular5GNRSSBCorrelatorFields(
-        SSBCorrelatorBase,
-        SSBCorrelationSettings,
-        RadioContext,
-        kw_only=True,
-        frozen=True,
+        SSBCorrelatorBase, SSBCorrelationSettings, kw_only=True, frozen=True
     ): ...
 
 else:
     _Cellular5GNRSSBCorrelatorFields = helpers.compose(
-        SSBCorrelatorBase, SSBCorrelationSettings, RadioContext
+        SSBCorrelatorBase, SSBCorrelationSettings
     )
 
 

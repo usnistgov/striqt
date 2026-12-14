@@ -914,10 +914,10 @@ class Controller(Generic[SS, SP, SC, SA, PS, PC]):
                 signal_trigger = None
             else:
                 analysis = specs.sequencing.bind_analysis(
-                    self._config.analysis, self.capture_spec, self.source_spec
+                    self._config.analysis, self.capture_spec
                 )
                 signal_trigger = compute.get_trigger_from_spec(
-                    self.source_spec, analysis, self.capture_spec
+                    self.source_spec, analysis
                 )
 
             overlaps = compute.get_correction_overlaps(

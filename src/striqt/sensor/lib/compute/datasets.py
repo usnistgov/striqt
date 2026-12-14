@@ -513,7 +513,7 @@ def _distinct_analyses(
 ) -> list[tuple[specs.SensorCapture, specs.AnalysisGroup]]:
     pairs: dict[tuple[Any, Any], None] = {}
     for capture in captures:
-        analysis = specs.sequencing.bind_analysis(sweep.analysis, capture, sweep.source)
+        analysis = specs.sequencing.bind_analysis(sweep.analysis, capture)
         pairs.setdefault((capture, analysis), None)
     return [pair for pair in pairs]
 
@@ -571,7 +571,10 @@ def measurement_grids(
             # the attrs, so a Fraction default reads back as a string
             spec = getattr(analysis, name).validate()
             info = sa_register.registry.measurements[type(spec)]
-            coords = sa.dataarrays.measurement_coords(info, capture, spec, power_units)
+            radio = sweep.source.radio_context(capture)
+            coords = sa.dataarrays.measurement_coords(
+                info, capture, spec, power_units, radio
+            )
             sizes = sa.dataarrays.measurement_dim_sizes(info, capture, spec)
             per_pair.append((coords, spec, sizes))
         info = sa_register.registry.measurements[type(per_pair[0][1])]
@@ -630,7 +633,10 @@ def measurement_grids(
 
 
 def row_index(
-    grid: VariableGrid, capture: specs.SensorCapture, spec: sa.specs.Analysis
+    grid: VariableGrid,
+    capture: specs.SensorCapture,
+    spec: sa.specs.Analysis,
+    radio: sa.specs.RadioContext | None = None,
 ) -> tuple[slice | np.ndarray, ...]:
     """return the index into `grid` for the measurement of `capture` with `spec`.
 
@@ -643,6 +649,10 @@ def row_index(
     - a dim without a coordinate: ``numpy.arange(n)``, with `n` the length
       computed from `capture` and `spec`
 
+    Args:
+        radio: the radio context for the coordinate factories registered with
+            `radio_context` True; None selects a context with every field None
+
     Returns:
         one entry per dim of `grid`
 
@@ -652,7 +662,7 @@ def row_index(
             coordinate exceeds the length of that dim in `grid`
     """
     info = sa_register.registry.measurements[type(spec)]
-    coords = sa.dataarrays.measurement_coords(info, capture, spec)
+    coords = sa.dataarrays.measurement_coords(info, capture, spec, radio=radio)
     sizes = sa.dataarrays.measurement_dim_sizes(info, capture, spec)
     index: list[slice | np.ndarray] = []
     for dim, grid_size in zip(grid.dims, grid.shape):

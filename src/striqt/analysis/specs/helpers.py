@@ -487,43 +487,6 @@ def compose(base: type[_S], *mixins: type[msgspec.Struct]) -> type[_S]:
     return cast('type[_S]', cls)
 
 
-@functools.lru_cache(None)
-def has_radio_context(spec_type: type[msgspec.Struct]) -> bool:
-    """return whether `spec_type` has every field of `structs.RadioContext`."""
-    from . import structs
-
-    fields = set(spec_type.__struct_fields__)
-    return fields.issuperset(structs.RadioContext.__struct_fields__)
-
-
-def set_radio_context(spec: _S, context: structs.RadioContext) -> _S:
-    """return `spec` with the radio context fields left at None set from `context`.
-
-    A radio context field of `spec` with a value other than None is kept.
-    """
-    from . import structs
-
-    if not has_radio_context(type(spec)):
-        return spec
-
-    current = convert_spec(spec, structs.RadioContext)
-    center_frequency = current.center_frequency
-    if center_frequency is None:
-        center_frequency = context.center_frequency
-    trigger_strobe = current.trigger_strobe
-    if trigger_strobe is None:
-        trigger_strobe = context.trigger_strobe
-
-    merged = structs.RadioContext(
-        center_frequency=center_frequency, trigger_strobe=trigger_strobe
-    )
-    if merged == current:
-        return spec
-    return msgspec.structs.replace(
-        spec, center_frequency=center_frequency, trigger_strobe=trigger_strobe
-    )
-
-
 def narrow_analysis_group(group: _G, names: Iterable[str]) -> _G:
     """return a copy of `group` with only the measurements in `names` enabled.
 

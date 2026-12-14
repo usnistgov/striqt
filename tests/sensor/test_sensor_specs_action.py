@@ -60,7 +60,9 @@ def test_validate_sweep_ignores_loops_over_sensor_only_fields(monkeypatch):
 
     seen = []
     monkeypatch.setattr(
-        sa_register, 'validate_group', lambda capture, analysis: seen.append(capture)
+        sa_register,
+        'validate_group',
+        lambda capture, analysis, radio=None: seen.append(capture),
     )
 
     ss.specs.action.validate_sweep(sweep)
@@ -73,7 +75,9 @@ def test_validate_sweep_skips_an_empty_analysis(monkeypatch):
 
     seen = []
     monkeypatch.setattr(
-        sa_register, 'validate_group', lambda capture, analysis: seen.append(capture)
+        sa_register,
+        'validate_group',
+        lambda capture, analysis, radio=None: seen.append(capture),
     )
 
     ss.specs.action.validate_sweep(sweep)

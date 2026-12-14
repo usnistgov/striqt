@@ -20,7 +20,7 @@ from .util import array_api_compat, cached_property, np, xr
 if typing.TYPE_CHECKING:
     from striqt.waveform.lib.typing import DTypeLike
 
-    from .typing import Array, CoordFunc
+    from .typing import AnyCoordFunc, Array
 
 
 CAPTURE_DIM = 'capture'
@@ -128,7 +128,7 @@ def _empty_stub(dims, dtype, attrs: dict[str, typing.Any] | None = None):
 @util.lru_cache()
 def dataarray_stub(
     dims: tuple[str, ...],
-    coord_factories: tuple[CoordFunc, ...],
+    coord_factories: tuple[AnyCoordFunc, ...],
     dtype: str,
     expand_dims: tuple[str, ...] | None = None,
 ) -> xr.DataArray:
@@ -283,6 +283,7 @@ def measurement_coords(
     capture: specs.Capture,
     spec: specs.Analysis,
     power_units: sw.units.PowerUnits | None = None,
+    radio: specs.RadioContext | None = None,
 ) -> dict[str, tuple[np.ndarray, dict[str, typing.Any]]]:
     """return the coordinate values and attrs of the measurement `info` for one capture.
 
@@ -298,6 +299,9 @@ def measurement_coords(
         spec: the measurement parameters that set the coordinate values
         power_units: the power unit into which a power-form `units` attr is
             resolved; with None, a power-form `units` attr is not resolved
+        radio: the radio context passed to each factory registered with
+            `radio_context` True; None selects a `specs.RadioContext` with every
+            field None
 
     Returns:
         a dict of ``(values, attrs)`` tuples of a numpy array and a dict, keyed by
@@ -313,7 +317,9 @@ def measurement_coords(
     for factory in info.coord_factories:
         coord_info = register.registry.coordinates[factory]
         qualname = f'{info.name}.{coord_info.name}'
-        ret, attrs = register.normalize_factory_return(factory(capture, spec), qualname)
+        ret, attrs = register.normalize_factory_return(
+            register.call_coord_factory(factory, capture, spec, radio), qualname
+        )
 
         try:
             values = np.asarray(ret, dtype=_coord_storage_dtype(coord_info.dtype))
@@ -329,7 +335,10 @@ def measurement_coords(
 
 
 def measurement_shape(
-    info: register.AnalysisInfo, capture: specs.Capture, spec: specs.Analysis
+    info: register.AnalysisInfo,
+    capture: specs.Capture,
+    spec: specs.Analysis,
+    radio: specs.RadioContext | None = None,
 ) -> tuple[int, ...]:
     """return the shape of the measurement `info` after the port axis for one capture.
 
@@ -337,6 +346,9 @@ def measurement_shape(
         info: the registration of the measurement
         capture: the acquisition parameters that set the coordinate values
         spec: the measurement parameters that set the coordinate values
+        radio: the radio context passed to each factory registered with
+            `radio_context` True; None selects a `specs.RadioContext` with every
+            field None
 
     Returns:
         one length per dimension of `measurement_dims(info)`, taken from the shape
@@ -348,7 +360,7 @@ def measurement_shape(
         ValueError: when the values of a factory cannot be cast to the registered
             coordinate dtype
     """
-    coords = measurement_coords(info, capture, spec)
+    coords = measurement_coords(info, capture, spec, radio=radio)
 
     sizes = measurement_dim_sizes(info, capture, spec)
     for factory in info.coord_factories:
@@ -419,7 +431,7 @@ def build_dataarray(
         raise exc
 
     coords = measurement_coords(
-        delayed.info, delayed.capture, delayed.spec, delayed.power_units
+        delayed.info, delayed.capture, delayed.spec, delayed.power_units, delayed.radio
     )
 
     for coord_factory in delayed.info.coord_factories:
@@ -497,6 +509,9 @@ class DelayedDataArray(collections.UserDict):
     attrs: dict
     power_units: sw.units.PowerUnits = 'a.u.'
     """the power unit of the acquisition: ``'mW'``, ``'FS'``, or ``'a.u.'``"""
+    radio: specs.RadioContext = dataclasses.field(default_factory=specs.RadioContext)
+    """the radio context passed to the coordinate factories registered with
+    `radio_context` True"""
 
     def compute(self) -> DelayedDataArray:
         """return a copy with `result` materialized to numpy.
@@ -518,6 +533,7 @@ class DelayedDataArray(collections.UserDict):
             info=self.info,
             attrs=self.attrs,
             power_units=self.power_units,
+            radio=self.radio,
         )
 
     def to_xarray(self, expand_dims=None) -> xr.DataArray:
@@ -558,6 +574,8 @@ class EvaluationOptions(msgspec.Struct, typing.Generic[TAR]):
     expand_dims: typing.Sequence[str] = (PORT_DIM,)
     """the names of the leading dimensions of each `xarray.DataArray`, which index
     the leading axes of the input; read only when `as_xarray` is ``True``"""
+    radio: specs.RadioContext = msgspec.field(default_factory=specs.RadioContext)
+    """the radio settings of the acquisition, passed to each measurement"""
 
     def __post_init__(self):
         if self.as_xarray not in (True, False, 'delayed'):
@@ -628,7 +646,13 @@ def evaluate_by_spec(
             func_kws = spec_dict[name]
             if not func_kws:
                 continue
-            ret = meas.func(iq, capture=capture, as_xarray=as_xarray, **func_kws)
+            ret = meas.func(
+                iq,
+                capture=capture,
+                as_xarray=as_xarray,
+                radio=options.radio,
+                **func_kws,
+            )
 
             if not as_xarray:
                 results[name] = ret[0]
