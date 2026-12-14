@@ -74,6 +74,42 @@ distributes every tuple-valued field whose length equals the port count, marker 
 not, so a downstream capture type with `Union[str, tuple[str, ...], None]` fields splits
 as before.
 
+### Composed measurement specs
+
+msgspec rejects a struct with 2 bases that both declare fields, so a set of fields
+shared by several measurement specs cannot be a second base class. A measurement spec
+in `analysis/specs/structs.py` is instead built from 2 kinds of part:
+
+- a base part (`STFTBase`, `SSBBase`, `DetectorBase`), which subclasses `Analysis`
+  and is the base class at run time;
+- a settings part (`SpectrogramSettings`, `CyclicChannelPowerSettings`), which
+  subclasses `SpecBase` and has the remaining fields.
+
+`helpers.compose(base, *mixins)` returns a subclass of the base part with the fields
+of the settings part copied, and the measurement spec is a class statement on that
+struct:
+
+```python
+if TYPE_CHECKING:
+    class _SpectrogramFields(
+        FrequencyAnalysisSpecBase, SpectrogramSettings, kw_only=True, frozen=True
+    ): ...
+else:
+    _SpectrogramFields = helpers.compose(FrequencyAnalysisSpecBase, SpectrogramSettings)
+
+
+class Spectrogram(_SpectrogramFields, kw_only=True, frozen=True):
+    """the keyword block of `spectrogram`."""
+```
+
+The class statement under `TYPE_CHECKING` gives ty the fields of both parts. A
+measurement spec is not an instance of its settings part at run time, although ty
+accepts `isinstance(spec, SpectrogramSettings)`, so code converts between the two
+through `to_dict` and does not narrow on a settings part. Each field is declared in
+one part. `compose` copies fields only, so a `__post_init__` is written on the class
+statement and not on a settings part. `Cellular5GNRAnalysis` uses the settings parts
+as the types of its fields.
+
 ## The measurement registry
 
 `analysis/lib/register.py` defines the state of the registry and the functions that

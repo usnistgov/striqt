@@ -214,24 +214,25 @@ channel by `center_frequency`. `check_schema` requires the capture type to have 
 field. The root `cell_channels` table maps a label to a `CellChannel`:
 `channel_bandwidth`, `subcarrier_spacing` (30 kHz only), `ssb_frequency_offset`, the
 guard bands, the TDD pattern, and `min_sample_rate`. The `analysis` is a
-`Cellular5GNRAnalysis` of optional blocks named for the measurements that the blocks
-enable. Each block declares only the free parameters.
+`Cellular5GNRAnalysis` (`analysis/specs/structs.py`) with one optional field per
+measurement. The value of a field is the settings part of the measurement spec with
+the same name, so the value has only the parameters that the channel does not set
+(see "Composed measurement specs" in `architecture.md`).
 
-Each block is declared with `@subset_of(<measurement spec>, without=..., optional=...)`
-(`analysis/specs/helpers.py`). The decorator verifies at class creation that the kept
-fields match the measurement spec in type and default, and records the relation for
-`spec_subset`. `actions/cellular.py` gives the derivations of the omitted parameters in 3
-tables:
+`analysis/specs/cellular.py` and `actions/cellular.py` give the derivations of the
+remaining parameters in 3 tables:
 
-- `FIXED`: parameters that the subcarrier spacing fixes.
-- `DEFAULTED`: parameters that stay exposed as `Optional` and take the derived value
-  when None.
-- `PER_CAPTURE`: parameters written into the `adjust_analysis` of each capture from the
-  channel of that capture.
+- `FIXED` (`analysis/specs/cellular.py`): parameters that the subcarrier spacing fixes.
+- `DEFAULTED` (`analysis/specs/cellular.py`): parameters that stay exposed as
+  `Optional` and take the derived value when None.
+- `PER_CAPTURE` (`actions/cellular.py`): parameters written into the `adjust_analysis`
+  of each capture from the channel of that capture.
 
-An omitted parameter in none of the tables stays at the measurement default.
-`check_block_fields` verifies at import that the tables agree with the declaration of
-each block.
+A parameter that is in no table and is not a settings field stays at the measurement
+default. `sa.specs.cellular.cellular_parameters` applies `FIXED` and `DEFAULTED` to a
+`Cellular5GNRAnalysis`, and `cellular_analysis` builds the analysis group of the binding
+from those keyword dicts. `tests/sensor/test_sensor_actions_cellular.py` checks that no
+`FIXED` or `PER_CAPTURE` parameter is a settings field.
 
 `build_cellular_sweep` is cached and runs when the runner's `sweep` is read at spec
 construction. The function resolves each capture against the table:
