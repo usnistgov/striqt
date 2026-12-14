@@ -422,11 +422,29 @@ def test_finish_reviews_the_message_from_an_amend_commit(deferred):
     assert gate(deferred, '--reword', 'HEAD', 'Add f.').returncode == 1
     assert gate(deferred, '--reword', 'HEAD', 'Add f').returncode == 0
     base = open_deferral(deferred)['base']
-    messages = prose_gate.deferred_messages(deferred, base)
-    assert [item.text for item in messages] == ['Add f']
+    reviewed, linted = prose_gate.deferred_messages(deferred, base)
+    assert ([item.text for item in reviewed], linted) == (['Add f'], [])
 
     assert gate(deferred, '--finish').returncode == 0
     assert subjects(deferred) == ['Add f', 'Add the files']
+
+
+def test_finish_lints_the_message_of_a_commit_without_prose(deferred, monkeypatch):
+    (deferred / 'm.py').write_text('def f():\n    return 2\n')
+    git(deferred, 'commit', '-q', '-a', '-m', 'Return 2 from f.')
+    add_module(deferred, 'a.py', 'return 1.')
+    base = open_deferral(deferred)['base']
+    reviewed, linted = prose_gate.deferred_messages(deferred, base)
+    assert [item.text for item in reviewed] == ['Add a']
+    assert [item.text for item in linted] == ['Return 2 from f.']
+
+    done = gate(deferred, '--finish')
+    assert (done.returncode, 'message-summary' in done.stdout) == (1, True)
+    assert reviews(deferred) == 0
+    assert gate(deferred, '--reword', 'HEAD~1', 'Return 2 from f').returncode == 0
+    assert gate(deferred, '--finish').returncode == 0
+    # the stub runs for the docstring in `a.py` and for the message `Add a`
+    assert reviews(deferred) == 2
 
 
 def test_a_range_on_a_remote_branch_is_not_rewritten(deferred):

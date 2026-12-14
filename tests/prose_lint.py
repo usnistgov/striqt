@@ -191,7 +191,11 @@ def _git(*args: str, cwd: str | None = None) -> str:
 
 
 def changed_items(
-    base: str | None = None, cwd: str | None = None, *, worktree: bool = False
+    base: str | None = None,
+    cwd: str | None = None,
+    *,
+    worktree: bool = False,
+    head: str = 'HEAD',
 ) -> list[Item]:
     """return the items with an added or changed line relative to a revision.
 
@@ -199,13 +203,14 @@ def changed_items(
     in the diff is not returned.
 
     Args:
-        base: a revision, for a comparison of ``HEAD`` against the merge base of
-            `base` and ``HEAD``; None selects the comparison of ``HEAD`` against the
+        base: a revision, for a comparison of `head` against the merge base of
+            `base` and `head`; None selects the comparison of ``HEAD`` against the
             index
         cwd: the root directory of the repository; None selects the current
             directory of the process
         worktree: True selects the comparison of ``HEAD`` against the files on
             disk, and `base` is not read
+        head: the revision compared against `base`; not read when `base` is None
 
     Raises:
         SyntaxError: when the new version of a changed Python file does not parse
@@ -214,12 +219,12 @@ def changed_items(
     if worktree:
         scope = ['HEAD']
     else:
-        scope = ['--cached'] if base is None else [f'{base}...HEAD']
-    show = ':' if base is None else 'HEAD:'
+        scope = ['--cached'] if base is None else [f'{base}...{head}']
+    show = ':' if base is None else f'{head}:'
     if base is None or worktree:
         old = 'HEAD'
     else:
-        old = _git('merge-base', base, 'HEAD', cwd=cwd).strip()
+        old = _git('merge-base', base, head, cwd=cwd).strip()
     # one diff of the whole tree: a pathspec limited to the new path of a renamed
     # file disables the rename detection of `-M`
     diff = _git('diff', *scope, '-M', '-U0', '--no-color', '--no-ext-diff', cwd=cwd)

@@ -761,12 +761,16 @@ def defer(args: list[str]) -> int:
     return 0
 
 
-def deferred_messages(root: pathlib.Path, base: str) -> list[Item]:
+def deferred_messages(root: pathlib.Path, base: str) -> tuple[list[Item], list[Item]]:
     """return one item for the message of each commit in ``base..HEAD``.
 
     A merge commit, a ``fixup!`` commit, a ``squash!`` commit, and an ``amend!``
     commit have no item. The item of a commit that is the target of an ``amend!``
     commit has the message from the ``amend!`` commit.
+
+    Returns:
+        the items of the commits that change a docstring or a comment, then the
+        items of the other commits
     """
     import prose_lint
 
@@ -781,12 +785,15 @@ def deferred_messages(root: pathlib.Path, base: str) -> list[Item]:
         elif not subject.startswith(SQUASH_PREFIXES):
             messages[commit] = message
             subjects[subject] = commit
-    return [
-        prose_lint.Item(
+    with_prose: list[Item] = []
+    without: list[Item] = []
+    for commit, message in messages.items():
+        item = prose_lint.Item(
             '<commit message>', f'of {commit[:9]}', 'message', 1, 1, message
         )
-        for commit, message in messages.items()
-    ]
+        changed = prose_lint.changed_items(commit + '^', str(root), head=commit)
+        (with_prose if changed else without).append(item)
+    return with_prose, without
 
 
 def fixup_target(root: pathlib.Path, base: str, path: str) -> str:
@@ -809,7 +816,8 @@ def finish(args: list[str]) -> int:
     """review the deferred commits of the current branch, then close the deferral.
 
     `finish` runs the lint and the reviewer on the prose changed in ``base..HEAD``
-    and on the commit messages of the range. When every item is accepted, `finish`
+    and on the message of each commit that changes a docstring or a comment.
+    `finish` runs only the lint on the message of another commit. When every item is accepted, `finish`
     folds the ``fixup!``, ``squash!``, and ``amend!`` commits of the range with
     ``git rebase --autosquash``, then removes the deferral. The range is not
     rebased when a commit of the range is on a remote branch.
@@ -847,11 +855,12 @@ def finish(args: list[str]) -> int:
             + dirty
         )
         return 1
-    items += deferred_messages(root, base)
+    reviewed, linted = deferred_messages(root, base)
+    items += reviewed
     context = 'the commits under review:\n' + run_git(
         root, 'log', '--reverse', '--stat', '--format=commit %h %s', f'{base}..HEAD'
     )
-    reason = evaluate(
+    reason = evaluate(linted, root, common, with_reviewer=False) or evaluate(
         items,
         root,
         common,
@@ -894,7 +903,8 @@ def finish(args: list[str]) -> int:
                 return 1
             print(f'prose gate: the fixup commits are folded; HEAD was {before[:9]}')
     deferral_path(common, branch).unlink()
-    print(f'prose gate: {len(items)} items pass; the deferral on {branch} is closed')
+    count = len(items) + len(linted)
+    print(f'prose gate: {count} items pass; the deferral on {branch} is closed')
     return 0
 
 
