@@ -25,25 +25,55 @@ SOURCE_ID_NAME = 'source_id'
 
 
 @overload
-def get_trigger_from_spec(setup: specs.Source, analysis: None = None) -> None: ...
+def get_trigger_from_spec(
+    setup: specs.Source,
+    analysis: None = None,
+    capture: specs.SensorCapture | None = None,
+) -> None: ...
 
 
 @overload
 def get_trigger_from_spec(
-    setup: specs.Source, analysis: specs.AnalysisGroup
+    setup: specs.Source,
+    analysis: specs.AnalysisGroup,
+    capture: specs.SensorCapture | None = None,
 ) -> sa.Trigger: ...
 
 
 @sa.util.lru_cache()
 def get_trigger_from_spec(
-    setup: specs.Source, analysis: specs.AnalysisGroup | None = None
+    setup: specs.Source,
+    analysis: specs.AnalysisGroup | None = None,
+    capture: specs.SensorCapture | None = None,
 ) -> sa.Trigger | None:
+    """return the signal trigger of `setup`, or None when `setup` sets none.
+
+    A measurement name in ``setup.signal_trigger`` selects the spec of that
+    measurement in `analysis`. An analysis group in ``setup.signal_trigger`` selects
+    the 1 measurement spec in that group, with the acquisition fields set by
+    `specs.sequencing.bind_acquisition_fields` when `capture` is not None.
+
+    Args:
+        analysis: the analysis evaluated on the capture; None is valid only without
+            a measurement name in ``setup.signal_trigger``
+        capture: the capture to align, or None to leave the acquisition fields of
+            an analysis group in ``setup.signal_trigger`` unset
+
+    Raises:
+        ValueError: if ``setup.signal_trigger`` names a measurement and `analysis`
+            is None or does not enable that measurement, or if an analysis group in
+            ``setup.signal_trigger`` does not hold exactly 1 measurement spec
+    """
     name = _get_signal_trigger_name(setup)
     if name is None:
         return None
 
     if isinstance(setup.signal_trigger, specs.AnalysisGroup):
         analysis = setup.signal_trigger
+        if capture is not None:
+            analysis = specs.sequencing.bind_acquisition_fields(
+                analysis, capture, setup
+            )
 
     if analysis is None:
         meas_name = sa_register.get_signal_trigger_measurement_name(name)
@@ -102,9 +132,9 @@ def analyze(
 ) -> dict[str, sa.dataarrays.DelayedDataArray] | xr.Dataset | datasets.DelayedDataset:
     """run the analysis of ``options.sweep_spec`` on `iq`.
 
-    The adjusted analysis is ``options.sweep_spec.analysis`` adjusted by
-    ``iq.capture.adjust_analysis``. ``iq.source_spec.signal_trigger`` selects the
-    signal trigger. A measurement name in `signal_trigger` selects the spec of that
+    The adjusted analysis is the return value of `specs.sequencing.bind_analysis`
+    for ``options.sweep_spec.analysis``, `iq.capture`, and `iq.source_spec`.
+    ``iq.source_spec.signal_trigger`` selects the signal trigger. A measurement name in `signal_trigger` selects the spec of that
     measurement in the adjusted analysis, and an analysis group in `signal_trigger`
     selects the 1 measurement spec in that group. When set,
     ``options.select_analysis`` receives the capture and the adjusted analysis and
@@ -144,11 +174,11 @@ def analyze(
     else:
         raise TypeError('iq.capture must be a SensorCapture')
 
-    analysis = specs.sequencing.adjust_analysis(
-        options.sweep_spec.analysis, capture.adjust_analysis
+    analysis = specs.sequencing.bind_analysis(
+        options.sweep_spec.analysis, capture, iq.source_spec
     )
 
-    trigger = get_trigger_from_spec(iq.source_spec, analysis)
+    trigger = get_trigger_from_spec(iq.source_spec, analysis, capture)
     overwrite_x = not options.sweep_spec.options.reuse_iq
 
     if options.select_analysis is not None:

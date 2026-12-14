@@ -284,6 +284,86 @@ def adjust_analysis(
     return sa.specs.helpers.freeze(type(analyses).from_dict(result))
 
 
+def _acquisition_value(
+    name: str, capture: structs.SensorCapture, source: structs.Source
+) -> Any:
+    """return the field `name` read from `capture`, or else from `source`.
+
+    The return value is None when neither struct has the field, or when the field
+    is nan.
+    """
+    if name in capture.__struct_fields__:
+        value = getattr(capture, name)
+    elif name in source.__struct_fields__:
+        value = getattr(source, name)
+    else:
+        return None
+
+    if isinstance(value, float) and math.isnan(value):
+        return None
+    return value
+
+
+@sa.util.lru_cache()
+def bind_acquisition_fields(
+    analysis: structs.AnalysisGroup,
+    capture: structs.SensorCapture,
+    source: structs.Source,
+) -> structs.AnalysisGroup:
+    """return `analysis` with the acquisition fields set from `capture` and `source`.
+
+    The acquisition fields are the fields that an enabled measurement spec marks
+    with `sa.specs.helpers.ACQUISITION`. An acquisition field left at None is set to
+    the field with the same name in `capture`, or else in `source`. An acquisition
+    field with a value other than None is kept.
+
+    Returns:
+        an analysis group with the type of `analysis`; an acquisition field stays
+        None when neither `capture` nor `source` has the field, or when the value is
+        nan
+    """
+    changes: dict[str, Any] = {}
+    for meas_name in analysis.__struct_fields__:
+        spec = getattr(analysis, meas_name)
+        if spec is None:
+            continue
+
+        updates: dict[str, Any] = {}
+        for name in sa.specs.helpers.acquisition_fields(type(spec)):
+            if getattr(spec, name) is not None:
+                continue
+            value = _acquisition_value(name, capture, source)
+            if value is not None:
+                updates[name] = value
+
+        if updates:
+            changes[meas_name] = msgspec.structs.replace(spec, **updates)
+
+    if not changes:
+        return analysis
+    return msgspec.structs.replace(analysis, **changes)
+
+
+def bind_analysis(
+    analysis: structs.AnalysisGroup,
+    capture: structs.SensorCapture,
+    source: structs.Source,
+) -> structs.AnalysisGroup:
+    """return `analysis` adjusted for `capture`, with the acquisition fields set.
+
+    The return value is `analysis` after 2 steps: `adjust_analysis` with
+    `capture.adjust_analysis`, then `bind_acquisition_fields`. A value set by
+    `capture.adjust_analysis` on an acquisition field is thus kept.
+
+    Args:
+        capture: an expanded capture of the sweep, read for `adjust_analysis` and
+            for the acquisition fields
+        source: read for each acquisition field that `capture` lacks
+    """
+    adjusted = adjust_analysis(analysis, capture.adjust_analysis)
+    return bind_acquisition_fields(adjusted, capture, source)
+
+
 def analysis_adjustments(
     template: structs.AnalysisGroup, adjusted: structs.AnalysisGroup
 ) -> dict[str, Any]:

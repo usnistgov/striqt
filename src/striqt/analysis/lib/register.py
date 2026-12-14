@@ -357,12 +357,10 @@ def hint_keywords(
     return lambda f: f
 
 
-AnalysisValidator = Callable[['specs.AnalysisCapture', Any], Any]
+AnalysisValidator = Callable[['specs.Capture', Any], Any]
 
-# func(capture: AnalysisCapture, spec, *, array_backend: ArrayBackend = 'numpy',
+# func(capture: Capture, spec, *, array_backend: ArrayBackend = 'numpy',
 #      input_error: float = 0.0) -> Tolerance
-# `input_error` is the relative rms amplitude error already present in the IQ, as a
-# ratio
 AnalysisTolerance = Callable[..., 'specs.Tolerance']
 
 
@@ -607,7 +605,7 @@ def measurement(
             stored output
         validate: a function of ``(capture, spec)`` that raises `ValueError` or
             `TypeError` on a rejected combination, called with the
-            `specs.AnalysisCapture` projection of the capture before `iq` is read
+            `specs.Capture` projection of the capture before `iq` is read
         tolerance: a function of ``(capture, spec, *, array_backend,
             input_error)`` that returns the `specs.Tolerance` of the output
             without reading IQ
@@ -679,7 +677,10 @@ def measurement(
 
             if validate is not None:
                 with specs.helpers.validation_path(f'.{info_kws["name"]}'):
-                    validate(specs.helpers.to_analysis_capture(capture), spec)
+                    validate(
+                        specs.helpers.convert_spec_cached(specs.Capture, capture),
+                        spec,
+                    )
 
             ret = func(hooks.input(iq), capture, *args, **spec.to_dict())
 
@@ -769,7 +770,6 @@ def validate_group(capture: specs.Capture, analysis: specs.AnalysisGroup) -> Non
 
     Measurements left unset in `analysis`, those with a spec type that has no
     fields, and those registered without a `validate=` function are skipped.
-    Results are cached on the `specs.AnalysisCapture` projection of `capture`.
 
     Raises:
         specs.helpers.SpecValidationError: on the first invalid combination,
@@ -787,7 +787,7 @@ def group_tolerances(
 ) -> dict[str, specs.Tolerance]:
     """return the roundoff error budget of each measurement in `analysis`.
 
-    Results are cached on the `specs.AnalysisCapture` projection of `capture`.
+    Results are cached on the `specs.Capture` projection of `capture`.
 
     Args:
         array_backend: the array namespace of the measurement evaluation, which
@@ -803,9 +803,9 @@ def group_tolerances(
     return _analysis_group_tolerances(capture, analysis, array_backend, input_error)
 
 
-@specs.helpers.lru_cache_on_converted(specs.AnalysisCapture, maxsize=1024)
+@specs.helpers.lru_cache_on_converted(specs.Capture, maxsize=1024)
 def _validate_analysis_group(
-    capture: specs.AnalysisCapture,
+    capture: specs.Capture,
     analysis: specs.AnalysisGroup,
 ) -> None:
     for name, kwargs in analysis.to_dict().items():
@@ -820,9 +820,9 @@ def _validate_analysis_group(
             info.validate(capture, getattr(analysis, name))
 
 
-@specs.helpers.lru_cache_on_converted(specs.AnalysisCapture, maxsize=1024)
+@specs.helpers.lru_cache_on_converted(specs.Capture, maxsize=1024)
 def _analysis_group_tolerances(
-    capture: specs.AnalysisCapture,
+    capture: specs.Capture,
     analysis: specs.AnalysisGroup,
     array_backend: ArrayBackend,
     input_error: float,

@@ -208,6 +208,16 @@ class _PerPortMarker:
 
 PER_PORT = _PerPortMarker()
 
+
+class _AcquisitionMarker:
+    """the `Annotated` metadata that marks a spec field set from the acquisition"""
+
+    def __repr__(self) -> str:
+        return 'ACQUISITION'
+
+
+ACQUISITION = _AcquisitionMarker()
+
 _NoneType = type(None)
 
 
@@ -274,6 +284,32 @@ def _unwrap(
     if isinstance(hint, TypeVar):
         return _unwrap(_typevar_bound(hint, bounds), bounds, metas)
     return [hint], False
+
+
+def _has_marker(hint: Any, marker: object) -> bool:
+    origin = get_origin(hint)
+    if origin is Annotated:
+        args = get_args(hint)
+        return any(m is marker for m in args[1:]) or _has_marker(args[0], marker)
+    if is_union_origin(origin):
+        return any(_has_marker(arg, marker) for arg in get_args(hint))
+    return False
+
+
+@functools.lru_cache(None)
+def acquisition_fields(spec_type: type[msgspec.Struct]) -> tuple[str, ...]:
+    """return the names of the fields of `spec_type` marked with `ACQUISITION`.
+
+    The marker is found under any `Annotated` or `Union` wrapper.
+
+    Returns:
+        the field names, in field order
+    """
+    return tuple(
+        field.name
+        for field in msgspec.structs.fields(spec_type)
+        if _has_marker(field.type, ACQUISITION)
+    )
 
 
 def resolve_hint(hint: Any, *, bounds: Mapping[str, Any] | None = None) -> ResolvedHint:
@@ -524,19 +560,6 @@ def convert_spec_cached(spec_cls: type[_T], spec: Any) -> _T:
             a field value does not convert to the annotated type
     """
     return convert_spec(spec, type=spec_cls)
-
-
-def to_analysis_capture(capture: structs.Capture) -> structs.AnalysisCapture:
-    """project a capture onto the fields of `AnalysisCapture`.
-
-    Returns:
-        an `AnalysisCapture` with the matching fields of `capture`, from the cache
-        of `convert_spec_cached`, or `capture` itself when ``type(capture)`` is
-        `AnalysisCapture`
-    """
-    from . import structs
-
-    return convert_spec_cached(structs.AnalysisCapture, capture)
 
 
 @overload

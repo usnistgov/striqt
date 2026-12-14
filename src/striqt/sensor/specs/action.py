@@ -322,6 +322,10 @@ def check_soapy_sweep(
         )
 
 
+def _analysis_capture(capture: structs.SensorCapture) -> sa.specs.Capture:
+    return sa.specs.helpers.convert_spec_cached(sa.specs.Capture, capture)
+
+
 def _validate_sweep_analysis(
     sweep: structs.Sweep[Any, Any, SC, Any],
     source_id: types.SourceID | None = None,
@@ -338,9 +342,7 @@ def _validate_sweep_analysis(
     if len(sweep.analysis.to_dict()) == 0:
         return
 
-    origins = _unique_capture_origins(
-        sweep, source_id, sa.specs.helpers.to_analysis_capture
-    )
+    origins = _unique_capture_origins(sweep, source_id, _analysis_capture)
     for capture, analysis, origin in origins:
         with _located_in_sweep(sweep.loops, capture, origin):
             sa_register.validate_group(capture, analysis)
@@ -402,8 +404,8 @@ def _unique_capture_origins(
 ) -> Iterator[tuple[SC, structs.AnalysisGroup, sequencing.CaptureOrigin]]:
     """iterate the distinct ``(key(capture), analysis)`` combinations of `sweep`.
 
-    The analysis is `sweep.analysis` with the `adjust_analysis` of the capture
-    applied. Nothing is yielded for a sweep with neither `captures` nor a sensor
+    The analysis is the return value of `sequencing.bind_analysis` for the capture.
+    The iterator is empty for a sweep with neither `captures` nor a sensor
     binding.
 
     Yields:
@@ -417,7 +419,7 @@ def _unique_capture_origins(
     seen = set()
 
     for capture, origin in sequencing.loop_capture_origins(sweep, source_id).items():
-        analysis = sequencing.adjust_analysis(sweep.analysis, capture.adjust_analysis)
+        analysis = sequencing.bind_analysis(sweep.analysis, capture, sweep.source)
         dedupe = (key(capture), analysis)
 
         if dedupe in seen:

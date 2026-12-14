@@ -51,7 +51,6 @@ from striqt.analysis.specs.helpers import (
     narrow_analysis_group,
     qualname,
     resolve_hint,
-    to_analysis_capture,
     unfreeze,
     validation_path,
 )
@@ -562,69 +561,53 @@ def test_convert_spec_cached_hands_back_an_exact_match_unchanged():
     """`lru_cache_on_converted` requires that projecting a spec already of the target
     type returns the same object. A second conversion then cannot add a second cache
     entry for one value."""
-    capture = sa.specs.AnalysisCapture(duration=1e-3, sample_rate=1e6)
-    assert convert_spec_cached(sa.specs.AnalysisCapture, capture) is capture
+    capture = sa.specs.Capture(duration=1e-3, sample_rate=1e6)
+    assert convert_spec_cached(sa.specs.Capture, capture) is capture
 
 
-# %% to_analysis_capture
-
-
-def test_to_analysis_capture_drops_sensor_only_fields():
+def test_convert_spec_cached_drops_sensor_only_fields():
     capture = ss.specs.SoapyCapture(
         port=0, center_frequency=3.5e9, gain=10.0, duration=1e-3, sample_rate=1e6
     )
-    projected = to_analysis_capture(capture)
+    projected = convert_spec_cached(sa.specs.Capture, capture)
 
-    assert type(projected) is sa.specs.AnalysisCapture
+    assert type(projected) is sa.specs.Capture
     assert set(msgspec.structs.asdict(projected)) == {
         'duration',
         'sample_rate',
         'analysis_bandwidth',
-        'center_frequency',
     }
     assert projected.duration == pytest.approx(1e-3)
     assert projected.sample_rate == pytest.approx(1e6)
-    assert projected.center_frequency == pytest.approx(3.5e9)
 
 
-@pytest.mark.parametrize(
-    ('capture_kws', 'expected'),
-    [
-        ({'center_frequency': 3.5e9}, 3.5e9),
-        ({'center_frequency': (3.5e9, 3.6e9), 'port': (0, 1)}, (3.5e9, 3.6e9)),
-    ],
-    ids=['scalar', 'tuple'],
-)
-def test_to_analysis_capture_preserves_center_frequency(capture_kws, expected):
-    kws = {'port': 0, 'gain': 10.0, **capture_kws}
-    if isinstance(kws['port'], tuple):
-        kws['gain'] = (10.0,) * len(kws['port'])
-    capture = ss.specs.SoapyCapture(duration=1e-3, sample_rate=1e6, **kws)
-
-    assert to_analysis_capture(capture).center_frequency == expected
-
-
-def test_to_analysis_capture_defaults_absent_center_frequency_to_none():
-    capture = ss.specs.NoiseCapture(port=0, duration=1e-3, sample_rate=1e6)
-    assert not hasattr(capture, 'center_frequency')
-    assert to_analysis_capture(capture).center_frequency is None
-
-
-def test_to_analysis_capture_collapses_fields_the_analysis_layer_ignores():
+def test_convert_spec_cached_collapses_fields_the_analysis_layer_ignores():
     """a sweep looping over a sensor-only field maps to one projected capture, so the
     validator cache has one key for the whole loop."""
     kws = {'port': 0, 'center_frequency': 3.5e9, 'duration': 1e-3, 'sample_rate': 1e6}
-    low = to_analysis_capture(ss.specs.SoapyCapture(gain=0.0, **kws))
-    high = to_analysis_capture(ss.specs.SoapyCapture(gain=30.0, **kws))
+    low = convert_spec_cached(sa.specs.Capture, ss.specs.SoapyCapture(gain=0.0, **kws))
+    high = convert_spec_cached(
+        sa.specs.Capture, ss.specs.SoapyCapture(gain=30.0, **kws)
+    )
 
     assert low == high
     assert hash(low) == hash(high)
 
 
-def test_to_analysis_capture_is_idempotent():
-    capture = sa.specs.Capture(duration=1e-3, sample_rate=1e6)
-    once = to_analysis_capture(capture)
-    assert to_analysis_capture(once) == once
+# %% acquisition_fields
+
+
+def test_acquisition_fields_names_the_marked_fields_in_field_order():
+    class Marked(sa.specs.Analysis, kw_only=True, frozen=True):
+        nfft: int = 16
+        center_frequency: sa.specs.types.BoundCenterFrequency = None
+        trigger_strobe: sa.specs.types.BoundTriggerStrobe = None
+
+    assert sa.specs.helpers.acquisition_fields(Marked) == (
+        'center_frequency',
+        'trigger_strobe',
+    )
+    assert sa.specs.helpers.acquisition_fields(sa.specs.Spectrogram) == ()
 
 
 # %% lru_cache_on_converted

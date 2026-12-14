@@ -265,6 +265,19 @@ def test_get_trigger_from_spec(case):
         assert trigger.meas_spec == PSS.cellular_5g_pss_sync
 
 
+def test_get_trigger_from_spec_binds_the_capture_to_a_bundle():
+    source = SOURCE.replace(signal_trigger=PSS_BUNDLE)
+    capture = ss.specs.SoapyCapture(
+        port=0, center_frequency=3.5e9, gain=0.0, duration=10e-3, sample_rate=15.36e6
+    )
+
+    unbound = compute.get_trigger_from_spec(source, None)
+    bound = compute.get_trigger_from_spec(source, None, capture)
+
+    assert unbound.meas_spec.center_frequency is None
+    assert bound.meas_spec == PSS.cellular_5g_pss_sync.replace(center_frequency=3.5e9)
+
+
 # %% prepare_compute
 
 WARMUP_ENABLED = ss.specs.SweepOptions(skip_warmup=False)

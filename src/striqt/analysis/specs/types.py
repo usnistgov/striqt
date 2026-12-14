@@ -3,7 +3,7 @@ from typing import Annotated, Literal, TypeVar, Union
 
 import striqt.waveform as sw
 
-from .helpers import PER_PORT, Meta, resolve_hint
+from .helpers import ACQUISITION, PER_PORT, Meta, resolve_hint
 
 _T = TypeVar('_T')
 
@@ -71,6 +71,26 @@ CellularAverageRBs = Annotated[
 CenterFrequencyScalar = Annotated[float, Meta('RF center frequency', 'Hz', gt=0)]
 CenterFrequency = Annotated[
     PerPort[CenterFrequencyScalar], Meta('Center frequency for each port', 'Hz')
+]
+BoundCenterFrequency = Annotated[
+    Union[PerPort[CenterFrequencyScalar], None],
+    Meta('RF center frequency of the capture for each port; None when not known', 'Hz'),
+    ACQUISITION,
+]
+BoundTriggerStrobe = Annotated[
+    Union[
+        Annotated[
+            float,
+            Meta(
+                'Period of the time grid on which each capture starts; None when '
+                'the captures start on no grid',
+                's',
+                gt=0,
+            ),
+        ],
+        None,
+    ],
+    ACQUISITION,
 ]
 CyclicPeriod = Annotated[
     float,

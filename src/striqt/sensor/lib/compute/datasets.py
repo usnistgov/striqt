@@ -513,9 +513,7 @@ def _distinct_analyses(
 ) -> list[tuple[specs.SensorCapture, specs.AnalysisGroup]]:
     pairs: dict[tuple[Any, Any], None] = {}
     for capture in captures:
-        analysis = specs.sequencing.adjust_analysis(
-            sweep.analysis, capture.adjust_analysis
-        )
+        analysis = specs.sequencing.bind_analysis(sweep.analysis, capture, sweep.source)
         pairs.setdefault((capture, analysis), None)
     return [pair for pair in pairs]
 

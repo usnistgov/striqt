@@ -117,6 +117,23 @@ def test_ssb_layout_the_resampler_cannot_produce_is_rejected(case):
     assert str(ex.value).startswith('$.cellular_5g_pss_correlation: ')
 
 
+@pytest.mark.parametrize(
+    ('center_frequency', 'count'),
+    [(None, 8), (1e9, 4), (3.5e9, 8), ((1e9, 3.5e9), 8)],
+    ids=['unknown', 'below_1.88_GHz', 'above_1.88_GHz', 'per_port'],
+)
+def test_ssb_beam_index_count_follows_the_center_frequency_of_the_spec(
+    center_frequency, count
+):
+    """SSB case C has 4 candidate blocks at or below 1.88 GHz and 8 above (3GPP TS
+    38.213 §4.1)."""
+    spec = sa.specs.Cellular5GNPSSSync(
+        subcarrier_spacing=30e3, symbol_indexes='c', center_frequency=center_frequency
+    )
+    beams = cellular.cellular_ssb_beam_index(capture(), spec)
+    assert list(beams) == list(range(count))
+
+
 # %% cellular_cyclic_autocorrelation
 
 AUTOCORRELATION_REJECTED = {

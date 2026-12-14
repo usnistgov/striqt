@@ -543,7 +543,9 @@ def test_trigger_on_selects_the_members_that_run_the_trigger(
     analyze_module = sys.modules['striqt.sensor.lib.compute.analyze']
     for module in (ss.lib.compute, analyze_module):
         monkeypatch.setattr(
-            module, 'get_trigger_from_spec', lambda setup, analysis=None: trigger
+            module,
+            'get_trigger_from_spec',
+            lambda setup, analysis=None, capture=None: trigger,
         )
     sweep = burst_sweep(TONE_OFFSETS[:2], burst=3, trigger_on=trigger_on)
     datasets = run_in_memory(sweep)

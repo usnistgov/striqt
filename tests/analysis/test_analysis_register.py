@@ -206,8 +206,8 @@ def test_validate_receives_the_projected_capture_and_the_decoded_spec():
     toy(np.zeros((1, 100), dtype='complex64'), CAPTURE, as_xarray=False, nfft=16)
 
     ((capture, spec),) = seen
-    assert type(capture) is sa.specs.AnalysisCapture
-    assert capture == sa.specs.helpers.to_analysis_capture(CAPTURE)
+    assert type(capture) is sa.specs.Capture
+    assert capture == sa.specs.helpers.convert_spec_cached(sa.specs.Capture, CAPTURE)
     assert spec == ToySpec(nfft=16)
 
 
@@ -331,7 +331,9 @@ def test_registry_validate_runs_the_validators_of_the_group_on_the_projected_cap
     )
 
     register.validate_group(CAPTURE, group)
-    assert seen == [('other_toy', sa.specs.helpers.to_analysis_capture(CAPTURE))]
+    assert seen == [
+        ('other_toy', sa.specs.helpers.convert_spec_cached(sa.specs.Capture, CAPTURE))
+    ]
 
 
 @pytest.mark.usefixtures('isolated_analysis_registry')
@@ -409,7 +411,7 @@ def test_registry_tolerances_pass_the_projected_capture_spec_and_keywords():
     register.group_tolerances(CAPTURE, group)
     register.group_tolerances(CAPTURE, group, array_backend='cupy', input_error=1e-4)
 
-    projected = sa.specs.helpers.to_analysis_capture(CAPTURE)
+    projected = sa.specs.helpers.convert_spec_cached(sa.specs.Capture, CAPTURE)
     assert [(capture, spec) for capture, spec, _ in seen] == [
         (projected, ToySpec(nfft=4))
     ] * 2

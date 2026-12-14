@@ -47,8 +47,8 @@ DOWNSTREAM_SWEEP = (
 
 
 def test_validate_sweep_ignores_loops_over_sensor_only_fields(monkeypatch):
-    """`AnalysisCapture` has no `snr` field, so the 2 looped captures convert to the
-    same `AnalysisCapture`, and `validate_sweep` calls `validate_group` once."""
+    """`sa.specs.Capture` has no `snr` field, so the 2 looped captures convert to the
+    same `sa.specs.Capture`, and `validate_sweep` calls `validate_group` once."""
     # the sweep is built before the patch because `Sweep.__post_init__` also calls
     # `validate_group`, and the patch would count that call
     sweep = make_sweep(

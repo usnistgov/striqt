@@ -403,7 +403,7 @@ def get_correction_overlaps(
 
     from .analyze import get_trigger_from_spec
 
-    trigger = get_trigger_from_spec(setup, analysis)
+    trigger = get_trigger_from_spec(setup, analysis, capture)
     max_trigger_lag = _get_max_trigger_lag(setup, capture, trigger)
     return _get_resampler_overlaps(capture, setup, min_overlap=max_trigger_lag)
 

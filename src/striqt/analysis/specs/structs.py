@@ -146,12 +146,6 @@ class Capture(SpecBase, kw_only=True, frozen=True):
             )
 
 
-class AnalysisCapture(Capture, kw_only=True, frozen=True):
-    """the acquisition parameters and the RF center frequency of one IQ capture"""
-
-    center_frequency: Union[types.CenterFrequency, None] = None
-
-
 class AnalysisFilter(SpecBase, kw_only=True, frozen=True):
     """the overlap-add filter and resampler design applied to the IQ of a capture.
 
@@ -407,6 +401,7 @@ class SSBCorrelatorBase(SSBBase, kw_only=True, frozen=True):
 
     symbol_indexes: types.CellSSBSymbolIndexes = 'auto'
     max_lag_symbols: Union[types.MaxLagSymbols, None] = None
+    center_frequency: types.BoundCenterFrequency = None
 
 
 class SSBCorrelationSettings(SpecBase, kw_only=True, frozen=True):
