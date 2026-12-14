@@ -688,14 +688,16 @@ def check(paths: list[str]) -> int:
     """run the lint and the reviewer on the prose changed on disk since ``HEAD``.
 
     `check` prints the reason for a rejection, or the count of changed items when
-    every item is accepted.
+    every item is accepted. When a reviewer run fails, `check` prints the
+    exception of that run on one line.
 
     Args:
         paths: the files to check, relative to the root of the repository; an empty
             list selects every changed file
 
     Returns:
-        1 when the lint or the reviewer rejects a changed item, otherwise 0
+        1 when the lint or the reviewer rejects a changed item, 2 when a reviewer
+        run fails, otherwise 0
     """
     import pathlib
     import subprocess
@@ -718,7 +720,12 @@ def check(paths: list[str]) -> int:
     def on_disk(path: str) -> str:
         return (root / path).read_text()
 
-    reason = evaluate(items, root, common, '', on_disk) if items else None
+    try:
+        reason = evaluate(items, root, common, '', on_disk) if items else None
+    except (RuntimeError, subprocess.TimeoutExpired) as ex:
+        failure = ' '.join(str(ex).split())
+        print(f'prose gate: no verdict, because a reviewer run failed: {failure}')
+        return 2
     print(reason or f'prose gate: {len(items)} changed items pass')
     return 1 if reason else 0
 
@@ -1331,6 +1338,7 @@ def review_one(
     tools: str,
     timeout: float = REVIEW_TIMEOUT_S,
     system: str = '',
+    running: set | None = None,
 ) -> tuple[list[dict], dict]:
     """return the verdicts and the envelope from one reviewer run on `prompt`.
 
@@ -1343,6 +1351,8 @@ def review_one(
         timeout: the limit on the duration of the run, in s
         system: text appended to the system prompt of the `claude` run, and not
             read when `STRIQT_PROSE_GATE_REVIEWER` is set
+        running: a set that contains the `subprocess.Popen` object of the reviewer
+            for the duration of the run; None selects no record
 
     Raises:
         RuntimeError: when the reviewer run exits with a nonzero code, or when the
@@ -1357,13 +1367,24 @@ def review_one(
     argv = (
         shlex.split(custom) if custom else reviewer_argv(model, effort, tools, system)
     )
-    done = subprocess.run(
-        argv, check=False, input=prompt, cwd=root, capture_output=True, text=True,
-        timeout=timeout,
-    )  # fmt: skip
-    if done.returncode != 0:
-        raise RuntimeError(f'reviewer exited {done.returncode}: {done.stderr[-400:]}')
-    out = json.loads(done.stdout)
+    pipe = subprocess.PIPE
+    proc = subprocess.Popen(
+        argv, cwd=root, stdin=pipe, stdout=pipe, stderr=pipe, text=True
+    )
+    if running is not None:
+        running.add(proc)
+    try:
+        stdout, stderr = proc.communicate(prompt, timeout=timeout)
+    except subprocess.TimeoutExpired:
+        proc.kill()
+        proc.communicate()
+        raise
+    finally:
+        if running is not None:
+            running.discard(proc)
+    if proc.returncode != 0:
+        raise RuntimeError(f'reviewer exited {proc.returncode}: {stderr[-400:]}')
+    out = json.loads(stdout)
     if custom:
         return list(out['verdicts']), {k: v for k, v in out.items() if k != 'verdicts'}
     if out.get('is_error') or 'structured_output' not in out:
@@ -1387,6 +1408,9 @@ def review(
 ) -> list[dict]:
     """return the verdict list for every item, from one reviewer run per item.
 
+    When a reviewer run raises, `review` kills the reviewer runs in progress, does
+    not start the queued runs, and raises the exception of that run.
+
     Args:
         max_workers: the upper bound on the count of reviewer runs in progress at
             one time
@@ -1397,22 +1421,47 @@ def review(
         subprocess.TimeoutExpired: when the duration of a reviewer run exceeds
             `REVIEW_TIMEOUT_S`
     """
-    from concurrent.futures import ThreadPoolExecutor
+    import threading
+    from concurrent.futures import FIRST_EXCEPTION, ThreadPoolExecutor, wait
 
     model, effort = reviewer_settings(model, effort)
     system = '## Rules\n\n' + rules + '\n'
+    running: set = set()
+    stopped = threading.Event()
 
     def run(batch: list[int]) -> list[dict]:
+        if stopped.is_set():
+            raise RuntimeError('reviewer run not started')
         prompt = prompt_for(
             batch, items, numbered, findings, context, rules, excerpts, 'system'
         )
         return review_one(
-            prompt, root, model=model, effort=effort, tools=tools, system=system
+            prompt,
+            root,
+            model=model,
+            effort=effort,
+            tools=tools,
+            system=system,
+            running=running,
         )[0]
 
     batches = [[n] for n in range(len(items))]
     with ThreadPoolExecutor(max_workers=max_workers) as pool:
-        return [v for part in pool.map(run, batches) for v in part]
+        futures = [pool.submit(run, batch) for batch in batches]
+        done, _ = wait(futures, return_when=FIRST_EXCEPTION)
+        failed = [f for f in futures if f in done and f.exception() is not None]
+        if failed:
+            # a `claude` run that cannot reach the model exits only after a series
+            # of retries, so `review` does not wait for the other runs to exit
+            stopped.set()
+            for future in futures:
+                future.cancel()
+            for proc in list(running):
+                proc.kill()
+            error = failed[0].exception()
+            assert error is not None
+            raise error
+        return [v for future in futures for v in future.result()]
 
 
 def judge(items: list, numbered: dict, verdicts: list[dict]) -> list[str]:

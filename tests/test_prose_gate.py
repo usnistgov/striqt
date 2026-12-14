@@ -11,6 +11,7 @@ import pathlib
 import re
 import subprocess
 import sys
+import time
 
 import pytest
 
@@ -42,6 +43,11 @@ if mode == 'once':
     mode = 'pass' if os.path.exists(seen) else 'fail'
     open(seen, 'w').close()
 if mode == 'crash':
+    sys.exit(3)
+if mode == 'crash-or-stall':
+    if 'stall' in prompt.split('text:', 1)[1].split('sentences:', 1)[0]:
+        import time
+        time.sleep(60)
     sys.exit(3)
 verdicts = []
 for entry in listing:
@@ -344,6 +350,20 @@ def test_check_reviews_the_prose_changed_on_disk(repo, monkeypatch):
     assert reviews(repo) == 4
 
 
+def test_check_reports_a_failed_reviewer_run_in_one_line(repo, monkeypatch):
+    (repo / 'm.py').write_text('def f():\n    """return 1."""\n    return 1\n')
+    argv = [sys.executable, str(repo / 'tests' / 'prose_gate.py'), '--check']
+
+    monkeypatch.setenv('STUB_MODE', 'crash')
+    done = subprocess.run(argv, cwd=repo, capture_output=True, text=True, check=False)
+
+    assert done.returncode == 2
+    assert done.stdout.splitlines() == [
+        'prose gate: no verdict, because a reviewer run failed: reviewer exited 3:'
+    ]
+    assert 'Traceback' not in done.stderr
+
+
 # %% deferred review
 
 
@@ -634,6 +654,23 @@ def test_review_one_returns_the_verdicts_of_the_stub(stub_reviewer, tmp_path):
         (0, 1, 'pass'),
     ]
     assert envelope == {}
+
+
+def test_review_stops_the_other_reviewer_runs_when_one_run_fails(
+    stub_reviewer, tmp_path, monkeypatch
+):
+    monkeypatch.setenv('STUB_MODE', 'crash-or-stall')
+    items = [
+        prose_gate_item('m.py', 2, 'return the stall.'),
+        prose_gate_item('m.py', 9, 'return 1.'),
+    ]
+    numbered, findings, excerpts = prose_gate.prepare(items, lambda path: 'x = 1\n')
+
+    started = time.monotonic()
+    with pytest.raises(RuntimeError, match='reviewer exited 3'):
+        prose_gate.review(items, numbered, findings, str(tmp_path), excerpts=excerpts)
+
+    assert time.monotonic() - started < 30
 
 
 def test_cache_key_differs_by_model_and_by_effort():
