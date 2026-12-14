@@ -1,0 +1,308 @@
+{
+    "machine_info": {
+        "node": "radio03",
+        "processor": "aarch64",
+        "machine": "aarch64",
+        "python_compiler": "GCC 13.3.0",
+        "python_implementation": "CPython",
+        "python_implementation_version": "3.9.23",
+        "python_version": "3.9.23",
+        "python_build": [
+            "main",
+            "Jun  4 2025 17:50:54"
+        ],
+        "release": "4.9.253-airstack1.0.0-rt168-tegra",
+        "system": "Linux",
+        "cpu": {
+            "python_version": "3.9.23.final.0 (64 bit)",
+            "cpuinfo_version": [
+                9,
+                0,
+                0
+            ],
+            "cpuinfo_version_string": "9.0.0",
+            "arch": "ARM_8",
+            "bits": 64,
+            "count": 4,
+            "arch_string_raw": "aarch64",
+            "brand_raw": "ARMv8 Processor rev 3 (v8l)",
+            "flags": [
+                "aes",
+                "asimd",
+                "crc32",
+                "evtstrm",
+                "fp",
+                "pmull",
+                "sha1",
+                "sha2"
+            ],
+            "vendor_id_raw": "ARM",
+            "hz_advertised_friendly": "2.0352 GHz",
+            "hz_actual_friendly": "2.0352 GHz",
+            "hz_advertised": [
+                2035200000,
+                0
+            ],
+            "hz_actual": [
+                2035200000,
+                0
+            ],
+            "l2_cache_size": 2097152,
+            "model": 3,
+            "l1_data_cache_size": 32768,
+            "l1_instruction_cache_size": 49152
+        },
+        "numpy_version": "1.23.5",
+        "pixi_env": "default",
+        "striqt_block_each": null,
+        "profile_backend": "cupy",
+        "cupy_version": "12.3.0",
+        "cuda_device": "NVIDIA Tegra X2"
+    },
+    "commit_info": {
+        "id": "c46f6d74a5cf37bfec044e623c7fe45a861d6ef1",
+        "time": "2026-12-11T15:29:28-07:00",
+        "author_time": "2026-12-11T15:29:28-07:00",
+        "dirty": false,
+        "project": "striqt",
+        "branch": "gpu-quantile-binned-mean"
+    },
+    "benchmarks": [
+        {
+            "group": "measurements",
+            "name": "test_all_measurements",
+            "fullname": "tests/profiling/test_profile_measurements.py::test_all_measurements",
+            "params": null,
+            "param": null,
+            "extra_info": {
+                "stage_s": {
+                    "resampling filter": 0.03012389922514558,
+                    "channel_power_time_series": 0.3049126439727843,
+                    "channel_power_histogram": 0.02076485985890031,
+                    "cyclic_channel_power": 0.016634308267384768,
+                    "spectrogram": 0.12045127712190151,
+                    "power_spectral_density": 0.030440511647611856,
+                    "spectrogram_histogram": 0.005085445009171963,
+                    "spectrogram_ratio_histogram": 0.005057860631495714,
+                    "cellular_5g_pss_sync": 0.000747275073081255,
+                    "cellular_5g_pss_correlation": 0.0008608121424913406,
+                    "cellular_5g_ssb_spectrogram": 0.02048693597316742,
+                    "cellular_cyclic_autocorrelation": 0.029463347047567368,
+                    "cellular_resource_power_histogram": 0.025306553579866886
+                },
+                "device_ms": 586.2676391601562,
+                "pool_peak_bytes": 646557696,
+                "rss_bytes": 529367040
+            },
+            "options": {
+                "disable_gc": false,
+                "timer": "sync_perf_counter",
+                "min_rounds": 5,
+                "max_time": 1.0,
+                "min_time": 5e-06,
+                "warmup": false
+            },
+            "stats": {
+                "min": 0.5744470129720867,
+                "max": 0.5952993938699365,
+                "mean": 0.5854432272724808,
+                "stddev": 0.008845127103336254,
+                "rounds": 5,
+                "median": 0.5823300005868077,
+                "iqr": 0.014468653942458332,
+                "q1": 0.5796613722341135,
+                "q3": 0.5941300261765718,
+                "iqr_outliers": 0,
+                "stddev_outliers": 2,
+                "outliers": "2;0",
+                "ld15iqr": 0.5744470129720867,
+                "hd15iqr": 0.5952993938699365,
+                "ops": 1.7081075558067282,
+                "total": 2.9272161363624036,
+                "iterations": 1
+            }
+        },
+        {
+            "group": "measurements",
+            "name": "test_measurement[spectrogram]",
+            "fullname": "tests/profiling/test_profile_measurements.py::test_measurement[spectrogram]",
+            "params": {
+                "name": "spectrogram"
+            },
+            "param": "spectrogram",
+            "extra_info": {
+                "stage_s": {
+                    "resampling filter": 0.030228157062083483,
+                    "spectrogram": 0.40789632219821215
+                },
+                "device_ms": 413.2235107421875,
+                "pool_peak_bytes": 646498304,
+                "rss_bytes": 529494016
+            },
+            "options": {
+                "disable_gc": false,
+                "timer": "sync_perf_counter",
+                "min_rounds": 5,
+                "max_time": 1.0,
+                "min_time": 5e-06,
+                "warmup": false
+            },
+            "stats": {
+                "min": 0.4064940307289362,
+                "max": 0.4222449027001858,
+                "mean": 0.41438919827342036,
+                "stddev": 0.005697470248958593,
+                "rounds": 5,
+                "median": 0.4144080588594079,
+                "iqr": 0.006491760024800897,
+                "q1": 0.4111461113207042,
+                "q3": 0.4176378713455051,
+                "iqr_outliers": 0,
+                "stddev_outliers": 2,
+                "outliers": "2;0",
+                "ld15iqr": 0.4064940307289362,
+                "hd15iqr": 0.4222449027001858,
+                "ops": 2.4131903152074554,
+                "total": 2.0719459913671017,
+                "iterations": 1
+            }
+        },
+        {
+            "group": "measurements",
+            "name": "test_measurement[cellular_5g_ssb_spectrogram]",
+            "fullname": "tests/profiling/test_profile_measurements.py::test_measurement[cellular_5g_ssb_spectrogram]",
+            "params": {
+                "name": "cellular_5g_ssb_spectrogram"
+            },
+            "param": "cellular_5g_ssb_spectrogram",
+            "extra_info": {
+                "stage_s": {
+                    "resampling filter": 0.030239165294915438,
+                    "cellular_5g_ssb_spectrogram": 0.3082962417975068
+                },
+                "device_ms": 313.45855712890625,
+                "pool_peak_bytes": 468100608,
+                "rss_bytes": 529510400
+            },
+            "options": {
+                "disable_gc": false,
+                "timer": "sync_perf_counter",
+                "min_rounds": 5,
+                "max_time": 1.0,
+                "min_time": 5e-06,
+                "warmup": false
+            },
+            "stats": {
+                "min": 0.3034525280818343,
+                "max": 0.32374320505186915,
+                "mean": 0.3150760211981833,
+                "stddev": 0.007398912154654317,
+                "rounds": 5,
+                "median": 0.31700736889615655,
+                "iqr": 0.00732130859978497,
+                "q1": 0.3114301888272166,
+                "q3": 0.3187514974270016,
+                "iqr_outliers": 0,
+                "stddev_outliers": 2,
+                "outliers": "2;0",
+                "ld15iqr": 0.3034525280818343,
+                "hd15iqr": 0.32374320505186915,
+                "ops": 3.173837209817368,
+                "total": 1.5753801059909165,
+                "iterations": 1
+            }
+        },
+        {
+            "group": "measurements",
+            "name": "test_measurement[spectrogram_ratio_histogram]",
+            "fullname": "tests/profiling/test_profile_measurements.py::test_measurement[spectrogram_ratio_histogram]",
+            "params": {
+                "name": "spectrogram_ratio_histogram"
+            },
+            "param": "spectrogram_ratio_histogram",
+            "extra_info": {
+                "stage_s": {
+                    "resampling filter": 0.030124923679977655,
+                    "spectrogram_ratio_histogram": 0.40582938212901354
+                },
+                "device_ms": 411.01629638671875,
+                "pool_peak_bytes": 646498304,
+                "rss_bytes": 529526784
+            },
+            "options": {
+                "disable_gc": false,
+                "timer": "sync_perf_counter",
+                "min_rounds": 5,
+                "max_time": 1.0,
+                "min_time": 5e-06,
+                "warmup": false
+            },
+            "stats": {
+                "min": 0.4079867238178849,
+                "max": 0.41540192905813456,
+                "mean": 0.412607753649354,
+                "stddev": 0.0030495966116469327,
+                "rounds": 5,
+                "median": 0.41408623242750764,
+                "iqr": 0.004406500491313636,
+                "q1": 0.41030678746756166,
+                "q3": 0.4147132879588753,
+                "iqr_outliers": 0,
+                "stddev_outliers": 1,
+                "outliers": "1;0",
+                "ld15iqr": 0.4079867238178849,
+                "hd15iqr": 0.41540192905813456,
+                "ops": 2.423609326667741,
+                "total": 2.06303876824677,
+                "iterations": 1
+            }
+        },
+        {
+            "group": "measurements",
+            "name": "test_measurement[spectrogram_histogram]",
+            "fullname": "tests/profiling/test_profile_measurements.py::test_measurement[spectrogram_histogram]",
+            "params": {
+                "name": "spectrogram_histogram"
+            },
+            "param": "spectrogram_histogram",
+            "extra_info": {
+                "stage_s": {
+                    "resampling filter": 0.030056826770305634,
+                    "spectrogram_histogram": 0.41759338323026896
+                },
+                "device_ms": 422.7774353027344,
+                "pool_peak_bytes": 646498304,
+                "rss_bytes": 529543168
+            },
+            "options": {
+                "disable_gc": false,
+                "timer": "sync_perf_counter",
+                "min_rounds": 5,
+                "max_time": 1.0,
+                "min_time": 5e-06,
+                "warmup": false
+            },
+            "stats": {
+                "min": 0.4104942777194083,
+                "max": 0.41345182294026017,
+                "mean": 0.41162744564935566,
+                "stddev": 0.0012090639434541946,
+                "rounds": 5,
+                "median": 0.41168722324073315,
+                "iqr": 0.0017728396924212575,
+                "q1": 0.4105458068661392,
+                "q3": 0.41231864655856043,
+                "iqr_outliers": 0,
+                "stddev_outliers": 1,
+                "outliers": "1;0",
+                "ld15iqr": 0.4104942777194083,
+                "hd15iqr": 0.41345182294026017,
+                "ops": 2.4293812537754076,
+                "total": 2.0581372282467782,
+                "iterations": 1
+            }
+        }
+    ],
+    "datetime": "2026-12-11T22:40:35.811405+00:00",
+    "version": "5.2.3"
+}

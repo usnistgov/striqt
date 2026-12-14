@@ -23,6 +23,20 @@ float. Paths below are relative to `src/striqt/waveform/` unless qualified.
   starts and lags, then summed over the prefix samples, with complex128 accumulation.
 - coverage.py excludes the fused bodies through `exclude_also` in the
   `[tool.coverage.report]` table of `pyproject.toml`.
+- 2 functions of `lib/arrays.py` take a cupy path that replaces a cupy library
+  call, measured on a Tegra X2 with cupy 12.3.0. cupy 12.3.0, 14.2.0, and the
+  development branch share the code of both library calls.
+  - `binned_mean` computes the mean of blocks along the last axis with the
+    `striqt_block_nanmean` kernel in place of `cupy.nanmean`, when the last axis has a
+    stride of one element. For the strided view of 149 MB that the spectrogram passes
+    (blocks of 24), the kernel takes 17 ms and `cupy.nanmean` takes 47 ms. Blocks along
+    another axis go to `nanmean`.
+  - `nonnegative_quantile` sorts a float32 array through one 1-D sort of uint64 keys
+    (the row in the high word, the float32 bits in the low word), which thrust runs as
+    a radix sort. `cupy.quantile` sorts an array of more than 1 dimension by comparison
+    of (row, value) pairs (57 ms against 24 ms for a (2, 2799, 277) spectrogram).
+    `power_spectral_density` calls it; the input must have no negative and no NaN
+    element.
 - `lib/tuning.py` holds the settings of the process that change the
   speed or the memory use of the compute and not its results. `configure_cupy` sets the
   cuFFT plan cache size to 0 and disables the pinned-memory pool. `retain_freed_heap`
@@ -93,18 +107,28 @@ shim is `striqt.waveform.fourier`.
   `oafilter` is the same machinery used as a low-pass. `oaresample` applies the
   analysis low-pass as the block-length `firwin2` response of `_fir_lowpass_fft`,
   with the transition band centered on the cutoff (the band edges of
-  `design_fir_lpf`). The response, the `nfft_out / nfft` rate scale, and the caller's
+  `design_fir_lpf`). The response, a `1 / nfft` scale, and the caller's
   `scale` are one multiplier applied while the bins of each block are reordered into
   `fftfreq` order in the head of the frames buffer (`_copy_bins_to_fftfreq_order`), so
   `istft` runs the inverse FFT in place with ``fftshift=False`` and no time-domain
-  shift multiply. The reorder runs in forward blocks of segments: a block is written
+  shift multiply. The `1 / nfft` scale is the `nfft_out / nfft` rate scale times the
+  `1 / nfft_out` of the inverse FFT, so `istft` runs with ``norm='forward'`` and cupy
+  makes no divide pass over the frames after the inverse FFT (17 ms per capture in 8
+  divide kernels on a Tegra X2 with cupy 12.3.0, from the kernel summary of an nsys
+  profile). The reorder runs in forward blocks of segments: a block is written
   directly when it ends before its first unread source row, and through an 8 MiB
   scratch otherwise. cupy does not detect overlap between the source and the
   destination of a copy. The peak of `oaresample` is the frames, the cuFFT work
-  area, and the output. The overlap-add in `_unstack_stft_windows` adds each strided
-  group of windows into the output span viewed as ``(windows, nfft)`` without a
-  copy. On the TX2i these stages are memory-bound at about 60 GB/s, so each avoided
-  pass over the stacked frames is a measurable fraction of the call.
+  area, and the output. The overlap-add in `_unstack_stft_windows` has 2 forms. With
+  an overlap of half a window, one add writes each hop of the output as the first half
+  of one window plus the second half of the window before it (12 ms for the
+  resampler frames of a 0.1 s, 2-port capture on a Tegra X2 with cupy 12.3.0, against
+  22 ms for the copy and add of the other form). With another overlap, each strided
+  group of windows is added into the output span viewed as ``(windows, nfft)`` without
+  a copy. A complex-by-real kernel for the window multiply or the gain multiply did
+  not shorten either pass (25 ms and 17 ms). On the TX2i these stages are
+  memory-bound at about 60 GB/s, so each avoided pass over the stacked frames is a
+  measurable fraction of the call.
 - `resample` fftshifts in the time domain (`time_fftshift`) so that downsampling
   becomes a slice of the frequency axis.
 
