@@ -556,6 +556,146 @@ def test_trigger_on_selects_the_members_that_run_the_trigger(
         )
 
 
+# %% iterate_captures: a blocked on_analyzed hook
+
+
+class PacedSource(BINDINGS['single_tone'].sensor.source_cls):
+    """a source that waits for `entered` before each read after the first"""
+
+    entered: ClassVar[threading.Event] = threading.Event()
+    reads: ClassVar[int] = 0
+
+    def read(self, buffers, offset, count, timeout_sec=None, *, on_overflow='except'):
+        type(self).reads += 1
+        if self.reads > 1 and not self.entered.wait(timeout=30):
+            raise TimeoutError('the hook was never entered')
+        return super().read(
+            buffers, offset, count, timeout_sec, on_overflow=on_overflow
+        )
+
+
+class BlockedHook:
+    """an `on_analyzed` hook that blocks at its first call.
+
+    The first call sets `entered` and waits for `release`.
+    """
+
+    seen: list
+    """the ``(capture_index, burst_index)`` of every call, in call order"""
+
+    def __init__(self, entered, release):
+        self.entered = entered
+        self.release = release
+        self.seen = []
+
+    def __call__(self, dd):
+        if not self.seen:
+            self.entered.set()
+            if not self.release.wait(timeout=30):
+                raise TimeoutError('the acquisition thread never released the hook')
+        coords = dd.extra_coords
+        self.seen.append((int(coords.capture_index), int(coords.burst_index)))
+
+
+def blocked_hook(monkeypatch, returns) -> BlockedHook:
+    """return a `BlockedHook` over a `PacedSource` binding. The hook is released when
+    `Controller.acquire_burst` has returned or raised `returns` times."""
+    entered = threading.Event()
+    release = threading.Event()
+    acquire_burst = ss.lib.controller.Controller.acquire_burst
+    remaining = [returns]
+
+    def counted(self, *args, **kws):
+        try:
+            return acquire_burst(self, *args, **kws)
+        finally:
+            remaining[0] -= 1
+            if remaining[0] == 0:
+                release.set()
+
+    monkeypatch.setattr(ss.lib.controller.Controller, 'acquire_burst', counted)
+    monkeypatch.setattr(BINDINGS['single_tone'].sensor, 'source_cls', PacedSource)
+    monkeypatch.setattr(PacedSource, 'entered', entered)
+    monkeypatch.setattr(PacedSource, 'reads', 0)
+    return BlockedHook(entered, release)
+
+
+def source_warnings(caplog) -> list:
+    return [
+        rec
+        for rec in caplog.records
+        if rec.name == 'striqt.source' and rec.levelno == logging.WARNING
+    ]
+
+
+@pytest.mark.parametrize(
+    'buffers, delivered',
+    [(1, [0, 1]), (3, [0, 1, 2, 3])],
+    ids=['1_buffer', '3_buffers'],
+)
+def test_a_blocked_hook_drops_the_segments_beyond_the_free_slots(
+    buffers, delivered, caplog, monkeypatch, isolated_lookup
+):
+    """the hook holds segment 0 of a 4-segment burst until the burst has ended. Under
+    ``'skip'``, the queue keeps the next `buffers` segments, but each later segment
+    is dropped with one WARNING record."""
+    burst = 4
+    hook = blocked_hook(monkeypatch, returns=1)
+    sweep = burst_sweep(TONE_OFFSETS[:1], burst=burst, buffers=buffers, on_gap='skip')
+    with (
+        caplog.at_level(logging.WARNING, logger='striqt.source'),
+        ss.open_resources(sweep, None).set_callbacks(on_analyzed=hook) as res,
+    ):
+        items = core.iterate_captures(res, sink=ss.sinks.NoSink(sweep))
+        results = [item for item in items if item is not None]
+
+    assert [r.extra_coords.burst_index for r in results] == delivered
+    assert hook.seen == [(0, k) for k in delivered]
+    assert len(source_warnings(caplog)) == burst - len(delivered)
+
+
+def test_a_blocked_hook_raises_under_on_gap_except(monkeypatch, isolated_lookup):
+    """check that the calling thread raises `AcquisitionOverrunError` when the hook
+    blocks under ``on_gap='except'``.
+
+    The hook blocks on segment 0 until the burst has ended. Segment 1 fills the
+    1-slot acquisition queue, so the put of segment 2 on that queue raises. The
+    calling thread analyzes segment 1, then raises the exception from the
+    acquisition thread.
+    """
+    hook = blocked_hook(monkeypatch, returns=1)
+    sweep = burst_sweep(TONE_OFFSETS[:1], burst=4, buffers=1, on_gap='except')
+    with (
+        pytest.raises(ss.lib.sources.base.AcquisitionOverrunError),
+        ss.open_resources(sweep, None).set_callbacks(on_analyzed=hook) as res,
+    ):
+        list(core.iterate_captures(res, sink=ss.sinks.NoSink(sweep)))
+
+    assert hook.seen == [(0, 0), (0, 1)]
+    assert acquisition_threads() == []
+
+
+def test_a_blocked_hook_delays_captures_with_burst_1(
+    caplog, monkeypatch, isolated_lookup
+):
+    """check that every capture with `burst` 1 is delivered while the hook blocks.
+
+    The hook blocks on capture 0 until `Controller.acquire_burst` has returned for
+    capture 1, which is then in the 1-slot acquisition queue. The put of a capture with `burst` 1 waits for a free slot in that queue,
+    so all 3 captures are delivered without a WARNING record.
+    """
+    hook = blocked_hook(monkeypatch, returns=2)
+    sweep = burst_sweep(TONE_OFFSETS, burst=1, buffers=1, on_gap='skip')
+    with (
+        caplog.at_level(logging.WARNING, logger='striqt.source'),
+        ss.open_resources(sweep, None).set_callbacks(on_analyzed=hook) as res,
+    ):
+        list(core.iterate_captures(res, sink=ss.sinks.NoSink(sweep)))
+
+    assert hook.seen == [(k, 0) for k in range(len(TONE_OFFSETS))]
+    assert source_warnings(caplog) == []
+
+
 # %% iterate_captures: stage timing
 def test_one_stage_time_record_per_capture(caplog):
     # records of captures that an earlier run never sank stay in the collector
