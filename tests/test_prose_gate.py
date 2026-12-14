@@ -28,11 +28,19 @@ bench = importlib.util.module_from_spec(spec)
 sys.modules['prose_gate_bench'] = bench
 spec.loader.exec_module(bench)
 
-# reads the prompt of the gate on stdin and answers every sentence as MODE selects
+# `STUB` reads the prompt of the gate on stdin and answers every sentence as
+# `STUB_MODE` selects. For the mode `once`, `STUB` returns `fail` verdicts in the first
+# run for the text of an item, and `pass` verdicts in each later run.
 STUB = """
-import json, os, sys
-listing = json.loads(sys.stdin.read().split('ITEMS_JSON: ', 1)[1].split('\\n', 1)[0])
+import hashlib, json, os, sys
+prompt = sys.stdin.read()
+listing = json.loads(prompt.split('ITEMS_JSON: ', 1)[1].split('\\n', 1)[0])
 mode = os.environ['STUB_MODE']
+if mode == 'once':
+    text = prompt.split('text:', 1)[1].split('sentences:', 1)[0]
+    seen = os.environ['STUB_LOG'] + '.' + hashlib.sha256(text.encode()).hexdigest()
+    mode = 'pass' if os.path.exists(seen) else 'fail'
+    open(seen, 'w').close()
 if mode == 'crash':
     sys.exit(3)
 verdicts = []
@@ -258,6 +266,43 @@ def test_a_review_that_does_not_pass_every_sentence_denies_the_commit(
     assert hook(repo) is None
 
 
+def test_a_rejection_that_a_second_run_does_not_repeat_allows_the_commit(
+    repo, monkeypatch
+):
+    monkeypatch.setenv('STUB_MODE', 'once')
+    stage(repo, 'return 1.')
+    assert hook(repo) is None
+    # the stub runs 2 times for the docstring and 2 times for the commit message
+    assert reviews(repo) == 4
+    record = next((repo / 'claude-outputs' / 'prose-gate').glob('*.md'))
+    assert '**fail**' not in record.read_text()
+
+
+def test_one_rejection_denies_the_commit_without_the_confirm_run(repo, monkeypatch):
+    monkeypatch.setenv('STUB_MODE', 'once')
+    monkeypatch.setenv('STRIQT_PROSE_GATE_CONFIRM', 'off')
+    stage(repo, 'return 1.')
+    assert 'noun' in hook(repo)
+    assert reviews(repo) == 2
+
+
+def test_confirmed_keeps_a_rejection_that_the_second_run_repeats():
+    def verdict(item: int, sentence: int, name: str) -> dict:
+        evidence = 'the gain is `x.gain`, m.py:3'
+        return {
+            'item': item,
+            'sentence': sentence,
+            'verdict': name,
+            'evidence': evidence,
+        }
+
+    first = [verdict(0, 0, 'pass'), verdict(1, 0, 'fail'), verdict(1, 1, 'fail')]
+    second = [verdict(0, 0, 'pass'), verdict(0, 1, 'fail')]
+    merged = prose_gate.confirmed(first, second, [1], {0: ['a'], 1: ['b', 'c']})
+    names = {(v['item'], v['sentence']): v['verdict'] for v in merged}
+    assert names == {(0, 0): 'pass', (1, 0): 'pass', (1, 1): 'fail'}
+
+
 def test_the_off_switch_allows_every_commit(repo, monkeypatch):
     monkeypatch.setenv('STRIQT_PROSE_GATE', 'off')
     stage(repo, 'returns basically 1.')
@@ -296,7 +341,7 @@ def test_check_reviews_the_prose_changed_on_disk(repo, monkeypatch):
     # the commit message at the commit
     git(repo, 'add', 'm.py')
     assert hook(repo) is None
-    assert reviews(repo) == 3
+    assert reviews(repo) == 4
 
 
 # %% deferred review

@@ -20,12 +20,15 @@ The script accepts 8 options in place of the hook input:
 - ``--install-hooks``: add the ``--pre-push`` call to the git ``pre-push`` hook,
   which ``--defer`` also adds
 
-The hook reads 4 environment variables:
+The hook reads 5 environment variables:
 
 - `STRIQT_PROSE_GATE`: the hook allows every command when the value is ``off``
 - `STRIQT_PROSE_GATE_MODEL`: the model of the reviewer, ``opus`` by default
 - `STRIQT_PROSE_GATE_EFFORT`: the value of the ``--effort`` option of the reviewer,
   ``medium`` by default
+- `STRIQT_PROSE_GATE_CONFIRM`: the hook rejects a sentence after one reviewer run
+  when the value is ``off``, and otherwise only when a second reviewer run
+  rejects the sentence again
 - `STRIQT_PROSE_GATE_REVIEWER`: a command run in place of the reviewer, with the
   prompt on stdin and the verdict object as JSON on stdout
 """
@@ -483,14 +486,19 @@ def evaluate(
 ) -> str | None:
     """return the reason to reject `items`, or None.
 
-    `evaluate` caches the verdicts for an item when `judge` reports no failed
-    sentence for the item. The cache key is computed from `GATE_VERSION`, the content of
+    `evaluate` caches the verdicts for an item when `judge` does not report a
+    failed sentence for the item. The cache key is computed from `GATE_VERSION`, the content of
     AGENTS.md, the model and the effort level of the reviewer, and the path, name,
     kind, and text of the item. An item with cached verdicts is not reviewed.
+
+    A second reviewer run reviews each item with a rejected sentence, unless
+    `STRIQT_PROSE_GATE_CONFIRM` is ``off``. `evaluate` accepts a sentence accepted
+    by the second run.
 
     Args:
         with_reviewer: False selects the lint without the reviewer
     """
+    import os
     import time
 
     import prose_lint
@@ -538,8 +546,28 @@ def evaluate(
         model=model,
         effort=effort,
     )
-    elapsed = time.monotonic() - started
     failures = judge(pending, numbered, verdicts)
+    if failures and os.environ.get('STRIQT_PROSE_GATE_CONFIRM', '').lower() != 'off':
+        rejected = sorted({
+            n
+            for n, sentences in numbered.items()
+            for k in range(len(sentences))
+            if not accepted(verdicts, n, k)
+        })
+        second = review(
+            [pending[n] for n in rejected],
+            {m: numbered[n] for m, n in enumerate(rejected)},
+            {m: pending_findings[n] for m, n in enumerate(rejected)},
+            str(root),
+            context,
+            rules,
+            {m: excerpts[n] for m, n in enumerate(rejected)},
+            model=model,
+            effort=effort,
+        )
+        verdicts = confirmed(verdicts, second, rejected, numbered)
+        failures = judge(pending, numbered, verdicts)
+    elapsed = time.monotonic() - started
     record(root, pending, numbered, verdicts, failures, elapsed)
 
     failed = {line.split(' [')[0] for line in failures}
@@ -555,6 +583,44 @@ def evaluate(
             'The record is in claude-outputs/prose-gate/.\n' + '\n'.join(failures)
         )
     return None
+
+
+def accepted(verdicts: list[dict], item: int, sentence: int) -> bool:
+    """return whether `verdicts` has a ``pass`` verdict with evidence for a sentence."""
+    for verdict in verdicts:
+        if (verdict.get('item'), verdict.get('sentence')) == (item, sentence):
+            evidence = str(verdict.get('evidence', '')).strip()
+            return verdict.get('verdict') == 'pass' and len(evidence) >= 12
+    return False
+
+
+def confirmed(
+    first: list[dict], second: list[dict], rejected: list[int], numbered: dict
+) -> list[dict]:
+    """merge the verdicts from 2 reviewer runs, with a sentence accepted by either run accepted.
+
+    Args:
+        first: the verdicts from the first reviewer run for every item
+        second: the verdicts from the second reviewer run, with the item index of
+            each verdict as the position of the item in `rejected`
+        rejected: the item indexes in `first` of the items in the second run
+        numbered: the sentences of each item, keyed by the item index in `first`
+
+    Returns:
+        the verdicts of `first`, with the verdict from `second` for each sentence
+        accepted only by `second`
+    """
+    merged = {(v.get('item'), v.get('sentence')): v for v in first}
+    for position, n in enumerate(rejected):
+        for k in range(len(numbered[n])):
+            if not accepted(first, n, k) and accepted(second, position, k):
+                again = next(
+                    v
+                    for v in second
+                    if (v.get('item'), v.get('sentence')) == (position, k)
+                )
+                merged[n, k] = {**again, 'item': n}
+    return list(merged.values())
 
 
 def lint_findings(items: list) -> dict[int, list]:
