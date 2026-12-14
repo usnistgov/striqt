@@ -13,7 +13,6 @@ import functools
 import re
 import types
 from collections.abc import (
-    Collection,
     Generator,
     ItemsView,
     Iterable,
@@ -485,106 +484,6 @@ def compose(base: type[_S], *mixins: type[msgspec.Struct]) -> type[_S]:
         frozen=True,
     )
     return cast('type[_S]', cls)
-
-
-# %% struct field subsets
-@dataclasses.dataclass(frozen=True)
-class SpecSubset:
-    """the field relation between a struct decorated with `subset_of` and its base."""
-
-    base: type[msgspec.Struct]
-    """the struct type with the reference fields"""
-    without: frozenset[str]
-    """names of the `base` fields that the subset omits"""
-    optional: frozenset[str]
-    """names of the kept fields widened to ``Optional`` with default ``None``"""
-
-
-_spec_subsets: dict[type[msgspec.Struct], SpecSubset] = {}
-
-
-def subset_of(
-    base: type[msgspec.Struct],
-    *,
-    without: Collection[str] = (),
-    optional: Collection[str] = (),
-) -> Callable[[type[_S]], type[_S]]:
-    """verify at class creation that a struct has the fields of `base` except `without`.
-
-    Each field of the decorated struct must match the field of `base` with the same
-    name in annotated type and default. A field named in `optional` is instead
-    annotated ``Optional[<base type>]`` with default ``None``. The decorator records
-    the relation for `spec_subset`.
-
-    Args:
-        base: the struct type with the reference fields
-        without: names of `base` fields that the decorated struct omits
-        optional: names of kept fields that the decorated struct widens to
-            ``Optional`` with a ``None`` default
-
-    Returns:
-        a decorator that returns the decorated class unchanged
-
-    Raises:
-        TypeError: from the returned decorator, when the fields, annotated types, or
-            defaults of the decorated class differ from those of `base` minus
-            `without`, or when `without` or `optional` names a field that does not
-            exist
-    """
-    without = frozenset(without)
-    optional = frozenset(optional)
-
-    def decorate(cls: type[_S]) -> type[_S]:
-        base_fields = {f.name: f for f in msgspec.structs.fields(base)}
-        fields = {f.name: f for f in msgspec.structs.fields(cls)}
-        label = f'{cls.__name__} as a subset of {base.__name__}'
-
-        problems: list[str] = []
-        if not without <= set(base_fields):
-            problems.append(
-                f'without names unknown fields {sorted(without - set(base_fields))!r}'
-            )
-        expected = set(base_fields) - without
-        if not optional <= expected:
-            problems.append(
-                f'optional names fields outside the subset {sorted(optional - expected)!r}'
-            )
-        if missing := expected - set(fields):
-            problems.append(f'missing fields {sorted(missing)!r}')
-        if extra := set(fields) - expected:
-            problems.append(f'unexpected fields {sorted(extra)!r}')
-
-        for name in sorted(expected & set(fields)):
-            field, ref = fields[name], base_fields[name]
-            if name in optional:
-                if field.default is not None or set(get_args(field.type)) != {
-                    ref.type,
-                    type(None),
-                }:
-                    problems.append(
-                        f'{name!r} is not Optional[{ref.type!r}] with default None'
-                    )
-            elif field.type != ref.type:
-                problems.append(
-                    f'{name!r} type {field.type!r} differs from {ref.type!r}'
-                )
-            elif field.default != ref.default:
-                problems.append(
-                    f'{name!r} default {field.default!r} differs from {ref.default!r}'
-                )
-
-        if problems:
-            raise TypeError(f'{label}: ' + '; '.join(problems))
-
-        _spec_subsets[cls] = SpecSubset(base, without, optional)
-        return cls
-
-    return decorate
-
-
-def spec_subset(cls: type[msgspec.Struct]) -> SpecSubset | None:
-    """return the `SpecSubset` that `subset_of` recorded for `cls`, or None."""
-    return _spec_subsets.get(cls)
 
 
 def narrow_analysis_group(group: _G, names: Iterable[str]) -> _G:

@@ -5,9 +5,8 @@ the runner that builds and runs the plain `Sweep`
 
 from __future__ import annotations
 
-from contextlib import nullcontext
+import typing
 from fractions import Fraction
-from typing import Optional
 
 import msgspec
 import pytest
@@ -27,7 +26,6 @@ from synthetic_sources import run_in_memory
 
 import striqt.analysis as sa
 import striqt.sensor as ss
-from striqt.analysis.specs.helpers import subset_of
 from striqt.sensor.lib.actions import (
     Cellular5GNRSweepRunner,
     cellular,
@@ -46,31 +44,33 @@ FC_LOOP = ss.specs.List(field='center_frequency', values=(3750e6, 3900e6))
 
 # every block enabled, with the free parameters of sweeps/site/site-cellular.yaml
 BLOCKS = {
-    'spectrogram': ss.specs.CellularSpectrogramSpec(
+    'spectrogram': sa.specs.SpectrogramSettings(
         window=('kaiser', 11.884), lo_bandstop=120e3
     ),
-    'power_spectral_density': ss.specs.CellularPowerSpectralDensitySpec(
+    'power_spectral_density': sa.specs.PowerSpectralDensitySettings(
         window=('kaiser', 11.884), time_statistic=('mean', 0.5, 'max')
     ),
-    'cellular_resource_power_histogram': ss.specs.CellularResourcePowerHistogramSpec(
+    'cellular_resource_power_histogram': sa.specs.CellularResourcePowerHistogramSettings(
         window=('kaiser', 11.884),
         power_low=-150,
         power_high=0,
         power_resolution=0.1,
         average_rbs=True,
     ),
-    'cellular_5g_pss_correlation': ss.specs.CellularPSSCorrelationSpec(),
-    'cellular_5g_pss_sync': ss.specs.CellularPSSSyncSpec(per_port=True, max_beams=4),
-    'cellular_5g_ssb_spectrogram': ss.specs.CellularSSBSpectrogramSpec(
+    'cellular_5g_pss_correlation': sa.specs.Cellular5GNRSSBCorrelatorSettings(),
+    'cellular_5g_pss_sync': sa.specs.Cellular5GNRSSBSyncSettings(
+        per_port=True, max_beams=4
+    ),
+    'cellular_5g_ssb_spectrogram': sa.specs.Cellular5GNRSSBSpectrogramSettings(
         lo_bandstop=120e3
     ),
-    'cyclic_channel_power': ss.specs.CellularCyclicChannelPowerSpec(),
-    'channel_power_time_series': ss.specs.CellularChannelPowerTimeSeriesSpec(),
-    'channel_power_histogram': ss.specs.CellularChannelPowerHistogramSpec(
+    'cyclic_channel_power': sa.specs.CyclicChannelPowerSettings(),
+    'channel_power_time_series': sa.specs.CellularChannelPowerTimeSeriesSettings(),
+    'channel_power_histogram': sa.specs.CellularChannelPowerHistogramSettings(
         power_low=-150, power_high=0, power_resolution=0.1
     ),
-    'cellular_cyclic_autocorrelation': ss.specs.CellularCyclicAutocorrelationSpec(),
-    'iq_waveform': ss.specs.CellularIQWaveformSpec(),
+    'cellular_cyclic_autocorrelation': sa.specs.CellularCyclicAutocorrelatorSettings(),
+    'iq_waveform': sa.specs.IQWaveform(),
 }
 
 # the OFDM symbol grid
@@ -131,21 +131,9 @@ def one_block_sweep(field: str, block=None, **kws):
     """return a cellular sweep over one 10 ms frame with only `field` enabled in the
     analysis"""
     block = BLOCKS[field] if block is None else block
-    analysis = ss.specs.Cellular5GNRAnalysis(**{field: block})
+    analysis = sa.specs.Cellular5GNRAnalysis(**{field: block})
     kws.setdefault('captures', (make_cellular_capture(duration=FRAME),))
     return make_cellular_sweep(analysis=analysis, **kws)
-
-
-# %% symbol_period
-
-
-@pytest.mark.parametrize(
-    'scs, period',
-    [(30e3, SYMBOL_30K), (15e3, Fraction(1, 14000))],
-    ids=['30kHz', '15kHz'],
-)
-def test_symbol_period_is_the_frame_over_its_symbol_count(scs, period):
-    assert cellular.symbol_period(scs) == period
 
 
 # %% ssb_symbol_indexes
@@ -320,7 +308,9 @@ def test_each_block_enables_its_measurement_with_the_spacing_filled(field):
     ids=['default_symbol', 'explicit'],
 )
 def test_time_series_detector_period_defaults_to_one_symbol(detector_period, expected):
-    block = ss.specs.CellularChannelPowerTimeSeriesSpec(detector_period=detector_period)
+    block = sa.specs.CellularChannelPowerTimeSeriesSettings(
+        detector_period=detector_period
+    )
     spec = one_block_sweep('channel_power_time_series', block)
     analysis = cellular.cellular_analysis(spec, SCS)
     assert analysis.channel_power_time_series.detector_period == expected
@@ -330,7 +320,7 @@ def test_cellular_analysis_is_the_group_of_the_binding():
     """the generated analysis is an instance of the `schema.analysis` of the binding,
     here a group restricted to the cellular measurements"""
     cls = restricted_cellular_binding().sensor.sweep_spec_cls
-    block = ss.specs.Cellular5GNRAnalysis(
+    block = sa.specs.Cellular5GNRAnalysis(
         channel_power_time_series=BLOCKS['channel_power_time_series']
     )
     spec = cls(**make_cellular_sweep_kws(analysis=block))
@@ -379,90 +369,41 @@ def test_measurement_name_trigger_with_its_block_is_rejected_at_the_trigger_fiel
         one_block_sweep('spectrogram', source=source)
 
 
-# %% check_block_fields
+# %% the derivation tables
 
 
-class _ToyMeasurement(sa.specs.Analysis, frozen=True, kw_only=True):
-    window: str = 'hann'
-    frequency_resolution: float = 1.0
-    frame_slots: Optional[str] = None
-    detector_period: float = 1.0
-    generation: str = '5G'
+def _optional_inner(field: msgspec.structs.FieldInfo) -> type[msgspec.Struct]:
+    (inner,) = set(typing.get_args(field.type)) - {type(None)}
+    return inner
 
 
-@subset_of(
-    _ToyMeasurement,
-    without=('frequency_resolution', 'frame_slots', 'generation'),
-    optional=('detector_period',),
-)
-class _ToyBlock(ss.specs.SpecBase, frozen=True, kw_only=True):
-    window: str = 'hann'
-    detector_period: Optional[float] = None
-
-
-class _PlainBlock(ss.specs.SpecBase, frozen=True, kw_only=True):
-    window: str = 'hann'
-
-
-FIXED_RESOLUTION = {'frequency_resolution': lambda scs: scs}
-DEFAULTED_PERIOD = {'detector_period': lambda scs: scs}
-
-# (block, measurement, FIXED entry, DEFAULTED entry, the TypeError match or None).
-# The agreeing row has `frequency_resolution` fixed, `frame_slots` per capture,
-# `detector_period` defaulted, and `generation` omitted without a table entry
-BLOCK_FIELD_CASES = {
-    'agreeing': (_ToyBlock, _ToyMeasurement, FIXED_RESOLUTION, DEFAULTED_PERIOD, None),
-    'fixed_but_exposed': (
-        _ToyBlock,
-        _ToyMeasurement,
-        {'window': lambda scs: 'x'},
-        DEFAULTED_PERIOD,
-        r"fixed but exposed \['window'\]",
-    ),
-    'defaulted_differs_from_optional': (
-        _ToyBlock,
-        _ToyMeasurement,
-        FIXED_RESOLUTION,
-        {},
-        r'defaulted \[\] differs from optional',
-    ),
-    'undeclared_block': (
-        _PlainBlock,
-        _ToyMeasurement,
-        {},
-        {},
-        'not declared with subset_of',
-    ),
-    'block_of_another_measurement': (
-        _ToyBlock,
-        sa.specs.IQWaveform,
-        {},
-        {},
-        r'subset of _ToyMeasurement, not of',
-    ),
+MEASUREMENT_TYPES = {
+    f.name: _optional_inner(f) for f in msgspec.structs.fields(sa.specs.BuiltinAnalyses)
+}
+SETTINGS_TYPES = {
+    f.name: _optional_inner(f)
+    for f in msgspec.structs.fields(sa.specs.Cellular5GNRAnalysis)
 }
 
 
-@pytest.mark.parametrize('case', list(BLOCK_FIELD_CASES), ids=list(BLOCK_FIELD_CASES))
-def test_check_block_fields(monkeypatch, case):
-    block, measurement, fixed, defaulted, match = BLOCK_FIELD_CASES[case]
-    monkeypatch.setattr(cellular, 'FIXED', {'toy': fixed})
-    monkeypatch.setattr(cellular, 'DEFAULTED', {'toy': defaulted})
-    expectation = (
-        nullcontext() if match is None else pytest.raises(TypeError, match=match)
-    )
-    with expectation:
-        cellular.check_block_fields(block, measurement, 'toy')
+@pytest.mark.parametrize('name', list(SETTINGS_TYPES))
+def test_cellular_settings_and_derived_parameters_partition_the_measurement(name):
+    spec_fields = {f.name: f for f in msgspec.structs.fields(MEASUREMENT_TYPES[name])}
+    settings = {f.name: f for f in msgspec.structs.fields(SETTINGS_TYPES[name])}
+    fixed = set(sa.specs.cellular.FIXED.get(name, {}))
+    defaulted = set(sa.specs.cellular.DEFAULTED.get(name, {}))
 
-
-def test_every_cellular_block_is_classified():
-    """each block is a declared subset of the measurement spec of the same name, and
-    the `FIXED`, `PER_CAPTURE`, and `DEFAULTED` tables agree with that declaration.
-    Every field of `Cellular5GNRAnalysis` is a field of `BuiltinAnalyses`."""
-    cellular.check_all_blocks()
-    assert set(ss.specs.Cellular5GNRAnalysis.__struct_fields__) <= set(
-        ss.specs.BuiltinAnalyses.__struct_fields__
-    )
+    assert set(settings) <= set(spec_fields)
+    assert fixed <= set(spec_fields)
+    assert not (fixed | (cellular.PER_CAPTURE & set(spec_fields))) & set(settings)
+    assert defaulted <= set(settings)
+    for key, field in settings.items():
+        ref = spec_fields[key]
+        if key in defaulted:
+            assert field.default is None
+            assert set(typing.get_args(field.type)) == {ref.type, type(None)}
+        else:
+            assert (field.type, field.default) == (ref.type, ref.default)
 
 
 # %% build_cellular_sweep and validate
@@ -543,7 +484,7 @@ ALL_ADJUSTMENTS = {
 def test_build_sweep_adjusts_only_the_parameters_a_measurement_reads(fields, keys):
     """the PSS correlator reads the SSB offset, spacing, and symbol indexes but no
     TDD pattern or guard bandwidth. The IQ waveform reads nothing of the channel."""
-    analysis = ss.specs.Cellular5GNRAnalysis(**{f: BLOCKS[f] for f in fields})
+    analysis = sa.specs.Cellular5GNRAnalysis(**{f: BLOCKS[f] for f in fields})
     runner = make_cellular_runner(
         captures=(make_cellular_capture(duration=FRAME),), analysis=analysis
     )
@@ -570,7 +511,7 @@ def test_in_memory_run_yields_one_dataset_per_capture_at_the_derived_rate():
     spec = make_cellular_sweep(
         captures=captures,
         cell_channels={CELL_LABEL: channel},
-        analysis=ss.specs.Cellular5GNRAnalysis(
+        analysis=sa.specs.Cellular5GNRAnalysis(
             channel_power_time_series=BLOCKS['channel_power_time_series']
         ),
     )

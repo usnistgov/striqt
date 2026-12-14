@@ -5,9 +5,7 @@ The `Sweep` is built once per spec and memoized by `build_cellular_sweep`.
 
 from __future__ import annotations as __
 
-import typing
-from collections.abc import Callable, Collection, Generator, Iterable, Mapping
-from fractions import Fraction
+from collections.abc import Collection, Generator, Iterable, Mapping
 from typing import Any, Generic
 
 import msgspec
@@ -16,7 +14,7 @@ import striqt.analysis as sa
 import striqt.waveform as sw
 from striqt.analysis.lib import register as sa_register
 from striqt.analysis.lib.util import xr
-from striqt.analysis.specs.helpers import SpecValidationError, spec_subset
+from striqt.analysis.specs.helpers import SpecValidationError
 
 from ... import specs
 from .. import compute
@@ -25,25 +23,6 @@ from ..sinks import SinkBase
 from ..typing import PC, PS, SA, SC, SP, SS
 from . import core
 from .registry import registry
-
-# the OFDM symbol grid of a normal cyclic prefix slot has 14 symbols per slot. At SCS/2
-# resolution the STFT windows overlap by 13/28 and the weighting fills 15/28 of each
-# window, so one hop is one symbol with its cyclic prefix
-SYMBOL_FRACTIONAL_OVERLAP = Fraction(13, 28)
-SYMBOL_WINDOW_FILL = Fraction(15, 28)
-FRAME_PERIOD = 10e-3
-SYMBOLS_PER_SLOT = 14
-PSS_SYNC_TRIGGER = 'cellular_5g_pss_sync'
-
-
-def symbol_period(subcarrier_spacing: float) -> Fraction:
-    """return the duration (in s) of one OFDM symbol at `subcarrier_spacing` (Hz).
-
-    The duration is the slot period divided by the 14 symbols of a normal cyclic prefix
-    slot (3GPP TS 38.211 §4.3.2).
-    """
-    slots_per_frame = round(10 * subcarrier_spacing / 15e3)
-    return Fraction(1, 100 * slots_per_frame * SYMBOLS_PER_SLOT)
 
 
 def ssb_symbol_indexes(channel: specs.CellChannel) -> Any:
@@ -190,53 +169,6 @@ def channel_subcarrier_spacing(channels: Mapping[int, specs.CellChannel]) -> flo
     return spacing
 
 
-def _resource_block(scs: float) -> float:
-    return 12 * scs
-
-
-def _same(scs: float) -> float:
-    return scs
-
-
-def _half(scs: float) -> float:
-    return scs / 2
-
-
-def _frame(scs: float) -> float:
-    return FRAME_PERIOD
-
-
-def _spacings(scs: float) -> tuple[float, ...]:
-    return (scs,)
-
-
-# the spectrogram parameters that place the bins on the OFDM symbol grid
-_GRID: dict[str, Callable[[float], Any]] = {
-    'frequency_resolution': _half,
-    'fractional_overlap': lambda scs: SYMBOL_FRACTIONAL_OVERLAP,
-    'window_fill': lambda scs: SYMBOL_WINDOW_FILL,
-}
-
-# measurement parameters that the subcarrier spacing fixes, by measurement name. The
-# block struct of the same name omits these fields. A resource block is 12
-# subcarriers (3GPP TS 38.211 §4.4.4.1).
-FIXED: dict[str, dict[str, Callable[[float], Any]]] = {
-    'spectrogram': {**_GRID, 'integration_bandwidth': _resource_block},
-    'power_spectral_density': {**_GRID, 'integration_bandwidth': _same},
-    'cellular_resource_power_histogram': {'subcarrier_spacing': _same},
-    'cellular_5g_pss_correlation': {'subcarrier_spacing': _same},
-    PSS_SYNC_TRIGGER: {'subcarrier_spacing': _same},
-    'cellular_5g_ssb_spectrogram': {'subcarrier_spacing': _same},
-    'cyclic_channel_power': {'cyclic_period': _frame, 'detector_period': symbol_period},
-    'cellular_cyclic_autocorrelation': {'subcarrier_spacings': _spacings},
-}
-
-# block parameters that stay exposed as Optional and take the derived value when None
-DEFAULTED: dict[str, dict[str, Callable[[float], Any]]] = {
-    'channel_power_time_series': {'detector_period': symbol_period},
-    'channel_power_histogram': {'detector_period': symbol_period},
-}
-
 # measurement parameters that `resolve_capture` writes into the `adjust_analysis` of
 # each capture from the matched channel
 PER_CAPTURE = frozenset({
@@ -247,80 +179,6 @@ PER_CAPTURE = frozenset({
     'subcarrier_spacing',
     'symbol_indexes',
 })
-
-
-def _optional_inner(field: msgspec.structs.FieldInfo) -> type[msgspec.Struct]:
-    """return the struct type `X` of an ``Optional[X]`` field."""
-    args = set(typing.get_args(field.type)) - {type(None)}
-    (inner,) = args
-    return typing.cast('type[msgspec.Struct]', inner)
-
-
-def check_block_fields(
-    block_type: type[msgspec.Struct], spec_type: type[msgspec.Struct], name: str
-) -> None:
-    """raise unless `block_type` matches the derivation tables for `name`.
-
-    `block_type` must be declared with `subset_of` on `spec_type`. Every key of
-    ``FIXED[name]``, and every `PER_CAPTURE` name that is a field of `spec_type`,
-    must be among the omitted fields. The Optional fields must be exactly the keys of
-    ``DEFAULTED[name]``.
-
-    Raises:
-        TypeError: if `block_type` is not a `subset_of` `spec_type`, if a fixed or
-            per-capture field is exposed, or if the Optional fields differ from
-            ``DEFAULTED[name]``
-    """
-    subset = spec_subset(block_type)
-    if subset is None:
-        raise TypeError(f'{block_type.__name__} is not declared with subset_of')
-    if subset.base is not spec_type:
-        raise TypeError(
-            f'{block_type.__name__} is a subset of {subset.base.__name__}, not of '
-            f'the {name!r} measurement spec {spec_type.__name__}'
-        )
-
-    spec_fields = set(spec_type.__struct_fields__)
-    fixed = set(FIXED.get(name, {}))
-    per_capture = PER_CAPTURE & spec_fields
-    defaulted = set(DEFAULTED.get(name, {}))
-
-    problems: list[str] = []
-    if not fixed <= subset.without:
-        problems.append(f'fixed but exposed {sorted(fixed - subset.without)!r}')
-    if not per_capture <= subset.without:
-        problems.append(
-            f'per capture but exposed {sorted(per_capture - subset.without)!r}'
-        )
-    if defaulted != subset.optional:
-        problems.append(
-            f'defaulted {sorted(defaulted)!r} differs from optional '
-            f'{sorted(subset.optional)!r}'
-        )
-    if problems:
-        raise TypeError(f'{block_type.__name__} vs {name!r}: ' + '; '.join(problems))
-
-
-def check_all_blocks() -> None:
-    """run `check_block_fields` for every block of `Cellular5GNRAnalysis`.
-
-    Raises:
-        TypeError: if a field name of `Cellular5GNRAnalysis` is not a field of
-            `BuiltinAnalyses`, or if `check_block_fields` rejects a block
-    """
-    measurement_types = {
-        f.name: _optional_inner(f)
-        for f in msgspec.structs.fields(specs.BuiltinAnalyses)
-    }
-    for field in msgspec.structs.fields(specs.Cellular5GNRAnalysis):
-        if field.name not in measurement_types:
-            raise TypeError(f'{field.name!r} is not a registered measurement name')
-        check_block_fields(
-            _optional_inner(field), measurement_types[field.name], field.name
-        )
-
-
-check_all_blocks()
 
 
 def cellular_analysis(
@@ -342,18 +200,7 @@ def cellular_analysis(
             a registered trigger, or a registered trigger without an enabled block
             for its measurement
     """
-    scs = subcarrier_spacing
-    result: dict[str, dict[str, Any]] = {}
-    for name in specs.Cellular5GNRAnalysis.__struct_fields__:
-        block = getattr(spec.analysis, name)
-        if block is None:
-            continue
-        kws = block.to_dict()
-        for key, fn in DEFAULTED.get(name, {}).items():
-            if kws[key] is None:
-                kws[key] = fn(scs)
-        kws.update({key: fn(scs) for key, fn in FIXED.get(name, {}).items()})
-        result[name] = kws
+    result = sa.specs.cellular.cellular_parameters(spec.analysis, subcarrier_spacing)
 
     # the trigger measurement named by a string reads its spec from the sweep analysis,
     # so the analysis must enable that measurement. A struct-form signal_trigger
@@ -370,7 +217,7 @@ def cellular_analysis(
                 ('.source', '.signal_trigger'),
             )
         block = sa_register.get_signal_trigger_measurement_name(trigger)
-        if block not in specs.Cellular5GNRAnalysis.__struct_fields__:
+        if block not in sa.specs.Cellular5GNRAnalysis.__struct_fields__:
             raise SpecValidationError(
                 f'The cellular analysis has no `{block}` block for the trigger '
                 f'{trigger!r}; use the struct form of signal_trigger',

@@ -573,7 +573,7 @@ CellularAnalyses = msgspec.defstruct(
     [
         (f.name, f.type, None)
         for f in msgspec.structs.fields(sa.specs.BuiltinAnalyses)
-        if f.name in ss.specs.Cellular5GNRAnalysis.__struct_fields__
+        if f.name in sa.specs.Cellular5GNRAnalysis.__struct_fields__
     ],
     bases=(sa.specs.AnalysisGroup,),
     frozen=True,

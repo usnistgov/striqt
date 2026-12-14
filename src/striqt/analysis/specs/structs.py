@@ -843,3 +843,44 @@ class BuiltinTriggers(AnalysisGroup, kw_only=True, frozen=True, omit_defaults=Tr
 
     cellular_5g_pss_sync: Optional[Cellular5GNPSSSync] = None
     cellular_5g_sss_sync: Optional[Cellular5GNSSSSync] = None
+
+
+# %% Cellular sweeps
+class CellularChannelPowerTimeSeriesSettings(
+    ChannelPowerTimeSeriesSettings, kw_only=True, frozen=True
+):
+    """the `ChannelPowerTimeSeries` settings of a `Cellular5GNRAnalysis`."""
+
+    detector_period: Optional[types.DetectorPeriod] = None
+
+
+class CellularChannelPowerHistogramSettings(
+    ChannelPowerHistogramSettings, kw_only=True, frozen=True
+):
+    """the `ChannelPowerHistogram` settings of a `Cellular5GNRAnalysis`."""
+
+    detector_period: Optional[types.DetectorPeriod] = None
+
+
+class Cellular5GNRAnalysis(SpecBase, frozen=True, kw_only=True):
+    """the settings of each measurement in a sweep over 5G NR channels.
+
+    The measurement with the name of a field is disabled when the value of the field
+    is None.
+    """
+
+    spectrogram: Optional[SpectrogramSettings] = None
+    power_spectral_density: Optional[PowerSpectralDensitySettings] = None
+    cellular_resource_power_histogram: Optional[
+        CellularResourcePowerHistogramSettings
+    ] = None
+    cellular_5g_pss_correlation: Optional[Cellular5GNRSSBCorrelatorSettings] = None
+    cellular_5g_pss_sync: Optional[Cellular5GNRSSBSyncSettings] = None
+    cellular_5g_ssb_spectrogram: Optional[Cellular5GNRSSBSpectrogramSettings] = None
+    cyclic_channel_power: Optional[CyclicChannelPowerSettings] = None
+    channel_power_time_series: Optional[CellularChannelPowerTimeSeriesSettings] = None
+    channel_power_histogram: Optional[CellularChannelPowerHistogramSettings] = None
+    cellular_cyclic_autocorrelation: Optional[CellularCyclicAutocorrelatorSettings] = (
+        None
+    )
+    iq_waveform: Optional[IQWaveform] = None
