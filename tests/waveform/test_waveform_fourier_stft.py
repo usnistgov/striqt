@@ -7,9 +7,15 @@ from __future__ import annotations
 
 import numpy as np
 import pytest
-from conftest import gaussian_iq, iq_waveforms
+from conftest import as_xp, gaussian_iq, iq_waveforms
 from hypothesis import given, settings, strategies as st
-from numeric_checks import RTOL_FLOAT64, assert_close, interior, numpy_and_cupy
+from numeric_checks import (
+    RTOL_FLOAT64,
+    assert_close,
+    interior,
+    numpy_and_cupy,
+    to_numpy,
+)
 from numpy.testing import assert_allclose, assert_array_equal
 from waveform_strategies import cross_backend_sigma, noise_waveforms, stft_parameters
 
@@ -164,6 +170,17 @@ class TestIstft:
         sigma = self._roundtrip_sigma(x.dtype)
         assert_close(interior(y, nfft), interior(x, nfft), sigma=sigma)
 
+    def test_forward_norm_returns_nfft_times_the_backward_norm(self):
+        nfft = self.NFFT
+        x = gaussian_iq((16 * nfft,))
+        _, _, X = stft(x, fs=1.0, window='hann', nperseg=nfft, noverlap=nfft // 2)
+
+        scaled = istft(X, nfft=nfft, noverlap=nfft // 2)
+        unscaled = istft(X, nfft=nfft, noverlap=nfft // 2, norm='forward')
+
+        sigma = self._roundtrip_sigma(x.dtype)
+        assert_close(unscaled, nfft * scaled, sigma=sigma)
+
     @pytest.mark.xfail(
         strict=True,
         reason='the no-overlap path of stft scales the window by 1/nfft '
@@ -231,6 +248,33 @@ class TestIstft:
         # only the overlap-add sums round
         sigma = accum_rtol(np.float32, hop_divisor)
         assert_close(interior(y, nfft), interior(x, nfft), sigma=sigma)
+
+    @pytest.mark.parametrize('count', [1, 2, 7, 8], ids=lambda n: f'{n}_windows')
+    @pytest.mark.parametrize('axis', [0, 1])
+    @pytest.mark.parametrize('hop_divisor', [2, 4])
+    def test_unstack_equals_the_window_by_window_sum(
+        self, xp, hop_divisor, axis, count
+    ):
+        nfft = 16
+        hop = nfft // hop_divisor
+        shape = (count, nfft, 3) if axis == 0 else (2, count, nfft)
+        y_np = gaussian_iq(shape)
+
+        y = _unstack_stft_windows(
+            as_xp(xp, y_np), noverlap=nfft - hop, nperseg=nfft, axis=axis
+        )
+
+        windows = np.moveaxis(y_np, (axis, axis + 1), (0, 1))
+        ref = np.zeros((count * hop + nfft - hop,) + windows.shape[2:], 'complex64')
+        for k in range(count):
+            ref[k * hop : k * hop + nfft] += windows[k]
+        ref = np.moveaxis(ref, 0, axis)
+        assert y.shape == ref.shape
+        if hop_divisor == 2:
+            # each sample is the sum of at most 2 terms, so the order has no effect
+            assert_array_equal(to_numpy(y), ref)
+        else:
+            assert_close(y, ref, sigma=accum_rtol(np.float32, hop_divisor))
 
     def test_stack_windows_rejects_unknown_norm(self):
         x = np.ones(256, dtype=np.complex64)
