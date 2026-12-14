@@ -137,9 +137,15 @@ exposes:
 - `iterate(resources)`: runs the action and invokes the `on_analyzed` and `on_sink_cached`
   callbacks of `resources['callbacks']`.
 
-Nothing is inherited between runners. Each runner calls `iterate_captures`, the pipeline
-described under Sweep execution below, with the per-capture `extra_data=`
-hook and a shared `indexer=`.
+A runner of an action that runs the derived `Sweep` unchanged subclasses `SweepRunner`
+and overrides only `sweep` (`Cellular5GNRSweepRunner`). Any other runner inherits
+nothing and calls `iterate_captures`, the pipeline described under Sweep execution
+below, with the per-capture `extra_data=` hook and a shared `indexer=`.
+
+A function that derives a `Sweep` calls `core.derive_sweep(spec, **overrides)`, which
+copies each field declared by both the class of the spec and its `sweep_cls`, other
+than the fields named in `overrides` (`build_calibration_sweep`,
+`build_cellular_sweep`).
 
 `ActionSpec.check_schema(schema)` is a classmethod hook that `bind_sensor` calls, so an
 action can reject spec types at bind time. The calibration requires
@@ -219,37 +225,41 @@ measurement. The value of a field is the settings part of the measurement spec w
 the same name, so the value has only the parameters that the channel does not set
 (see "Composed measurement specs" in `architecture.md`).
 
-`analysis/specs/cellular.py` and `actions/cellular.py` give the derivations of the
-remaining parameters in 3 tables:
+The action is 3 conversions:
 
-- `FIXED` (`analysis/specs/cellular.py`): parameters that the subcarrier spacing fixes.
-- `DEFAULTED` (`analysis/specs/cellular.py`): parameters that stay exposed as
-  `Optional` and take the derived value when None.
-- `PER_CAPTURE` (`actions/cellular.py`): parameters written into the `adjust_analysis`
-  of each capture from the channel of that capture.
-
-A parameter that is in no table and is not a settings field stays at the measurement
-default. `sa.specs.cellular.cellular_parameters` applies `FIXED` and `DEFAULTED` to a
-`Cellular5GNRAnalysis`, and `cellular_analysis` builds the analysis group of the binding
-from those keyword dicts. `tests/sensor/test_sensor_actions_cellular.py` checks that no
-`FIXED` or `PER_CAPTURE` parameter is a settings field.
+1. **Settings and channel to analysis group.** `sa.specs.cellular.cellular_analyses`
+   (`analysis/specs/cellular.py`) constructs the base part of each enabled measurement
+   from the subcarrier spacing and the channel parameters, and merges the base part
+   with the settings part through `to_dict` and `from_dict`: SCS/2 resolution with the
+   13/28 and 15/28 OFDM grid, 1 resource block and 1 subcarrier integration bandwidths,
+   a 10 ms cyclic period, and a 1 symbol detector period. `channel_analysis`
+   (`actions/cellular.py`) passes the `CellChannel` fields as keyword arguments, and
+   converts the result to the analysis group of the binding with `from_spec`. That
+   call is the only place where a `CellChannel` field name maps to a measurement
+   field name.
+2. **Group pair to capture adjustments.** The analysis of the derived `Sweep` is the
+   `channel_analysis` at the channel of the first capture. For each capture,
+   `sequencing.analysis_adjustments` returns the `adjust_analysis` mapping that
+   changes the analysis of the sweep into the `channel_analysis` at the channel of
+   that capture, and raises when a mapping keyed by field name cannot. A capture at
+   the channel of the first capture has an empty mapping. A key that the spec sets in
+   the `adjust_analysis` of a capture is set to the value in the spec.
+3. **Spec to `Sweep`.** `resolve_capture` sets `sample_rate` from
+   `striqt.waveform.comms_5gnr.nr_sample_rate` (the smallest multiple of 896·SCS at or
+   above the channel bandwidth plus the FIR transition band; the 3GPP TS 38.104 table
+   in `phy_3gpp.py` validates the bandwidth) and `analysis_bandwidth` to the channel
+   bandwidth. `core.derive_sweep` copies the remaining fields, including the loops.
 
 `build_cellular_sweep` is cached and runs when the runner's `sweep` is read at spec
-construction. The function resolves each capture against the table:
+construction. A loop over `center_frequency` is rejected by
+`Cellular5GNRSweep.__post_init__`, because the channels are listed as captures.
+`check_signal_trigger` requires the analysis to enable the measurement of a string
+`signal_trigger`.
 
-- `sample_rate` comes from `striqt.waveform.comms_5gnr.nr_sample_rate`: the smallest
-  multiple of 896·SCS at or above the channel bandwidth plus the FIR transition band.
-  The 3GPP TS 38.104 table in `phy_3gpp.py` validates the bandwidth.
-- `analysis_bandwidth` equals the channel bandwidth.
-- The cell parameters are written into `adjust_analysis` under the keys of the capture.
-
-The function then expands the analysis block into an instance of the analysis group of
-the binding from those tables: SCS/2 resolution with the 13/28 and 15/28 OFDM grid, 1
-resource block and 1 subcarrier integration bandwidths, a 10 ms cyclic period, and a 1
-symbol detector period.
-
-`build_cellular_sweep` copies the loops of the spec to the derived `Sweep`. A loop over
-`center_frequency` is rejected, because the channels are listed as captures.
+Known gap: a struct-form `signal_trigger` holds its own measurement spec, which
+`adjust_analysis` does not reach, so the trigger spec receives no channel parameters.
+The spec must state `frequency_offset` and `symbol_indexes` in the struct, and one
+struct applies to every channel of the sweep.
 
 Bind the action with `bind_sensor` and `action=Cellular5GNRSweep`. The built-in keys
 are `air7101b_cellular`, `air7201b_cellular`, and `air8201b_cellular` in
