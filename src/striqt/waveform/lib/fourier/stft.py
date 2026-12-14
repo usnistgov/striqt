@@ -339,20 +339,15 @@ def _unstack_stft_windows(
         count = y.shape[axis]
         hops_shape = y.shape[:axis] + (count + 1, hop_size) + y.shape[axis + 2 :]
         hops = xr.reshape(hops_shape)
-        first_half = axis_slice(y, 0, hop_size, axis=axis + 1)
-        second_half = axis_slice(y, hop_size, None, axis=axis + 1)
-        xp.copyto(
-            axis_slice(hops, 0, 1, axis=axis), axis_slice(first_half, 0, 1, axis=axis)
-        )
+        lead = (slice(None),) * axis
+        head, tail = slice(None, hop_size), slice(hop_size, None)
+        hops[lead + (0,)] = y[lead + (0, head)]
         xp.add(
-            axis_slice(first_half, 1, None, axis=axis),
-            axis_slice(second_half, 0, count - 1, axis=axis),
-            out=axis_slice(hops, 1, count, axis=axis),
+            y[lead + (slice(1, None), head)],
+            y[lead + (slice(None, -1), tail)],
+            out=hops[lead + (slice(1, -1),)],
         )
-        xp.copyto(
-            axis_slice(hops, count, count + 1, axis=axis),
-            axis_slice(second_half, count - 1, count, axis=axis),
-        )
+        hops[lead + (-1,)] = y[lead + (-1, tail)]
         return xr
 
     xr_slice = axis_slice(
