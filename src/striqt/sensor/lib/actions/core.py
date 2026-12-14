@@ -102,6 +102,35 @@ class ActionRunner(Protocol[TA, SS, SP, SC, SA, PS, PC]):
         ...
 
 
+def derive_sweep(
+    spec: specs.ActionSpec[SS, SP, SA], **overrides: Any
+) -> specs.Sweep[SS, SP, Any, SA]:
+    """return a `Sweep` with the field values of `spec`.
+
+    Each field declared by both the class of `spec` and the `sweep_cls` of that class
+    is copied from `spec`, other than the fields named in `overrides`.
+
+    Args:
+        spec: an action spec of a class bound to a sensor
+        **overrides: values of `Sweep` fields, keyed by field name
+
+    Returns:
+        a `Sweep` of the type ``type(spec).sweep_cls``
+
+    Raises:
+        TypeError: if the class of `spec` is not bound to a sensor
+        SpecValidationError: if the `__post_init__` of the `sweep_cls` rejects the
+            derived sweep
+    """
+    sweep_cls = type(spec).sweep_cls
+    if sweep_cls is None:
+        raise TypeError(f'{type(spec).__name__} is not bound to a sensor')
+
+    shared = set(type(spec).__struct_fields__) & set(sweep_cls.__struct_fields__)
+    copied = {name: getattr(spec, name) for name in shared - set(overrides)}
+    return sweep_cls(**copied, **overrides)
+
+
 def open_capture_sink(
     sweep: specs.Sweep[SS, SP, SC, SA],
     action_spec: specs.ActionSpec[Any, SP, SA],
