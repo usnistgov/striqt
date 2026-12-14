@@ -107,11 +107,15 @@ shim is `striqt.waveform.fourier`.
   `oafilter` is the same machinery used as a low-pass. `oaresample` applies the
   analysis low-pass as the block-length `firwin2` response of `_fir_lowpass_fft`,
   with the transition band centered on the cutoff (the band edges of
-  `design_fir_lpf`). The response, the `nfft_out / nfft` rate scale, and the caller's
+  `design_fir_lpf`). The response, a `1 / nfft` scale, and the caller's
   `scale` are one multiplier applied while the bins of each block are reordered into
   `fftfreq` order in the head of the frames buffer (`_copy_bins_to_fftfreq_order`), so
   `istft` runs the inverse FFT in place with ``fftshift=False`` and no time-domain
-  shift multiply. The reorder runs in forward blocks of segments: a block is written
+  shift multiply. The `1 / nfft` scale is the `nfft_out / nfft` rate scale times the
+  `1 / nfft_out` of the inverse FFT, so `istft` runs with ``norm='forward'`` and cupy
+  makes no divide pass over the frames after the inverse FFT (17 ms per capture in 8
+  divide kernels on a Tegra X2 with cupy 12.3.0, from the kernel summary of an nsys
+  profile). The reorder runs in forward blocks of segments: a block is written
   directly when it ends before its first unread source row, and through an 8 MiB
   scratch otherwise. cupy does not detect overlap between the source and the
   destination of a copy. The peak of `oaresample` is the frames, the cuFFT work
