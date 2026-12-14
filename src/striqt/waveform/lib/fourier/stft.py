@@ -331,6 +331,30 @@ def _unstack_stft_windows(
     else:
         xr = _truncated_buffer(out, target_shape)
 
+    if nfft == 2 * hop_size:
+        # for an overlap of nfft / 2, the output samples of hop k are the sum of
+        # ``y[k, :hop_size]`` and ``y[k - 1, hop_size:]``, so `xp.add` writes hops 1
+        # through count - 1 in 1 call. The loop below writes the same samples with a
+        # copy and an add
+        count = y.shape[axis]
+        hops_shape = y.shape[:axis] + (count + 1, hop_size) + y.shape[axis + 2 :]
+        hops = xr.reshape(hops_shape)
+        first_half = axis_slice(y, 0, hop_size, axis=axis + 1)
+        second_half = axis_slice(y, hop_size, None, axis=axis + 1)
+        xp.copyto(
+            axis_slice(hops, 0, 1, axis=axis), axis_slice(first_half, 0, 1, axis=axis)
+        )
+        xp.add(
+            axis_slice(first_half, 1, None, axis=axis),
+            axis_slice(second_half, 0, count - 1, axis=axis),
+            out=axis_slice(hops, 1, count, axis=axis),
+        )
+        xp.copyto(
+            axis_slice(hops, count, count + 1, axis=axis),
+            axis_slice(second_half, count - 1, count, axis=axis),
+        )
+        return xr
+
     xr_slice = axis_slice(
         xr,
         start=0,
