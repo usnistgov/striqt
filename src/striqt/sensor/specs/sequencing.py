@@ -284,6 +284,52 @@ def adjust_analysis(
     return sa.specs.helpers.freeze(type(analyses).from_dict(result))
 
 
+def analysis_adjustments(
+    template: structs.AnalysisGroup, adjusted: structs.AnalysisGroup
+) -> dict[str, Any]:
+    """return the `adjust_analysis` mapping that changes `template` into `adjusted`.
+
+    Args:
+        template: the analysis group to adjust
+        adjusted: a group of the same type with the same measurements enabled
+
+    Returns:
+        a dict from the name of each measurement field that differs between the 2
+        groups to the value in `adjusted`
+
+    Raises:
+        ValueError: if the 2 groups differ in type or in the measurements enabled, or
+            if `adjust_analysis` does not return `adjusted` for `template` and the
+            mapping, which is the case when 2 measurements require different values
+            for fields with the same name
+    """
+    names = type(adjusted).__struct_fields__
+    enabled = [name for name in names if getattr(adjusted, name) is not None]
+    if type(template) is not type(adjusted) or enabled != [
+        name for name in names if getattr(template, name) is not None
+    ]:
+        raise ValueError(
+            'Expected 2 analysis groups of one type with the same measurements enabled'
+        )
+
+    result: dict[str, Any] = {}
+    for name in enabled:
+        before, after = getattr(template, name), getattr(adjusted, name)
+        for field in type(after).__struct_fields__:
+            value = getattr(after, field)
+            if value != getattr(before, field):
+                result[field] = value
+
+    # `adjust_analysis` sets a value on every measurement field with the name of a
+    # key, so the check fails when 2 fields with the same name differ in value
+    if adjust_analysis(template, sa.specs.helpers.freeze(result)) != adjusted:
+        raise ValueError(
+            f'Expected one value for each of the fields {sorted(result)!r} across the '
+            'measurements'
+        )
+    return result
+
+
 def _resolve_capture_cls(sweep: structs.CapturePlan[Any, Any, SC, Any]) -> type[SC]:
     if len(sweep.captures) > 0:
         return type(sweep.captures[0])

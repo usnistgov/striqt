@@ -744,3 +744,48 @@ def test_adjust_analysis_warns_about_unused_keys(synthetic_sweep, caplog):
         )
     assert result == synthetic_sweep.analysis
     assert any('bogus_key' in record.getMessage() for record in caplog.records)
+
+
+# %% analysis_adjustments
+
+STFT = {'window': 'hann', 'frequency_resolution': 1e4}
+TWO_SPECTRA = ss.specs.BundledAnalysis.from_dict({
+    'spectrogram': STFT,
+    'power_spectral_density': STFT,
+    'iq_waveform': {},
+})
+
+
+@given(resolution=st.floats(min_value=1e3, max_value=1e5).filter(lambda r: r != 1e4))
+def test_analysis_adjustments_inverts_adjust_analysis(resolution):
+    adjustment = frozendict({'frequency_resolution': resolution, 'window': 'hamming'})
+    adjusted = S.adjust_analysis(TWO_SPECTRA, adjustment)
+
+    result = S.analysis_adjustments(TWO_SPECTRA, adjusted)
+
+    assert result == dict(adjustment)
+    assert S.adjust_analysis(TWO_SPECTRA, frozendict(result)) == adjusted
+
+
+def test_analysis_adjustments_of_equal_groups_is_empty():
+    assert S.analysis_adjustments(TWO_SPECTRA, TWO_SPECTRA.validate()) == {}
+
+
+ONE_SPECTRUM_CHANGED = TWO_SPECTRA.replace(
+    spectrogram=TWO_SPECTRA.spectrogram.replace(frequency_resolution=2e4)
+)
+INEXPRESSIBLE = {
+    'one_of_2_fields_with_a_name': (ONE_SPECTRUM_CHANGED, 'frequency_resolution'),
+    'measurements_enabled': (TWO_SPECTRA.replace(iq_waveform=None), 'measurements'),
+    'group_type': (
+        QuickAnalyses.from_dict({'spectrogram': STFT}),
+        'analysis groups of one type',
+    ),
+}
+
+
+@pytest.mark.parametrize('case', list(INEXPRESSIBLE))
+def test_analysis_adjustments_rejects_a_change_that_a_flat_mapping_cannot_hold(case):
+    adjusted, match = INEXPRESSIBLE[case]
+    with pytest.raises(ValueError, match=match):
+        S.analysis_adjustments(TWO_SPECTRA, adjusted)
