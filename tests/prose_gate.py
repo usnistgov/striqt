@@ -17,7 +17,8 @@ The script accepts 8 options in place of the hook input:
 - ``--status``: list the open deferrals
 - ``--pre-push``: reject a push of a branch with an open deferral, as a git
   ``pre-push`` hook
-- ``--install-hooks``: add the ``--pre-push`` call to the git ``pre-push`` hook
+- ``--install-hooks``: add the ``--pre-push`` call to the git ``pre-push`` hook,
+  which ``--defer`` also adds
 
 The hook reads 4 environment variables:
 
@@ -717,6 +718,9 @@ def is_pushed(root: pathlib.Path, base: str) -> bool:
 def defer(args: list[str]) -> int:
     """open a deferral on the current branch.
 
+    `defer` adds the ``--pre-push`` call to the git ``pre-push`` hook, and prints
+    the ``--install-hooks`` command when the hook file cannot be written.
+
     Args:
         args: at most 1 revision, an ancestor of ``HEAD`` that becomes the base of
             the deferral; an empty list selects ``HEAD``
@@ -747,6 +751,13 @@ def defer(args: list[str]) -> int:
     path.parent.mkdir(parents=True, exist_ok=True)
     path.write_text(json.dumps({'branch': branch, 'base': base}))
     print(f'prose gate: the review of {branch} is deferred from {base[:9]}')
+    try:
+        install_pre_push(root)
+    except OSError as ex:
+        print(
+            f'prose gate: the git `pre-push` hook is not installed ({ex}). Run '
+            '`python3 tests/prose_gate.py --install-hooks` in a terminal.'
+        )
     return 0
 
 
@@ -1033,20 +1044,31 @@ def pre_push(args: list[str]) -> int:
     return 1 if held else 0
 
 
-def install_hooks(args: list[str]) -> int:
+def install_pre_push(root: pathlib.Path) -> pathlib.Path:
     """add the ``--pre-push`` call to the ``pre-push`` hook of the repository.
 
-    `install_hooks` creates the hook file when the repository has none, and does
-    not change a hook file that has the call.
+    `install_pre_push` creates the hook file when the repository has none, and
+    does not change a hook file that has the call.
+
+    Returns:
+        the path of the hook file
+
+    Raises:
+        OSError: when the hook file cannot be written
     """
-    root, _ = locate()
     hook = root / run_git(root, 'rev-parse', '--git-path', 'hooks/pre-push')
     text = hook.read_text() if hook.exists() else '#!/bin/sh\n'
     if HOOK_MARK not in text:
         hook.parent.mkdir(parents=True, exist_ok=True)
         hook.write_text(text.rstrip('\n') + '\n' + HOOK_LINE + '\n')
         hook.chmod(0o755)
-    print(f'prose gate: {hook} runs the gate before a push')
+    return hook
+
+
+def install_hooks(args: list[str]) -> int:
+    """add the ``--pre-push`` call to the ``pre-push`` hook of the repository."""
+    root, _ = locate()
+    print(f'prose gate: {install_pre_push(root)} runs the gate before a push')
     return 0
 
 

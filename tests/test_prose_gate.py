@@ -478,6 +478,27 @@ def test_the_installed_hook_rejects_a_push_and_is_installed_once(deferred):
     assert '--finish' in done.stderr
 
 
+def test_defer_installs_the_pre_push_hook(deferred):
+    hook_file = deferred / '.git' / 'hooks' / 'pre-push'
+    assert hook_file.read_text().count(prose_gate.HOOK_MARK) == 1
+
+
+def test_defer_names_the_install_command_when_the_hook_is_not_writable(
+    repo, monkeypatch
+):
+    hooks = repo / '.git' / 'hooks'
+    hooks.mkdir(exist_ok=True)
+    hooks.chmod(0o555)
+    try:
+        done = gate(repo, '--defer')
+    finally:
+        hooks.chmod(0o755)
+    assert done.returncode == 0
+    assert '--install-hooks' in done.stdout
+    assert open_deferral(repo) is not None
+    assert not (hooks / 'pre-push').exists()
+
+
 def test_status_lists_the_open_deferral(deferred):
     add_module(deferred, 'a.py', 'return 1.')
     branch = prose_gate.current_branch(deferred)
