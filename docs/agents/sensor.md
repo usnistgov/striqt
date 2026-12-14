@@ -258,6 +258,7 @@ construction. A loop over `center_frequency` is rejected by
 
 Known gap: a struct-form `signal_trigger` holds its own measurement spec, which
 `adjust_analysis` does not reach, so the trigger spec receives no channel parameters.
+`get_trigger_from_spec` sets the acquisition fields of that spec for each capture.
 The spec must state `frequency_offset` and `symbol_indexes` in the struct, and one
 struct applies to every channel of the sweep.
 
@@ -295,6 +296,16 @@ entry the manager builds the runner registered for the type of the spec and open
 source, peripherals, and sink for `runner.sweep`. The yielded `Resources` dict has the
 keys `action_spec` (the spec passed in), `sweep_spec` (the built sweep), `runner`, and
 `callbacks`.
+
+The analysis of one capture is `specs.sequencing.bind_analysis(sweep.analysis,
+capture, sweep.source)`, in 2 steps. `adjust_analysis` sets each key of
+`capture.adjust_analysis` on the measurement specs with a field of that name. Then
+`bind_acquisition_fields` sets each field marked with `sa.specs.helpers.ACQUISITION`
+and left at None to the capture field, or else the source field, with the same name
+(`center_frequency`, `trigger_strobe`); a nan value leaves None. The capture is an
+expanded capture, after the loops and the `adjust_captures` block, so no action
+converts these fields. Sweep validation, the sink allocation, the buffer bound, the
+controller, and `compute.analyze` all call `bind_analysis`.
 
 A front end registers hooks for one run through `ConnectionManager.set_callbacks`
 before entry, as a `SweepCallbacks` bundle or as keywords (`**SweepCallbacksKws`), each

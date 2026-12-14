@@ -285,3 +285,18 @@ Four registry features matter when reading a measurement module.
   with `as_xarray=False`. The sensor uses the returned lags to align captures when a
   source spec sets `signal_trigger:` (`cellular_5g_pss_sync`,
   `cellular_5g_sss_sync`).
+- **Acquisition fields (`specs.helpers.ACQUISITION`).** A measurement that depends on
+  a fact about the acquisition declares the fact as a field of its spec, with a type
+  that carries the `ACQUISITION` marker and a default of None for an unknown value.
+  `specs.types` has 2 marked types: `BoundCenterFrequency` and `BoundTriggerStrobe`.
+  `specs.helpers.acquisition_fields(spec_type)` returns the names of the marked
+  fields. The sensor sets a marked field left at None from the capture field or the
+  source field with the same name (see "Sweep execution" in `sensor.md`), so a
+  downstream spec binds another capture or source field by declaring a marked field
+  with that name. The validator, the coordinate factories, the caches, and the
+  measurement function all read the value from the spec, because the first 3 run
+  without an `AcquiredIQ`. A caller outside the sensor passes the value as a keyword.
+  `SSBCorrelatorBase.center_frequency` is the one marked field of the builtin
+  measurements, and selects the candidate count of the SSB case. Every function of
+  `(capture, spec)` receives the `specs.Capture` projection of the capture, which has
+  the fields `duration`, `sample_rate`, and `analysis_bandwidth`.
