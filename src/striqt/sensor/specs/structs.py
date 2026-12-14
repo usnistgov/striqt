@@ -955,7 +955,7 @@ class Cellular5GNRSweep(CapturePlan[SS, SP, SC, SA], frozen=True, kw_only=True):
         # checked before the CapturePlan loop checks, which would otherwise report the
         # same loop with a less specific collision error
         for i, loop in enumerate(self.loops):
-            if getattr(loop, 'field', None) == 'center_frequency':
+            if loop.field == 'center_frequency':
                 raise SpecValidationError(
                     'Expected no loop over center_frequency: list the channels as '
                     'captures',

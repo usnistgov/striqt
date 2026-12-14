@@ -202,41 +202,23 @@ def test_resolve_capture_derives_the_radio_settings(channel_kws, sample_rate):
     )
 
 
-def test_resolve_capture_generates_the_analysis_adjustments():
-    resolved = cellular.resolve_capture(make_cellular_capture(), CELL_CHANNEL, 0)
-    assert dict(resolved.adjust_analysis) == {
-        'frequency_offset': -40.08e6,
-        'guard_bandwidths': (875e3, 575e3),
-        'frame_slots': 'dddsuudddddddsuudddd',
-        'special_symbols': 'ddddddfffffffu',
-        'subcarrier_spacing': 30e3,
-        'symbol_indexes': 'c',
-    }
-
-
-def test_resolve_capture_keeps_the_adjustments_of_the_capture():
-    """a key set by the capture wins over the generated value, and an unrelated key
-    of the capture is kept"""
+def test_resolve_capture_merges_the_adjustments_under_those_of_the_capture():
     capture = make_cellular_capture(
         adjust_analysis={'max_beams': 2, 'frequency_offset': -1e6}
     )
-    adjusted = dict(cellular.resolve_capture(capture, CELL_CHANNEL, 0).adjust_analysis)
-    assert (
-        adjusted['max_beams'],
-        adjusted['frequency_offset'],
-        adjusted['guard_bandwidths'],
-    ) == (2, -1e6, (875e3, 575e3))
-
-
-def test_resolve_capture_consumed_keys_limit_the_generated_adjustments():
-    capture = make_cellular_capture(adjust_analysis={'max_beams': 2})
-    resolved = cellular.resolve_capture(
-        capture, CELL_CHANNEL, 0, consumed_keys={'frequency_offset', 'max_beams'}
-    )
+    given = {'frequency_offset': 3e6, 'symbol_indexes': 'b'}
+    resolved = cellular.resolve_capture(capture, CELL_CHANNEL, 0, given)
     assert dict(resolved.adjust_analysis) == {
-        'frequency_offset': -40.08e6,
         'max_beams': 2,
+        'frequency_offset': -1e6,
+        'symbol_indexes': 'b',
     }
+
+
+def test_resolve_capture_without_adjustments_keeps_those_of_the_capture():
+    capture = make_cellular_capture(adjust_analysis={'max_beams': 2})
+    resolved = cellular.resolve_capture(capture, CELL_CHANNEL, 0)
+    assert dict(resolved.adjust_analysis) == {'max_beams': 2}
 
 
 def test_resolve_capture_accepts_the_derived_sample_rate():
@@ -256,35 +238,7 @@ def test_resolve_capture_rejects_another_derived_value(field, value):
     assert 'min_sample_rate' in str(info.value)
 
 
-# %% analysis_parameter_names
-
-
-def test_analysis_parameter_names_are_the_fields_of_the_enabled_measurements():
-    """`subcarrier_spacing` is a field of the PSS correlator and `start_time_sec` of
-    the IQ waveform. `window` is a field of the spectral measurements, which are
-    disabled."""
-    analysis = ss.specs.BundledAnalysis.from_dict({
-        'cellular_5g_pss_correlation': {'subcarrier_spacing': SCS},
-        'iq_waveform': {},
-    })
-    names = cellular.analysis_parameter_names(analysis)
-    assert {'subcarrier_spacing', 'start_time_sec'} <= names
-    assert 'window' not in names
-
-
-def test_analysis_parameter_names_of_no_measurements_is_empty():
-    assert cellular.analysis_parameter_names(ss.specs.BundledAnalysis()) == frozenset()
-
-
-# %% channel_subcarrier_spacing
-
-
-def test_channel_subcarrier_spacing_is_the_shared_spacing():
-    channels = {0: CELL_CHANNEL, 1: OTHER_CHANNEL}
-    assert cellular.channel_subcarrier_spacing(channels) == pytest.approx(SCS)
-
-
-# %% cellular_analysis
+# %% channel_analysis and check_signal_trigger
 
 
 @pytest.mark.parametrize('field', list(MEASUREMENTS), ids=list(MEASUREMENTS))
@@ -293,7 +247,7 @@ def test_each_block_enables_its_measurement_with_the_spacing_filled(field):
     are filled, and no other measurement is enabled"""
     name, derived = MEASUREMENTS[field]
     spec = one_block_sweep(field)
-    analysis = enabled(cellular.cellular_analysis(spec, SCS))
+    analysis = enabled(cellular.channel_analysis(spec, CELL_CHANNEL))
     assert list(analysis) == [name]
     measurement = analysis[name]
     assert {k: getattr(measurement, k) for k in derived} == derived
@@ -312,11 +266,35 @@ def test_time_series_detector_period_defaults_to_one_symbol(detector_period, exp
         detector_period=detector_period
     )
     spec = one_block_sweep('channel_power_time_series', block)
-    analysis = cellular.cellular_analysis(spec, SCS)
+    analysis = cellular.channel_analysis(spec, CELL_CHANNEL)
     assert analysis.channel_power_time_series.detector_period == expected
 
 
-def test_cellular_analysis_is_the_group_of_the_binding():
+def test_channel_analysis_sets_the_channel_parameters_of_each_measurement():
+    spec = make_cellular_sweep(
+        captures=(make_cellular_capture(duration=FRAME),),
+        analysis=sa.specs.Cellular5GNRAnalysis(**BLOCKS),
+    )
+    analysis = cellular.channel_analysis(spec, CELL_CHANNEL)
+
+    ssb = {'frequency_offset': -40.08e6, 'subcarrier_spacing': SCS}
+    expected = {
+        'cellular_5g_pss_correlation': {**ssb, 'symbol_indexes': 'c'},
+        'cellular_5g_pss_sync': {**ssb, 'symbol_indexes': 'c'},
+        'cellular_5g_ssb_spectrogram': ssb,
+        'cellular_resource_power_histogram': {
+            'guard_bandwidths': (875e3, 575e3),
+            'frame_slots': 'dddsuudddddddsuudddd',
+            'special_symbols': 'ddddddfffffffu',
+        },
+        'cellular_cyclic_autocorrelation': {'frame_slots': 'dddsuudddddddsuudddd'},
+    }
+    for name, fields in expected.items():
+        measurement = getattr(analysis, name)
+        assert {k: getattr(measurement, k) for k in fields} == fields, name
+
+
+def test_channel_analysis_is_the_group_of_the_binding():
     """the generated analysis is an instance of the `schema.analysis` of the binding,
     here a group restricted to the cellular measurements"""
     cls = restricted_cellular_binding().sensor.sweep_spec_cls
@@ -324,7 +302,7 @@ def test_cellular_analysis_is_the_group_of_the_binding():
         channel_power_time_series=BLOCKS['channel_power_time_series']
     )
     spec = cls(**make_cellular_sweep_kws(analysis=block))
-    assert type(cellular.cellular_analysis(spec, SCS)) is CellularAnalyses
+    assert type(cellular.channel_analysis(spec, CELL_CHANNEL)) is CellularAnalyses
     assert type(cellular.build_cellular_sweep(spec).analysis) is CellularAnalyses
 
 
@@ -339,7 +317,7 @@ def test_pss_trigger_requires_the_pss_sync_block():
 def test_pss_trigger_runs_with_the_pss_sync_block():
     source = SOURCE.replace(signal_trigger=PSS_TRIGGER)
     spec = one_block_sweep('cellular_5g_pss_sync', source=source)
-    assert PSS_TRIGGER in enabled(cellular.cellular_analysis(spec, SCS))
+    assert PSS_TRIGGER in enabled(cellular.build_cellular_sweep(spec).analysis)
 
 
 def test_struct_trigger_needs_no_pss_sync_block():
@@ -369,7 +347,7 @@ def test_measurement_name_trigger_with_its_block_is_rejected_at_the_trigger_fiel
         one_block_sweep('spectrogram', source=source)
 
 
-# %% the derivation tables
+# %% the settings parts
 
 
 def _optional_inner(field: msgspec.structs.FieldInfo) -> type[msgspec.Struct]:
@@ -384,22 +362,22 @@ SETTINGS_TYPES = {
     f.name: _optional_inner(f)
     for f in msgspec.structs.fields(sa.specs.Cellular5GNRAnalysis)
 }
+# the settings fields that are Optional where the measurement field is required
+WIDENED = {
+    'channel_power_time_series': {'detector_period'},
+    'channel_power_histogram': {'detector_period'},
+}
 
 
 @pytest.mark.parametrize('name', list(SETTINGS_TYPES))
-def test_cellular_settings_and_derived_parameters_partition_the_measurement(name):
+def test_cellular_settings_fields_are_those_of_the_measurement(name):
     spec_fields = {f.name: f for f in msgspec.structs.fields(MEASUREMENT_TYPES[name])}
     settings = {f.name: f for f in msgspec.structs.fields(SETTINGS_TYPES[name])}
-    fixed = set(sa.specs.cellular.FIXED.get(name, {}))
-    defaulted = set(sa.specs.cellular.DEFAULTED.get(name, {}))
 
     assert set(settings) <= set(spec_fields)
-    assert fixed <= set(spec_fields)
-    assert not (fixed | (cellular.PER_CAPTURE & set(spec_fields))) & set(settings)
-    assert defaulted <= set(settings)
     for key, field in settings.items():
         ref = spec_fields[key]
-        if key in defaulted:
+        if key in WIDENED.get(name, ()):
             assert field.default is None
             assert set(typing.get_args(field.type)) == {ref.type, type(None)}
         else:
@@ -435,15 +413,10 @@ def test_build_sweep_copies_the_document_fields():
         loops=(GAIN_LOOP,),
     )
     doc, sweep = runner.spec, runner.sweep
-    copied = (
-        'description',
-        'source',
-        'peripherals',
-        'extensions',
-        'sink',
-        'loops',
-        'plot_hint',
-        'options',
+    copied = set(type(doc).__struct_fields__) & set(type(sweep).__struct_fields__)
+    copied -= {'captures', 'analysis'}
+    assert {'description', 'extensions', 'sink', 'plot_hint', 'options', 'loops'} <= (
+        copied
     )
     assert {f: getattr(sweep, f) for f in copied} == {
         f: getattr(doc, f) for f in copied
@@ -459,36 +432,53 @@ def test_build_sweep_resolves_every_capture():
     }
 
 
-ALL_ADJUSTMENTS = {
-    'frequency_offset',
-    'guard_bandwidths',
-    'frame_slots',
-    'special_symbols',
-    'subcarrier_spacing',
-    'symbol_indexes',
-}
+def test_build_sweep_analysis_is_that_of_the_first_channel():
+    analysis = sa.specs.Cellular5GNRAnalysis(**BLOCKS)
+    captures = (make_cellular_capture(duration=FRAME),) * 2
+    runner = make_cellular_runner(captures=captures, analysis=analysis)
+
+    assert runner.sweep.analysis == cellular.channel_analysis(runner.spec, CELL_CHANNEL)
+    assert [dict(c.adjust_analysis) for c in runner.sweep.captures] == [{}, {}]
+
+
+# a channel at 3900 MHz that also differs from `CELL_CHANNEL` in the SSB frequency
+# offset, the SSB case, and the guard bandwidths
+SSB_CHANNEL = make_cell_channel(
+    center_frequency=3900e6,
+    ssb_frequency_offset=10.08e6,
+    ssb_case='b',
+    channel_guard_bandwidths=(0.0, 0.0),
+)
 
 
 @pytest.mark.parametrize(
     'fields, keys',
     [
-        (tuple(BLOCKS), ALL_ADJUSTMENTS),
         (
-            ('cellular_5g_pss_correlation',),
-            {'frequency_offset', 'subcarrier_spacing', 'symbol_indexes'},
+            tuple(BLOCKS),
+            {'frequency_offset', 'symbol_indexes', 'guard_bandwidths'},
         ),
+        (('cellular_5g_ssb_spectrogram',), {'frequency_offset'}),
         (('iq_waveform',), set()),
     ],
-    ids=['every_block', 'cellular_5g_pss_correlation', 'iq_waveform'],
+    ids=['every_block', 'cellular_5g_ssb_spectrogram', 'iq_waveform'],
 )
-def test_build_sweep_adjusts_only_the_parameters_a_measurement_reads(fields, keys):
-    """the PSS correlator reads the SSB offset, spacing, and symbol indexes but no
-    TDD pattern or guard bandwidth. The IQ waveform reads nothing of the channel."""
-    analysis = sa.specs.Cellular5GNRAnalysis(**{f: BLOCKS[f] for f in fields})
-    runner = make_cellular_runner(
-        captures=(make_cellular_capture(duration=FRAME),), analysis=analysis
+def test_build_sweep_adjusts_the_parameters_that_differ_at_a_channel(fields, keys):
+    captures = (
+        make_cellular_capture(duration=FRAME),
+        make_cellular_capture(duration=FRAME, center_frequency=3900e6),
     )
-    assert set(runner.sweep.captures[0].adjust_analysis) == keys
+    runner = make_cellular_runner(
+        captures=captures,
+        cell_channels={CELL_LABEL: CELL_CHANNEL, '3900 MHz': SSB_CHANNEL},
+        analysis=sa.specs.Cellular5GNRAnalysis(**{f: BLOCKS[f] for f in fields}),
+    )
+    first, second = runner.sweep.captures
+
+    assert dict(first.adjust_analysis) == {}
+    assert set(second.adjust_analysis) == keys
+    adjusted = H.adjust_analysis(runner.sweep.analysis, second.adjust_analysis)
+    assert adjusted == cellular.channel_analysis(runner.spec, SSB_CHANNEL)
 
 
 def test_center_frequency_loop_is_rejected_at_construction():

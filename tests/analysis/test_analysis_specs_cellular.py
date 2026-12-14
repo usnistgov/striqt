@@ -27,32 +27,86 @@ def test_symbol_period_is_the_frame_over_its_symbol_count(scs, period):
     assert cellular.symbol_period(scs) == period
 
 
-# %% cellular_parameters
+# %% cellular_analyses
+
+S = sa.specs
+# A DFT window at a frequency resolution of 15 kHz spans 2 subcarrier periods at a
+# subcarrier spacing of 30 kHz. A hop of 15/28 of that DFT window is one OFDM symbol
+# period with a normal cyclic prefix.
+GRID_30K = {
+    'frequency_resolution': 15e3,
+    'fractional_overlap': Fraction(13, 28),
+    'window_fill': Fraction(15, 28),
+}
+EVERY_SETTING = S.Cellular5GNRAnalysis(
+    spectrogram=S.SpectrogramSettings(window='hann', time_aperture=1e-3),
+    power_spectral_density=S.PowerSpectralDensitySettings(window='hann'),
+    cellular_resource_power_histogram=S.CellularResourcePowerHistogramSettings(
+        window='hann', power_low=-100, power_high=0, power_resolution=1
+    ),
+    cellular_5g_pss_correlation=S.Cellular5GNRSSBCorrelatorSettings(),
+    cellular_5g_pss_sync=S.Cellular5GNRSSBSyncSettings(max_beams=4),
+    cellular_5g_ssb_spectrogram=S.Cellular5GNRSSBSpectrogramSettings(),
+    cyclic_channel_power=S.CyclicChannelPowerSettings(),
+    channel_power_time_series=S.CellularChannelPowerTimeSeriesSettings(),
+    channel_power_histogram=S.CellularChannelPowerHistogramSettings(
+        power_low=-100, power_high=0, power_resolution=1, detector_period=1e-3
+    ),
+    cellular_cyclic_autocorrelation=S.CellularCyclicAutocorrelatorSettings(),
+    iq_waveform=S.IQWaveform(stop_time_sec=1e-3),
+)
+CHANNEL = {
+    'frequency_offset': -40.08e6,
+    'symbol_indexes': 'c',
+    'guard_bandwidths': (875e3, 575e3),
+    'frame_slots': 'dddsuudddddddsuudddd',
+    'special_symbols': 'ddddddfffffffu',
+}
+SSB = {'subcarrier_spacing': 30e3, 'frequency_offset': -40.08e6}
+# A resource block is 12 subcarriers (TS 38.211 §4.4.4.1). A radio frame is 10 ms
+# (TS 38.211 §4.3.1).
+DERIVED = {
+    'spectrogram': {**GRID_30K, 'integration_bandwidth': 360e3},
+    'power_spectral_density': {**GRID_30K, 'integration_bandwidth': 30e3},
+    'cellular_resource_power_histogram': {
+        'subcarrier_spacing': 30e3,
+        'guard_bandwidths': (875e3, 575e3),
+        'frame_slots': 'dddsuudddddddsuudddd',
+        'special_symbols': 'ddddddfffffffu',
+    },
+    'cellular_5g_pss_correlation': {**SSB, 'symbol_indexes': 'c'},
+    'cellular_5g_pss_sync': {**SSB, 'symbol_indexes': 'c'},
+    'cellular_5g_ssb_spectrogram': SSB,
+    'cyclic_channel_power': {'cyclic_period': 10e-3, 'detector_period': SYMBOL_30K},
+    'channel_power_time_series': {'detector_period': SYMBOL_30K},
+    'channel_power_histogram': {'detector_period': Fraction(1, 1000)},
+    'cellular_cyclic_autocorrelation': {
+        'subcarrier_spacings': (30e3,),
+        'frame_slots': 'dddsuudddddddsuudddd',
+    },
+    'iq_waveform': {},
+}
 
 
-def test_cellular_parameters_fill_a_spec_for_each_enabled_measurement():
-    analysis = sa.specs.Cellular5GNRAnalysis(
-        spectrogram=sa.specs.SpectrogramSettings(window='hann'),
-        channel_power_time_series=sa.specs.CellularChannelPowerTimeSeriesSettings(),
-        channel_power_histogram=sa.specs.CellularChannelPowerHistogramSettings(
-            power_low=-100, power_high=0, power_resolution=1, detector_period=1e-3
-        ),
-    )
+@pytest.mark.parametrize('name', list(DERIVED))
+def test_cellular_analyses_adds_the_derived_fields_to_the_settings(name):
+    analyses = cellular.cellular_analyses(EVERY_SETTING, 30e3, **CHANNEL)
+    spec = getattr(analyses, name)
+    settings = getattr(EVERY_SETTING, name)
 
-    kws = cellular.cellular_parameters(analysis, 30e3)
-
-    assert set(kws) == {
-        'spectrogram',
-        'channel_power_time_series',
-        'channel_power_histogram',
+    assert {k: getattr(spec, k) for k in DERIVED[name]} == DERIVED[name]
+    kept = set(settings.__struct_fields__) - set(DERIVED[name])
+    assert {k: getattr(spec, k) for k in kept} == {
+        k: getattr(settings, k) for k in kept
     }
-    built = sa.specs.BuiltinAnalyses.from_dict(kws)
-    assert built.spectrogram == sa.specs.Spectrogram(
-        window='hann',
-        frequency_resolution=15e3,
-        fractional_overlap=Fraction(13, 28),
-        window_fill=Fraction(15, 28),
-        integration_bandwidth=360e3,
-    )
-    assert built.channel_power_time_series.detector_period == SYMBOL_30K
-    assert built.channel_power_histogram.detector_period == Fraction(1, 1000)
+
+
+def test_cellular_analyses_enables_only_the_measurements_with_settings():
+    settings = S.Cellular5GNRAnalysis(iq_waveform=S.IQWaveform())
+    analyses = cellular.cellular_analyses(settings, 30e3)
+    assert analyses == S.BuiltinAnalyses(iq_waveform=S.IQWaveform())
+
+
+def test_cellular_analyses_is_a_valid_group():
+    analyses = cellular.cellular_analyses(EVERY_SETTING, 30e3, **CHANNEL)
+    assert S.BuiltinAnalyses.from_dict(analyses.to_dict()) == analyses

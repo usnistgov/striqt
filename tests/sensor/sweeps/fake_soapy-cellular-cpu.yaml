@@ -23,8 +23,6 @@ captures:
     gain: -10
     duration: 10e-3
     host_resample: false
-    adjust_analysis:
-      max_beams: 2
   - port: [0, 1]
     center_frequency: 3960e6
     gain: -10

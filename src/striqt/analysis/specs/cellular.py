@@ -2,11 +2,12 @@
 
 from __future__ import annotations as __
 
-from collections.abc import Callable
 from fractions import Fraction
-from typing import Any
+from typing import TypeVar
 
-from . import structs
+from . import structs, types
+
+_TA = TypeVar('_TA', bound=structs.Analysis)
 
 # the OFDM symbol grid of a normal cyclic prefix slot has 14 symbols per slot. At SCS/2
 # resolution the STFT windows overlap by 13/28 and the weighting fills 15/28 of each
@@ -27,83 +28,141 @@ def symbol_period(subcarrier_spacing: float) -> Fraction:
     return Fraction(1, 100 * slots_per_frame * SYMBOLS_PER_SLOT)
 
 
-def _resource_block(scs: float) -> float:
-    return 12 * scs
+def _build(
+    spec_type: type[_TA], settings: structs.SpecBase | None, base: structs.Analysis
+) -> _TA | None:
+    """return a `spec_type` with the field values of `settings` and `base`.
+
+    The return value is None when `settings` is None. A field declared by both
+    `settings` and `base` is set to the value in `base`.
+    """
+    if settings is None:
+        return None
+    return spec_type.from_dict({**settings.to_dict(), **base.to_dict()})
 
 
-def _same(scs: float) -> float:
-    return scs
+def _stft_base(
+    subcarrier_spacing: float, integration_bandwidth: float
+) -> structs.STFTBase:
+    return structs.STFTBase(
+        frequency_resolution=subcarrier_spacing / 2,
+        fractional_overlap=SYMBOL_FRACTIONAL_OVERLAP,
+        window_fill=SYMBOL_WINDOW_FILL,
+        integration_bandwidth=integration_bandwidth,
+    )
 
 
-def _half(scs: float) -> float:
-    return scs / 2
+def _detector_base(
+    settings: structs.CellularChannelPowerTimeSeriesSettings
+    | structs.CellularChannelPowerHistogramSettings
+    | None,
+    subcarrier_spacing: float,
+) -> structs.DetectorBase:
+    period = None if settings is None else settings.detector_period
+    if period is None:
+        period = symbol_period(subcarrier_spacing)
+    return structs.DetectorBase(detector_period=period)
 
 
-def _frame(scs: float) -> float:
-    return FRAME_PERIOD
+def cellular_analyses(
+    settings: structs.Cellular5GNRAnalysis,
+    subcarrier_spacing: float,
+    *,
+    frequency_offset: float = 0,
+    symbol_indexes: types.CellSSBSymbolIndexes = 'auto',
+    guard_bandwidths: types.GuardBandwidths = (0, 0),
+    frame_slots: types.CellularFrame = None,
+    special_symbols: types.CellularSpecialSymbols = None,
+) -> structs.BuiltinAnalyses:
+    """return the measurement specs built from `settings` for one 5G NR channel.
 
-
-def _spacings(scs: float) -> tuple[float, ...]:
-    return (scs,)
-
-
-# the spectrogram parameters that place the bins on the OFDM symbol grid
-_GRID: dict[str, Callable[[float], Any]] = {
-    'frequency_resolution': _half,
-    'fractional_overlap': lambda scs: SYMBOL_FRACTIONAL_OVERLAP,
-    'window_fill': lambda scs: SYMBOL_WINDOW_FILL,
-}
-
-# `FIXED[name]` maps each parameter of the measurement `name` that is set from the
-# subcarrier spacing to the function that computes the value. A resource block is 12
-# subcarriers (3GPP TS 38.211 §4.4.4.1).
-FIXED: dict[str, dict[str, Callable[[float], Any]]] = {
-    'spectrogram': {**_GRID, 'integration_bandwidth': _resource_block},
-    'power_spectral_density': {**_GRID, 'integration_bandwidth': _same},
-    'cellular_resource_power_histogram': {'subcarrier_spacing': _same},
-    'cellular_5g_pss_correlation': {'subcarrier_spacing': _same},
-    'cellular_5g_pss_sync': {'subcarrier_spacing': _same},
-    'cellular_5g_ssb_spectrogram': {'subcarrier_spacing': _same},
-    'cyclic_channel_power': {'cyclic_period': _frame, 'detector_period': symbol_period},
-    'cellular_cyclic_autocorrelation': {'subcarrier_spacings': _spacings},
-}
-
-# `DEFAULTED[name]` maps each Optional settings field of the measurement `name` to a
-# function of the subcarrier spacing. `cellular_parameters` calls the function when
-# the value of the field is None.
-DEFAULTED: dict[str, dict[str, Callable[[float], Any]]] = {
-    'channel_power_time_series': {'detector_period': symbol_period},
-    'channel_power_histogram': {'detector_period': symbol_period},
-}
-
-
-def cellular_parameters(
-    analysis: structs.Cellular5GNRAnalysis, subcarrier_spacing: float
-) -> dict[str, dict[str, Any]]:
-    """return the measurement parameters of `analysis` at `subcarrier_spacing`.
-
-    The parameters of a measurement are the fields of the `analysis` entry with the
-    parameters derived from `subcarrier_spacing` added. A measurement parameter
-    absent from both keeps the default of the measurement spec.
+    Each field declared by the `settings` entry of a measurement is set to the value
+    in that entry. Each other field of the measurement spec is computed from the
+    arguments, or is set to the default of the measurement spec. The STFT of
+    `spectrogram` and `power_spectral_density` has a frequency resolution of half the
+    subcarrier spacing and a hop of one OFDM symbol. The detector period is one OFDM
+    symbol where the `settings` entry has none. The cyclic period is one 10 ms radio
+    frame.
 
     Args:
-        analysis: the settings of each enabled measurement
+        settings: the settings part of each measurement spec to build; an entry of
+            None disables the measurement
         subcarrier_spacing: the subcarrier spacing (Hz) of the channel
+        frequency_offset: the center of the SSB (in Hz from the capture center)
+        symbol_indexes: the SSB case or the OFDM symbol indexes of the SSB candidates;
+            ``'auto'`` leaves the selection of the SSB case to the measurement
+        guard_bandwidths: the lower and upper guard bandwidths (Hz) of the channel
+        frame_slots: the TDD slot pattern of the 10 ms radio frame, 1 character per
+            slot; None selects downlink in every slot
+        special_symbols: the symbol pattern of a special slot, 1 character per OFDM
+            symbol; None is valid only where `frame_slots` has no special slot
 
     Returns:
-        a dict of keyword dicts, keyed by the name of each enabled measurement
+        a `BuiltinAnalyses` with one spec for each enabled entry of `settings`
     """
-    result: dict[str, dict[str, Any]] = {}
-    for name in type(analysis).__struct_fields__:
-        settings = getattr(analysis, name)
-        if settings is None:
-            continue
-        kws = settings.to_dict()
-        for key, fn in DEFAULTED.get(name, {}).items():
-            if kws[key] is None:
-                kws[key] = fn(subcarrier_spacing)
-        kws.update({
-            key: fn(subcarrier_spacing) for key, fn in FIXED.get(name, {}).items()
-        })
-        result[name] = kws
-    return result
+    scs = subcarrier_spacing
+    ssb = structs.SSBBase(subcarrier_spacing=scs, frequency_offset=frequency_offset)
+    ssb_correlator = structs.SSBCorrelatorBase(
+        subcarrier_spacing=scs,
+        frequency_offset=frequency_offset,
+        symbol_indexes=symbol_indexes,
+    )
+    return structs.BuiltinAnalyses(
+        # a resource block is 12 subcarriers (3GPP TS 38.211 §4.4.4.1)
+        spectrogram=_build(
+            structs.Spectrogram, settings.spectrogram, _stft_base(scs, 12 * scs)
+        ),
+        power_spectral_density=_build(
+            structs.PowerSpectralDensity,
+            settings.power_spectral_density,
+            _stft_base(scs, scs),
+        ),
+        cellular_resource_power_histogram=_build(
+            structs.CellularResourcePowerHistogram,
+            settings.cellular_resource_power_histogram,
+            structs.CellularResourcePowerHistogramBase(
+                subcarrier_spacing=scs,
+                guard_bandwidths=guard_bandwidths,
+                frame_slots=frame_slots,
+                special_symbols=special_symbols,
+            ),
+        ),
+        cellular_5g_pss_correlation=_build(
+            structs.Cellular5GNRPSSCorrelator,
+            settings.cellular_5g_pss_correlation,
+            ssb_correlator,
+        ),
+        cellular_5g_pss_sync=_build(
+            structs.Cellular5GNPSSSync, settings.cellular_5g_pss_sync, ssb_correlator
+        ),
+        cellular_5g_ssb_spectrogram=_build(
+            structs.Cellular5GNRSSBSpectrogram,
+            settings.cellular_5g_ssb_spectrogram,
+            ssb,
+        ),
+        cyclic_channel_power=_build(
+            structs.CyclicChannelPower,
+            settings.cyclic_channel_power,
+            structs.CyclicChannelPowerBase(
+                cyclic_period=FRAME_PERIOD, detector_period=symbol_period(scs)
+            ),
+        ),
+        channel_power_time_series=_build(
+            structs.ChannelPowerTimeSeries,
+            settings.channel_power_time_series,
+            _detector_base(settings.channel_power_time_series, scs),
+        ),
+        channel_power_histogram=_build(
+            structs.ChannelPowerHistogram,
+            settings.channel_power_histogram,
+            _detector_base(settings.channel_power_histogram, scs),
+        ),
+        cellular_cyclic_autocorrelation=_build(
+            structs.CellularCyclicAutocorrelator,
+            settings.cellular_cyclic_autocorrelation,
+            structs.CellularCyclicAutocorrelatorBase(
+                subcarrier_spacings=(scs,), frame_slots=frame_slots
+            ),
+        ),
+        iq_waveform=settings.iq_waveform,
+    )
