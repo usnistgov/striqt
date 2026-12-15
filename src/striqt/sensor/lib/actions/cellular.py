@@ -5,6 +5,7 @@ The `Sweep` is built once per spec and memoized by `build_cellular_sweep`.
 
 from __future__ import annotations as __
 
+from collections.abc import Iterator
 from typing import Any
 
 import striqt.analysis as sa
@@ -29,6 +30,51 @@ def cellular_analysis(
     return specs.action.analysis_group_type(spec).from_spec(builtin)
 
 
+def _located_captures(
+    spec: specs.Cellular5GNRSweep[Any, Any, Any, Any],
+) -> Iterator[tuple[Any, tuple[str, ...]]]:
+    """yield each expanded capture of `spec` with its location in the spec."""
+    args, kws = specs.sequencing._expansion_args(
+        spec, None, None, None, spec.options.loop_only_nyquist
+    )
+    expanded = specs.sequencing._expand_capture_loops_with_origins(*args, **kws)
+    for capture, origin in zip(*expanded):
+        yield (
+            capture,
+            specs.sequencing.describe_capture_origin(spec.loops, capture, origin),
+        )
+
+
+def check_frame_slots(spec: specs.Cellular5GNRSweep[Any, Any, Any, Any]) -> None:
+    """raise if the `frame_slots` of an expanded capture is not a valid radio frame.
+
+    Raises:
+        SpecValidationError: if the `frame_slots` of a capture has a length other
+            than 1 or the count of slots in a 10 ms radio frame at
+            `spec.subcarrier_spacing`, or has an ``'s'`` slot when the
+            `special_symbols` of the capture is None
+    """
+    slots = round(10 * spec.subcarrier_spacing / 15e3)
+    for capture, locations in _located_captures(spec):
+        frame_slots = capture.frame_slots
+        if frame_slots is None:
+            continue
+        if len(frame_slots) not in (1, slots):
+            raise SpecValidationError(
+                f'Expected 1 or {slots} slot characters for a 10 ms radio frame at '
+                f'a `subcarrier_spacing` of {spec.subcarrier_spacing!r} Hz, got '
+                f'{len(frame_slots)}',
+                ('.frame_slots',),
+                locations,
+            )
+        if 's' in frame_slots.lower() and capture.special_symbols is None:
+            raise SpecValidationError(
+                "Expected `special_symbols`, since `frame_slots` has an 's' slot",
+                ('.special_symbols',),
+                locations,
+            )
+
+
 def check_sample_rates(spec: specs.Cellular5GNRSweep[Any, Any, Any, Any]) -> None:
     """raise unless the `sample_rate` of each expanded capture fits its channel.
 
@@ -41,14 +87,7 @@ def check_sample_rates(spec: specs.Cellular5GNRSweep[Any, Any, Any, Any]) -> Non
             TS 38.104 FR1 channel bandwidth at `spec.subcarrier_spacing`, or if the
             `sample_rate` of a capture is below the minimum
     """
-    args, kws = specs.sequencing._expansion_args(
-        spec, None, None, None, spec.options.loop_only_nyquist
-    )
-    expanded = specs.sequencing._expand_capture_loops_with_origins(*args, **kws)
-    for capture, origin in zip(*expanded):
-        locations = specs.sequencing.describe_capture_origin(
-            spec.loops, capture, origin
-        )
+    for capture, locations in _located_captures(spec):
         try:
             minimum = sw.comms_5gnr.nr_sample_rate(
                 capture.analysis_bandwidth, spec.subcarrier_spacing
@@ -119,13 +158,15 @@ def build_cellular_sweep(
     Raises:
         TypeError: if the class of `spec` is not bound to a sensor
         SpecValidationError: for a string `signal_trigger` rejected by
-            `check_signal_trigger`, or a capture rejected by `check_sample_rates`
+            `check_signal_trigger`, or a capture rejected by `check_sample_rates` or
+            `check_frame_slots`
     """
     if type(spec).sweep_cls is None:
         raise TypeError(f'{type(spec).__name__} is not bound to a sensor')
 
     check_signal_trigger(spec)
     check_sample_rates(spec)
+    check_frame_slots(spec)
     return core.derive_sweep(spec, analysis=cellular_analysis(spec))
 
 

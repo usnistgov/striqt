@@ -878,6 +878,48 @@ class TestCellular5GNRSweep:
             **air_cellular_sweep_kws(captures=captures),
         )
 
+    @pytest.mark.parametrize(
+        ('fields', 'match'),
+        [
+            (
+                {'frame_slots': 'dddsuuddd', 'special_symbols': 'ddddddfffffffu'},
+                r'\$\.frame_slots: Expected 1 or 20 slot .*30000\.0 Hz, got 9.*captures\[1\]',
+            ),
+            (
+                {'frame_slots': 'dddsuudddddddsuudddd'},
+                r'\$\.special_symbols: Expected `special_symbols`.*\$\.captures\[1\]',
+            ),
+        ],
+        ids=['wrong_length', 'special_slot_without_symbols'],
+    )
+    def test_frame_slots_are_checked_at_the_capture(self, fields, match):
+        captures = (make_cell_capture(), make_cell_capture(**fields))
+        raises_on_both_paths(
+            CellularSweepCls,
+            msgspec.ValidationError,
+            match,
+            **air_cellular_sweep_kws(captures=captures),
+        )
+
+    @pytest.mark.parametrize(
+        'fields',
+        [
+            {},
+            {'frame_slots': 'd'},
+            {
+                'frame_slots': 'dddsuudddddddsuudddd',
+                'special_symbols': 'ddddddfffffffu',
+            },
+        ],
+        ids=['unset', 'one_character', 'whole_frame'],
+    )
+    def test_frame_slots_of_a_whole_frame_are_accepted(self, fields):
+        captures = (make_cell_capture(**fields),)
+        for sweep in construct_both(
+            CellularSweepCls, **air_cellular_sweep_kws(captures=captures)
+        ):
+            assert sweep.captures == captures
+
     def test_analysis_bandwidth_must_be_a_channel_bandwidth(self):
         captures = (make_cell_capture(analysis_bandwidth=37e6),)
         raises_on_both_paths(
