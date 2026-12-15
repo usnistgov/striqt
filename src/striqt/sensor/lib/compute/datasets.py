@@ -530,9 +530,7 @@ def measurement_grids(
     grids: dict[str, VariableGrid] = {}
 
     for name in names:
-        # the registry wrapper passes the validated spec to the factories and the
-        # attrs, so a Fraction default reads back as a string
-        spec = getattr(sweep.analysis, name).validate()
+        spec = getattr(sweep.analysis, name)
         info = sa_register.registry.measurements[type(spec)]
         per_capture = []
         for capture, radio in zip(distinct, radios):

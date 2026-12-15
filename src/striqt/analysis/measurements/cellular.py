@@ -351,7 +351,7 @@ def choose_sync_offsets(
         corr_type = specs.Cellular5GNRPSSCorrelator
     else:
         corr_type = specs.Cellular5GNRSSSCorrelator
-    corr_spec = corr_type.from_spec(spec).validate()
+    corr_spec = corr_type.from_spec(spec)
 
     r = correlate_5g_sync(iq, capture=capture, spec=corr_spec, kind=kind, radio=radio)
     params = sync_params(spec, kind, radio)
@@ -427,7 +427,7 @@ def cellular_5g_pss_sync(
     {args}
     """
 
-    spec = specs.Cellular5GNPSSSync.from_dict(kwargs).validate()
+    spec = specs.Cellular5GNPSSSync(**kwargs)
     return _sync_delay(x, capture, spec, 'pss', radio)
 
 
@@ -473,7 +473,7 @@ def cellular_5g_pss_correlation(
     {args}
     """
 
-    spec = specs.Cellular5GNRPSSCorrelator.from_dict(kwargs).validate()
+    spec = specs.Cellular5GNRPSSCorrelator(**kwargs)
     return _sync_correlation(x, capture, spec, 'pss', radio)
 
 
@@ -519,7 +519,7 @@ def cellular_5g_sss_correlation(
     {args}
     """
 
-    spec = specs.Cellular5GNRSSSCorrelator.from_dict(kwargs).validate()
+    spec = specs.Cellular5GNRSSSCorrelator(**kwargs)
     return _sync_correlation(x, capture, spec, 'sss', radio)
 
 
@@ -741,7 +741,7 @@ def cellular_5g_ssb_spectrogram(
     {args}
     """
 
-    spec = specs.Cellular5GNRSSBSpectrogram.from_dict(kwargs).validate()
+    spec = specs.Cellular5GNRSSBSpectrogram(**kwargs)
     xp = sw.array_namespace(x)
 
     sizing = validated_ssb_spectrogram_sizing(capture, spec, radio)

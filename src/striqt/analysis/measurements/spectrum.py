@@ -230,7 +230,6 @@ def _cached_spectrogram(
     capture: specs.Capture,
     spec: specs.Spectrogram,
 ) -> tuple[Array, dict]:
-    spec = spec.validate()
     sizing = validated_spectrogram_sizing(capture, spec)
 
     spg = sw.spectrogram(
@@ -436,7 +435,7 @@ def spectrogram(x: Array, capture: specs.Capture, **kwargs: Any) -> Measurement:
     Args:
     {args}
     """
-    spec = specs.Spectrogram.from_dict(kwargs).validate()
+    spec = specs.Spectrogram(**kwargs)
     spg, attrs = evaluate_spectrogram(
         x, capture, spec, dB=True, limit_digits=2, dtype='float16'
     )

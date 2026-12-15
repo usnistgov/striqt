@@ -23,11 +23,11 @@ OVERFLOW = CONSTANTS['SOAPY_SDR_OVERFLOW']
 # %% _SoapyRange and _SoapyArgInfo
 
 
-def test_arg_info_validate_round_trips():
+def test_arg_info_round_trips_through_a_dict():
     info = soapy._SoapyArgInfo.from_soapy(
         ArgInfo('gain', units='dB', value='0', options=('a', 'b'))
     )
-    assert info.validate() == info
+    assert soapy._SoapyArgInfo.from_dict(info.to_dict()) == info
 
 
 def test_port_info_round_trips_as_probed():
@@ -53,7 +53,7 @@ def test_port_info_round_trips_as_probed():
         sensors={},
         settings={},
     )
-    assert info.validate() == info
+    assert soapy._SoapyPortInfo.from_dict(info.to_dict()) == info
 
 
 # %% device_time_source
@@ -1014,7 +1014,7 @@ class TestNullDriver:
         assert info.rx_ports == ()
         assert info.timesources == ()
         assert dict(info.hardware_info) == {}
-        assert info.validate() == info
+        assert type(info).from_dict(info.to_dict()) == info
 
     def test_time_sync_needs_hardware_time(self, null_device):
         with pytest.raises(IOError, match='hardware time'):

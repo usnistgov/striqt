@@ -37,7 +37,7 @@ import striqt.waveform as sw
 from striqt.analysis.specs.helpers import (
     Meta,
     SpecValidationError,
-    convert_dict,
+    convert,
     convert_spec,
     convert_spec_cached,
     field_owners,
@@ -147,15 +147,6 @@ class TestFreeze:
         assert freeze(x) is x
         assert unfreeze(x) is x
 
-    @JSON_TREE_EXAMPLES
-    @given(tree=json_trees(), max_depth=st.integers(min_value=-1, max_value=4))
-    def test_depth_converts_only_shallower_levels(self, tree, max_depth):
-        result = freeze(tree, max_depth)
-        assert listify(result) == listify(tree)
-        # any max_depth <= 1 converts only the root and leaves the rest of the tree
-        # untouched
-        assert has_mutable_below(result) == has_mutable_below(tree, max(max_depth, 1))
-
     def test_recurses_into_frozendict(self):
         frozen = freeze({'x': frozendict({'y': [1]})})
         assert frozen['x']['y'] == (1,)
@@ -169,14 +160,6 @@ class TestUnfreeze:
         thawed = unfreeze(freeze(tree))
         assert thawed == listify(tree)
         assert not has_frozen_below(thawed)
-
-    @JSON_TREE_EXAMPLES
-    @given(tree=json_trees(), max_depth=st.integers(min_value=-1, max_value=4))
-    def test_depth_converts_only_shallower_levels(self, tree, max_depth):
-        frozen = freeze(tree)
-        result = unfreeze(frozen, max_depth)
-        assert listify(result) == listify(tree)
-        assert has_frozen_below(result) == has_frozen_below(frozen, max(max_depth, 1))
 
 
 # %% Meta and get_capture_type_attrs
@@ -224,6 +207,7 @@ OUTER = Meta('outer', 'Hz')
 INNER = Meta('inner', 's', gt=0)
 _B = TypeVar('_B', bound=float)
 _U = TypeVar('_U')
+_UNKNOWN = TypeVar('_UNKNOWN', bound='sa.NotAName')
 
 
 def test_resolve_hint_of_a_per_port_optional_scalar():
@@ -255,19 +239,19 @@ def test_resolve_hint_of_a_bool_literal_union():
 
 
 @pytest.mark.parametrize(
-    'hint, bounds, expected',
+    'hint, expected',
     [
-        (_B, None, float),
-        (_U, None, Any),
-        (_U, {'_U': int}, int),
-        (_B, {'_B': int}, int),
-        (Optional[_B], {'_B': str}, str),
+        (_B, float),
+        (_U, Any),
+        (Optional[_B], float),
+        (ss.specs.SS, ss.specs.Source),
+        (ss.specs.SA, sa.specs.AnalysisGroup),
+        (_UNKNOWN, Any),
     ],
-    ids=['bound', 'unbound', 'bounds_arg', 'bounds_over_bound', 'optional'],
+    ids=['bound', 'unbound', 'optional', 'string', 'dotted_string', 'unknown_string'],
 )
-def test_resolve_hint_replaces_a_typevar(hint, bounds, expected):
-    r = resolve_hint(hint, bounds=bounds)
-    assert r.members == (expected,)
+def test_resolve_hint_replaces_a_typevar_by_its_bound(hint, expected):
+    assert resolve_hint(hint).members == (expected,)
 
 
 def test_resolve_hint_metas_are_outermost_first():
@@ -359,18 +343,18 @@ def test_json_schema_of_bound_sweep(synthetic_sweep):
         assert description == capture_attrs[name]['standard_name'], name
 
 
-# %% convert_dict, convert_spec and the encode/decode hooks
+# %% convert, convert_spec and the encode/decode hooks
 
 
-def test_convert_dict_lax_floats():
+def test_convert_lax_floats():
     # loop points arrive as strings from YAML, and strict=False coerces a string to
     # float
-    assert convert_dict('1e6', float) == pytest.approx(1e6)
+    assert convert('1e6', float) == pytest.approx(1e6)
 
 
 @given(x=st.fractions())
-def test_convert_dict_fraction_roundtrip(x):
-    assert convert_dict(str(x), sa.specs.types.Fraction) == x
+def test_convert_fraction_roundtrip(x):
+    assert convert(str(x), sa.specs.types.Fraction) == x
 
 
 @pytest.mark.parametrize(
@@ -383,14 +367,14 @@ def test_convert_dict_fraction_roundtrip(x):
     ],
     ids=['1e-3', '1/28000', '13/28', '1/2'],
 )
-def test_convert_dict_fraction_snaps_floats(value, expected):
-    assert convert_dict(value, sa.specs.types.Fraction) == expected
+def test_convert_fraction_snaps_floats(value, expected):
+    assert convert(value, sa.specs.types.Fraction) == expected
 
 
-def test_convert_dict_fraction_keeps_strings_and_ints_exact():
+def test_convert_fraction_keeps_strings_and_ints_exact():
     big = fractions.Fraction(1152921504606847, 1152921504606846976)
-    assert convert_dict(str(big), sa.specs.types.Fraction) == big
-    assert convert_dict(1, sa.specs.types.Fraction) == fractions.Fraction(1)
+    assert convert(str(big), sa.specs.types.Fraction) == big
+    assert convert(1, sa.specs.types.Fraction) == fractions.Fraction(1)
 
 
 class DictField(sa.specs.SpecBase):
