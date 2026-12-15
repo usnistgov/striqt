@@ -147,15 +147,6 @@ class TestFreeze:
         assert freeze(x) is x
         assert unfreeze(x) is x
 
-    @JSON_TREE_EXAMPLES
-    @given(tree=json_trees(), max_depth=st.integers(min_value=-1, max_value=4))
-    def test_depth_converts_only_shallower_levels(self, tree, max_depth):
-        result = freeze(tree, max_depth)
-        assert listify(result) == listify(tree)
-        # any max_depth <= 1 converts only the root and leaves the rest of the tree
-        # untouched
-        assert has_mutable_below(result) == has_mutable_below(tree, max(max_depth, 1))
-
     def test_recurses_into_frozendict(self):
         frozen = freeze({'x': frozendict({'y': [1]})})
         assert frozen['x']['y'] == (1,)
@@ -169,14 +160,6 @@ class TestUnfreeze:
         thawed = unfreeze(freeze(tree))
         assert thawed == listify(tree)
         assert not has_frozen_below(thawed)
-
-    @JSON_TREE_EXAMPLES
-    @given(tree=json_trees(), max_depth=st.integers(min_value=-1, max_value=4))
-    def test_depth_converts_only_shallower_levels(self, tree, max_depth):
-        frozen = freeze(tree)
-        result = unfreeze(frozen, max_depth)
-        assert listify(result) == listify(tree)
-        assert has_frozen_below(result) == has_frozen_below(frozen, max(max_depth, 1))
 
 
 # %% Meta and get_capture_type_attrs

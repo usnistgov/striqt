@@ -811,93 +811,55 @@ def json_schema(cls: Any) -> dict:
 
 
 @overload
-def freeze(obj: dict[_K, _V], max_depth: int | None = None) -> frozendict[_K, _V]:
+def freeze(obj: dict[_K, _V]) -> frozendict[_K, _V]:
     pass
 
 
 @overload
-def freeze(
-    obj: tuple[_V, ...] | list[_V], max_depth: int | None = None
-) -> tuple[_V, ...]:
+def freeze(obj: tuple[_V, ...] | list[_V]) -> tuple[_V, ...]:
     pass
 
 
 @overload
-def freeze(obj: _T, max_depth: int | None = None) -> _T:
+def freeze(obj: _T) -> _T:
     pass
 
 
 def freeze(
     obj: Mapping[_K, _V] | tuple[_V, ...] | list[_V] | _T,
-    max_depth: int | None = None,
 ) -> frozendict[_K, _V] | tuple[_V, ...] | _T:
-    """convert each list and dict in `obj`, including `obj`, to a tuple or `frozendict`.
-
-    Args:
-        max_depth: the number of nesting levels converted, or None for every level
-    """
+    """convert each list and dict in `obj`, including `obj`, to a tuple or `frozendict`."""
     if isinstance(obj, (list, tuple)):
-        nd = None if max_depth is None else max_depth - 1
-        if nd is None or nd > 0:
-            ret = tuple([freeze(v, nd) for v in obj])
-            return ret
-        else:
-            return tuple(obj)
-    elif isinstance(obj, (dict, frozendict)):
-        nd = None if max_depth is None else max_depth - 1
-        if nd is None or nd > 0:
-            mapping = {k: freeze(v, nd) for k, v in obj.items()}
-            return frozendict(mapping)
-        else:
-            return frozendict(obj)
-    else:
-        return cast('_T', obj)
+        return tuple([freeze(v) for v in obj])
+    if isinstance(obj, (dict, frozendict)):
+        return frozendict({k: freeze(v) for k, v in obj.items()})
+    return cast('_T', obj)
 
 
 @overload
-def unfreeze(obj: Mapping[_K, _V], max_depth: int | None = None) -> dict[_K, _V]:
+def unfreeze(obj: Mapping[_K, _V]) -> dict[_K, _V]:
     pass
 
 
 @overload
-def unfreeze(obj: tuple[_V, ...] | list[_V], max_depth: int | None = None) -> list[_V]:
+def unfreeze(obj: tuple[_V, ...] | list[_V]) -> list[_V]:
     pass
 
 
 @overload
-def unfreeze(obj: _V, max_depth: int | None = None) -> _V:
+def unfreeze(obj: _V) -> _V:
     pass
 
 
 def unfreeze(
     obj: Mapping[_K, _V] | tuple[_V, ...] | list[_V] | _V,
-    max_depth: int | None = None,
 ) -> dict[_K, _V] | list[_V] | _V:
-    """convert the tuple and `frozendict` values of `obj` to list and dict.
-
-    Args:
-        max_depth: the number of nesting levels converted, or None for every level
-
-    Returns:
-        a dict for a mapping, a list for a tuple or list, or `obj` unchanged
-    """
+    """convert each tuple and `frozendict` in `obj`, including `obj`, to a list or dict."""
     if isinstance(obj, (list, tuple)):
-        nd = None if max_depth is None else max_depth - 1
-        if nd is None or nd > 0:
-            ret = [unfreeze(v, nd) for v in obj]
-            return ret
-        else:
-            return list(obj)
-
+        return [unfreeze(v) for v in obj]
     if isinstance(obj, (dict, frozendict)):
-        nd = None if max_depth is None else max_depth - 1
-        if nd is None or nd > 0:
-            ret = {k: unfreeze(v, nd) for k, v in obj.items()}
-            return ret
-        else:
-            return dict(obj)
-    else:
-        return cast('_V', obj)
+        return {k: unfreeze(v) for k, v in obj.items()}
+    return cast('_V', obj)
 
 
 @util.lru_cache()
