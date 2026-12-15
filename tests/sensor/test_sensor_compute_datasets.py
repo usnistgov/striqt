@@ -256,7 +256,7 @@ def test_concat_time_dim_places_the_frames_back_to_back():
 # %% get_looped_coords
 
 
-def test_get_looped_coords_lists_the_capture_loop_fields():
+def test_get_looped_coords_lists_the_loop_fields():
     ds = compute.from_delayed(two_port_run()[0])
     assert compute.get_looped_coords(ds) == ['snr']
 

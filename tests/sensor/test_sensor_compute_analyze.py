@@ -230,6 +230,22 @@ def test_the_trigger_is_resolved_before_select_analysis_narrows(
     assert trigger.meas_spec == sweep.analysis.cellular_5g_pss_sync
 
 
+def test_analyze_passes_the_radio_context_of_the_capture_to_each_measurement():
+    sweep = PSS_SWEEP
+    (capture,) = sweep.captures
+    raw = acquire_corrected(
+        type(sweep).controller, capture, source=sweep.source, analysis=sweep.analysis
+    ).raw
+    context = sweep.source.radio_context(capture)
+    assert type(context) is sa.specs.CellularContext
+    assert raw.radio == context
+
+    result = compute.analyze(raw, delayed_options(sweep_spec=sweep))
+
+    assert set(result.delayed) == {'iq_waveform', 'cellular_5g_pss_sync'}
+    assert [d.radio for d in result.delayed.values()] == [context, context]
+
+
 def test_analyze_runs_the_trigger_of_the_acquisition(stages):
     """the source of `SWEEP` names no trigger, so the shift comes from the acquisition"""
     shift = 3

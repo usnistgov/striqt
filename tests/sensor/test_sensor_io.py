@@ -161,7 +161,23 @@ def test_second_directory_with_the_same_import_name_is_imported(
 
 
 def test_site_sweep_decodes(site_sweep):
-    assert len(site_sweep.captures) == 1
+    (c,) = site_sweep.captures
+    expected = {
+        'port': (0, 1),
+        'center_frequency': 3750e6,
+        'gain': -10,
+        'duration': 2e-3,
+        'sample_rate': 53.76e6,
+        'analysis_bandwidth': 40e6,
+        'frequency_offset': -3e6,
+        'snr': 80,
+        'host_resample': True,
+        'backend_sample_rate': None,
+        'antenna_polarization': ('V', 'H'),
+    }
+    assert {k: getattr(c, k) for k in expected} == expected
+    # each field that fragments/captures/tone.yaml leaves out is at the default
+    assert c == type(c)(**expected)
 
     a = site_sweep.analysis
     assert a.power_spectral_density.fractional_overlap == Fraction(13, 28)
@@ -245,6 +261,16 @@ def test_cellular_hardware_loop_passes_through(tmp_path):
     path = _write_cellular_variant(tmp_path, loops=[loop])
     spec = ss.read_yaml_spec(path)
     assert [(lp.field, lp.values) for lp in spec.loops] == [('gain', (0, -10))]
+
+
+def test_cellular_capture_with_an_unknown_ssb_case_is_rejected_on_decode(tmp_path):
+    tree = sa.lib.io.decode_from_yaml_file(FAKE_SOAPY_CELLULAR_SPEC)
+    captures = [dict(c) for c in tree['captures']]
+    # case D is an FR2 case (3GPP TS 38.213 §4.1), outside the cases of the field
+    captures[1]['ssb_case'] = 'd'
+    path = _write_cellular_variant(tmp_path, captures=captures)
+    with pytest.raises(msgspec.ValidationError, match=r"'d'.*captures\[1\]\.ssb_case"):
+        ss.read_yaml_spec(path)
 
 
 # %% output_path and store_backend overrides

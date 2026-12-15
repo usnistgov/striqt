@@ -8,7 +8,7 @@ from __future__ import annotations
 import dataclasses
 import gc
 from collections.abc import Callable
-from math import inf, isfinite
+from math import ceil, inf, isfinite
 from typing import TypeVar
 
 import numpy as np
@@ -925,7 +925,14 @@ def test_preset_overlaps_are_acquirable(name, resample_path):
     assert overlaps == DOCUMENTED_OVERLAPS[resample_path][name]
 
 
-def test_overlaps_include_the_trigger_lag_of_a_cell_capture():
+# the lag search of the PSS trigger spans 4 OFDM symbols for SSB case B. The search
+# spans 5 symbols for case C, where the candidate blocks are 6 symbols apart. One
+# symbol is 274 whole samples at the 7.68 MS/s default rate of the correlator.
+PSS_LAG_SYMBOLS = {'b': 4, 'c': 5}
+
+
+@pytest.mark.parametrize('ssb_case', list(PSS_LAG_SYMBOLS))
+def test_overlaps_include_the_trigger_lag_of_a_cell_capture(ssb_case):
     source = ss.specs.SoapySource(
         master_clock_rate=125e6,
         signal_trigger='cellular_5g_pss_sync',
@@ -940,16 +947,16 @@ def test_overlaps_include_the_trigger_lag_of_a_cell_capture():
         gain=0.0,
         duration=20e-3,
         sample_rate=15.36e6,
-        ssb_case='c',
+        ssb_case=ssb_case,
     )
-    untriggered = source.replace(signal_trigger=None)
+    max_lag = PSS_LAG_SYMBOLS[ssb_case] * 274 / 7.68e6
+    lag_pad = ceil(source.master_clock_rate * max_lag)
 
-    _, tail = corrections.get_correction_overlaps(capture, source, analysis)
-    _, tail_untriggered = corrections.get_correction_overlaps(
-        capture, untriggered, analysis
+    overlaps = corrections.get_correction_overlaps(capture, source, analysis)
+
+    assert overlaps == corrections._get_resampler_overlaps(
+        capture, source, min_overlap=lag_pad
     )
-
-    assert tail > tail_untriggered
 
 
 # %% acquisitions with odd or non-integral source-rate pads

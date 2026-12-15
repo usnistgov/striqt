@@ -597,6 +597,7 @@ def _spec_kws_to_builtins(kws: dict) -> dict:
 SITE_DIR = SWEEP_DIR / 'site'
 SITE_SPEC = SITE_DIR / 'site-cpu.yaml'
 SITE_CELLULAR_SPEC = SITE_DIR / 'site-cellular.yaml'
+SITE_CELLULAR_SSB_SPEC = SITE_DIR / 'site-cellular-ssb.yaml'
 
 
 @pytest.fixture(scope='session')

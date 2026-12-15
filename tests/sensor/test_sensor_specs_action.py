@@ -23,9 +23,12 @@ from sweep_strategies import (
     air_sweep,
     as_sweep,
     make_capture,
+    make_cellular_capture,
+    make_cellular_sweep,
     make_sweep,
 )
 
+import striqt.analysis as sa
 import striqt.sensor as ss
 from striqt.analysis.lib import register as sa_register
 from striqt.analysis.specs.helpers import SpecValidationError
@@ -83,6 +86,29 @@ def test_validate_sweep_skips_an_empty_analysis(monkeypatch):
     ss.specs.action.validate_sweep(sweep)
 
     assert seen == []
+
+
+def test_validate_sweep_passes_the_radio_context_of_each_capture(monkeypatch):
+    # the 2 captures convert to the same `sa.specs.Capture`
+    captures = (
+        make_cellular_capture(),
+        make_cellular_capture(ssb_frequency_offset=-10.08e6),
+    )
+    analysis = sa.specs.Cellular5GNRAnalysis(iq_waveform=sa.specs.IQWaveform())
+    sweep = as_sweep(make_cellular_sweep(captures=captures, analysis=analysis))
+
+    seen = []
+    monkeypatch.setattr(
+        sa_register,
+        'validate_group',
+        lambda capture, analysis, radio=None: seen.append((capture, radio)),
+    )
+
+    ss.specs.action.validate_sweep(sweep)
+
+    assert seen == [(c, sweep.source.radio_context(c)) for c in captures]
+    offsets = [radio.ssb_frequency_offset for _, radio in seen]
+    assert offsets == [-40.08e6, -10.08e6]
 
 
 def test_fir_band_errors_name_the_analysis_bandwidth():

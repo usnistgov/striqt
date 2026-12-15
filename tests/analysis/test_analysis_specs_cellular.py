@@ -58,7 +58,7 @@ EVERY_SETTING = S.Cellular5GNRAnalysis(
 SSB = {'subcarrier_spacing': 30e3}
 # A resource block is 12 subcarriers (TS 38.211 §4.4.4.1). A radio frame is 10 ms
 # (TS 38.211 §4.3.1).
-DERIVED = {
+FILLED = {
     'spectrogram': {**GRID_30K, 'integration_bandwidth': 360e3},
     'power_spectral_density': {**GRID_30K, 'integration_bandwidth': 30e3},
     'cellular_resource_power_histogram': {'subcarrier_spacing': 30e3},
@@ -73,14 +73,14 @@ DERIVED = {
 }
 
 
-@pytest.mark.parametrize('name', list(DERIVED))
-def test_cellular_analyses_adds_the_derived_fields_to_the_settings(name):
+@pytest.mark.parametrize('name', list(FILLED))
+def test_cellular_analyses_fills_the_spacing_fields_of_the_settings(name):
     analyses = cellular.cellular_analyses(EVERY_SETTING, 30e3)
     spec = getattr(analyses, name)
     settings = getattr(EVERY_SETTING, name)
 
-    assert {k: getattr(spec, k) for k in DERIVED[name]} == DERIVED[name]
-    kept = set(settings.__struct_fields__) - set(DERIVED[name])
+    assert {k: getattr(spec, k) for k in FILLED[name]} == FILLED[name]
+    kept = set(settings.__struct_fields__) - set(FILLED[name])
     assert {k: getattr(spec, k) for k in kept} == {
         k: getattr(settings, k) for k in kept
     }
@@ -97,7 +97,7 @@ def test_cellular_analyses_is_a_valid_group():
     assert S.BuiltinAnalyses.from_dict(analyses.to_dict()) == analyses
 
 
-@pytest.mark.parametrize('name', list(DERIVED))
+@pytest.mark.parametrize('name', list(FILLED))
 def test_cellular_analyses_leaves_the_channel_parameters_to_the_context(name):
     analyses = cellular.cellular_analyses(EVERY_SETTING, 30e3)
     channel = set(S.CellularContext.__struct_fields__) - set(

@@ -270,6 +270,9 @@ def test_varying_fields_follow_the_adjustments_of_the_source_id():
 
 
 def test_varying_fields_of_the_synthetic_sweep(synthetic_sweep):
+    # The 2 `captures:` entries of synthetic.yaml differ only in
+    # `external_lo_frequency`. The loops visit 2 values of `host_resample` and 2
+    # values of `snr`. The `defaults` remap sets `frequency_offset` from `snr`.
     assert summary.varying_fields(synthetic_sweep, None) == {
         'snr',
         'host_resample',

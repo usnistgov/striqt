@@ -538,9 +538,12 @@ def test_remaps_see_loop_values_as_the_field_type(site_sweep, values):
     assert [c.channel_name for c in captures] == ['3750 MHz', '3900 MHz']
 
 
-# an `lo_shift` of 'left' is rejected for a capture without a finite
-# `analysis_bandwidth`
+# `make_capture` has an infinite `analysis_bandwidth`, so an `lo_shift` of 'left' is
+# rejected
 BAD_LO_SHIFT = Remap(key='frequency_offset', lookup={0.0: 'none', 1e5: 'left'})
+LO_SHIFT_MSG = (
+    'frequency shifting may only be applied when an analysis bandwidth is specified'
+)
 
 
 def test_validate_sweep_reports_a_per_source_override():
@@ -556,9 +559,10 @@ def test_validate_sweep_reports_a_per_source_override():
     with pytest.raises(msgspec.ValidationError) as excinfo:
         ss.specs.action.validate_sweep(sweep, 'ab12')
 
-    message = str(excinfo.value)
-    assert 'analysis bandwidth' in message
-    assert "$.loops: {'frequency_offset': 100000.0} on $.captures[0]" in message
+    assert str(excinfo.value).endswith(
+        f": {LO_SHIFT_MSG} - at $.loops: {{'frequency_offset': 100000.0}} "
+        'on $.captures[0]'
+    )
 
 
 def test_path_fields_include_fixed_adjustments_only():

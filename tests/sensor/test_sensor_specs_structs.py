@@ -11,6 +11,7 @@ import pytest
 from conftest import construct_both, raises_on_both_paths
 from site_strategies import SiteCaptureCls, make_site_capture_kws
 from sweep_strategies import (
+    CELL_CHANNEL_FIELDS,
     RESOLUTION_MSG,
     SPG,
     YFACTOR_ENR_DB,
@@ -22,6 +23,7 @@ from sweep_strategies import (
     make_calibration_sweep,
     make_calibration_sweep_kws,
     make_capture,
+    make_cellular_capture,
     make_sweep,
     make_sweep_kws,
 )
@@ -414,14 +416,7 @@ def test_has_dynamic_range(source, expected):
 # %% Source.radio_context
 
 SOAPY_CAPTURE_KWS = {'gain': 0.0, 'duration': 1e-3, 'sample_rate': 1e6}
-CELL_FIELDS = {
-    'ssb_frequency_offset': -40.08e6,
-    'ssb_case': 'c',
-    'guard_bandwidth_lower': 875e3,
-    'guard_bandwidth_upper': 575e3,
-    'frame_slots': 'dddsuudddddddsuudddd',
-    'special_symbols': 'ddddddfffffffu',
-}
+CELL_CAPTURE = make_cellular_capture(ss.specs.CellCapture, center_frequency=3.5e9)
 RADIO_CONTEXT_CASES = {
     'function_source_without_strobe': (
         ss.specs.FunctionSource(num_rx_ports=1, **MCR),
@@ -440,11 +435,9 @@ RADIO_CONTEXT_CASES = {
     ),
     'soapy_source_cell_capture': (
         ss.specs.SoapySource(trigger_strobe=20e-3, **MCR),
-        ss.specs.CellCapture(
-            port=0, center_frequency=3.5e9, **SOAPY_CAPTURE_KWS, **CELL_FIELDS
-        ),
+        CELL_CAPTURE,
         sa.specs.CellularContext(
-            center_frequency=3.5e9, trigger_strobe=20e-3, **CELL_FIELDS
+            center_frequency=3.5e9, trigger_strobe=20e-3, **CELL_CHANNEL_FIELDS
         ),
     ),
     'soapy_source_cell_capture_defaults': (
@@ -454,11 +447,9 @@ RADIO_CONTEXT_CASES = {
     ),
     'function_source_cell_capture': (
         ss.specs.FunctionSource(num_rx_ports=1, trigger_strobe=10e-3, **MCR),
-        ss.specs.CellCapture(
-            port=0, center_frequency=3.5e9, **SOAPY_CAPTURE_KWS, **CELL_FIELDS
-        ),
+        CELL_CAPTURE,
         sa.specs.CellularContext(
-            center_frequency=3.5e9, trigger_strobe=10e-3, **CELL_FIELDS
+            center_frequency=3.5e9, trigger_strobe=10e-3, **CELL_CHANNEL_FIELDS
         ),
     ),
     'no_source_cell_capture': (
@@ -847,101 +838,17 @@ class TestManualYFactorCalibration:
 
 # %% Cellular5GNRSweep
 
-CellularSweepCls = ss.bindings.air7101b_cellular.sensor.sweep_spec_cls
 
-
-def make_cell_capture(**kws):
-    kws = {
-        'center_frequency': 3750e6,
-        'port': (0, 1),
-        'gain': -10,
-        'sample_rate': 107.52e6,
-        'analysis_bandwidth': 100e6,
-        **kws,
-    }
-    return ss.specs.CellCapture(duration=0.1, **kws)
-
-
-def air_cellular_sweep_kws(**kws):
-    return {
-        'source': ss.bindings.air7101b.schema.source(),
-        'captures': (make_cell_capture(),),
-        **kws,
-    }
-
-
-class TestCellular5GNRSweep:
-    def test_only_30khz_spacing_is_accepted(self):
-        raises_on_both_paths(
-            CellularSweepCls,
-            msgspec.ValidationError,
-            r'\$\.subcarrier_spacing',
-            **air_cellular_sweep_kws(subcarrier_spacing=15e3),
-        )
-
-    def test_sample_rate_at_the_minimum_is_accepted(self):
-        for sweep in construct_both(CellularSweepCls, **air_cellular_sweep_kws()):
-            assert sweep.subcarrier_spacing == 30e3
-
-    def test_sample_rate_below_the_minimum_is_rejected_at_the_capture(self):
-        captures = (make_cell_capture(), make_cell_capture(sample_rate=80.64e6))
-        raises_on_both_paths(
-            CellularSweepCls,
-            msgspec.ValidationError,
-            r'\$\.sample_rate: .*107520000\.0.*\$\.captures\[1\]',
-            **air_cellular_sweep_kws(captures=captures),
-        )
-
-    @pytest.mark.parametrize(
-        ('fields', 'match'),
-        [
-            (
-                {'frame_slots': 'dddsuuddd', 'special_symbols': 'ddddddfffffffu'},
-                r'\$\.frame_slots: Expected 1 or 20 slot .*30000\.0 Hz, got 9.*captures\[1\]',
-            ),
-            (
-                {'frame_slots': 'dddsuudddddddsuudddd'},
-                r'\$\.special_symbols: Expected `special_symbols`.*\$\.captures\[1\]',
-            ),
-        ],
-        ids=['wrong_length', 'special_slot_without_symbols'],
+def test_cellular_sweep_accepts_only_30_khz_spacing():
+    capture = make_cellular_capture(ss.specs.CellCapture, port=(0, 1), duration=0.1)
+    raises_on_both_paths(
+        ss.bindings.air7101b_cellular.sensor.sweep_spec_cls,
+        msgspec.ValidationError,
+        r'\$\.subcarrier_spacing',
+        source=ss.bindings.air7101b.schema.source(),
+        captures=(capture,),
+        subcarrier_spacing=15e3,
     )
-    def test_frame_slots_are_checked_at_the_capture(self, fields, match):
-        captures = (make_cell_capture(), make_cell_capture(**fields))
-        raises_on_both_paths(
-            CellularSweepCls,
-            msgspec.ValidationError,
-            match,
-            **air_cellular_sweep_kws(captures=captures),
-        )
-
-    @pytest.mark.parametrize(
-        'fields',
-        [
-            {},
-            {'frame_slots': 'd'},
-            {
-                'frame_slots': 'dddsuudddddddsuudddd',
-                'special_symbols': 'ddddddfffffffu',
-            },
-        ],
-        ids=['unset', 'one_character', 'whole_frame'],
-    )
-    def test_frame_slots_of_a_whole_frame_are_accepted(self, fields):
-        captures = (make_cell_capture(**fields),)
-        for sweep in construct_both(
-            CellularSweepCls, **air_cellular_sweep_kws(captures=captures)
-        ):
-            assert sweep.captures == captures
-
-    def test_analysis_bandwidth_must_be_a_channel_bandwidth(self):
-        captures = (make_cell_capture(analysis_bandwidth=37e6),)
-        raises_on_both_paths(
-            CellularSweepCls,
-            msgspec.ValidationError,
-            r'\$\.analysis_bandwidth: .*\$\.captures\[0\]',
-            **air_cellular_sweep_kws(captures=captures),
-        )
 
 
 # %% ZarrSink

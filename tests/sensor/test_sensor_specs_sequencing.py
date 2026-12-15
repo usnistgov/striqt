@@ -14,6 +14,7 @@ import re
 
 import msgspec
 import pytest
+from conftest import SITE_CELLULAR_SSB_SPEC
 from hypothesis import given, strategies as st
 from site_strategies import (
     RADIO_ID,
@@ -325,6 +326,17 @@ def test_survey_loops_expand(site_survey_sweep):
     assert (c.azimuth, c.elevation) == (-180.0, 0.0)
     assert type(c.azimuth_repeat) is int
     assert c.frequency_offset == pytest.approx(-3e6)
+
+
+def test_ssb_frequency_offset_loop_expands():
+    spec = ss.read_yaml_spec(SITE_CELLULAR_SSB_SPEC)
+    (loop,) = spec.loops
+    assert type(loop) is ss.specs.FrequencyBinRange
+
+    captures = S.loop_captures(spec)
+    # fragments/loops/ssb_offsets.yaml steps 1.44 MHz from -2.88 MHz through 2.88 MHz
+    offsets = [c.ssb_frequency_offset for c in captures]
+    assert offsets == pytest.approx([-2.88e6, -1.44e6, 0.0, 1.44e6, 2.88e6])
 
 
 @pytest.mark.parametrize(

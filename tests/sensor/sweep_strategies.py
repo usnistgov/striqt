@@ -497,16 +497,20 @@ def save_yfactor_calibration(
 # 30 kHz subcarrier spacing, so the minimum sample rate from nr_sample_rate is
 # 107.52 MS/s (4 x 896 x 30 kHz).
 
-CELL_FIELDS = {
-    'center_frequency': 3750e6,
-    'sample_rate': 107.52e6,
-    'analysis_bandwidth': 100e6,
+# the fields of a `CellCapture` that `Source.radio_context` copies to the context
+CELL_CHANNEL_FIELDS = {
     'ssb_frequency_offset': -40.08e6,
     'ssb_case': 'c',
     'guard_bandwidth_lower': 875e3,
     'guard_bandwidth_upper': 575e3,
     'frame_slots': 'dddsuudddddddsuudddd',
     'special_symbols': 'ddddddfffffffu',
+}
+CELL_FIELDS = {
+    'center_frequency': 3750e6,
+    'sample_rate': 107.52e6,
+    'analysis_bandwidth': 100e6,
+    **CELL_CHANNEL_FIELDS,
 }
 
 
@@ -520,19 +524,20 @@ def cellular_sweep_cls():
     return EXT.site_cellular.sensor.sweep_spec_cls
 
 
-def make_cellular_capture(**kws):
-    """return a site capture of the `CELL_FIELDS` channel with fields replaced by
-    `kws`."""
-    kws = {
-        'port': 0,
-        'gain': -10,
-        'duration': 1e-3,
+def make_cellular_capture(capture_cls=None, **kws):
+    """return a `capture_cls` capture of the `CELL_FIELDS` channel.
+
+    Args:
+        capture_cls: a `CellCapture` subclass; None selects the capture class of
+            `site_cellular`
+        kws: replace the fields of the capture
+    """
+    kws = {'port': 0, 'gain': -10, 'duration': 1e-3, **CELL_FIELDS, **kws}
+    if capture_cls is None:
+        capture_cls = cellular_sweep_cls().schema.capture
         # the antenna_index coordinate is integer, so from_delayed rejects None
-        'antenna_index': 0,
-        **CELL_FIELDS,
-        **kws,
-    }
-    return cellular_sweep_cls().schema.capture(**kws)
+        kws.setdefault('antenna_index', 0)
+    return capture_cls(**kws)
 
 
 def make_cellular_sweep_kws(captures=None, loops=(), source=SOURCE, **kws) -> dict:

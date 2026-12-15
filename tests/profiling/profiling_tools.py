@@ -260,13 +260,6 @@ def peak_pool_bytes(func: Callable[[], Any]) -> int:
     return peak[0] - base
 
 
-def pool_used_bytes() -> int:
-    """return the bytes of the cupy pool in use by live arrays; 0 on numpy."""
-    if cp is None:
-        return 0
-    return int(cp.get_default_memory_pool().used_bytes())
-
-
 def pool_total_bytes() -> int:
     """return the bytes the cupy pool holds from the driver, in use or free; 0 on
     numpy."""
@@ -430,11 +423,6 @@ def to_numpy(a: Any) -> np.ndarray:
     if cp is not None and isinstance(a, cp.ndarray):
         return cp.asnumpy(a)
     return np.asarray(a)
-
-
-def fmt_mb(nbytes: int) -> str:
-    """return `nbytes` as whole MiB with the unit."""
-    return f'{nbytes / 2**20:.0f} MB'
 
 
 def print_row(name: str, host: float, device: float, nbytes: int, extra: str) -> None:

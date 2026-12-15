@@ -19,7 +19,13 @@ from fractions import Fraction
 
 import numpy as np
 import pytest
-from conftest import FAKE_SOAPY_CELLULAR_SPEC, SITE_CELLULAR_SPEC, SITE_DIR, SWEEP_DIR
+from conftest import (
+    FAKE_SOAPY_CELLULAR_SPEC,
+    SITE_CELLULAR_SPEC,
+    SITE_CELLULAR_SSB_SPEC,
+    SITE_DIR,
+    SWEEP_DIR,
+)
 from numeric_checks import COLA_LEVEL_DB, COLA_RIPPLE_DB, assert_close, cross_backend
 from site_strategies import RADIO_ID
 from sweep_strategies import SOURCE
@@ -370,6 +376,8 @@ def test_check_sweep_reads_the_json_written_by_convert_spec(
 
 
 def minimum_sample_rates(spec) -> list[float]:
+    # the minimum is the smallest multiple of 896 subcarrier spacings at or above the
+    # channel bandwidth plus a 250 kHz transition band
     rates = []
     for capture in spec.captures:
         step = 896 * spec.subcarrier_spacing
@@ -378,13 +386,12 @@ def minimum_sample_rates(spec) -> list[float]:
     return rates
 
 
-def test_check_sweep_budgets_the_derived_cellular_analysis(
+def test_check_sweep_budgets_the_generated_cellular_analysis(
     fake_soapy, monkeypatch, capsys
 ):
     """``check-sweep`` opens a cellular spec through the runner of the spec. The printed
     sink path is formatted, and the tolerance table has one row per block of the
-    `analysis:` section of the document, budgeted as the derived measurement. The
-    cellular blocks register no tolerance of their own."""
+    `analysis:` section of the document, budgeted as the generated measurement."""
     path = SITE_CELLULAR_SPEC
 
     check_sweep.run(str(path))
@@ -443,6 +450,29 @@ def test_cli_run_cellular(fake_soapy, tmp_path, monkeypatch):
     # subcarrier spacing with a normal cyclic prefix
     (duration,) = {c.duration for c in spec.captures}
     assert ds.sizes['time_elapsed'] == round(duration * 28000)
+
+
+def test_cli_run_cellular_ssb_frequency_offset_loop(tmp_path):
+    path = SITE_CELLULAR_SSB_SPEC
+    out_path = tmp_path / 'out.zarr.zip'
+
+    sensor_sweep.run(str(path), output_path=str(out_path))
+
+    spec = ss.read_yaml_spec(path, output_path=str(out_path))
+    (loop,) = spec.loops
+    (capture,) = spec.captures
+    ds = sa.load(out_path)
+    offsets = ds.ssb_frequency_offset.values
+    assert offsets.tolist() == loop.get_points()
+    assert ds.capture_index.values.tolist() == list(range(len(offsets)))
+
+    # the tone of the source is at `frequency_offset` from the capture center, and
+    # the frequency coordinate is relative to the `ssb_frequency_offset` of each row
+    symbols = ['cellular_ssb_index', 'cellular_ssb_symbol_index']
+    level = ds.cellular_5g_ssb_spectrogram.mean(symbols)
+    peak = level.idxmax('cellular_ssb_baseband_frequency').values
+    half_bin = spec.subcarrier_spacing / 2
+    assert np.all(np.abs(peak - (capture.frequency_offset - offsets)) < half_bin)
 
 
 # %% in-memory sweeps against the generators

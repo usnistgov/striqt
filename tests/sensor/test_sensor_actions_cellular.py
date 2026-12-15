@@ -6,7 +6,9 @@ import typing
 from fractions import Fraction
 
 import msgspec
+import numpy as np
 import pytest
+from numeric_checks import COLA_LEVEL_DB, level_error_dB
 from sweep_strategies import (
     CELL_FIELDS,
     SOURCE,
@@ -151,14 +153,14 @@ OTHER_CELL_FIELDS = {
 def test_each_block_enables_its_measurement_with_the_spacing_filled(field):
     """the free parameters of the block are copied, the spacing-dependent parameters
     are filled, and no other measurement is enabled"""
-    name, derived = MEASUREMENTS[field]
+    name, filled = MEASUREMENTS[field]
     spec = one_block_sweep(field)
     analysis = enabled(cellular.cellular_analysis(spec))
     assert list(analysis) == [name]
     measurement = analysis[name]
-    assert {k: getattr(measurement, k) for k in derived} == derived
+    assert {k: getattr(measurement, k) for k in filled} == filled
     block = BLOCKS[field]
-    free = [k for k in block.__struct_fields__ if k not in derived]
+    free = [k for k in block.__struct_fields__ if k not in filled]
     assert [getattr(measurement, k) for k in free] == [getattr(block, k) for k in free]
 
 
@@ -474,6 +476,69 @@ def test_ssb_case_is_not_checked_without_a_sync_measurement():
     assert cellular.build_cellular_sweep(spec).captures == (capture,)
 
 
+# %% check_frame_slots
+#
+# 3GPP TS 38.211 Table 4.3.2-1: a 10 ms radio frame has 20 slots at 30 kHz
+
+TDD = CELL_FIELDS['frame_slots']
+# a row is (capture fields, message start, message fragment)
+FRAME_SLOTS_REJECTED = {
+    'wrong_length': (
+        {'frame_slots': 'dddsuuddd'},
+        '$.frame_slots: Expected 1 or 20 slot characters',
+        ', got 9',
+    ),
+    'special_slot_without_symbols': (
+        {'special_symbols': None},
+        '$.special_symbols: Expected `special_symbols`',
+        "'s' slot",
+    ),
+    'uppercase_special_slot_without_symbols': (
+        {'frame_slots': TDD.upper(), 'special_symbols': None},
+        '$.special_symbols: Expected `special_symbols`',
+        "'s' slot",
+    ),
+}
+FRAME_SLOTS_ACCEPTED = {
+    'unset': {'frame_slots': None, 'special_symbols': None},
+    'one_character': {'frame_slots': 'd', 'special_symbols': None},
+    'whole_frame': {},
+    'uppercase_whole_frame': {'frame_slots': TDD.upper()},
+}
+
+
+@pytest.mark.parametrize(
+    'case', list(FRAME_SLOTS_REJECTED), ids=list(FRAME_SLOTS_REJECTED)
+)
+def test_frame_slots_are_rejected_at_the_capture(case):
+    fields, start, fragment = FRAME_SLOTS_REJECTED[case]
+    captures = (make_cellular_capture(), make_cellular_capture(**fields))
+    with pytest.raises(msgspec.ValidationError) as info:
+        make_cellular_sweep(captures=captures)
+    message = str(info.value)
+    assert message.startswith(start)
+    assert fragment in message
+    assert message.endswith('at $.captures[1]')
+
+
+@pytest.mark.parametrize(
+    'case', list(FRAME_SLOTS_ACCEPTED), ids=list(FRAME_SLOTS_ACCEPTED)
+)
+def test_frame_slots_of_a_whole_frame_are_accepted(case):
+    capture = make_cellular_capture(**FRAME_SLOTS_ACCEPTED[case])
+    runner = make_cellular_runner(captures=(capture,))
+    assert runner.sweep.captures == (capture,)
+
+
+def test_looped_frame_slots_are_rejected_at_the_loop_point():
+    loop = ss.specs.List(field='frame_slots', values=('d', 'dddsuuddd'))
+    with pytest.raises(msgspec.ValidationError) as info:
+        make_cellular_sweep(loops=(loop,))
+    message = str(info.value)
+    assert message.startswith('$.frame_slots: Expected 1 or 20 slot characters')
+    assert message.endswith("at $.loops: {'frame_slots': 'dddsuuddd'} on $.captures[0]")
+
+
 # %% runner protocol
 
 
@@ -498,7 +563,145 @@ def test_in_memory_run_yields_one_dataset_per_capture():
     assert [ds.ssb_frequency_offset.item() for ds in datasets] == [-40.08e6, -5.04e6]
     for ds in datasets:
         assert (ds.sample_rate.item(), ds.analysis_bandwidth.item()) == (26.88e6, 20e6)
+        # 1 ms at 30 kHz is 2 slots of 14 OFDM symbols
         assert ds.channel_power_time_series.sizes['time_elapsed'] == 28
         assert ds.guard_bandwidth_lower.item() == CELL_FIELDS['guard_bandwidth_lower']
         assert ds.frame_slots.item() == CELL_FIELDS['frame_slots']
         assert ds.attrs['subcarrier_spacing'] == SCS
+
+
+# %% the cellular context of each capture, through a sweep
+
+# a 20 MHz channel at the minimum sample rate, with the SSB at the channel center
+NARROW = {
+    'analysis_bandwidth': 20e6,
+    'sample_rate': 26.88e6,
+    'ssb_frequency_offset': 0.0,
+    'guard_bandwidth_lower': 0.0,
+    'guard_bandwidth_upper': 0.0,
+}
+
+
+def narrow_captures(*fields: dict) -> tuple:
+    """return one 10 ms capture of the `NARROW` channel per entry of `fields`"""
+    return tuple(
+        make_cellular_capture(**{**NARROW, 'duration': FRAME, **kws}) for kws in fields
+    )
+
+
+def run_block(field: str, *fields: dict) -> list:
+    """return the `field` array of each capture of a sweep over `fields`"""
+    spec = one_block_sweep(field, captures=narrow_captures(*fields))
+    name, _ = MEASUREMENTS[field]
+    return [ds[name] for ds in run_in_memory(spec)]
+
+
+# 3GPP TS 38.213 §4.1 at 2.5 GHz: case B has 4 candidate blocks at or below 3 GHz,
+# and case C has 8 above 1.88 GHz. The lag search spans 4 OFDM symbols for case B
+# and 5 for case C. One symbol is 274 whole samples at the 7.68 MS/s correlator rate.
+SSB_GRIDS = {'b': (4, 4 * 274), 'c': (8, 5 * 274)}
+
+
+def test_pss_correlation_grid_follows_the_ssb_case_of_each_capture():
+    fields = [{'center_frequency': 2.5e9, 'ssb_case': case} for case in SSB_GRIDS]
+    results = run_block('cellular_5g_pss_correlation', *fields)
+    sizes = [
+        (da.sizes['cellular_ssb_beam_index'], da.sizes['cellular_ssb_lag'])
+        for da in results
+    ]
+    assert sizes == list(SSB_GRIDS.values())
+
+
+def test_pss_correlation_band_is_centered_at_the_ssb_frequency_offset():
+    # A PSS template has unit energy over 127 subcarriers, so a unit tone on one of
+    # those subcarriers correlates to 127**-0.5. The tone is 10 subcarriers from the
+    # first SSB center and 100 subcarriers from the second.
+    tone = 10 * SCS
+    fields = [
+        {'frequency_offset': tone, 'ssb_frequency_offset': offset}
+        for offset in (0.0, -90 * SCS)
+    ]
+    results = run_block('cellular_5g_pss_correlation', *fields)
+    in_band, out_of_band = (np.abs(da.values).max() for da in results)
+    assert abs(level_error_dB(in_band, 127**-0.5)) < COLA_LEVEL_DB
+    assert out_of_band < 1e-3 * in_band
+
+
+def test_autocorrelation_has_no_uplink_without_an_uplink_slot():
+    fields = [{'frame_slots': 'd', 'special_symbols': None}, {'frame_slots': TDD}]
+    downlink_only, tdd = run_block('cellular_cyclic_autocorrelation', *fields)
+    assert downlink_only.link_direction.values.tolist() == ['downlink', 'uplink']
+    assert np.isfinite(downlink_only.sel(link_direction='downlink').values).all()
+    assert np.isnan(downlink_only.sel(link_direction='uplink').values).all()
+    assert np.isfinite(tdd.values).all()
+
+
+# `TDD` with the `special_symbols` of `CELL_FIELDS` has 14 downlink slots, 4 uplink
+# slots, and 2 special slots of 6 downlink symbols and 1 uplink symbol. The 7
+# flexible symbols of a special slot are counted in neither row. The STFT of one
+# frame yields 279 of the 280 symbols, without the last downlink symbol.
+TDD_DOWNLINK_SYMBOLS = 14 * 14 + 2 * 6 - 1
+TDD_UPLINK_SYMBOLS = 4 * 14 + 2 * 1
+
+
+def test_resource_histogram_splits_the_fraction_by_the_frame_slots():
+    fields = [{'frame_slots': 'd', 'special_symbols': None}, {'frame_slots': TDD}]
+    downlink_only, tdd = run_block('cellular_resource_power_histogram', *fields)
+    assigned = TDD_DOWNLINK_SYMBOLS + TDD_UPLINK_SYMBOLS
+    expected = [TDD_DOWNLINK_SYMBOLS / assigned, TDD_UPLINK_SYMBOLS / assigned]
+    bins = 'cellular_resource_power_bin'
+    assert downlink_only.sum(bins).values.ravel().tolist() == [1.0, 0.0]
+    assert tdd.sum(bins).values.ravel() == pytest.approx(expected, rel=1e-6)
+
+
+@pytest.fixture
+def trigger_calls(monkeypatch):
+    """record the name, capture, and radio context of each `sa.Trigger` call"""
+    calls = []
+    call = sa.Trigger.__call__
+
+    def spy(self, iq, capture, radio=None):
+        calls.append((self.info.name, capture, radio))
+        return call(self, iq, capture, radio)
+
+    monkeypatch.setattr(sa.Trigger, '__call__', spy)
+    return calls
+
+
+SSS_TRIGGER = 'cellular_5g_sss_sync'
+# a row is (source, enabled blocks, trigger measurement). `iq_waveform` reads the
+# aligned IQ, so the trigger runs once for each capture.
+TRIGGER_SWEEPS = {
+    'pss_string': (PSS_SOURCES['string'], ('iq_waveform', PSS_TRIGGER), PSS_TRIGGER),
+    'pss_struct': (PSS_SOURCES['struct'], ('iq_waveform',), PSS_TRIGGER),
+    'sss_struct': (
+        SOURCE.replace(
+            signal_trigger=ss.specs.BuiltinTriggers(
+                cellular_5g_sss_sync=sa.specs.Cellular5GNSSSSync(subcarrier_spacing=SCS)
+            )
+        ),
+        ('iq_waveform',),
+        SSS_TRIGGER,
+    ),
+}
+
+
+@pytest.mark.parametrize('case', list(TRIGGER_SWEEPS), ids=list(TRIGGER_SWEEPS))
+def test_trigger_receives_the_cellular_context_of_each_capture(trigger_calls, case):
+    source, fields, name = TRIGGER_SWEEPS[case]
+    analysis = sa.specs.Cellular5GNRAnalysis(**{f: BLOCKS[f] for f in fields})
+    captures = narrow_captures(
+        {'ssb_case': 'b'}, {'ssb_case': 'c', 'ssb_frequency_offset': -48 * SCS}
+    )
+    spec = make_cellular_sweep(captures=captures, analysis=analysis, source=source)
+
+    run_in_memory(spec)
+
+    assert [call[:2] for call in trigger_calls] == [(name, c) for c in captures]
+    radios = [radio for _, _, radio in trigger_calls]
+    assert radios == [spec.source.radio_context(c) for c in captures]
+    assert [type(radio) for radio in radios] == [sa.specs.CellularContext] * 2
+    assert [(r.ssb_case, r.ssb_frequency_offset) for r in radios] == [
+        ('b', 0.0),
+        ('c', -48 * SCS),
+    ]
