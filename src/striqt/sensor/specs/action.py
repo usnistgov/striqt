@@ -42,6 +42,88 @@ def validate_action(spec: structs.ActionSpec[Any, Any, Any]) -> None:
     _ = runner_cls(spec).sweep
 
 
+def _validate_deployed_captures(plan: structs.CapturePlan[Any, Any, Any, Any]) -> None:
+    """validate each `plan.deployed_captures` entry as the `captures` of a copy of `plan`.
+
+    Raises:
+        ValidationError: if `plan.captures` is not empty, or if a copy is rejected;
+            a failure in ``captures[i]`` of the copy for the key ``k`` is located
+            at ``.deployed_captures['k'][i]``
+    """
+    if len(plan.captures) > 0:
+        raise SpecValidationError(
+            'Expected no `captures` in a spec with `deployed_captures`', ('.captures',)
+        )
+    for key, entry in plan.deployed_captures.items():
+        try:
+            plan.replace(captures=entry, deployed_captures={})
+        except SpecValidationError as ex:
+            raise _at_deployed_captures(ex, key) from None
+
+
+def _at_deployed_captures(error: SpecValidationError, key: str) -> SpecValidationError:
+    """return `error` with each ``.captures`` path located in the deployment `key`."""
+    at_key = ('.deployed_captures', f'[{key!r}]')
+
+    def relocate(path: tuple[str, ...]) -> tuple[str, ...]:
+        if path[:1] == ('.captures',):
+            return at_key + path[1:]
+        return path
+
+    locations = tuple(
+        ''.join(at_key) + location[len('.captures') :]
+        if location.startswith('.captures')
+        else location
+        for location in error.locations
+    )
+    others = tuple(_at_deployed_captures(other, key) for other in error.others)
+    return type(error)(error.message, relocate(error.path), locations, others)
+
+
+def resolve_deployed_captures(
+    spec: structs.ActionSpec[Any, Any, Any],
+    source_id: types.SourceID | None,
+    source_name: str | None,
+) -> structs.ActionSpec[Any, Any, Any]:
+    """return `spec` with `captures` set to the `deployed_captures` entry for a source.
+
+    The entry is selected by 2 rules, in order:
+
+    1. the entry with the key `source_id`;
+    2. the entry with the key `source_name`, when `source_name` is not None.
+
+    Args:
+        spec: an action spec; a spec without `deployed_captures`, or with empty
+            `deployed_captures`, is returned unchanged
+        source_id: the id of the source; None selects by `source_name` only
+        source_name: the name of the source; None selects by `source_id` only
+
+    Returns:
+        a validated copy of `spec` with the selected entry as `captures` and empty
+        `deployed_captures`
+
+    Raises:
+        ValidationError: if no key of `deployed_captures` equals `source_id` or
+            `source_name`, or if the copy is rejected
+    """
+    deployed_captures = getattr(spec, 'deployed_captures', None)
+    if not deployed_captures:
+        return spec
+    for key in (source_id, source_name):
+        if key is not None and key in deployed_captures:
+            try:
+                return spec.replace(
+                    captures=deployed_captures[key], deployed_captures={}
+                )
+            except SpecValidationError as ex:
+                raise _at_deployed_captures(ex, key) from None
+    raise SpecValidationError(
+        f'Expected a key equal to the source id {source_id!r} or the source name '
+        f'{source_name!r}, got {sorted(deployed_captures)!r}',
+        ('.deployed_captures',),
+    )
+
+
 def null_sink(
     spec: structs.ActionSpec[Any, Any, Any],
 ) -> structs.ActionSpec[Any, Any, Any]:

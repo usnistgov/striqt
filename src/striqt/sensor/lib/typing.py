@@ -88,6 +88,26 @@ class SourceBackend(Protocol[_SS, SC]):
     @abstractmethod
     def get_id(self) -> str: ...
 
+    def get_name(self) -> str | None:
+        """return the hostname of the computer that hosts the source device.
+
+        The return value is None for a source without a host computer of its own.
+        The base implementation returns None.
+        """
+        return None
+
+    @classmethod
+    def identify(cls, spec: specs.Source) -> tuple[str, str | None] | None:
+        """return the id and the name of the source configured by `spec`.
+
+        The device is not opened. The base implementation returns None.
+
+        Returns:
+            the return values of `get_id` and `get_name` for a backend opened from
+            `spec`, or None when the class reads the id from the open device
+        """
+        return None
+
     @abstractmethod
     def get_resampler(self, capture: SC) -> ResamplerDesign: ...
 
