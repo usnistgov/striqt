@@ -17,7 +17,7 @@ Each binding gets one tagged subclass of the action spec type. The type is
 (`sensor/lib/actions/legacy.py`) when `Schema.action` is None and
 `Sensor.sweep_spec_cls` is `specs.ActionSpec`. None and `specs.ActionSpec` are the
 defaults of those 2 fields.
-One `msgspec.defstruct` call builds that subclass and re-annotates
+One `pydantic.create_model` call builds that subclass and re-annotates
 `source`, `peripherals`, `captures` (when the action declares that field), and
 `analysis` (when the action is a `Sweep`) with the types of the schema. The tagged
 classes of registered bindings are unioned into the type returned by
@@ -143,8 +143,8 @@ exposes:
 - `sweep`, a read-only property: the `Sweep` that `open_resources` opens the hardware
   for. Reading the property runs the derivation (`build_calibration_sweep`,
   `build_cellular_sweep`, both `lru_cache`d on the spec) and raises when the spec
-  cannot be converted. A bound spec reads `sweep` at the end of `__post_init__`
-  through `specs.action.validate_action`, so a bound spec that constructs is one that
+  cannot be converted. A validator of a bound spec reads `sweep` through
+  `specs.action.validate_action`, so a bound spec that constructs is one that
   the runner can run. `SweepRunner.sweep` is the spec itself.
 - `open_sink(format_path)`: returns the sink that `open_resources` enters. A
   `sink.path` of None writes nothing.
