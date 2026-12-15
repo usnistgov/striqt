@@ -41,7 +41,7 @@ Repeat = ss.specs.Repeat
 
 BASE = {'center_frequency': 1e9, 'duration': 1e-3, 'sample_rate': 1e6}
 MCR = {'master_clock_rate': 1e6}
-TRIGGERS = ('cellular_5g_pss_sync', 'cellular_5g_sss_sync')
+TRIGGERS = ('cellular_5g_pss_sync',)
 
 SCALAR_GAIN_MSG = 'gain must be a single value'
 GAIN_COUNT_MSG = 'must match port count'
@@ -269,19 +269,8 @@ class TestSignalTrigger:
         source = construct(SoapySource, signal_trigger=bundle, **MCR)
         assert source.signal_trigger == bundle
 
-    @pytest.mark.parametrize('count', [0, 2], ids=['none_enabled', 'two_enabled'])
-    def test_trigger_bundle_must_enable_exactly_one(self, count):
-        kws = {}
-        if count == 2:
-            kws = {
-                'cellular_5g_pss_sync': sa.specs.Cellular5GNPSSSync(
-                    subcarrier_spacing=30e3
-                ),
-                'cellular_5g_sss_sync': sa.specs.Cellular5GNSSSSync(
-                    subcarrier_spacing=30e3
-                ),
-            }
-        bundle = sa.specs.BuiltinTriggers(**kws)
+    def test_trigger_bundle_must_enable_a_trigger(self):
+        bundle = sa.specs.BuiltinTriggers()
         raises_on_both_paths(
             SoapySource, ValueError, 'exactly one trigger', signal_trigger=bundle, **MCR
         )

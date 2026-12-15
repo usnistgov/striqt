@@ -254,6 +254,18 @@ def test_autocorrelation_guards_a_waveform_shorter_than_its_capture():
         body(short_iq, capture(), Context(), **spec.to_dict())
 
 
+def test_autocorrelation_rejects_a_1_sample_cyclic_prefix():
+    # the FFT size is 0.96e6 / 60e3 = 16 samples, so the LTE normal cyclic prefix
+    # (9/128 of the FFT size, rounded down) is 1 sample
+    cap = capture(9600, sample_rate=0.96e6)
+    spec = sa.specs.CellularCyclicAutocorrelator(
+        subcarrier_spacings=(60e3,), generation='4G'
+    )
+    with pytest.raises(sa.specs.ValidationError, match='cyclic prefix') as ex:
+        measure(spec, cap, Context())
+    assert str(ex.value).startswith('$.cellular_cyclic_autocorrelation: ')
+
+
 # %% tdd_config_from_str
 
 

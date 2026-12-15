@@ -72,7 +72,6 @@ SSB_CASE_MEASUREMENTS = (
     'cellular_5g_pss_correlation',
     'cellular_5g_pss_sync',
     'cellular_5g_sss_correlation',
-    'cellular_5g_sss_sync',
 )
 
 
@@ -107,19 +106,21 @@ def check_ssb_cases(spec: specs.Cellular5GNRSweep[Any, Any, Any, Any]) -> None:
 
     Raises:
         SpecValidationError: if `striqt.waveform.comms_5gnr.select_ssb_case` rejects
-            the `ssb_case` and `center_frequency` of a capture at the
-            `subcarrier_spacing` and `shared_spectrum` of a measurement
+            the `ssb_case` of a capture with the `subcarrier_spacing` and
+            `shared_spectrum` of a measurement spec, at the `center_frequency` that
+            `spec.source.radio_context` returns for the capture
     """
     measurements = ssb_case_specs(spec)
     if len(measurements) == 0:
         return
 
     for capture, locate in specs.sequencing.located_captures(spec):
+        radio = spec.source.radio_context(capture)
         for measurement in measurements:
             try:
                 sw.comms_5gnr.select_ssb_case(
                     measurement.subcarrier_spacing,
-                    capture.center_frequency,
+                    radio.center_frequency,
                     measurement.shared_spectrum,
                     capture.ssb_case,
                 )
