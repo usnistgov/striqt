@@ -1294,7 +1294,7 @@ def apply_mask(
     guard_right: float = 0,
     link_direction: str | tuple[str, ...] = ('downlink', 'uplink'),
 ) -> Array:
-    """return one copy of a spectrogram for each TDD link direction.
+    """return `spectrogram` masked for each entry of `link_direction`.
 
     `spectrogram` is not modified.
 
@@ -1358,32 +1358,27 @@ def build_tdd_link_symbol_masks(
     tdd_config: NormalizedTDDSlotConfig,
     *,
     link_direction: tuple[str, ...] = ('downlink', 'uplink'),
-    count: int | None = None,
+    count: int,
 ) -> np.ndarray:
     """return one mask over OFDM symbols for each TDD link direction.
 
     Args:
         tdd_config: the slot layout of one radio frame, from `tdd_config_from_str`
         link_direction: ``'downlink'`` or ``'uplink'`` for each row of the output
-        count: number of OFDM symbols along the last axis of the output, tiled and
-            truncated from whole radio frames
+        count: the length of the last axis of the output, in OFDM symbols
 
     Returns:
         float32 numpy array of shape (len(`link_direction`), `count`), with 1 at the
         OFDM symbols of the link direction and NaN elsewhere
     """
-    out_shape = (len(link_direction), count or 1)
+    out_shape = (len(link_direction), count)
     out = np.empty(out_shape, dtype='float32')
     for i, direction in enumerate(link_direction):
         single_mask = [
             tdd_config.code_maps[direction][k] for k in tdd_config.frame_by_symbol
         ]
 
-        if count is None:
-            frame_count = 1
-        else:
-            frame_count = ceil(count / len(single_mask))
-
+        frame_count = ceil(count / len(single_mask))
         mask = (single_mask * frame_count)[:count]
         out[i] = np.asarray(mask)
 
