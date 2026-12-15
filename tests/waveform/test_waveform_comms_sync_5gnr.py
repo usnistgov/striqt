@@ -177,6 +177,9 @@ SSB_CASES = [
     ((30e3, False, 'b', 2e9), ([4, 8, 16, 20], 28, range(1))),
     ((30e3, False, 'c', None), ([2, 8], 14, range(4))),
     ((30e3, False, 'c', 1.5e9), ([2, 8], 14, range(2))),
+    # 881 MHz is in band n5 (case B) and 3.75 GHz is in band n77 (case C)
+    ((30e3, False, 'auto', 881e6), ([4, 8, 16, 20], 28, range(1))),
+    ((30e3, False, 'auto', 3.75e9), ([2, 8], 14, range(4))),
     ((120e3, False, 'auto', None), ([4, 8, 16, 20], 28, CASE_D_N)),
     ((240e3, False, 'auto', None), ([8, 12, 16, 20, 32, 36, 40, 44], 56, CASE_E_N)),
     ((480e3, False, 'auto', None), ([2, 9], 14, range(32))),
@@ -200,7 +203,7 @@ class TestIndexPssSymbols:
         [
             ({}, ValueError, 'choose case'),
             ({'subcarrier_spacing': 45e3}, ValueError, 'do not exist'),
-            ({'symbol_indexes': 'z'}, ValueError, 'symbol_indexes'),
+            ({'symbol_indexes': 'z'}, ValueError, 'SSB case'),
             (
                 {'shared_spectrum': True, 'symbol_indexes': 'b'},
                 ValueError,

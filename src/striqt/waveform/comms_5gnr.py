@@ -9,6 +9,12 @@ from .lib.comms.phy_3gpp import (
     nr_sample_rate,
     slot_period,
 )
+from .lib.comms.ssb_cases import (
+    SSB_CASE_C_BANDS,
+    SSB_CASE_SPACINGS,
+    index_ssb_symbols,
+    select_ssb_case,
+)
 from .lib.comms.sync_5gnr import (
     SyncParams,
     choose_ssb_offset,

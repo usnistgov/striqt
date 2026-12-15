@@ -287,7 +287,6 @@ def ssb_correlator_pairs(draw, spec_type=sa.specs.Cellular5GNRPSSCorrelator, **e
         sample_rate_out = draw(st.sampled_from((CELL_FS, CELL_FS / 2)))
         bad_rates = (5e6,)
     else:
-        # 'auto' has no case at 30 kHz outside shared spectrum
         ssb_case = st.just('c')
         sample_rate_out = CELL_FS
         bad_rates = (CELL_FS / 2, 5e6)

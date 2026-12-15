@@ -419,7 +419,7 @@ PSS_SOURCES = {
 }
 
 
-@pytest.mark.parametrize('case', ['b', 'c'])
+@pytest.mark.parametrize('case', ['auto', 'b', 'c'])
 @pytest.mark.parametrize('field', ['cellular_5g_pss_correlation', PSS_TRIGGER])
 def test_ssb_case_at_30_khz_is_accepted(field, case):
     capture = make_cellular_capture(duration=FRAME, ssb_case=case)
@@ -427,18 +427,16 @@ def test_ssb_case_at_30_khz_is_accepted(field, case):
     assert cellular.build_cellular_sweep(spec).captures == (capture,)
 
 
-@pytest.mark.parametrize('case', ['auto', 'a'])
 @pytest.mark.parametrize('field', ['cellular_5g_pss_correlation', PSS_TRIGGER])
-def test_ssb_case_of_another_spacing_is_rejected_at_the_capture(field, case):
+def test_ssb_case_of_another_spacing_is_rejected_at_the_capture(field):
     captures = (
         make_cellular_capture(duration=FRAME),
-        make_cellular_capture(duration=FRAME, ssb_case=case),
+        make_cellular_capture(duration=FRAME, ssb_case='a'),
     )
     with pytest.raises(msgspec.ValidationError) as info:
         one_block_sweep(field, captures=captures)
     message = str(info.value)
     assert message.startswith('$.ssb_case: ')
-    assert "('b', 'c')" in message
     assert message.endswith('at $.captures[1]')
 
 
@@ -459,11 +457,18 @@ def test_ssb_case_is_checked_for_a_pss_trigger(trigger):
         ),
         'struct': sa.specs.Cellular5GNRAnalysis(iq_waveform=BLOCKS['iq_waveform']),
     }
-    captures = (make_cellular_capture(duration=FRAME, ssb_case='auto'),)
+    captures = (make_cellular_capture(duration=FRAME, ssb_case='a'),)
     with pytest.raises(msgspec.ValidationError, match=r'^\$\.ssb_case: '):
         make_cellular_sweep(
             captures=captures, analysis=blocks[trigger], source=PSS_SOURCES[trigger]
         )
+
+
+def test_shared_spectrum_is_rejected_with_ssb_case_b():
+    block = BLOCKS['cellular_5g_pss_correlation'].replace(shared_spectrum=True)
+    captures = (make_cellular_capture(duration=FRAME, ssb_case='b'),)
+    with pytest.raises(msgspec.ValidationError, match=r'^\$\.ssb_case: .*shared'):
+        one_block_sweep('cellular_5g_pss_correlation', block, captures=captures)
 
 
 def test_ssb_case_is_not_checked_without_a_sync_measurement():

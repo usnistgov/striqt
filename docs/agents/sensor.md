@@ -260,11 +260,15 @@ The action does 2 things:
    - `check_frame_slots` requires a `frame_slots` of 1 character or of one character
      per slot of the 10 ms radio frame at `subcarrier_spacing`, and `special_symbols`
      where `frame_slots` has an `s` slot.
-   - `check_ssb_cases` requires the `ssb_case` of each expanded capture to be a case
-     at `subcarrier_spacing` (`b` or `c` at 30 kHz), and rejects `'auto'` at a
-     spacing with 2 cases. The check runs only when `reads_ssb_case(spec)` is true:
-     the analysis enables a PSS or SSS correlation or sync measurement, or
-     `source.signal_trigger` selects one.
+   - `check_ssb_cases` passes the `ssb_case` and `center_frequency` of each expanded
+     capture to `striqt.waveform.comms_5gnr.select_ssb_case`, with the
+     `subcarrier_spacing` and `shared_spectrum` of each PSS or SSS correlation or
+     sync measurement that the analysis or a struct `source.signal_trigger` enables
+     (`ssb_case_specs(spec)`). The measurements call the same function, so a capture
+     that passes the check has candidate SSBs. A case letter is rejected at a
+     spacing other than its own (`b` or `c` at 30 kHz). `'auto'` at 30 kHz selects
+     case C at a `center_frequency` inside a band of `SSB_CASE_C_BANDS` (3GPP TS
+     38.101-1 Table 5.4.3.3-1) or with `shared_spectrum`, and case B otherwise.
 
 `build_cellular_sweep` is cached and runs when the runner's `sweep` is read at spec
 construction. The channel fields reach the measurements, and the signal trigger,

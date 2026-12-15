@@ -83,7 +83,7 @@ SSB_REJECTED = {
     'frequency_offset_shifts_past_the_band': (
         capture(),
         {'subcarrier_spacing': 15e3, 'sample_rate': CELL_FS / 2},
-        {'ssb_frequency_offset': CELL_FS / 2},
+        {'ssb_frequency_offset': CELL_FS / 2, 'ssb_case': 'a'},
         'the capture cannot be resampled to the synchronization block: shift is too large',
     ),
     'frequency_offset_without_downsampling': (
@@ -102,10 +102,10 @@ SSB_REJECTED = {
     'block_shorter_than_a_frame': (
         capture(CELL_FRAME, sample_rate=2 * CELL_FS),
         {'sample_rate': CELL_FS / 2, 'subcarrier_spacing': 15e3},
-        {},
+        {'ssb_case': 'a'},
         'duration must hold whole 10 ms frames for the correlator',
     ),
-    'auto_case_at_30_kHz': (
+    'auto_case_at_30_kHz_without_a_center_frequency': (
         capture(),
         {},
         {'ssb_case': 'auto'},
