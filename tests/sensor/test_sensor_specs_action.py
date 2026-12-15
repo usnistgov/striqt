@@ -34,7 +34,7 @@ from striqt.analysis.specs.helpers import SpecValidationError
 
 IN_TREE_SWEEPS = sorted([
     SWEEP_DIR / 'synthetic.yaml',
-    SWEEP_DIR / 'air7101b.yaml',
+    *SWEEP_DIR.glob('air7101b*.yaml'),
     *SWEEP_DIR.glob('fake_soapy-*.yaml'),
     *SWEEP_DIR.glob('site/*.yaml'),
 ])
@@ -90,6 +90,35 @@ def test_fir_band_errors_name_the_analysis_bandwidth():
     match = re.escape('$.captures[0].analysis_bandwidth: analysis_bandwidth')
     with pytest.raises(SpecValidationError, match=match):
         make_sweep(captures=(capture,))
+
+
+WINDOW = ('kaiser', 11.884)
+CELLULAR_MEASUREMENTS = {
+    'cellular_5g_pss_sync': {'subcarrier_spacing': 30e3},
+    'cellular_5g_pss_correlation': {'subcarrier_spacing': 30e3},
+    'cellular_5g_ssb_spectrogram': {'subcarrier_spacing': 30e3, 'window': WINDOW},
+    'cellular_cyclic_autocorrelation': {'subcarrier_spacings': (30e3,)},
+    'cellular_resource_power_histogram': {
+        'subcarrier_spacing': 30e3,
+        'window': WINDOW,
+        'power_low': -150,
+        'power_high': 0,
+        'power_resolution': 0.1,
+    },
+}
+
+
+@pytest.mark.parametrize('name', list(CELLULAR_MEASUREMENTS))
+def test_a_cellular_measurement_is_rejected_for_a_capture_that_is_no_cell_capture(name):
+    analysis = ss.specs.BundledAnalysis.from_dict({name: CELLULAR_MEASUREMENTS[name]})
+    capture = make_capture(sample_rate=30.72e6, duration=20e-3)
+    assert not isinstance(capture, ss.specs.CellCapture)
+    with pytest.raises(SpecValidationError) as info:
+        make_sweep(captures=(capture,), analysis=analysis)
+    message = str(info.value)
+    assert message.startswith(f'$.analysis.{name}: ')
+    assert 'CellularContext' in message or 'CellCapture' in message
+    assert message.endswith('at $.captures[0]')
 
 
 def function_sweep_above_the_clock_rate():

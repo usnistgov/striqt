@@ -453,9 +453,23 @@ RADIO_CONTEXT_CASES = {
         sa.specs.CellularContext(center_frequency=3.5e9),
     ),
     'function_source_cell_capture': (
-        ss.specs.FunctionSource(num_rx_ports=1, **MCR),
-        ss.specs.CellCapture(port=0, center_frequency=3.5e9, **SOAPY_CAPTURE_KWS),
-        sa.specs.RadioContext(),
+        ss.specs.FunctionSource(num_rx_ports=1, trigger_strobe=10e-3, **MCR),
+        ss.specs.CellCapture(
+            port=0, center_frequency=3.5e9, **SOAPY_CAPTURE_KWS, **CELL_FIELDS
+        ),
+        sa.specs.CellularContext(
+            center_frequency=3.5e9, trigger_strobe=10e-3, **CELL_FIELDS
+        ),
+    ),
+    'no_source_cell_capture': (
+        ss.specs.NoSource(num_rx_ports=1, **MCR),
+        ss.specs.CellCapture(
+            port=0,
+            center_frequency=3.5e9,
+            **SOAPY_CAPTURE_KWS,
+            ssb_frequency_offset=1e6,
+        ),
+        sa.specs.CellularContext(center_frequency=3.5e9, ssb_frequency_offset=1e6),
     ),
     'soapy_source_per_port': (
         ss.specs.SoapySource(**MCR),

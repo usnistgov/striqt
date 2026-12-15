@@ -13,15 +13,18 @@ from typing import Any
 import numpy as np
 import pytest
 import xarray as xr
-from sweep_strategies import SOURCE
+from sweep_strategies import (
+    SOURCE,
+    as_sweep,
+    make_cellular_capture,
+    make_cellular_sweep,
+)
 from synthetic_sources import (
     ANALYSIS,
     IQ_ONLY,
-    ONE_PORT,
     acquire_corrected,
     filtered,
     preset_sweep,
-    tone_capture,
     tone_captures,
 )
 
@@ -100,13 +103,25 @@ def test_analyze_rejects_a_bare_capture(stages):
 
 FULL_SWEEP = preset_sweep('single_tone', (CAPTURE,), analysis=ANALYSIS)
 
-# the correlator requires whole 10 ms frames, and shared_spectrum selects SSB case C
-PSS_CAPTURE = tone_capture({**ONE_PORT, 'duration': 10e-3})
-PSS_SOURCE = SOURCE.replace(signal_trigger='cellular_5g_pss_sync')
-IQ_AND_PSS = ss.specs.BundledAnalysis.from_dict({
-    'iq_waveform': {},
-    'cellular_5g_pss_sync': {'subcarrier_spacing': 30e3, 'shared_spectrum': True},
-})
+# the correlator requires whole 10 ms frames. The 20 MHz channel has a minimum sample
+# rate of 26.88 MS/s (896 x 30 kHz)
+PSS_SWEEP = as_sweep(
+    make_cellular_sweep(
+        captures=(
+            make_cellular_capture(
+                duration=10e-3,
+                sample_rate=26.88e6,
+                analysis_bandwidth=20e6,
+                ssb_frequency_offset=0,
+            ),
+        ),
+        source=SOURCE.replace(signal_trigger='cellular_5g_pss_sync'),
+        analysis=sa.specs.Cellular5GNRAnalysis(
+            iq_waveform=sa.specs.IQWaveform(),
+            cellular_5g_pss_sync=sa.specs.Cellular5GNRSSBSyncSettings(),
+        ),
+    )
+)
 
 
 def delayed_options(**kws: Any) -> compute.EvaluationOptions:
@@ -179,11 +194,10 @@ def test_select_analysis_must_return_the_group_type_of_the_sweep(stages, returne
 def test_the_trigger_is_resolved_before_select_analysis_narrows(monkeypatch):
     """a hook that drops the trigger measurement leaves the trigger of the source in
     place for the alignment stage"""
-    sweep = preset_sweep(
-        'single_tone', (PSS_CAPTURE,), analysis=IQ_AND_PSS, source=PSS_SOURCE
-    )
+    sweep = PSS_SWEEP
+    (capture,) = sweep.captures
     raw = acquire_corrected(
-        'single_tone', PSS_CAPTURE, source=PSS_SOURCE, analysis=IQ_AND_PSS
+        type(sweep).controller, capture, source=sweep.source, analysis=sweep.analysis
     ).raw
     monkeypatch.setattr(sa.Trigger, '__call__', zero_lags)
 
@@ -205,7 +219,7 @@ def test_the_trigger_is_resolved_before_select_analysis_narrows(monkeypatch):
     (trigger,) = triggers
     assert isinstance(trigger, sa.Trigger)
     assert trigger.info.name == 'cellular_5g_pss_sync'
-    assert trigger.meas_spec == IQ_AND_PSS.cellular_5g_pss_sync
+    assert trigger.meas_spec == sweep.analysis.cellular_5g_pss_sync
 
 
 # %% get_trigger_from_spec

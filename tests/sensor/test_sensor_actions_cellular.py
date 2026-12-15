@@ -405,6 +405,75 @@ def test_check_sample_rates_accepts_the_captures_of_a_valid_spec():
     assert cellular.check_sample_rates(make_cellular_sweep()) is None
 
 
+# %% check_ssb_cases
+#
+# 3GPP TS 38.213 §4.1 defines case A at a 15 kHz subcarrier spacing and cases B and C
+# at 30 kHz, so a 30 kHz sweep has no case for 'a', and 'auto' selects neither 'b'
+# nor 'c'
+
+PSS_SOURCES = {
+    'string': SOURCE.replace(signal_trigger=PSS_TRIGGER),
+    'struct': SOURCE.replace(
+        signal_trigger=ss.specs.BuiltinTriggers(
+            cellular_5g_pss_sync=sa.specs.Cellular5GNPSSSync(subcarrier_spacing=SCS)
+        )
+    ),
+}
+
+
+@pytest.mark.parametrize('case', ['b', 'c'])
+@pytest.mark.parametrize('field', ['cellular_5g_pss_correlation', PSS_TRIGGER])
+def test_ssb_case_at_30_khz_is_accepted(field, case):
+    capture = make_cellular_capture(duration=FRAME, ssb_case=case)
+    spec = one_block_sweep(field, captures=(capture,))
+    assert cellular.build_cellular_sweep(spec).captures == (capture,)
+
+
+@pytest.mark.parametrize('case', ['auto', 'a'])
+@pytest.mark.parametrize('field', ['cellular_5g_pss_correlation', PSS_TRIGGER])
+def test_ssb_case_of_another_spacing_is_rejected_at_the_capture(field, case):
+    captures = (
+        make_cellular_capture(duration=FRAME),
+        make_cellular_capture(duration=FRAME, ssb_case=case),
+    )
+    with pytest.raises(msgspec.ValidationError) as info:
+        one_block_sweep(field, captures=captures)
+    message = str(info.value)
+    assert message.startswith('$.ssb_case: ')
+    assert "('b', 'c')" in message
+    assert message.endswith('at $.captures[1]')
+
+
+def test_looped_ssb_case_is_rejected_at_the_loop_point():
+    loop = ss.specs.List(field='ssb_case', values=('c', 'a'))
+    with pytest.raises(msgspec.ValidationError) as info:
+        one_block_sweep(PSS_TRIGGER, loops=(loop,))
+    message = str(info.value)
+    assert message.startswith('$.ssb_case: ')
+    assert message.endswith("at $.loops: {'ssb_case': 'a'} on $.captures[0]")
+
+
+@pytest.mark.parametrize('trigger', list(PSS_SOURCES))
+def test_ssb_case_is_checked_for_a_pss_trigger(trigger):
+    blocks = {
+        'string': sa.specs.Cellular5GNRAnalysis(
+            cellular_5g_pss_sync=BLOCKS[PSS_TRIGGER]
+        ),
+        'struct': sa.specs.Cellular5GNRAnalysis(iq_waveform=BLOCKS['iq_waveform']),
+    }
+    captures = (make_cellular_capture(duration=FRAME, ssb_case='auto'),)
+    with pytest.raises(msgspec.ValidationError, match=r'^\$\.ssb_case: '):
+        make_cellular_sweep(
+            captures=captures, analysis=blocks[trigger], source=PSS_SOURCES[trigger]
+        )
+
+
+def test_ssb_case_is_not_checked_without_a_sync_measurement():
+    capture = make_cellular_capture(ssb_case='auto')
+    spec = one_block_sweep('spectrogram', captures=(capture,))
+    assert cellular.build_cellular_sweep(spec).captures == (capture,)
+
+
 # %% runner protocol
 
 

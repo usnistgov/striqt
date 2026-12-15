@@ -128,8 +128,8 @@ air7101b = bind_sensor(
     Schema(
         source=sources.deepwave.Air7101BSourceSpec,
         init_like=sources.deepwave.Air7101BSourceSpec,
-        capture=specs.CellCapture,
-        arm_like=specs.CellCapture,
+        capture=specs.SoapyCapture,
+        arm_like=specs.SoapyCapture,
         peripherals=specs.NoPeripherals,
     ),
 )
@@ -143,7 +143,12 @@ air7101b_calibration = bind_sensor(
 air7101b_cellular = bind_sensor(
     'air7101b_cellular',
     air7101b.sensor,
-    dataclasses.replace(air7101b.schema, action=specs.Cellular5GNRSweep),
+    dataclasses.replace(
+        air7101b.schema,
+        capture=specs.CellCapture,
+        arm_like=specs.CellCapture,
+        action=specs.Cellular5GNRSweep,
+    ),
 )
 
 air7201b = bind_sensor(
@@ -152,8 +157,8 @@ air7201b = bind_sensor(
     Schema(
         source=sources.deepwave.Air7201BSourceSpec,
         init_like=sources.deepwave.Air7201BSourceSpec,
-        capture=specs.CellCapture,
-        arm_like=specs.CellCapture,
+        capture=specs.SoapyCapture,
+        arm_like=specs.SoapyCapture,
         peripherals=specs.NoPeripherals,
     ),
 )
@@ -167,7 +172,12 @@ air7201b_calibration = bind_sensor(
 air7201b_cellular = bind_sensor(
     'air7201b_cellular',
     air7201b.sensor,
-    dataclasses.replace(air7201b.schema, action=specs.Cellular5GNRSweep),
+    dataclasses.replace(
+        air7201b.schema,
+        capture=specs.CellCapture,
+        arm_like=specs.CellCapture,
+        action=specs.Cellular5GNRSweep,
+    ),
 )
 
 air8201b = bind_sensor(
@@ -176,8 +186,8 @@ air8201b = bind_sensor(
     Schema(
         source=sources.deepwave.Air8201BSourceSpec,
         init_like=sources.deepwave.Air8201BSourceSpec,
-        capture=specs.CellCapture,
-        arm_like=specs.CellCapture,
+        capture=specs.SoapyCapture,
+        arm_like=specs.SoapyCapture,
         peripherals=specs.NoPeripherals,
     ),
 )
@@ -191,5 +201,10 @@ air8201b_calibration = bind_sensor(
 air8201b_cellular = bind_sensor(
     'air8201b_cellular',
     air8201b.sensor,
-    dataclasses.replace(air8201b.schema, action=specs.Cellular5GNRSweep),
+    dataclasses.replace(
+        air8201b.schema,
+        capture=specs.CellCapture,
+        arm_like=specs.CellCapture,
+        action=specs.Cellular5GNRSweep,
+    ),
 )

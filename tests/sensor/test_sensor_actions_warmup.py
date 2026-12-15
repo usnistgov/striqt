@@ -12,6 +12,8 @@ from sweep_strategies import (
     QuickAnalyses,
     as_sweep,
     make_calibration_sweep,
+    make_cellular_capture,
+    make_cellular_sweep,
     quick_binding,
 )
 from synthetic_sources import (
@@ -22,10 +24,14 @@ from synthetic_sources import (
     scale_only,
 )
 
+import striqt.analysis as sa
 import striqt.sensor as ss
 from striqt.sensor.lib.actions import SweepRunner, registry, warmup
 
 WARMUP_ENABLED = ss.specs.SweepOptions(skip_warmup=False)
+PSS_SYNC = sa.specs.Cellular5GNRAnalysis(
+    cellular_5g_pss_sync=sa.specs.Cellular5GNRSSBSyncSettings()
+)
 
 
 # %% derive_warmup_sweep
@@ -63,26 +69,19 @@ def test_warmup_sweep_flattens_to_count_captures(count):
 def test_warmup_sweep_preserves_analysis_and_trigger_and_nulls_the_sink_path():
     """the analysis and the trigger of the source are copied. The sink is copied with
     `path` set to None."""
-    source = CUPY_SOURCE.replace(signal_trigger='cellular_5g_pss_sync')
     sink = ss.specs.ZarrSink(path='somewhere.zarr')
-    analysis = ss.specs.BundledAnalysis.from_dict({
-        **ANALYSIS.to_dict(),
-        # shared_spectrum selects SSB case C. A capture with no center_frequency
-        # cannot otherwise resolve the case at 30 kHz
-        'cellular_5g_pss_sync': {
-            'subcarrier_spacing': 30e3,
-            'sample_rate': 7.68e6,
-            'discovery_periodicity': 0.02,
-            'shared_spectrum': True,
-        },
-    })
-    # the correlator needs whole 10 ms frames
-    capture = scale_only(duration=10e-3)
-    sweep = preset_sweep(
-        'single_tone', (capture,), analysis=analysis, source=source, sink=sink
+    sweep = as_sweep(
+        make_cellular_sweep(
+            # the correlator needs whole 10 ms frames
+            captures=(make_cellular_capture(duration=10e-3),),
+            analysis=PSS_SYNC,
+            source=CUPY_SOURCE.replace(signal_trigger='cellular_5g_pss_sync'),
+            sink=sink,
+        )
     )
     warm = warmup.derive_warmup_sweep(sweep)
-    assert warm.analysis == analysis
+    assert warm.analysis == sweep.analysis
+    assert warm.analysis.cellular_5g_pss_sync is not None
     assert warm.sink == sink.replace(path=None)
     assert warm.source.signal_trigger == 'cellular_5g_pss_sync'
     assert warm.source.master_clock_rate == SOURCE.master_clock_rate
@@ -114,8 +113,7 @@ def test_one_warmup_binding_per_origin():
 
 def test_warmup_binding_and_sweep_keep_the_analysis_group(isolated_bindings):
     """the warmup binding has the analysis group of the origin, and the copied
-    analysis decodes against the same fields. `derive_warmup_sweep` requires a
-    registered origin."""
+    analysis decodes against the same fields."""
     assert warmup.warmup_binding(quick_binding()).schema.analysis is QuickAnalyses
 
     origin = ss.bindings.single_tone
@@ -157,6 +155,26 @@ def test_warmup_sweep_derives_from_a_gpu_sweep():
     warm = warmup.warmup_sweep_for(spec)
     assert isinstance(warm, ss.specs.Sweep)
     assert warm.analysis == spec.analysis
+
+
+def test_warmup_sweep_derives_from_a_cellular_sweep():
+    """the `Sweep` built from a `Cellular5GNRSweep` is registered under the name of
+    the action class. The PSS sync measurement of the warmup validates against the
+    `CellularContext` of the `NoSource`."""
+    spec = make_cellular_sweep(
+        captures=(make_cellular_capture(duration=10e-3),),
+        analysis=PSS_SYNC,
+        source=CUPY_SOURCE,
+        options=WARMUP_ENABLED,
+    )
+    sweep = as_sweep(spec)
+    warm = warmup.warmup_sweep_for(sweep)
+    assert isinstance(warm, ss.specs.Sweep)
+    assert warm.analysis == sweep.analysis
+    (capture,) = warm.captures
+    context = warm.source.radio_context(capture)
+    assert context == sweep.source.radio_context(sweep.captures[0])
+    assert isinstance(context, sa.specs.CellularContext)
 
 
 def test_a_warmup_has_no_warmup():

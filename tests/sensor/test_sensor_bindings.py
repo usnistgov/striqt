@@ -219,9 +219,18 @@ class TestCellularBinding:
         cellular = getattr(ss.bindings, f'{name}_cellular')
         assert cellular.sensor.source_cls is origin.sensor.source_cls
         assert cellular.schema == dataclasses.replace(
-            origin.schema, action=ss.specs.Cellular5GNRSweep
+            origin.schema,
+            capture=ss.specs.CellCapture,
+            arm_like=ss.specs.CellCapture,
+            action=ss.specs.Cellular5GNRSweep,
         )
-        assert cellular.schema.capture is ss.specs.CellCapture
+
+    @pytest.mark.parametrize('name', ['air7101b', 'air7201b', 'air8201b'])
+    @pytest.mark.parametrize('suffix', ['', '_calibration'])
+    def test_only_the_cellular_binding_has_a_cell_capture(self, name, suffix):
+        schema = getattr(ss.bindings, name + suffix).schema
+        assert schema.capture is ss.specs.SoapyCapture
+        assert schema.arm_like is ss.specs.SoapyCapture
 
 
 class TestCheckSchema:

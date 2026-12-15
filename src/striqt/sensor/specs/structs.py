@@ -235,14 +235,20 @@ class Source(SpecBase, frozen=True, kw_only=True):
     def radio_context(self, capture: SensorCapture) -> RadioContext:
         """return the radio context of an acquisition of `capture` from this source.
 
-        The base implementation sets `trigger_strobe` of the context to the
-        `trigger_strobe` of this source, with None in place of 0, and leaves
-        `center_frequency` at None.
+        The `trigger_strobe` of the context is the `trigger_strobe` of this source,
+        with None in place of 0.
 
         Args:
             capture: an expanded capture of a sweep with this source as `source`
+
+        Returns:
+            the `cellular_context` of `capture` when `capture` is a `CellCapture`,
+            otherwise a `RadioContext` with a `center_frequency` of None
         """
-        return RadioContext(trigger_strobe=self.trigger_strobe or None)
+        trigger_strobe = self.trigger_strobe or None
+        if isinstance(capture, CellCapture):
+            return cellular_context(capture, trigger_strobe)
+        return RadioContext(trigger_strobe=trigger_strobe)
 
     def __init_subclass__(cls, **kwargs: Any) -> None:
         super().__init_subclass__(**kwargs)
@@ -301,14 +307,8 @@ class SoapySource(Source, frozen=True, kw_only=True):
 
         Args:
             capture: an expanded capture of a sweep with this source as `source`
-
-        Returns:
-            a `CellularContext` with the 6 channel fields of `capture` when `capture`
-            is a `CellCapture`, otherwise a `RadioContext`
         """
         context = super().radio_context(capture)
-        if isinstance(capture, CellCapture):
-            return cellular_context(capture, context.trigger_strobe)
         if isinstance(capture, SoapyCapture):
             return context.replace(center_frequency=capture.center_frequency)
         return context

@@ -81,20 +81,12 @@ class ToneCellCapture(ss.specs.CellCapture, frozen=True, kw_only=True):
     snr: Optional[ss.specs.types.SNR] = None
 
 
-class ToneCellSource(ss.specs.FunctionSource, frozen=True, kw_only=True):
-    def radio_context(self, capture: ss.specs.SensorCapture) -> sa.specs.RadioContext:
-        context = super().radio_context(capture)
-        if isinstance(capture, ss.specs.CellCapture):
-            return ss.specs.structs.cellular_context(capture, context.trigger_strobe)
-        return context
-
-
 TONE_CELL = ss.bindings.bind_sensor(
     'tone_cell',
     ss.bindings.Sensor(source_cls=ss.sources.SingleToneSource),
     ss.bindings.Schema(
-        source=ToneCellSource,
-        init_like=ToneCellSource,
+        source=ss.specs.FunctionSource,
+        init_like=ss.specs.FunctionSource,
         capture=ToneCellCapture,
         arm_like=ToneCellCapture,
         peripherals=ss.specs.NoPeripherals,
@@ -117,7 +109,7 @@ def build_sweep(
     burst: int,
 ) -> Any:
     binding = TONE_CELL
-    source = ToneCellSource(
+    source = ss.specs.FunctionSource(
         master_clock_rate=MASTER_CLOCK_RATE,
         num_rx_ports=2,
         array_backend=backend,

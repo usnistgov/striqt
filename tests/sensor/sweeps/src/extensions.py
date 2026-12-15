@@ -76,14 +76,6 @@ class SitePeripherals(specs.Peripherals, frozen=True, kw_only=True):
     connect_x410: bool = True
 
 
-class SiteCellSourceSpec(specs.FunctionSource, frozen=True, kw_only=True):
-    def radio_context(self, capture):
-        context = super().radio_context(capture)
-        if isinstance(capture, specs.CellCapture):
-            return specs.structs.cellular_context(capture, context.trigger_strobe)
-        return context
-
-
 class SiteToneSource(sources.SingleToneSource):
     def get_id(self):
         return RADIO_ID
@@ -122,12 +114,7 @@ site_single_tone_calibration = bindings.bind_sensor(
 site_cellular = bindings.bind_sensor(
     'site_cellular',
     _site_sensor,
-    dataclasses.replace(
-        _schema(SiteCellCapture),
-        source=SiteCellSourceSpec,
-        init_like=SiteCellSourceSpec,
-        action=specs.Cellular5GNRSweep,
-    ),
+    dataclasses.replace(_schema(SiteCellCapture), action=specs.Cellular5GNRSweep),
 )
 
 

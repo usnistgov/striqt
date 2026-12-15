@@ -75,6 +75,63 @@ def check_frame_slots(spec: specs.Cellular5GNRSweep[Any, Any, Any, Any]) -> None
             )
 
 
+# 3GPP TS 38.213 §4.1: case A has a 15 kHz subcarrier spacing, and cases B and C
+# have a 30 kHz subcarrier spacing
+SSB_CASES: dict[float, tuple[str, ...]] = {15e3: ('a',), 30e3: ('b', 'c')}
+SSB_CASE_MEASUREMENTS = (
+    'cellular_5g_pss_correlation',
+    'cellular_5g_pss_sync',
+    'cellular_5g_sss_correlation',
+    'cellular_5g_sss_sync',
+)
+
+
+def reads_ssb_case(spec: specs.Cellular5GNRSweep[Any, Any, Any, Any]) -> bool:
+    """return whether a PSS or SSS measurement runs for the captures of `spec`.
+
+    The return value is True when `spec.analysis` enables a measurement named in
+    `SSB_CASE_MEASUREMENTS`, or when `spec.source.signal_trigger` selects one.
+    """
+    trigger = spec.source.signal_trigger
+    if isinstance(trigger, str):
+        names = {sa_register.get_signal_trigger_measurement_name(trigger)}
+    elif trigger is None:
+        names = set()
+    else:
+        names = set(trigger.to_dict())
+    names.update(
+        name
+        for name in SSB_CASE_MEASUREMENTS
+        if getattr(spec.analysis, name, None) is not None
+    )
+    return not names.isdisjoint(SSB_CASE_MEASUREMENTS)
+
+
+def check_ssb_cases(spec: specs.Cellular5GNRSweep[Any, Any, Any, Any]) -> None:
+    """raise unless the `ssb_case` of each expanded capture is a case at the spacing.
+
+    The captures are checked only when `reads_ssb_case` is true for `spec`.
+
+    Raises:
+        SpecValidationError: if the `ssb_case` of a capture is not a case in
+            `SSB_CASES` at `spec.subcarrier_spacing`, or is ``'auto'`` when
+            `SSB_CASES` has 2 cases at `spec.subcarrier_spacing`
+    """
+    if not reads_ssb_case(spec):
+        return
+    allowed = SSB_CASES[spec.subcarrier_spacing]
+    for capture, locations in _located_captures(spec):
+        case = capture.ssb_case
+        if case in allowed or (case == 'auto' and len(allowed) == 1):
+            continue
+        raise SpecValidationError(
+            f'Expected one of the SSB cases {allowed!r} at a `subcarrier_spacing` '
+            f'of {spec.subcarrier_spacing!r} Hz, got {case!r}',
+            ('.ssb_case',),
+            locations,
+        )
+
+
 def check_sample_rates(spec: specs.Cellular5GNRSweep[Any, Any, Any, Any]) -> None:
     """raise unless the `sample_rate` of each expanded capture fits its channel.
 
@@ -158,8 +215,8 @@ def build_cellular_sweep(
     Raises:
         TypeError: if the class of `spec` is not bound to a sensor
         SpecValidationError: for a string `signal_trigger` rejected by
-            `check_signal_trigger`, or a capture rejected by `check_sample_rates` or
-            `check_frame_slots`
+            `check_signal_trigger`, or a capture rejected by `check_sample_rates`,
+            `check_frame_slots`, or `check_ssb_cases`
     """
     if type(spec).sweep_cls is None:
         raise TypeError(f'{type(spec).__name__} is not bound to a sensor')
@@ -167,6 +224,7 @@ def build_cellular_sweep(
     check_signal_trigger(spec)
     check_sample_rates(spec)
     check_frame_slots(spec)
+    check_ssb_cases(spec)
     return core.derive_sweep(spec, analysis=cellular_analysis(spec))
 
 
