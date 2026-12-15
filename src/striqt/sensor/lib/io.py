@@ -367,7 +367,7 @@ def _decode_sweep(
         sweep_cls = get_tagged_sweep_type()
 
     if isinstance(sweep_cls, type):
-        spec = sa.specs.helpers.convert_dict(tree, type=sweep_cls)
+        spec = sweep_cls.from_dict(tree)
     else:
         tagged = Annotated[
             sweep_cls, Field(discriminator=specs.structs.SWEEP_TAG_FIELD)

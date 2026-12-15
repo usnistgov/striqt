@@ -407,8 +407,6 @@ def build_dataarray(
             `register.dimension` differs from the registered length
         ValueError: if the values from a coordinate factory cannot be cast to the
             registered dtype, or differ in shape from the dims of the coordinate
-        ValidationError: if a field of `delayed.spec` does not satisfy the
-            annotated type or constraints
     """
 
     template = dataarray_stub(
@@ -419,7 +417,6 @@ def build_dataarray(
     )
 
     data = np.asarray(delayed.result)
-    delayed.spec.validate()
 
     _validate_delayed_ndim(delayed)
     _validate_delayed_dim_sizes(delayed, data.shape)
@@ -643,9 +640,7 @@ def evaluate_by_spec(
     spec_dict: dict[str, dict[str, typing.Any]]
     results: dict[str, DelayedDataArray] | dict[str, Array]
 
-    if isinstance(spec, specs.AnalysisGroup):
-        spec = spec.validate()
-    else:
+    if not isinstance(spec, specs.AnalysisGroup):
         raise TypeError('invalid analysis spec argument')
 
     spec_dict = spec.to_dict()

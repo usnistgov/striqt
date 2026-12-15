@@ -1,6 +1,9 @@
 from __future__ import annotations as __
 
-from pydantic import model_validator
+from collections.abc import Mapping
+from typing import Any
+
+from pydantic import field_validator, model_validator
 from typing_extensions import Self
 
 import striqt.analysis as sa
@@ -31,16 +34,16 @@ class SharedPlotOptions(ss.specs.SharedPlotOptions):
 
 
 class DataOptions(ss.specs.DataOptions):
-    @model_validator(mode='after')
-    def _validate_data_options(self) -> Self:
+    @field_validator('select', mode='before')
+    @classmethod
+    def _evaluate_select(cls, select: Any) -> Any:
         from .util import literal_eval
 
-        select = {
-            k: literal_eval(v) if isinstance(v, str) else v
-            for k, v in self.select.items()
+        if not isinstance(select, Mapping):
+            return select
+        return {
+            k: literal_eval(v) if isinstance(v, str) else v for k, v in select.items()
         }
-        self.__dict__['select'] = sa.specs.helpers.freeze(select)
-        return self
 
 
 class PlotOptions(ss.specs.PlotOptions):

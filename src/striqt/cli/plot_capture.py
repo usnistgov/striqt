@@ -167,7 +167,6 @@ def worker_init(
     from pathlib import Path
     from warnings import filterwarnings
 
-    import striqt.analysis as sa
     import striqt.figures as sf
     import striqt.sensor as ss
 
@@ -199,12 +198,7 @@ def worker_init(
         plotter_options = opts.plotter.replace(
             filename_fmt=f'{p.stem} {name}={{{name}}}{p.suffix}'
         )
-        opts_dict = {
-            'data': opts.data,
-            'variables': sa.specs.helpers.unfreeze(opts.variables),
-            'plotter': plotter_options,
-        }
-        opts = opts.from_dict(sa.specs.helpers.freeze(opts_dict, 10))
+        opts = opts.replace(plotter=plotter_options)
 
     global worker_ctx
     worker_ctx = WorkerData(data=dataset, plotter=plotter, opts=opts)
