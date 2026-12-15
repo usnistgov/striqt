@@ -288,7 +288,7 @@ Four registry features matter when reading a measurement module.
 - **Radio context (`specs.RadioContext`, `radio_context=`).** `RadioContext` is a
   struct with 2 optional fields, `center_frequency` and `trigger_strobe`, where None
   states that the setting is not known. A registered function takes the context only
-  when its registration sets `radio_context=True`:
+  when its registration sets `radio_context`:
   - `register.coordinates(..., radio_context=True)`: the factory is called as
     `func(capture, spec, radio)`.
   - `register.measurement(..., radio_context=True)`: the function is called as
@@ -302,10 +302,17 @@ Four registry features matter when reading a measurement module.
   `dataarrays.measurement_coords`, `dataarrays.measurement_shape`,
   `register.validate_group`, and the 2 methods of `Trigger` take the context and
   pass it only to a function registered with the flag. The sensor builds the context
-  from the source spec and the capture (see "Sweep execution" in `sensor.md`). The
-  3 SSB coordinates, the SSB validator, and the PSS and SSS correlation and sync
-  measurements register with the flag, and `center_frequency` selects the candidate
-  count of the SSB case in `sync_params`. A function cached with
+  from the source spec and the capture (see "Sweep execution" in `sensor.md`).
+  `register.measurement` also accepts a `RadioContext` subclass as `radio_context`,
+  and `register.as_radio_context(radio, context_type)` converts the context given to
+  the wrapper, to `validate_group`, or to the coordinate evaluation into that type:
+  None becomes an instance with every default, and another context type keeps the
+  fields that both types have. `specs.CellularContext` adds the 6 parameters of a 5G
+  NR channel (`ssb_frequency_offset`, `ssb_case`, `guard_bandwidth_lower`,
+  `guard_bandwidth_upper`, `frame_slots`, `special_symbols`), which are not fields
+  of the measurement specs. The PSS and SSS correlation and sync measurements, the
+  SSB spectrogram, the cyclic autocorrelation, and the resource-grid histogram
+  register with `radio_context=specs.CellularContext`. A function cached with
   `lru_cache_on_converted` takes the context as a positional argument, which the
   cache hashes. Every function of `(capture, spec)` receives the `specs.Capture`
   projection of the capture, which has the fields `duration`, `sample_rate`, and
