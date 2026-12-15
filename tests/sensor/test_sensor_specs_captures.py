@@ -6,7 +6,13 @@ from typing import Union
 
 import pytest
 from hypothesis import given
-from sweep_strategies import make_capture, ports_and_lo
+from sweep_strategies import (
+    SweepCls,
+    make_capture,
+    make_capture_kws,
+    make_sweep_kws,
+    ports_and_lo,
+)
 
 import striqt.sensor as ss
 
@@ -66,6 +72,37 @@ def test_split_distributes_an_unmarked_union_field_by_length():
     )
     assert not ss.specs.types.is_per_port(_LabeledCapture.__annotations__['label'])
     assert [c.label for c in C.split_capture_ports(capture)] == ['omni', 'panel']
+
+
+# %% validate_ports
+
+SOAPY_KWS = {'center_frequency': 1e9, 'duration': 1e-3, 'sample_rate': 1e6}
+
+
+@pytest.mark.parametrize(
+    ('kws', 'path'),
+    [
+        ({'port': (0, 0), 'gain': 0.0}, ('.port',)),
+        ({'port': (0, 1), 'gain': (1.0,)}, ('.gain',)),
+        ({'port': 0, 'gain': (1.0, 2.0)}, ('.gain',)),
+        (
+            {'port': (0, 1), 'gain': 0.0, 'external_lo_frequency': (1e9,)},
+            ('.external_lo_frequency',),
+        ),
+    ],
+    ids=['repeated_port', 'short_gain', 'gain_tuple_on_one_port', 'short_lo'],
+)
+def test_a_per_port_failure_is_located_at_the_field(construct, kws, path):
+    with pytest.raises(ss.specs.ValidationError) as info:
+        construct(ss.specs.SoapyCapture, **SOAPY_KWS, **kws)
+    assert info.value.path == path
+
+
+def test_a_per_port_failure_in_a_sweep_is_located_at_the_capture_field():
+    bad = make_capture_kws(port=(0, 1), external_lo_frequency=(1e9,))
+    with pytest.raises(ss.specs.ValidationError) as info:
+        SweepCls.from_dict(make_sweep_kws(captures=[make_capture_kws(), bad]))
+    assert info.value.path == ('.captures', '[1]', '.external_lo_frequency')
 
 
 # %% ensure_tuple
