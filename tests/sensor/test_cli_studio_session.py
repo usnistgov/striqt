@@ -43,14 +43,14 @@ def test_select_displayed_passes_an_unknown_selection_through():
 def test_select_first_picks_the_first_entry_and_loop_value():
     state = preview_session(looped_sweep())
     assert state.selected_capture == 0
-    assert state.selected_loops == {('capture', 'snr'): SNR_LOOP.values[0]}
+    assert state.selected_loops == {'snr': SNR_LOOP.values[0]}
 
 
 def test_selected_captures_follows_the_selection_at_the_next_item():
     sweep = looped_sweep()
     state = preview_session(sweep)
     (first,) = sequencing.select_plan(
-        sweep, None, capture=0, loops={('capture', 'snr'): SNR_LOOP.values[0]}
+        sweep, None, capture=0, loops={'snr': SNR_LOOP.values[0]}
     )
     items = session.selected_captures(state)
 
@@ -100,7 +100,7 @@ def test_selected_captures_waits_while_not_running():
 def test_selected_captures_waits_through_an_empty_selection():
     sweep = looped_sweep()
     state = preview_session(sweep)
-    state.selected_loops = {('capture', 'snr'): 5}
+    state.selected_loops = {'snr': 5}
     state.stop = HookedStop(threading.Event.set)
     assert list(session.selected_captures(state)) == []
     assert state.stop.waits == 1
@@ -113,7 +113,7 @@ def test_apply_capture_selection_clamps_indexes_to_the_choices():
     state = preview_session(looped_sweep())
     session.apply_capture_selection(state, {'capture': 99, 'loops': [-3]})
     assert state.selected_capture == len(TONE_OFFSETS) - 1
-    assert state.selected_loops == {('capture', 'snr'): SNR_LOOP.values[0]}
+    assert state.selected_loops == {'snr': SNR_LOOP.values[0]}
 
 
 # %% operator prompts

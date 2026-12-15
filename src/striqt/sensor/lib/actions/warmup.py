@@ -77,7 +77,7 @@ def derive_warmup_sweep(
     ports: list[Any] = [c.port for c in sweep_spec.captures]
     max_rx_ports = 0
     for loop in sweep_spec.loops:
-        if loop.isin == 'capture' and loop.field == 'port':
+        if loop.field == 'port':
             ports.extend(loop.get_points())
     for port in ports:
         if port is None:

@@ -383,8 +383,8 @@ def is_reusable(
 
     Reuse requires the same radio sample rate and LO offset from `design_resampler`
     at `mcr`, an `analysis_bandwidth` that is finite for both or infinite for both,
-    and equality on every other field except `sample_rate`, `host_resample`,
-    `backend_sample_rate`, and `adjust_analysis`. A None capture is never reusable.
+    and equality on every other field except `sample_rate`, `host_resample`, and
+    `backend_sample_rate`. A None capture is never reusable.
     """
 
     if c1 is None or c2 is None:
@@ -401,11 +401,7 @@ def is_reusable(
     if isfinite(c1.analysis_bandwidth) != isfinite(c2.analysis_bandwidth):
         return False
 
-    downstream_kws = {
-        'host_resample': False,
-        'backend_sample_rate': None,
-        'adjust_analysis': specs.frozendict(),
-    }
+    downstream_kws = {'host_resample': False, 'backend_sample_rate': None}
 
     c1_compare = c1.replace(**downstream_kws)
     c2_compare = c2.replace(

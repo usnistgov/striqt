@@ -913,9 +913,7 @@ class Controller(Generic[SS, SP, SC, SA, PS, PC]):
                 analysis = None
                 signal_trigger = None
             else:
-                analysis = specs.sequencing.bind_analysis(
-                    self._config.analysis, self.capture_spec
-                )
+                analysis = self._config.analysis
                 signal_trigger = compute.get_trigger_from_spec(
                     self.source_spec, analysis
                 )

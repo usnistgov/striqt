@@ -169,8 +169,8 @@ class StudioSession:
     """the variable on display"""
     selected_capture: Optional[int] = None
     """the index into ``sweep.captures`` to acquire, or None for every entry"""
-    selected_loops: dict[tuple[str, str], Any] = dataclasses.field(default_factory=dict)
-    """the loop values to acquire, keyed by ``(isin, field)``, with every value kept
+    selected_loops: dict[str, Any] = dataclasses.field(default_factory=dict)
+    """the loop values to acquire, keyed by field name, with every value kept
     for a loop absent from the mapping"""
     preview_enabled: bool = True
     """True while the preview acquires; False pauses before the next capture"""
@@ -276,7 +276,7 @@ def select_first(session: StudioSession) -> None:
     choices = session.open.choices
     session.selected_capture = 0 if choices.captures else None
     session.selected_loops = {
-        (loop.isin, loop.field): loop.values[0] for loop in choices.loops if loop.values
+        loop.field: loop.values[0] for loop in choices.loops if loop.values
     }
 
 
@@ -300,11 +300,11 @@ def apply_capture_selection(session: StudioSession, msg: dict[str, Any]) -> None
         session.selected_capture = None
     else:
         session.selected_capture = min(max(int(capture), 0), len(choices.captures) - 1)
-    selected: dict[tuple[str, str], Any] = {}
+    selected: dict[str, Any] = {}
     indexes = msg.get('loops') or []
     for loop, index in zip(choices.loops, indexes):
         if index is not None and loop.values:
-            selected[loop.isin, loop.field] = loop.values[
+            selected[loop.field] = loop.values[
                 min(max(int(index), 0), len(loop.values) - 1)
             ]
     session.selected_loops = selected

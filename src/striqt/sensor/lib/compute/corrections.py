@@ -371,7 +371,9 @@ def _trigger_shifts(pp: Preprocessor) -> Array:
     return pp.shifts
 
 
-@sa.specs.helpers.lru_cache_on_converted(specs.SensorCapture, maxsize=30000)
+# `lru_cache` keys on the capture without conversion to `SensorCapture`, because
+# `setup.radio_context` reads fields of the capture subclass
+@sa.util.lru_cache(maxsize=30000)
 def get_correction_overlaps(
     capture: specs.SensorCapture,
     setup: specs.Source,

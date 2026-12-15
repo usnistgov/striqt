@@ -221,22 +221,21 @@ class TestCellularBinding:
         assert cellular.schema == dataclasses.replace(
             origin.schema, action=ss.specs.Cellular5GNRSweep
         )
+        assert cellular.schema.capture is ss.specs.CellCapture
 
 
 class TestCheckSchema:
-    def test_cellular_action_needs_a_center_frequency_field(self, isolated_bindings):
-        """`cell_channels` is matched against `center_frequency`, and
-        `SingleToneCapture` has no such field"""
-        assert 'center_frequency' not in TONE.schema.capture.__struct_fields__
-        with pytest.raises(TypeError, match='center_frequency'):
-            ss.bindings.bind_sensor(
-                'probe',
-                tone_sensor(),
-                tone_schema(action=ss.specs.Cellular5GNRSweep),
-                register=False,
-            )
+    @pytest.mark.parametrize(
+        'capture_cls', [ss.specs.SingleToneCapture, ss.specs.SoapyCapture]
+    )
+    def test_cellular_action_needs_a_cell_capture(self, isolated_bindings, capture_cls):
+        schema = dataclasses.replace(
+            tone_schema(action=ss.specs.Cellular5GNRSweep), capture=capture_cls
+        )
+        with pytest.raises(TypeError, match='CellCapture'):
+            ss.bindings.bind_sensor('probe', tone_sensor(), schema, register=False)
 
-    def test_cellular_action_accepts_a_capture_with_center_frequency(self):
+    def test_cellular_action_accepts_a_cell_capture(self):
         assert ss.specs.Cellular5GNRSweep.check_schema(CELLULAR.schema) is None
 
     def test_calibration_action_needs_channel_power_time_series(self):

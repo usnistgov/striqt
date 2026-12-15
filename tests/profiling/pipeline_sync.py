@@ -51,7 +51,7 @@ import logging
 import statistics
 import sys
 import time
-from typing import Any, Literal, cast
+from typing import Any, Literal, Optional, cast
 
 import numpy as np
 from profiling_tools import (
@@ -74,11 +74,38 @@ TONE_OFFSET_STEP = 7e6
 
 
 # %% The sweep
+class ToneCellCapture(ss.specs.CellCapture, frozen=True, kw_only=True):
+    """a `CellCapture` with the tone fields read by `SingleToneSource`."""
+
+    frequency_offset: ss.specs.types.FrequencyOffset = 0
+    snr: Optional[ss.specs.types.SNR] = None
+
+
+class ToneCellSource(ss.specs.FunctionSource, frozen=True, kw_only=True):
+    def radio_context(self, capture: ss.specs.SensorCapture) -> sa.specs.RadioContext:
+        context = super().radio_context(capture)
+        if isinstance(capture, ss.specs.CellCapture):
+            return ss.specs.structs.cellular_context(capture, context.trigger_strobe)
+        return context
+
+
+TONE_CELL = ss.bindings.bind_sensor(
+    'tone_cell',
+    ss.bindings.Sensor(source_cls=ss.sources.SingleToneSource),
+    ss.bindings.Schema(
+        source=ToneCellSource,
+        init_like=ToneCellSource,
+        capture=ToneCellCapture,
+        arm_like=ToneCellCapture,
+        peripherals=ss.specs.NoPeripherals,
+    ),
+    module=__name__,
+)
+
+
 def capture_fields(duration: float) -> dict[str, Any]:
-    """return the fields of the ADA capture that a `SingleToneCapture` accepts."""
-    fields = {k: v for k, v in CAPTURE.items() if k not in ('center_frequency', 'gain')}
-    fields['duration'] = duration
-    return fields
+    """return the fields of the ADA capture, with `duration` replaced."""
+    return {**CAPTURE, 'duration': duration}
 
 
 def build_sweep(
@@ -89,8 +116,8 @@ def build_sweep(
     buffers: int,
     burst: int,
 ) -> Any:
-    binding = ss.bindings.single_tone
-    source = ss.specs.FunctionSource(
+    binding = TONE_CELL
+    source = ToneCellSource(
         master_clock_rate=MASTER_CLOCK_RATE,
         num_rx_ports=2,
         array_backend=backend,

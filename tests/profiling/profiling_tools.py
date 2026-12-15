@@ -41,6 +41,16 @@ from striqt.waveform.lib import tuning
 cp: Any = None
 """the cupy module after `select_backend('cupy')`, None on numpy"""
 
+# the `CellCapture` fields of fragments/captures/denver-3750.yaml
+CELL_FIELDS = {
+    'ssb_frequency_offset': -40.08e6,
+    'ssb_case': 'c',
+    'guard_bandwidth_lower': 875e3,
+    'guard_bandwidth_upper': 575e3,
+    'frame_slots': 'dddsuudddddddsuudddd',
+    'special_symbols': 'ddddddfffffffu',
+}
+
 # fragments/captures/denver-3750.yaml
 CAPTURE = {
     'center_frequency': 3750e6,
@@ -49,12 +59,7 @@ CAPTURE = {
     'port': (0, 1),
     'gain': -10,
     'duration': 0.1,
-    'adjust_analysis': {
-        'frequency_offset': -40.08e6,
-        'guard_bandwidths': (875e3, 575e3),
-        'frame_slots': 'dddsuudddddddsuudddd',
-        'special_symbols': 'ddddddfffffffu',
-    },
+    **CELL_FIELDS,
 }
 
 # fragments/analysis/cellular.yaml, with the YAML anchors expanded
@@ -81,27 +86,20 @@ ANALYSIS = {
         'average_slots': False,
         'cyclic_prefix': 'normal',
         'lo_bandstop': _SPECTROGRAM['lo_bandstop'],
-        'frame_slots': 'dddsuudddddddsuudddd',
-        'special_symbols': 'ddddddfffffffu',
-        'guard_bandwidths': (875e3, 875e3),
     },
     'cellular_5g_pss_correlation': {
         'subcarrier_spacing': _SCS,
         'delay': 0,
         'discovery_periodicity': 20e-3,
-        'frequency_offset': 0,
-        'symbol_indexes': 'c',
     },
     'cellular_5g_pss_sync': {
         'subcarrier_spacing': _SCS,
         'delay': 0,
-        'symbol_indexes': 'c',
         'discovery_periodicity': 20e-3,
         'per_port': True,
         'max_beams': 4,
     },
     'cellular_5g_ssb_spectrogram': {
-        'frequency_offset': 0,
         'subcarrier_spacing': _SCS,
         'lo_bandstop': _SPECTROGRAM['lo_bandstop'],
         'window': _SPECTROGRAM['window'],
@@ -117,7 +115,6 @@ ANALYSIS = {
     ),
     'cellular_cyclic_autocorrelation': {
         'subcarrier_spacings': (_SCS,),
-        'frame_slots': 'dddsuudddddddsuudddd',
         'frame_range': (0, 1),
     },
     'cyclic_channel_power': {
@@ -335,12 +332,14 @@ def attach_stage_times_collector() -> StageTimesCollector:
 # %% ADA specs and the input buffer
 @dataclasses.dataclass(frozen=True)
 class Setup:
-    capture: ss.specs.SoapyCapture
+    capture: ss.specs.CellCapture
     """the ADA 3750 MHz capture, with `duration` from the command line"""
     source: ss.specs.Source
     """the air7201b source spec, with `signal_trigger` and `array_backend` set"""
     analysis: sa.specs.AnalysisGroup
-    """the cellular analysis after `adjust_analysis` of the capture"""
+    """the cellular analysis"""
+    radio: sa.specs.RadioContext
+    """the radio context of `capture` from `source`"""
     trigger: sa.Trigger | None
     """the trigger that `attach_corrections` installs, or None"""
 
@@ -362,9 +361,8 @@ def build_setup(duration: float, backend: str, trigger: bool) -> Setup:
         array_backend=backend,
     )
     analysis = ss.specs.BundledAnalysis.from_dict(ANALYSIS)
-    analysis = ss.specs.sequencing.adjust_analysis(analysis, capture.adjust_analysis)
     trig = ss.lib.compute.get_trigger_from_spec(source, analysis)
-    return Setup(capture, source, analysis, trig)
+    return Setup(capture, source, analysis, source.radio_context(capture), trig)
 
 
 def source_sample_count(setup: Setup) -> int:

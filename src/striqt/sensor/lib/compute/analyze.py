@@ -102,14 +102,13 @@ def analyze(
 ) -> dict[str, sa.dataarrays.DelayedDataArray] | xr.Dataset | datasets.DelayedDataset:
     """run the analysis of ``options.sweep_spec`` on `iq`.
 
-    The adjusted analysis is ``options.sweep_spec.analysis`` adjusted by
-    ``iq.capture.adjust_analysis``. `analyze` passes the radio context
+    `analyze` passes the radio context
     ``iq.source_spec.radio_context(iq.capture)`` to each measurement.
     ``iq.source_spec.signal_trigger`` selects the signal trigger. A measurement name in `signal_trigger` selects the spec of that
-    measurement in the adjusted analysis, and an analysis group in `signal_trigger`
-    selects the 1 measurement spec in that group. When set,
-    ``options.select_analysis`` receives the capture and the adjusted analysis and
-    returns the analysis to evaluate. The signal trigger aligns the input of each
+    measurement in ``options.sweep_spec.analysis``, and an analysis group in
+    `signal_trigger` selects the 1 measurement spec in that group. When set,
+    ``options.select_analysis`` receives the capture and
+    ``options.sweep_spec.analysis`` and returns the analysis to evaluate. The signal trigger aligns the input of each
     measurement for which `MeasurementHooks.prefer_aligned` is True, whether or not
     the returned analysis enables the trigger measurement.
 
@@ -133,10 +132,10 @@ def analyze(
 
     Raises:
         TypeError: if `iq.capture` is not a `SensorCapture`, or if `select_analysis`
-            returns an object that is not an instance of the type of the adjusted
-            analysis
+            returns an object that is not an instance of the type of
+            ``options.sweep_spec.analysis``
         ValueError: if ``iq.source_spec.signal_trigger`` names a measurement that is
-            not enabled in the adjusted analysis, or is an analysis group that does
+            not enabled in ``options.sweep_spec.analysis``, or is an analysis group that does
             not hold exactly 1 measurement spec
     """
 
@@ -145,7 +144,7 @@ def analyze(
     else:
         raise TypeError('iq.capture must be a SensorCapture')
 
-    analysis = specs.sequencing.bind_analysis(options.sweep_spec.analysis, capture)
+    analysis = options.sweep_spec.analysis
 
     trigger = get_trigger_from_spec(iq.source_spec, analysis)
     overwrite_x = not options.sweep_spec.options.reuse_iq

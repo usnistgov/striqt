@@ -310,38 +310,21 @@ function renderStruct(section, ctx) {
     return wrap;
 }
 
-// the rows of a loop variant: `isin` then `field` before the rest in schema order;
-// a `repeat` loop has no field, so neither row is shown
+// the rows of a loop variant: `field` before the rest in schema order; a `repeat`
+// loop has no field, so that row is not shown
 function loopRows(variant, tag) {
     const fields = variant.fields.filter((f) => f.name !== tag);
     if (variant.tag_value === 'repeat') {
-        return fields.filter((f) => f.name !== 'field' && f.name !== 'isin');
+        return fields.filter((f) => f.name !== 'field');
     }
-    const first = ['isin', 'field']
-        .map((name) => fields.find((f) => f.name === name))
-        .filter(Boolean);
+    const first = fields.filter((f) => f.name === 'field');
     return [...first, ...fields.filter((f) => !first.includes(f))];
 }
 
-// the names a loop may step: the editable capture fields other than `port` when
-// `isin` is `capture`, else the parameter names of the enabled measurements
-function loopFieldOptions(isin, ctx) {
+// the names a loop may step: the editable capture fields other than `port`
+function loopFieldOptions(ctx) {
     const sections = ctx.schema ? ctx.schema.sections : [];
     const names = new Set();
-    if (isin === 'analysis') {
-        const analysis = sections.find((s) => s.kind === 'optional_struct_dict');
-        const enabled = analysis ? valueAt(ctx.tree, pointer([analysis.name])) : undefined;
-        for (const measurement of analysis ? analysis.schema.fields : []) {
-            const value = isObject(enabled) ? enabled[measurement.name] : undefined;
-            if (value === undefined || value === null) {
-                continue;
-            }
-            for (const f of measurement.fields) {
-                names.add(f.name);
-            }
-        }
-        return [...names].sort();
-    }
     const captures = sections.find((s) => s.name === 'captures' && s.kind === 'struct_list');
     for (const f of captures ? captures.schema.fields : []) {
         if (f.name !== 'port' && !['opaque', 'dict', 'struct'].includes(f.kind)) {
@@ -351,12 +334,11 @@ function loopFieldOptions(isin, ctx) {
     return [...names];
 }
 
-// the `field` control of a loop: a select over `loopFieldOptions` for the loop's
-// `isin`, with the current name kept as an option when it is not in the list
-function loopFieldControl(item) {
+// the `field` control of a loop: a select over `loopFieldOptions`, with the
+// current name kept as an option when it is not in the list
+function loopFieldControl() {
     return (field, ptr, value, present, ctx) => {
-        const isin = isObject(item) && item.isin !== undefined ? item.isin : 'capture';
-        const options = loopFieldOptions(isin, ctx);
+        const options = loopFieldOptions(ctx);
         const select = el('select', 'text-input');
         select.dataset.pointer = ptr;
         if (!present) {

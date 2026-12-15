@@ -42,10 +42,6 @@ from striqt.sensor.lib.compute import datasets
 OFFSETS = (1e6, 2e6)
 LO_FREQUENCIES = (10e9, 10.5e9)
 LOOPS = (ss.specs.Repeat(count=1), ss.specs.List(field='snr', values=(None,)))
-RESOLUTION_LOOP = ss.specs.List(
-    field='frequency_resolution', isin='analysis', values=(8e3, 16e3)
-)
-WINDOW_LOOP = ss.specs.List(field='window', isin='analysis', values=('hann', 'hamming'))
 
 
 def two_port_captures(**kws):
@@ -190,7 +186,7 @@ def test_from_delayed_leaves_the_signal_trigger_out_of_the_coordinates():
 def test_build_capture_coords_splits_tuple_fields_per_port():
     capture = two_port_captures()[0]
     info = ss.specs.AcquisitionInfo(source_id='beef', sweep_index=3, capture_index=7)
-    coords = datasets.build_capture_coords(capture, info, ())
+    coords = datasets.build_capture_coords(capture, info)
     assert coords['port'].values.tolist() == [0, 1]
     assert coords['external_lo_frequency'].values.tolist() == list(LO_FREQUENCIES)
     assert coords['frequency_offset'].values.tolist() == [OFFSETS[0]] * 2
@@ -205,7 +201,7 @@ def test_build_capture_coords_carries_burst_and_burst_index():
     description of the field. `burst_index` has no `Meta` and no attrs."""
     capture = two_port_captures(burst=3)[0]
     info = ss.specs.AcquisitionInfo(burst_index=2)
-    coords = datasets.build_capture_coords(capture, info, ())
+    coords = datasets.build_capture_coords(capture, info)
     assert coords['burst'].values.tolist() == [3, 3]
     assert coords['burst_index'].values.tolist() == [2, 2]
     (meta,) = ss.specs.types.BurstCount.__metadata__
@@ -213,36 +209,31 @@ def test_build_capture_coords_carries_burst_and_burst_index():
     assert coords['burst_index'].attrs == {}
 
 
-def test_build_capture_coords_adds_an_analysis_loop_coordinate():
-    capture = two_port_captures(adjust_analysis={'frequency_resolution': 16e3})[0]
-    coords = datasets.build_capture_coords(
-        capture, ss.specs.AcquisitionInfo(sweep_index=0), (RESOLUTION_LOOP,)
+def test_build_capture_coords_carries_the_cell_fields_of_a_cell_capture():
+    capture = ss.specs.CellCapture(
+        port=(0, 1),
+        center_frequency=3750e6,
+        gain=-10,
+        sample_rate=53.76e6,
+        analysis_bandwidth=40e6,
+        duration=1e-3,
+        ssb_frequency_offset=-10.08e6,
+        guard_bandwidth_lower=505e3,
+        guard_bandwidth_upper=845e3,
+        frame_slots='dddsuudddddddsuudddd',
     )
-    assert coords['frequency_resolution'].values.tolist() == [16e3, 16e3]
-
-
-@pytest.mark.xfail(
-    strict=True,
-    raises=AttributeError,
-    reason='the registration stores parameter_fields[name] = None when '
-    'infer_coord_info rejects the field type (analysis/lib/register.py:401), and '
-    '_coords_template then calls make_var(None) for an analysis loop over it '
-    '(datasets.py:327)',
-)
-def test_build_capture_coords_adds_a_window_loop_coordinate():
-    capture = two_port_captures(adjust_analysis={'window': 'hamming'})[0]
-    coords = datasets.build_capture_coords(
-        capture, ss.specs.AcquisitionInfo(sweep_index=0), (WINDOW_LOOP,)
-    )
-    assert coords['window'].values.tolist() == ['hamming', 'hamming']
-
-
-def test_build_capture_coords_rejects_an_unregistered_analysis_loop():
-    loop = ss.specs.List(field='not_a_parameter', isin='analysis', values=(1,))
-    with pytest.raises(KeyError, match='not_a_parameter'):
-        datasets.build_capture_coords(
-            two_port_captures()[0], ss.specs.AcquisitionInfo(sweep_index=0), (loop,)
-        )
+    coords = datasets.build_capture_coords(capture, ss.specs.AcquisitionInfo())
+    expected = {
+        'ssb_frequency_offset': -10.08e6,
+        'ssb_case': 'auto',
+        'guard_bandwidth_lower': 505e3,
+        'guard_bandwidth_upper': 845e3,
+        'frame_slots': 'dddsuudddddddsuudddd',
+    }
+    for name, value in expected.items():
+        assert coords[name].values.tolist() == [value] * 2, name
+    for name in ('ssb_frequency_offset', 'guard_bandwidth_lower'):
+        assert coords[name].attrs['units'] == 'Hz'
 
 
 # %% concat_time_dim
@@ -466,13 +457,11 @@ def test_measurement_grids_evaluate_coordinates_with_the_radio_context():
     38.213 §4.1), so the beam grid has 8 entries."""
     kws = {'port': 0, 'gain': 0.0, 'duration': 20e-3, 'sample_rate': 15.36e6}
     low, high = (
-        ss.specs.SoapyCapture(center_frequency=fc, **kws) for fc in (1e9, 3.5e9)
+        ss.specs.CellCapture(center_frequency=fc, ssb_case='c', **kws)
+        for fc in (1e9, 3.5e9)
     )
     analysis = ss.specs.BuiltinAnalyses.from_dict({
-        'cellular_5g_pss_correlation': {
-            'subcarrier_spacing': 30e3,
-            'symbol_indexes': 'c',
-        }
+        'cellular_5g_pss_correlation': {'subcarrier_spacing': 30e3}
     })
     source = ss.specs.SoapySource(master_clock_rate=125e6)
     # `measurement_grids` reads only these 2 attributes of the sweep

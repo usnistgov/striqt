@@ -435,9 +435,8 @@ def test_acquire_on_cupy_returns_device_arrays(xp, isolated_lookup):
 # %% acquire: reuse_iq
 
 REUSABLE = preset_capture('single_tone', **SCALE_ONLY)
-REUSABLE_VARIANT = REUSABLE.replace(
-    adjust_analysis={'power_spectral_density': {'window': 'hann'}}
-)
+# the backend rate written out is the rate that None selects for `SCALE_ONLY`
+REUSABLE_VARIANT = REUSABLE.replace(backend_sample_rate=REUSABLE.sample_rate)
 FILTERED_VARIANT = REUSABLE.replace(analysis_bandwidth=5e6)
 NOT_REUSABLE = REUSABLE.replace(frequency_offset=1e5)
 
@@ -494,11 +493,7 @@ def test_reuse_iq_clears_the_soapy_start_time(fake_controller):
     with fake_controller(reuse_iq=True) as ctrl:
         ctrl._arm_spec(capture)
         first = ctrl.acquire()
-        ctrl._arm_spec(
-            capture.replace(
-                adjust_analysis={'power_spectral_density': {'window': 'hann'}}
-            )
-        )
+        ctrl._arm_spec(capture.replace(backend_sample_rate=capture.sample_rate))
         second = ctrl.acquire()
 
     assert first.info.start_time is not None

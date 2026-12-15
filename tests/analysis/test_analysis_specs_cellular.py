@@ -55,42 +55,27 @@ EVERY_SETTING = S.Cellular5GNRAnalysis(
     cellular_cyclic_autocorrelation=S.CellularCyclicAutocorrelatorSettings(),
     iq_waveform=S.IQWaveform(stop_time_sec=1e-3),
 )
-CHANNEL = {
-    'frequency_offset': -40.08e6,
-    'symbol_indexes': 'c',
-    'guard_bandwidths': (875e3, 575e3),
-    'frame_slots': 'dddsuudddddddsuudddd',
-    'special_symbols': 'ddddddfffffffu',
-}
-SSB = {'subcarrier_spacing': 30e3, 'frequency_offset': -40.08e6}
+SSB = {'subcarrier_spacing': 30e3}
 # A resource block is 12 subcarriers (TS 38.211 §4.4.4.1). A radio frame is 10 ms
 # (TS 38.211 §4.3.1).
 DERIVED = {
     'spectrogram': {**GRID_30K, 'integration_bandwidth': 360e3},
     'power_spectral_density': {**GRID_30K, 'integration_bandwidth': 30e3},
-    'cellular_resource_power_histogram': {
-        'subcarrier_spacing': 30e3,
-        'guard_bandwidths': (875e3, 575e3),
-        'frame_slots': 'dddsuudddddddsuudddd',
-        'special_symbols': 'ddddddfffffffu',
-    },
-    'cellular_5g_pss_correlation': {**SSB, 'symbol_indexes': 'c'},
-    'cellular_5g_pss_sync': {**SSB, 'symbol_indexes': 'c'},
+    'cellular_resource_power_histogram': {'subcarrier_spacing': 30e3},
+    'cellular_5g_pss_correlation': SSB,
+    'cellular_5g_pss_sync': SSB,
     'cellular_5g_ssb_spectrogram': SSB,
     'cyclic_channel_power': {'cyclic_period': 10e-3, 'detector_period': SYMBOL_30K},
     'channel_power_time_series': {'detector_period': SYMBOL_30K},
     'channel_power_histogram': {'detector_period': Fraction(1, 1000)},
-    'cellular_cyclic_autocorrelation': {
-        'subcarrier_spacings': (30e3,),
-        'frame_slots': 'dddsuudddddddsuudddd',
-    },
+    'cellular_cyclic_autocorrelation': {'subcarrier_spacings': (30e3,)},
     'iq_waveform': {},
 }
 
 
 @pytest.mark.parametrize('name', list(DERIVED))
 def test_cellular_analyses_adds_the_derived_fields_to_the_settings(name):
-    analyses = cellular.cellular_analyses(EVERY_SETTING, 30e3, **CHANNEL)
+    analyses = cellular.cellular_analyses(EVERY_SETTING, 30e3)
     spec = getattr(analyses, name)
     settings = getattr(EVERY_SETTING, name)
 
@@ -108,5 +93,17 @@ def test_cellular_analyses_enables_only_the_measurements_with_settings():
 
 
 def test_cellular_analyses_is_a_valid_group():
-    analyses = cellular.cellular_analyses(EVERY_SETTING, 30e3, **CHANNEL)
+    analyses = cellular.cellular_analyses(EVERY_SETTING, 30e3)
     assert S.BuiltinAnalyses.from_dict(analyses.to_dict()) == analyses
+
+
+@pytest.mark.parametrize('name', list(DERIVED))
+def test_cellular_analyses_leaves_the_channel_parameters_to_the_context(name):
+    analyses = cellular.cellular_analyses(EVERY_SETTING, 30e3)
+    channel = set(S.CellularContext.__struct_fields__) - set(
+        S.RadioContext.__struct_fields__
+    )
+
+    assert not channel & set(getattr(analyses, name).__struct_fields__)
+    with pytest.raises(TypeError):
+        cellular.cellular_analyses(EVERY_SETTING, 30e3, **dict.fromkeys(channel))

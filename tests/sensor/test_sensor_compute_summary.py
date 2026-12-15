@@ -186,10 +186,9 @@ def test_capture_fields_groups_follow_the_declaring_classes():
     assert [f.name for f in groups[2].fields] == ['center_frequency', 'gain']
 
 
-def test_capture_fields_omit_the_fields_that_are_not_coordinates():
+def test_capture_fields_omit_the_acquisition_info_fields():
     names = set(field_by_name(summary.capture_fields(delayed({}))))
-    assert 'adjust_analysis' in ss.specs.SoapyCapture.__struct_fields__
-    assert names.isdisjoint({'adjust_analysis', 'signal_trigger', 'capture_index'})
+    assert names.isdisjoint({'signal_trigger', 'capture_index'})
 
 
 @pytest.mark.parametrize(
@@ -272,18 +271,11 @@ def test_varying_fields_follow_the_adjustments_of_the_source_id():
 
 
 def test_varying_fields_of_the_synthetic_sweep(synthetic_sweep):
-    """the 2 ``captures:`` entries of synthetic.yaml differ in
-    `external_lo_frequency` (unset, then one value per port) and in
-    `adjust_analysis` (empty, then `time_statistic`); the loops visit 2 values of
-    `host_resample` and of `snr`, and the `defaults` remap sets `frequency_offset`
-    from `snr`. `port`, `duration`, `sample_rate`, and `analysis_bandwidth` are equal
-    in both entries and in no loop."""
     assert summary.varying_fields(synthetic_sweep, None) == {
         'snr',
         'host_resample',
         'frequency_offset',
         'external_lo_frequency',
-        'adjust_analysis',
     }
 
 

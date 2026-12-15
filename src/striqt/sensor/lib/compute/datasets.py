@@ -100,9 +100,7 @@ def from_delayed(dd: DelayedDataset) -> xr.Dataset:
         )
 
     with sa.util.stage('build coords'):
-        coords = build_capture_coords(
-            dd.capture, dd.extra_coords, dd.config.sweep_spec.loops
-        )
+        coords = build_capture_coords(dd.capture, dd.extra_coords)
 
         analysis = analysis.assign_coords(coords)
 
@@ -194,16 +192,13 @@ def concat_time_dim(datasets: list[xr.Dataset], time_dim: str) -> xr.Dataset:
 def build_capture_coords(
     capture: specs.SensorCapture,
     extras: specs.AcquisitionInfo,
-    loops: tuple[specs.LoopBase, ...],
 ) -> xr.Coordinates | None:
     captures = specs.captures.split_capture_ports(capture)
 
     if len(captures) == 0:
         return None
 
-    coords = _coords_template(
-        type(captures[0]), type(extras), loops, port_count=len(captures)
-    )
+    coords = _coords_template(type(captures[0]), type(extras), port_count=len(captures))
     coords = coords.copy(deep=True)
     changes = defaultdict(list)
 
@@ -211,16 +206,11 @@ def build_capture_coords(
 
     for c in captures:
         capture_entries = c.to_dict() | extra_coords
-        adjust_analysis = capture_entries.pop('adjust_analysis', {})
 
         for name, value in capture_entries.items():
             if name not in coords:
                 continue
             changes[name].append(value)
-
-        for loop in loops:
-            if loop.isin == 'analysis':
-                changes[loop.field].append(adjust_analysis[loop.field])
 
     for name, values in changes.items():
         if name in coords:
@@ -347,15 +337,12 @@ def unstack_dataset(
 def _coords_template(
     capture_cls: type[specs.SensorCapture],
     info_cls: type[specs.AcquisitionInfo],
-    loops: tuple[specs.LoopBase, ...],
     *,
     port_count: int,
 ) -> xr.Coordinates:
     """return `port_count` rows of ``capture`` coordinates filled with defaults.
 
-    The coordinates are the fields of `capture_cls` and `info_cls` and the fields of
-    the analysis loops in `loops`. The returned object is cached and must be copied
-    before modification.
+    The returned object is cached and must be copied before modification.
     """
 
     coord_vars = {}
@@ -372,26 +359,11 @@ def _coords_template(
         else:
             return v
 
-    # adjust_analysis is a dict and signal_trigger a Trigger, so neither is a
-    # coordinate
-    skipped = {'adjust_analysis', 'signal_trigger'}
     for spec_cls in (capture_cls, info_cls):
         for field in msgspec.structs.fields(spec_cls):
-            if field.name.startswith('_') or field.name in skipped:
+            if field.name.startswith('_') or field.name == 'signal_trigger':
                 continue
             coord_vars[field.name] = make_var(field)
-
-    for loop in loops:
-        if loop.isin != 'analysis':
-            continue
-        if loop.field not in sa_register.registry.parameter_fields:
-            raise KeyError(f'loop field {loop.field!r} is not supported')
-        if loop.field in coord_vars:
-            msg = f'analysis loop on {loop.field!r} would override capture/acquisition'
-            raise KeyError(msg)
-        coord_vars[loop.field] = make_var(
-            sa_register.registry.parameter_fields[loop.field]
-        )
 
     return xr.Coordinates(coord_vars)
 
@@ -508,16 +480,6 @@ def sweep_row_count(sweep: specs.Sweep, source_id: str) -> int:
     return sum(len(specs.captures.split_capture_ports(c)) * c.burst for c in captures)
 
 
-def _distinct_analyses(
-    sweep: specs.Sweep, captures: Sequence[specs.SensorCapture]
-) -> list[tuple[specs.SensorCapture, specs.AnalysisGroup]]:
-    pairs: dict[tuple[Any, Any], None] = {}
-    for capture in captures:
-        analysis = specs.sequencing.bind_analysis(sweep.analysis, capture)
-        pairs.setdefault((capture, analysis), None)
-    return [pair for pair in pairs]
-
-
 def _fill_value(dtype: np.dtype) -> Any:
     if dtype.kind in 'fc':
         return np.nan
@@ -533,15 +495,14 @@ def measurement_grids(
 ) -> dict[str, VariableGrid]:
     """return the output geometry of each enabled measurement over `captures`.
 
-    The coordinate factories of each measurement run once per distinct pair of
-    capture and adjusted analysis. The grid coordinate and the grid length along
-    each dim are set by one of 2 rules:
+    The coordinate factories of each measurement run once per distinct capture. The
+    grid coordinate and the grid length along each dim are set by one of 2 rules:
 
-    - a dim with a coordinate: where the coordinate values differ between 2 pairs,
-      the grid coordinate is the sorted union of the values (the outer join of
-      `xarray.concat`), so the grid is `mixed`
+    - a dim with a coordinate: where the coordinate values differ between 2
+      captures, the grid coordinate is the sorted union of the values (the outer
+      join of `xarray.concat`), so the grid is `mixed`
     - a dim registered with `striqt.analysis.register.dimension`: the dim has no
-      coordinate, the grid length is the longest length over the pairs, and the
+      coordinate, the grid length is the longest length over the captures, and the
       grid is `mixed` when the lengths differ
 
     The attrs returned by the measurement body are not in the grid attrs.
@@ -560,16 +521,16 @@ def measurement_grids(
             name of the dim nor a length registered with
             `striqt.analysis.register.dimension`
     """
-    pairs = _distinct_analyses(sweep, captures)
+    distinct = list(dict.fromkeys(captures))
     names = [name for name, kws in sweep.analysis.to_dict().items() if kws]
     grids: dict[str, VariableGrid] = {}
 
     for name in names:
         per_pair = []
-        for capture, analysis in pairs:
+        for capture in distinct:
             # the registry wrapper passes the validated spec to the factories and
             # the attrs, so a Fraction default reads back as a string
-            spec = getattr(analysis, name).validate()
+            spec = getattr(sweep.analysis, name).validate()
             info = sa_register.registry.measurements[type(spec)]
             radio = sweep.source.radio_context(capture)
             coords = sa.dataarrays.measurement_coords(
@@ -777,7 +738,7 @@ def capture_coords_template(
         the coordinates with no entries along ``capture``, the xarray encoding per
         coordinate that needs one, and the row encoder per coordinate
     """
-    template = _coords_template(type(captures[0]), info_cls, sweep.loops, port_count=1)
+    template = _coords_template(type(captures[0]), info_cls, port_count=1)
     known: dict[str, list[Any]] = defaultdict(list)
     for capture in captures:
         for name, value in capture.to_dict().items():
@@ -803,10 +764,8 @@ def rounded_output_encoding(sweep: specs.Sweep) -> dict[str, dict[str, Any]]:
 
     A measurement has a rounded output when 2 conditions hold. The `rounds_output`
     method of the hooks registered with the measurement returns True for the spec of
-    the measurement in `sweep.analysis`. Further,
-    `specs.structs.has_dynamic_range` returns True for `sweep.source`. The analysis
-    adjustments of a capture are not read, so a spec field set by an analysis loop
-    does not change the encoding. The encoding is the same for every capture.
+    the measurement in `sweep.analysis`. Further, `specs.structs.has_dynamic_range`
+    returns True for `sweep.source`.
 
     Returns:
         the xarray encoding entry that selects Blosc zstd with bit shuffle, keyed by

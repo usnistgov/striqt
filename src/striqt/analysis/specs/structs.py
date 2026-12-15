@@ -153,6 +153,17 @@ class RadioContext(SpecBase, kw_only=True, frozen=True):
     trigger_strobe: Union[types.TriggerStrobe, None] = None
 
 
+class CellularContext(RadioContext, kw_only=True, frozen=True):
+    """the radio settings and the cellular channel parameters of an acquisition."""
+
+    ssb_frequency_offset: types.CellSSBFrequencyOffset = 0
+    ssb_case: types.CellSSBCase = 'auto'
+    guard_bandwidth_lower: types.CellGuardBandwidthLower = 0
+    guard_bandwidth_upper: types.CellGuardBandwidthUpper = 0
+    frame_slots: types.CellularFrame = None
+    special_symbols: types.CellularSpecialSymbols = None
+
+
 class AnalysisFilter(SpecBase, kw_only=True, frozen=True):
     """the overlap-add filter and resampler design applied to the IQ of a capture.
 
@@ -363,11 +374,10 @@ class SpectrogramHistogramRatio(
 
 # %% Cellular 5G NR synchronization
 class SSBBase(Analysis, kw_only=True, frozen=True):
-    """the numerology and the band of a 5G NR synchronization signal block."""
+    """the numerology and the sample rate of a 5G NR SSB measurement."""
 
     subcarrier_spacing: types.CellularSubcarrierSpacing
     sample_rate: float = 15.36e6 / 2
-    frequency_offset: float = 0
 
 
 class Cellular5GNRSSBSpectrogramSettings(SpecBase, kw_only=True, frozen=True):
@@ -397,16 +407,13 @@ class Cellular5GNRSSBSpectrogram(
     """the keyword block of `cellular_5g_ssb_spectrogram`.
 
     The spectrogram is evaluated for one burst set per `discovery_periodicity` (in
-    s) in the capture, across the band of width `sample_rate` (in Hz) centered at
-    `frequency_offset` (in Hz from the capture center). `frequency_offset` must be a
-    multiple of `subcarrier_spacing`.
+    s) in the capture, across a band of width `sample_rate` (in Hz).
     """
 
 
 class SSBCorrelatorBase(SSBBase, kw_only=True, frozen=True):
-    """the numerology, the band, and the lag span of a 5G NR SSB correlation."""
+    """the numerology, the bandwidth, and the lag span of a 5G NR SSB correlation."""
 
-    symbol_indexes: types.CellSSBSymbolIndexes = 'auto'
     max_lag_symbols: Union[types.MaxLagSymbols, None] = None
 
 
@@ -435,15 +442,7 @@ else:
 class _Cellular5GNRSSBCorrelator(
     _Cellular5GNRSSBCorrelatorFields, kw_only=True, frozen=True
 ):
-    """the fields shared by the 5G NR PSS and SSS correlation and sync keyword blocks.
-
-    The band at `frequency_offset` (in Hz from the capture center) is shifted to
-    baseband and resampled to `sample_rate` (in S/s). The correlation covers one
-    block per `discovery_periodicity` (in s) of the capture, and the lags of each
-    block start at `delay` (in s), a whole number of samples at `sample_rate`. With
-    `symbol_indexes` set to ``'auto'``, `shared_spectrum` True selects the
-    shared-spectrum candidate blocks of SSB case A or C (3GPP TS 38.213 §4.1).
-    """
+    """the fields shared by the 5G NR PSS and SSS correlation and sync keyword blocks."""
 
     def __post_init__(self) -> None:
         super().__post_init__()
@@ -479,14 +478,9 @@ class Cellular5GNRPSSCorrelator(
 ):
     """the keyword block of `cellular_5g_pss_correlation`.
 
-    The band at `frequency_offset` is shifted to baseband and resampled to
-    `sample_rate`, and ``delay * sample_rate`` must be a whole number. With
-    `symbol_indexes` set to ``'auto'``, the SSB case (3GPP TS 38.213 §4.1) is
-    determined by `subcarrier_spacing`, `shared_spectrum`, and the capture center
-    frequency, and a `max_lag_symbols` of None selects a lag span of 4 symbols, or 5
-    when the candidate blocks of the case are 5 or more symbols apart. The output
-    holds one block per `discovery_periodicity` in the capture up to
-    `max_block_count`, or every block when that count is None.
+    ``delay * sample_rate`` must be a whole number. The output holds one block per
+    `discovery_periodicity` in the capture up to `max_block_count`, or every block
+    when that count is None.
     """
 
     # `Cellular5GNRSSSCorrelator` has the same fields, but the registry requires a
@@ -498,14 +492,9 @@ class Cellular5GNRSSSCorrelator(
 ):
     """the keyword block of `cellular_5g_sss_correlation`.
 
-    The band at `frequency_offset` is shifted to baseband and resampled to
-    `sample_rate`, and ``delay * sample_rate`` must be a whole number. With
-    `symbol_indexes` set to ``'auto'``, the SSS symbol of each block in the SSB case
-    (3GPP TS 38.213 §4.1) is determined by `subcarrier_spacing`, `shared_spectrum`,
-    and the capture center frequency, and a `max_lag_symbols` of None selects a lag
-    span of 4 symbols, or 5 when the candidate blocks of the case are 5 or more
-    symbols apart. The output holds one block per `discovery_periodicity` in the
-    capture up to `max_block_count`, or every block when that count is None.
+    ``delay * sample_rate`` must be a whole number. The output holds one block per
+    `discovery_periodicity` in the capture up to `max_block_count`, or every block
+    when that count is None.
     """
 
 
@@ -587,7 +576,6 @@ class CellularCyclicAutocorrelatorBase(Analysis, kw_only=True, frozen=True):
     """
 
     subcarrier_spacings: types.CellularSubcarrierSpacingTuple = (15e3, 30e3, 60e3)
-    frame_slots: types.CellularFrame = None
     generation: typing.Literal['4G', '5G'] = '5G'
 
 
@@ -616,15 +604,7 @@ else:
 class CellularCyclicAutocorrelator(
     _CellularCyclicAutocorrelatorFields, kw_only=True, frozen=True
 ):
-    """the keyword block of `cellular_cyclic_autocorrelation`.
-
-    `frame_range` and `symbol_range` are a count of indexes from 0 or a
-    ``(start, stop)`` pair as for the Python builtin `range`, and must select at least
-    one 10 ms frame inside the capture and at least one symbol in ``[-14, 13]``.
-    `generation` and `subcarrier_spacings` select the OFDM numerologies correlated,
-    one symbol lag per spacing, and `frame_slots` must hold a downlink slot at each
-    spacing, where None fills the frame with downlink.
-    """
+    """the keyword block of `cellular_cyclic_autocorrelation`."""
 
     def __post_init__(self) -> None:
         super().__post_init__()
@@ -640,9 +620,6 @@ class CellularResourcePowerHistogramBase(
     """
 
     subcarrier_spacing: types.CellularSubcarrierSpacing
-    guard_bandwidths: types.GuardBandwidths = (0, 0)
-    frame_slots: types.CellularFrame = None
-    special_symbols: types.CellularSpecialSymbols = None
 
 
 class CellularResourcePowerHistogramSettings(SpecBase, kw_only=True, frozen=True):
@@ -676,17 +653,7 @@ else:
 class CellularResourcePowerHistogram(
     _CellularResourcePowerHistogramFields, kw_only=True, frozen=True
 ):
-    """the keyword block of `cellular_resource_power_histogram`.
-
-    `subcarrier_spacing` and `cyclic_prefix` set the resource grid of the STFT: one
-    bin per subcarrier, or per 6 or 12 subcarriers when `average_rbs` is ``'half'``
-    or True, and one hop of `window` per OFDM symbol. The symbols are split into
-    downlink and uplink by `frame_slots`, where None fills the frame with downlink
-    and an ``'s'`` slot requires `special_symbols`. With `average_slots`, the power
-    is averaged over each slot, which must span a whole number of hops, and
-    `power_low`, `power_high`, and `power_resolution` set the bin edges of the
-    histogram of the grid elements outside the `guard_bandwidths`.
-    """
+    """the keyword block of `cellular_resource_power_histogram`."""
 
 
 # %% Channel power

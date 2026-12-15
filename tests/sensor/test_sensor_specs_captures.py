@@ -44,13 +44,6 @@ def test_split_soapy_capture_fields():
     ]
 
 
-def test_split_leaves_adjust_analysis_intact(subtests):
-    capture = make_capture(port=(0, 1), adjust_analysis={'a': (1, 2, 3)})
-    for c in C.split_capture_ports(capture):
-        with subtests.test(msg=f'port {c.port}'):
-            assert c.adjust_analysis == {'a': (1, 2, 3)}
-
-
 class _LabeledCapture(ss.specs.SoapyCapture, frozen=True, kw_only=True):
     label: Union[str, tuple[str, ...], None] = None
 

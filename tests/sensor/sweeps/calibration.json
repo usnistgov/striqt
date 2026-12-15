@@ -16,32 +16,26 @@
     "loops": [{
         "kind": "list",
         "field": "port",
-        "isin": "capture",
         "values": [0, 1]
     }, {
         "kind": "list",
         "field": "sample_rate",
-        "isin": "capture",
         "values": ["125.0e6", "62.5e6"]
     }, {
         "kind": "list",
         "field": "center_frequency",
-        "isin": "capture",
         "values": ["3750e6", "3829.8e6", "3900e6", "3960e6"]
     }, {
         "kind": "list",
         "field": "gain",
-        "isin": "capture",
         "values": [0, -10, -20]
     }, {
         "kind": "list",
         "field": "analysis_bandwidth",
-        "isin": "capture",
         "values": ["40e6", "60e6", "80e6", "100e6", "inf"]
     }, {
         "kind": "list",
         "field": "lo_shift",
-        "isin": "capture",
         "values": ["none"]
     }],
     "description": {

@@ -39,6 +39,7 @@ if TYPE_CHECKING:
     R = TypeVar('R', infer_variance=True)
     TC = TypeVar('TC', bound=specs.Capture, infer_variance=True)
     TM = TypeVar('TM', bound=specs.Analysis, infer_variance=True)
+    TR = TypeVar('TR', bound=specs.RadioContext, infer_variance=True)
 
     # %% io.py
 
@@ -145,17 +146,15 @@ if TYPE_CHECKING:
 
     CoordFuncWrapper: TypeAlias = Callable[[CoordFunc[TC, TM, R]], CoordFunc[TC, TM, R]]
 
-    class RadioCoordFunc(Protocol[TC, TM, R]):
+    class RadioCoordFunc(Protocol[TC, TM, TR, R]):
         __name__: str
 
-        def __call__(
-            self, capture: TC, spec: TM, radio: specs.RadioContext, /
-        ) -> R: ...
+        def __call__(self, capture: TC, spec: TM, radio: TR, /) -> R: ...
 
     RadioCoordFuncWrapper: TypeAlias = Callable[
-        [RadioCoordFunc[TC, TM, R]], RadioCoordFunc[TC, TM, R]
+        [RadioCoordFunc[TC, TM, TR, R]], RadioCoordFunc[TC, TM, TR, R]
     ]
 
-    AnyCoordFunc: TypeAlias = Union[CoordFunc[TC, TM, R], RadioCoordFunc[TC, TM, R]]
+    AnyCoordFunc: TypeAlias = Union[CoordFunc[TC, TM, R], RadioCoordFunc[TC, TM, TR, R]]
 
     DimFunc: TypeAlias = CoordFunc[TC, TM, int]

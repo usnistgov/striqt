@@ -24,10 +24,6 @@ AmbientTemperature = Annotated[
         gt=0,
     ),
 ]
-AnalysisAdjustments = Annotated[
-    dict[str, Any],
-    Meta('changes to apply across each analysis for any matching parameter'),
-]
 AnalysisBandwidth = Annotated[
     float, Meta('Bandwidth of the analysis filter (or inf to disable)', 'Hz', gt=0)
 ]
@@ -36,24 +32,6 @@ ArrayBackend = Annotated[
     Meta('array module to use to set compute device: numpy = cpu, cupy = gpu'),
 ]
 BackendSampleRate = Annotated[float, Meta('Source sample rate', 'S/s', gt=0)]
-ChannelBandwidth = Annotated[
-    float, Meta('nominal 5G NR channel bandwidth (3GPP TS 38.104 §5.3)', 'Hz', gt=0)
-]
-ChannelGuardBandwidths = Annotated[
-    tuple[float, float],
-    Meta('guard bandwidths excluded at the (low, high) edges of the channel', 'Hz'),
-]
-SSBFrequencyOffset = Annotated[
-    float, Meta('offset of the SSB center from the channel center frequency', 'Hz')
-]
-MinSampleRate = Annotated[
-    float,
-    Meta(
-        'lower bound on the sample rate derived for the channel, or None for no bound',
-        'S/s',
-        gt=0,
-    ),
-]
 MasterClockRate = Annotated[
     float, Meta('Base sample rate used inside the source', 'Hz', gt=0)
 ]
@@ -106,10 +84,6 @@ ImpliedLoops = Annotated[
     Meta(standard_name='List of looped fields embedded in the capture list'),
 ]
 
-IsIn = Annotated[
-    Literal['capture', 'analysis'],
-    Meta('selects whether to loop a capture or analysis parameters'),
-]
 LOFrequencyScalar = Annotated[
     Union[float, None],
     Meta('LO frequency of external frequency converter'),

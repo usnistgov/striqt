@@ -50,11 +50,7 @@ def calibration_analysis(
 
     if period is None:
         # a `duration` loop overrides the `duration` of the captures
-        duration_loops = [
-            loop
-            for loop in spec.loops
-            if loop.isin == 'capture' and loop.field == 'duration'
-        ]
+        duration_loops = [loop for loop in spec.loops if loop.field == 'duration']
         if duration_loops:
             durations = set(duration_loops[0].get_points())
         else:
@@ -253,7 +249,7 @@ def save_yfactor_corrections(
 
 
 def _is_port_loop(loop: specs.LoopSpec) -> bool:
-    return loop.isin == 'capture' and loop.field == 'port'
+    return loop.field == 'port'
 
 
 @sa.util.lru_cache()

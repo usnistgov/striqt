@@ -301,8 +301,9 @@ def resident_bytes_bound(
     captures = specs.sequencing.repeat_captures(sweep, source_id)
     largest = 0
     for capture in captures:
-        analysis = specs.sequencing.bind_analysis(sweep.analysis, capture)
-        overlaps = compute.get_correction_overlaps(capture, sweep.source, analysis)
+        overlaps = compute.get_correction_overlaps(
+            capture, sweep.source, sweep.analysis
+        )
         count = buffers.get_read_count(
             capture, sweep.source, include_holdoff=True, overlap=sum(overlaps)
         )

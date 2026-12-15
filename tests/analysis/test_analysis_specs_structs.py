@@ -48,16 +48,9 @@ by_correlator_and_sync = pytest.mark.parametrize(
 
 class TestSpecBaseFreezing:
     def test_fixed_tuple_field_list_is_frozen_on_direct_construction(self):
-        spec = S.CellularResourcePowerHistogram(
-            window='hann',
-            subcarrier_spacing=15e3,
-            power_low=-100,
-            power_high=0,
-            power_resolution=1,
-            guard_bandwidths=[1, 2],
-        )
-        assert spec.guard_bandwidths == (1, 2)
-        assert isinstance(spec.guard_bandwidths, tuple)
+        spec = CCA(frame_range=[1, 2])
+        assert spec.frame_range == (1, 2)
+        assert isinstance(spec.frame_range, tuple)
         hash(spec)
 
     def test_var_tuple_list_is_frozen_on_direct_construction(self):

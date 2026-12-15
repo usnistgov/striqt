@@ -326,9 +326,9 @@ REUSE_CASES = {
         False,
     ),
     'sample_rate_same_fs_sdr': (_C1, _C1.replace(sample_rate=6e6), True),
-    'adjust_analysis': (
-        _C1,
-        _C1.replace(adjust_analysis={'power_spectral_density': {'window': 'hann'}}),
+    'backend_sample_rate_same_fs_sdr': (
+        _C_DIVISOR,
+        _C_DIVISOR.replace(backend_sample_rate=_C_DIVISOR.sample_rate),
         True,
     ),
     'host_resample_same_fs_sdr': (

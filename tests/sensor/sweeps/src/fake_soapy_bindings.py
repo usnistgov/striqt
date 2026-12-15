@@ -41,5 +41,10 @@ fake_soapy_calibration = bindings.bind_sensor(
 fake_soapy_cellular = bindings.bind_sensor(
     'fake_soapy_cellular',
     _sensor,
-    dataclasses.replace(_schema, action=specs.Cellular5GNRSweep),
+    dataclasses.replace(
+        _schema,
+        capture=specs.CellCapture,
+        arm_like=specs.CellCapture,
+        action=specs.Cellular5GNRSweep,
+    ),
 )

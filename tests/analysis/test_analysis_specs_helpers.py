@@ -209,7 +209,6 @@ def test_freeze_depths_count_dict_list_and_tuple_nesting():
 def test_freeze_depths_of_real_specs(synthetic_sweep):
     assert inspect_freeze_depths(ss.specs.SingleToneCapture) == {
         'port': 1,
-        'adjust_analysis': 1,
         'external_lo_frequency': 1,
     }
     assert inspect_freeze_depths(legacy.CaptureRemap) == {'key': 1, 'lookup': 1}
@@ -458,14 +457,6 @@ def test_spec_dict_fields_are_frozen_below_the_annotated_depth(construct):
     assert spec.d == {'a': (1, {'b': 2})}
     assert type(spec.d['a'][1]) is frozendict
     hash(spec)
-
-
-def test_three_deep_adjust_analysis_is_hashable():
-    spec = ss.specs.SingleToneCapture(
-        port=0, adjust_analysis={'spectrogram': {'window': ['kaiser', 8]}}
-    )
-    hash(spec)
-    assert spec.adjust_analysis['spectrogram']['window'] == ('kaiser', 8)
 
 
 def test_convert_spec_downcasts_to_base_capture():

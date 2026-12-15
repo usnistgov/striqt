@@ -5,7 +5,7 @@ from __future__ import annotations as __
 from fractions import Fraction
 from typing import TypeVar
 
-from . import structs, types
+from . import structs
 
 _TA = TypeVar('_TA', bound=structs.Analysis)
 
@@ -67,46 +67,24 @@ def _detector_base(
 def cellular_analyses(
     settings: structs.Cellular5GNRAnalysis,
     subcarrier_spacing: float,
-    *,
-    frequency_offset: float = 0,
-    symbol_indexes: types.CellSSBSymbolIndexes = 'auto',
-    guard_bandwidths: types.GuardBandwidths = (0, 0),
-    frame_slots: types.CellularFrame = None,
-    special_symbols: types.CellularSpecialSymbols = None,
 ) -> structs.BuiltinAnalyses:
     """return the measurement specs built from `settings` for one 5G NR channel.
 
-    Each field declared by the `settings` entry of a measurement is set to the value
-    in that entry. Each other field of the measurement spec is computed from the
-    arguments, or is set to the default of the measurement spec. The STFT of
-    `spectrogram` and `power_spectral_density` has a frequency resolution of half the
-    subcarrier spacing and a hop of one OFDM symbol. The detector period is one OFDM
-    symbol where the `settings` entry has none. The cyclic period is one 10 ms radio
-    frame.
+    The STFT of `spectrogram` and `power_spectral_density` has a frequency resolution of half the
+    subcarrier spacing and a hop of one OFDM symbol. The cyclic period of
+    `cyclic_channel_power` is one 10 ms radio frame.
 
     Args:
         settings: the settings part of each measurement spec to build; an entry of
             None disables the measurement
         subcarrier_spacing: the subcarrier spacing (Hz) of the channel
-        frequency_offset: the center of the SSB (in Hz from the capture center)
-        symbol_indexes: the SSB case or the OFDM symbol indexes of the SSB candidates;
-            ``'auto'`` leaves the selection of the SSB case to the measurement
-        guard_bandwidths: the lower and upper guard bandwidths (Hz) of the channel
-        frame_slots: the TDD slot pattern of the 10 ms radio frame, 1 character per
-            slot; None selects downlink in every slot
-        special_symbols: the symbol pattern of a special slot, 1 character per OFDM
-            symbol; None is valid only where `frame_slots` has no special slot
 
     Returns:
         a `BuiltinAnalyses` with one spec for each enabled entry of `settings`
     """
     scs = subcarrier_spacing
-    ssb = structs.SSBBase(subcarrier_spacing=scs, frequency_offset=frequency_offset)
-    ssb_correlator = structs.SSBCorrelatorBase(
-        subcarrier_spacing=scs,
-        frequency_offset=frequency_offset,
-        symbol_indexes=symbol_indexes,
-    )
+    ssb = structs.SSBBase(subcarrier_spacing=scs)
+    ssb_correlator = structs.SSBCorrelatorBase(subcarrier_spacing=scs)
     return structs.BuiltinAnalyses(
         # a resource block is 12 subcarriers (3GPP TS 38.211 §4.4.4.1)
         spectrogram=_build(
@@ -120,12 +98,7 @@ def cellular_analyses(
         cellular_resource_power_histogram=_build(
             structs.CellularResourcePowerHistogram,
             settings.cellular_resource_power_histogram,
-            structs.CellularResourcePowerHistogramBase(
-                subcarrier_spacing=scs,
-                guard_bandwidths=guard_bandwidths,
-                frame_slots=frame_slots,
-                special_symbols=special_symbols,
-            ),
+            structs.CellularResourcePowerHistogramBase(subcarrier_spacing=scs),
         ),
         cellular_5g_pss_correlation=_build(
             structs.Cellular5GNRPSSCorrelator,
@@ -160,9 +133,7 @@ def cellular_analyses(
         cellular_cyclic_autocorrelation=_build(
             structs.CellularCyclicAutocorrelator,
             settings.cellular_cyclic_autocorrelation,
-            structs.CellularCyclicAutocorrelatorBase(
-                subcarrier_spacings=(scs,), frame_slots=frame_slots
-            ),
+            structs.CellularCyclicAutocorrelatorBase(subcarrier_spacings=(scs,)),
         ),
         iq_waveform=settings.iq_waveform,
     )

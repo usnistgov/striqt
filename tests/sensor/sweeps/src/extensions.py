@@ -52,6 +52,17 @@ class SiteCapture(specs.SingleToneCapture, frozen=True, kw_only=True):
             raise ValueError('azimuth and elevation must be set together')
 
 
+class SiteCellCapture(specs.CellCapture, frozen=True, kw_only=True):
+    frequency_offset: specs.types.FrequencyOffset = 0
+    snr: Optional[specs.types.SNR] = None
+
+    channel_name: Label = ''
+    antenna_name: Label = ''
+    antenna_polarization: Label = ''
+    antenna_index: Optional[specs.types.PerPort[int]] = None
+    azimuth_offset: float = 0
+
+
 class SiteSurveyCapture(SiteCapture, frozen=True, kw_only=True):
     latitude: float = nan
     longitude: float = nan
@@ -63,6 +74,14 @@ class SiteSurveyCapture(SiteCapture, frozen=True, kw_only=True):
 class SitePeripherals(specs.Peripherals, frozen=True, kw_only=True):
     control_orientation: bool = False
     connect_x410: bool = True
+
+
+class SiteCellSourceSpec(specs.FunctionSource, frozen=True, kw_only=True):
+    def radio_context(self, capture):
+        context = super().radio_context(capture)
+        if isinstance(capture, specs.CellCapture):
+            return specs.structs.cellular_context(capture, context.trigger_strobe)
+        return context
 
 
 class SiteToneSource(sources.SingleToneSource):
@@ -103,7 +122,12 @@ site_single_tone_calibration = bindings.bind_sensor(
 site_cellular = bindings.bind_sensor(
     'site_cellular',
     _site_sensor,
-    dataclasses.replace(_schema(SiteCapture), action=specs.Cellular5GNRSweep),
+    dataclasses.replace(
+        _schema(SiteCellCapture),
+        source=SiteCellSourceSpec,
+        init_like=SiteCellSourceSpec,
+        action=specs.Cellular5GNRSweep,
+    ),
 )
 
 

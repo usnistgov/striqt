@@ -46,6 +46,7 @@ from synthetic_sources import (
 )
 
 import striqt.analysis as sa
+import striqt.sensor as ss
 import striqt.waveform as sw
 from striqt.sensor.lib.compute import (
     attach_corrections,
@@ -920,6 +921,33 @@ def test_preset_overlaps_are_acquirable(name, resample_path):
     capture = preset_capture('single_tone', **PRESETS[name])
     overlaps = corrections.get_correction_overlaps(capture, FUNCTION_SOURCE)
     assert overlaps == DOCUMENTED_OVERLAPS[resample_path][name]
+
+
+def test_overlaps_include_the_trigger_lag_of_a_cell_capture():
+    source = ss.specs.SoapySource(
+        master_clock_rate=125e6,
+        signal_trigger='cellular_5g_pss_sync',
+        trigger_strobe=20e-3,
+    )
+    analysis = ss.specs.BuiltinAnalyses.from_dict({
+        'cellular_5g_pss_sync': {'subcarrier_spacing': 30e3}
+    })
+    capture = ss.specs.CellCapture(
+        port=0,
+        center_frequency=3.5e9,
+        gain=0.0,
+        duration=20e-3,
+        sample_rate=15.36e6,
+        ssb_case='c',
+    )
+    untriggered = source.replace(signal_trigger=None)
+
+    _, tail = corrections.get_correction_overlaps(capture, source, analysis)
+    _, tail_untriggered = corrections.get_correction_overlaps(
+        capture, untriggered, analysis
+    )
+
+    assert tail > tail_untriggered
 
 
 # %% acquisitions with odd or non-integral source-rate pads

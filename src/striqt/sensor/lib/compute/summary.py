@@ -260,9 +260,7 @@ def capture_fields(dd: datasets.DelayedDataset) -> tuple[FieldGroup, ...]:
         one group per declaring class in base-to-derived order, or an empty tuple
         when `dd.capture` has no ports
     """
-    coords = datasets.build_capture_coords(
-        dd.capture, dd.extra_coords, dd.config.sweep_spec.loops
-    )
+    coords = datasets.build_capture_coords(dd.capture, dd.extra_coords)
     if coords is None:
         return ()
 
@@ -283,19 +281,18 @@ def varying_fields(
 ) -> frozenset[str]:
     """return the names of the capture fields that vary across the plan of `sweep`.
 
-    The plan is `loop_captures` of `sweep` for `source_id`, with each planned
-    capture split into its single-port captures. A field varies when its value
+    The plan is the return value of `loop_captures` for `sweep` and `source_id`,
+    with each planned capture split into its single-port captures. A field varies when its value
     differs between any 2 single-port captures of the plan, so a field set to a
     per-port tuple with unequal entries varies within one capture. Values are
-    compared by the rule of `drop_conflicts`: a tuple by position, a dict field
-    (`adjust_analysis`) by its items, and None is unequal to every set value. `port`
-    is compared between the planned captures as a whole, not between the ports of
-    one capture.
+    compared by the rule of `drop_conflicts`: a tuple by position, and None is
+    unequal to every set value. `port` is compared between the planned captures as
+    a whole, not between the ports of one capture.
 
     Args:
-        sweep: the sweep to expand
-        source_id: hex id of the open source, selecting the `adjust_captures` block
-            applied on top of ``'defaults'``; None applies ``'defaults'`` alone
+        sweep: the sweep with the `loops` and `captures` to expand
+        source_id: hex id of the open source, which selects the `adjust_captures`
+            block applied after ``'defaults'``; None applies only ``'defaults'``
 
     Returns:
         the field names, empty when the sweep plans no captures

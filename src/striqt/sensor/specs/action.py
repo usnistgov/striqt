@@ -79,8 +79,7 @@ def validate_sweep(
       `source.trigger_strobe` periods;
     * the ports of the captures: every capture has one port, or every capture has
       the same tuple of several ports;
-    * each unique (capture, analysis) combination against the registered
-      measurements;
+    * each unique capture against the registered measurements;
     * the conditioning signal path: the signal trigger of the sweep, and the
       resampler design, analysis filter, and LO shift of each unique capture;
     * the rules of the source type, through `sweep.source.check_sweep`.
@@ -136,10 +135,9 @@ def _validate_loops(loops: tuple[structs.LoopSpec, ...]) -> None:
     (which, howmany), *_ = common
     if howmany > 1:
         repeated = [offset + i for i, f in enumerate(fields) if f == which]
-        first = loops[repeated[0]]
         raise SpecValidationError(
             f'Expected at most one loop over field `{which}`, which is already '
-            f'looped in `{first.isin}` at $.loops[{repeated[0]}]',
+            f'looped at $.loops[{repeated[0]}]',
             ('.loops', f'[{repeated[1]}]'),
         )
 
@@ -153,18 +151,15 @@ def _validate_loop_capture_collisions(
 ) -> None:
     """reject a loop over a field that the `captures:` entries set to different values.
 
-    Analysis loops and a loop over a field that the capture class lacks are not
-    rejected.
-
     Raises:
-        SpecValidationError: at the loop, locating ``captures[0]`` and the first
-            later entry with a different value in the looped field
+        SpecValidationError: if 2 entries of `captures` have different values in the
+            field of a loop
     """
     if len(captures) < 2:
         return
 
     for index, loop in enumerate(loops):
-        if loop.field is None or loop.isin != 'capture':
+        if loop.field is None:
             continue
 
         values = [getattr(c, loop.field, _MISSING) for c in captures]
@@ -326,7 +321,7 @@ def _validate_sweep_analysis(
     sweep: structs.Sweep[Any, Any, SC, Any],
     source_id: types.SourceID | None = None,
 ) -> None:
-    """validate each unique (capture, radio context, analysis) combination of `sweep`.
+    """validate `sweep.analysis` on each unique (capture, radio context) of `sweep`.
 
     A sweep with no measurement enabled in `analysis` is not expanded or checked.
 
@@ -343,10 +338,10 @@ def _validate_sweep_analysis(
         return projected, sweep.source.radio_context(capture)
 
     origins = _unique_capture_origins(sweep, source_id, key)
-    for capture, analysis, origin in origins:
+    for capture, origin in origins:
         with _located_in_sweep(sweep.loops, capture, origin):
             sa_register.validate_group(
-                capture, analysis, sweep.source.radio_context(capture)
+                capture, sweep.analysis, sweep.source.radio_context(capture)
             )
 
 
@@ -378,7 +373,7 @@ def _validate_sweep_corrections(
     def key(capture: SC) -> structs.SensorCapture:
         return sa.specs.helpers.convert_spec_cached(structs.SensorCapture, capture)
 
-    for capture, _, origin in _unique_capture_origins(sweep, source_id, key):
+    for capture, origin in _unique_capture_origins(sweep, source_id, key):
         with _located_in_sweep(sweep.loops, capture, origin):
             if math.isfinite(capture.analysis_bandwidth):
                 with validation_path(
@@ -403,16 +398,15 @@ def _unique_capture_origins(
     sweep: structs.Sweep[Any, Any, SC, Any],
     source_id: types.SourceID | None,
     key: Callable[[SC], Any],
-) -> Iterator[tuple[SC, structs.AnalysisGroup, sequencing.CaptureOrigin]]:
-    """iterate the distinct ``(key(capture), analysis)`` combinations of `sweep`.
+) -> Iterator[tuple[SC, sequencing.CaptureOrigin]]:
+    """iterate the captures of `sweep` with distinct values of ``key(capture)``.
 
-    The analysis is the return value of `sequencing.bind_analysis` for the capture.
     The iterator is empty for a sweep with neither `captures` nor a sensor
     binding.
 
     Yields:
-        ``(capture, analysis, origin)`` for the first capture of each combination,
-        in expansion order, until the captures are exhausted
+        ``(capture, origin)`` for the first capture with each key value, in
+        expansion order; iteration ends when the captures are exhausted
     """
     if len(sweep.captures) == 0 and sweep.sensor is None:
         # loop_captures rejects this combination, and such a sweep stays constructible
@@ -421,14 +415,13 @@ def _unique_capture_origins(
     seen = set()
 
     for capture, origin in sequencing.loop_capture_origins(sweep, source_id).items():
-        analysis = sequencing.bind_analysis(sweep.analysis, capture)
-        dedupe = (key(capture), analysis)
+        dedupe = key(capture)
 
         if dedupe in seen:
             continue
 
         seen.add(dedupe)
-        yield capture, analysis, origin
+        yield capture, origin
 
 
 @contextlib.contextmanager

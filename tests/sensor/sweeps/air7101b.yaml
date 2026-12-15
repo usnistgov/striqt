@@ -21,13 +21,12 @@ captures:
   lo_shift: none
   host_resample: true
   backend_sample_rate: null
-  adjust_analysis:
-    frequency_offset: -40.08e6
-    guard_bandwidths:
-    - 875e3
-    - 575e3
-    frame_slots: dddsuudddddddsuudddd
-    special_symbols: ddddddfffffffu
+  ssb_frequency_offset: -40080000.0
+  ssb_case: c
+  guard_bandwidth_lower: 875000.0
+  guard_bandwidth_upper: 575000.0
+  frame_slots: dddsuudddddddsuudddd
+  special_symbols: ddddddfffffffu
   center_frequency: 3750000000.0
   gain: -10.0
 - duration: 10e-3
@@ -39,13 +38,12 @@ captures:
   lo_shift: none
   host_resample: true
   backend_sample_rate: null
-  adjust_analysis:
-    frequency_offset: -20.52e6
-    guard_bandwidths:
-    - 875e3
-    - 875e3
-    frame_slots: dddsuudddddddsuudddd
-    special_symbols: ddddddfffffffu
+  ssb_frequency_offset: -20520000.0
+  ssb_case: c
+  guard_bandwidth_lower: 875000.0
+  guard_bandwidth_upper: 875000.0
+  frame_slots: dddsuudddddddsuudddd
+  special_symbols: ddddddfffffffu
   center_frequency: 3829800000.0
   gain: -10.0
 - duration: 10e-3
@@ -57,14 +55,12 @@ captures:
   lo_shift: none
   host_resample: true
   backend_sample_rate: null
-  adjust_analysis:
-    frequency_offset: -28.8e6
-    guard_bandwidths:
-    - 875e3
-    - 875e3
-    frame_slots: dddsuudddddddsuudddd
-    special_symbols: ddddddfffffffu
-    max_beams: 2
+  ssb_frequency_offset: -28800000.0
+  ssb_case: c
+  guard_bandwidth_lower: 875000.0
+  guard_bandwidth_upper: 875000.0
+  frame_slots: dddsuudddddddsuudddd
+  special_symbols: ddddddfffffffu
   center_frequency: 3900000000.0
   gain: -10.0
 - duration: 10e-3
@@ -76,13 +72,12 @@ captures:
   lo_shift: none
   host_resample: true
   backend_sample_rate: null
-  adjust_analysis:
-    frequency_offset: 0
-    guard_bandwidths:
-    - 0
-    - 0
-    frame_slots: dddsuudddddddsuudddd
-    special_symbols: ddddddfffffffu
+  ssb_frequency_offset: 0
+  ssb_case: c
+  guard_bandwidth_lower: 0
+  guard_bandwidth_upper: 0
+  frame_slots: dddsuudddddddsuudddd
+  special_symbols: ddddddfffffffu
   center_frequency: 3960000000.0
   gain: -10.0
 loops: []
@@ -91,10 +86,8 @@ analysis:
     subcarrier_spacing: 30000.0
     sample_rate: 7680000.0
     discovery_periodicity: 0.02
-    frequency_offset: 0.0
     shared_spectrum: false
     delay: 0.0
-    symbol_indexes: c
     max_lag_symbols: null
     window_fill: 1.0
     per_port: true
@@ -103,17 +96,14 @@ analysis:
     subcarrier_spacing: 30000.0
     sample_rate: 7680000.0
     discovery_periodicity: 0.02
-    frequency_offset: 0.0
     shared_spectrum: false
     delay: 0.0
-    symbol_indexes: c
     max_lag_symbols: null
     max_block_count: 1
   cellular_5g_ssb_spectrogram:
     subcarrier_spacing: 30000.0
     sample_rate: 7680000.0
     discovery_periodicity: 0.02
-    frequency_offset: 0.0
     max_block_count: null
     window:
     - kaiser
@@ -125,7 +115,6 @@ analysis:
     frame_range:
     - 0
     - 1
-    frame_slots: dddsuudddddddsuudddd
     symbol_range:
     - 0
     - null
@@ -164,11 +153,6 @@ analysis:
     power_resolution: 0.1
     average_rbs: true
     average_slots: false
-    guard_bandwidths:
-    - 875000.0
-    - 875000.0
-    frame_slots: dddsuudddddddsuudddd
-    special_symbols: ddddddfffffffu
     cyclic_prefix: normal
     lo_bandstop: 120000.0
   cyclic_channel_power:

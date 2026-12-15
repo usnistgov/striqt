@@ -299,9 +299,8 @@ def measurement_coords(
         spec: the measurement parameters that set the coordinate values
         power_units: the power unit into which a power-form `units` attr is
             resolved; with None, a power-form `units` attr is not resolved
-        radio: the radio context passed to each factory registered with
-            `radio_context` True; None selects a `specs.RadioContext` with every
-            field None
+        radio: the radio context passed through `register.as_radio_context` to
+            each factory registered with `radio_context` True
 
     Returns:
         a dict of ``(values, attrs)`` tuples of a numpy array and a dict, keyed by
@@ -313,12 +312,13 @@ def measurement_coords(
             coordinate dtype
     """
     coords: dict[str, tuple[np.ndarray, dict[str, typing.Any]]] = {}
+    context = register.as_radio_context(radio, info.radio_type)
 
     for factory in info.coord_factories:
         coord_info = register.registry.coordinates[factory]
         qualname = f'{info.name}.{coord_info.name}'
         ret, attrs = register.normalize_factory_return(
-            register.call_coord_factory(factory, capture, spec, radio), qualname
+            register.call_coord_factory(factory, capture, spec, context), qualname
         )
 
         try:
@@ -346,9 +346,8 @@ def measurement_shape(
         info: the registration of the measurement
         capture: the acquisition parameters that set the coordinate values
         spec: the measurement parameters that set the coordinate values
-        radio: the radio context passed to each factory registered with
-            `radio_context` True; None selects a `specs.RadioContext` with every
-            field None
+        radio: the radio context passed through `register.as_radio_context` to
+            each factory registered with `radio_context` True
 
     Returns:
         one length per dimension of `measurement_dims(info)`, taken from the shape

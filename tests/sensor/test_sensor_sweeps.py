@@ -369,19 +369,11 @@ def test_check_sweep_reads_the_json_written_by_convert_spec(
 # %% cellular sweeps: the Sweep that the runner derives from a Cellular5GNRSweep
 
 
-def derived_sample_rates(spec) -> list[float]:
-    """return the sample rate of each output row, one per port of each capture, from
-    the channel named by each capture: the smallest multiple of 896 subcarriers at or
-    above the channel bandwidth plus the 250 kHz transition band"""
+def minimum_sample_rates(spec) -> list[float]:
     rates = []
     for capture in spec.captures:
-        (channel,) = [
-            c
-            for c in spec.cell_channels.values()
-            if c.center_frequency == capture.center_frequency
-        ]
-        step = 896 * channel.subcarrier_spacing
-        rate = math.ceil((channel.channel_bandwidth + 250e3) / step) * step
+        step = 896 * spec.subcarrier_spacing
+        rate = math.ceil((capture.analysis_bandwidth + 250e3) / step) * step
         rates += [rate] * len(ports_of(capture.port))
     return rates
 
@@ -410,10 +402,6 @@ def test_check_sweep_budgets_the_derived_cellular_analysis(
 
 
 def test_cli_run_cellular(fake_soapy, tmp_path, monkeypatch):
-    """the fake-soapy cellular sweep writes one store. Each row has the sample rate and
-    analysis bandwidth derived from the channel of the capture. The store has the
-    derived measurements, the `cell_channels` of the document as an attr, and attrs
-    that rebuild the document."""
     path = FAKE_SOAPY_CELLULAR_SPEC
     out_path = tmp_path / 'out.zarr.zip'
 
@@ -424,12 +412,24 @@ def test_cli_run_cellular(fake_soapy, tmp_path, monkeypatch):
     assert ss.read_zarr_spec(out_path, extension_root=path.parent) == spec
     ds = sa.load(out_path)
 
-    rates = derived_sample_rates(spec)
+    rates = minimum_sample_rates(spec)
     assert sorted(set(rates)) == [53.76e6, 107.52e6]
     assert ds.sample_rate.values.tolist() == rates
     assert ds.analysis_bandwidth.values.tolist() == [100e6, 100e6, 40e6, 40e6]
     assert ds.port.values.tolist() == [0, 1, 0, 1]
-    assert set(ds.attrs['cell_channels']) == {'3750 MHz', '3960 MHz'}
+    assert ds.attrs['subcarrier_spacing'] == 30e3
+    cell_coords = {
+        'ssb_frequency_offset': [-40.08e6, -40.08e6, -10.08e6, -10.08e6],
+        'ssb_case': ['c'] * 4,
+        'guard_bandwidth_lower': [875e3, 875e3, 505e3, 505e3],
+        'guard_bandwidth_upper': [575e3, 575e3, 505e3, 505e3],
+        'frame_slots': ['dddsuudddddddsuudddd'] * 4,
+        'special_symbols': ['ddddddfffffffu'] * 4,
+    }
+    for name, values in cell_coords.items():
+        assert ds[name].dims == ('capture',), name
+        assert ds[name].values.tolist() == values, name
+    assert ds.ssb_frequency_offset.attrs['units'] == 'Hz'
 
     enabled = {k for k, v in spec.analysis.to_dict().items() if v is not None}
     assert enabled == {

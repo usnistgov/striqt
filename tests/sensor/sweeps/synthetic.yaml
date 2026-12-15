@@ -24,8 +24,6 @@ captures:
     frequency_offset: -1e6
     snr: 80
     external_lo_frequency: [10.0e9, 10.5e9] # one per port
-    adjust_analysis:
-      time_statistic: [mean, max]
 
 loops:
   - kind: repeat

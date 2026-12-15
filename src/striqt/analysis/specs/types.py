@@ -1,8 +1,6 @@
 import fractions
 from typing import Annotated, Literal, TypeVar, Union
 
-import striqt.waveform as sw
-
 from .helpers import PER_PORT, Meta, resolve_hint
 
 _T = TypeVar('_T')
@@ -29,11 +27,20 @@ ResolutionMargin = Annotated[
         'dB',
     ),
 ]
-CellSSBSymbolIndexes = Annotated[
-    sw.typing.CellSSBIndexes,
+CellSSBCase = Annotated[
+    str,
     Meta(
-        'index locations in the SSB, or a cell search case from 3GPP TS 38.213 Sec. 4.1)'
+        "SSB case 'a', 'b', or 'c' (3GPP TS 38.213 §4.1), or 'auto' to select by band"
     ),
+]
+CellSSBFrequencyOffset = Annotated[
+    float, Meta('Center of the SSB relative to the center frequency', 'Hz')
+]
+CellGuardBandwidthLower = Annotated[
+    float, Meta('Bandwidth excluded at the lower edge of the analysis band', 'Hz')
+]
+CellGuardBandwidthUpper = Annotated[
+    float, Meta('Bandwidth excluded at the upper edge of the analysis band', 'Hz')
 ]
 CellularFrame = Annotated[
     Union[str, None],
@@ -91,13 +98,6 @@ DetectorPeriod = Annotated[
     Meta('Power detector bin duration, a whole multiple of the sample period', 's'),
 ]
 Duration = Annotated[float, Meta('Duration of the analysis waveform', 's')]
-GuardBandwidths = Annotated[
-    tuple[float, float],
-    Meta(
-        'Bandwidths excluded at the (low, high) edges of the analysis band',
-        units='Hz',
-    ),
-]
 LOBandstop = Annotated[
     float,
     Meta(
@@ -107,7 +107,13 @@ LOBandstop = Annotated[
 MaxBeams = Annotated[int, Meta('limit the beam count in 5G sync evaluation', gt=0)]
 MaxLagSymbols = Annotated[
     int,
-    Meta('limit the number of symbols of lag in the 5G sync correlator', ge=1, le=6),
+    Meta(
+        'limit the number of symbols of lag in the 5G sync correlator; None selects '
+        '4, or 5 when the candidate blocks of the SSB case are 5 or more symbols '
+        'apart',
+        ge=1,
+        le=6,
+    ),
 ]
 PerPortSync = Annotated[
     bool, Meta('whether to evaluate signal synchronization separately on each port')

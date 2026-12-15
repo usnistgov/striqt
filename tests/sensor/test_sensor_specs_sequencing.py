@@ -9,7 +9,6 @@ sensor configuration.
 from __future__ import annotations
 
 import itertools
-import logging
 import math
 import re
 
@@ -24,7 +23,6 @@ from site_strategies import (
 from sweep_strategies import (
     SPG,
     CaptureCls,
-    QuickAnalyses,
     frequency_bin_range_loop,
     make_capture,
     make_plan,
@@ -172,7 +170,6 @@ def test_string_loop_points_are_coerced_to_the_field_type(values):
 ONLY_FIELDS_LOOPS = (
     ss.specs.List(field='frequency_offset', values=(1.0, 2.0, 3.0)),
     ss.specs.List(field='snr', values=(10.0, 20.0)),
-    ss.specs.List(field='window', isin='analysis', values=('hann', 'hamming')),
 )
 CAPTURELESS_LOOPS = (
     ss.specs.List(field='port', values=(0, 1)),
@@ -182,20 +179,16 @@ CAPTURELESS_LOOPS = (
 """loops over every required capture field, for a sweep without a `captures:` entry"""
 
 
-def test_only_fields_keeps_the_named_capture_loops_and_every_analysis_loop():
+def test_only_fields_keeps_the_named_loops():
     sweep = make_sweep(
         captures=(make_capture(frequency_offset=7.0),), loops=ONLY_FIELDS_LOOPS
     )
     origins = S.loop_capture_origins(sweep, only_fields=('snr',))
     result = tuple(origins)
     assert result == S.loop_captures(sweep, only_fields=('snr',))
-    assert [c.frequency_offset for c in result] == [7.0] * 4
-    assert [c.snr for c in result] == [10.0, 10.0, 20.0, 20.0]
-    assert [c.adjust_analysis['window'] for c in result] == ['hann', 'hamming'] * 2
-    assert all(
-        set(o.loop_points) == {('capture', 'snr'), ('analysis', 'window')}
-        for o in origins.values()
-    )
+    assert [c.frequency_offset for c in result] == [7.0] * 2
+    assert [c.snr for c in result] == [10.0, 20.0]
+    assert all(set(o.loop_points) == {'snr'} for o in origins.values())
 
 
 @pytest.mark.parametrize(
@@ -256,24 +249,6 @@ def test_unknown_loop_field_raises():
     match = r'\$\.loops.*`nope`'
     with pytest.raises(msgspec.ValidationError, match=match):
         make_sweep(captures=(make_capture(),), loops=loops)
-
-
-def test_analysis_loops_populate_adjust_analysis():
-    loops = (
-        ss.specs.List(field='a', isin='analysis', values=(1, 2)),
-        ss.specs.List(field='b', isin='analysis', values=(3, 4, 5)),
-    )
-    sweep = make_sweep(captures=(make_capture(),), loops=loops)
-    result = S.loop_captures(sweep)
-    expected = [{'a': a, 'b': b} for a in (1, 2) for b in (3, 4, 5)]
-    assert [dict(c.adjust_analysis) for c in result] == expected
-
-
-def test_analysis_loop_merges_with_the_captures_adjust_analysis():
-    capture = make_capture(adjust_analysis={'keep': 1})
-    loops = (ss.specs.List(field='window', isin='analysis', values=('hann',)),)
-    (result,) = S.loop_captures(make_sweep(captures=(capture,), loops=loops))
-    assert dict(result.adjust_analysis) == {'keep': 1, 'window': 'hann'}
 
 
 @pytest.mark.parametrize(
@@ -342,20 +317,15 @@ def test_survey_loops_expand(site_survey_sweep):
         'Range',
         'List',
         'Range',
-        'FrequencyBinRange',
     ]
-    assert [len(l.get_points()) for l in loops[1:]] == [9, 4, 2, 4, 9]
+    assert [len(l.get_points()) for l in loops[1:]] == [9, 4, 2, 4]
 
     captures = S.loop_captures(site_survey_sweep, source_id=RADIO_ID)
     # the repeat loop is left to the sweep runner, so it does not multiply the count
-    assert len(captures) == 9 * 4 * 2 * 4 * 9
+    assert len(captures) == 9 * 4 * 2 * 4
     c = captures[0]
     assert (c.azimuth, c.elevation) == (-180.0, 0.0)
     assert type(c.azimuth_repeat) is int
-    assert dict(c.adjust_analysis) == {
-        'time_statistic': ('mean', 'max'),
-        'frequency_offset': -46.08e6,
-    }
     assert c.frequency_offset == pytest.approx(-3e6)
 
 
@@ -468,20 +438,12 @@ def test_without_a_capture_list_there_is_no_entry_to_index():
     assert S.plan_choices(sweep).captures == ()
 
 
-def test_origin_loop_points_coerce_capture_values_but_not_analysis_values():
-    """`_build_loop_points_dict` converts only ``isin='capture'`` points. An analysis
-    point reaches the origin as written in the YAML."""
-    loops = (
-        ss.specs.List(field='frequency_offset', values=('1e5',)),
-        ss.specs.List(field='window', isin='analysis', values=('hann',)),
-    )
+def test_origin_loop_points_are_coerced_to_the_field_type():
+    loops = (ss.specs.List(field='frequency_offset', values=('1e5',)),)
     sweep = make_sweep(captures=(make_capture(),), loops=loops)
     (origin,) = S.loop_capture_origins(sweep).values()
-    assert dict(origin.loop_points) == {
-        ('capture', 'frequency_offset'): 1e5,
-        ('analysis', 'window'): 'hann',
-    }
-    assert type(origin.loop_points['capture', 'frequency_offset']) is float
+    assert dict(origin.loop_points) == {'frequency_offset': 1e5}
+    assert type(origin.loop_points['frequency_offset']) is float
 
 
 def test_origins_are_renumbered_after_the_nyquist_filter():
@@ -497,9 +459,7 @@ def test_origins_are_renumbered_after_the_nyquist_filter():
     origins = S.loop_capture_origins(sweep)
     assert tuple(origins) == S.loop_captures(sweep)
     assert [o.capture_index for o in origins.values()] == [0, 1, 2]
-    bandwidths = [
-        o.loop_points['capture', 'analysis_bandwidth'] for o in origins.values()
-    ]
+    bandwidths = [o.loop_points['analysis_bandwidth'] for o in origins.values()]
     assert bandwidths == [0.5e6, 0.7e6, math.inf]
 
 
@@ -523,12 +483,11 @@ def test_a_repeated_loop_value_collapses_onto_the_first_origin():
             (
                 ss.specs.Repeat(count=3),
                 ss.specs.List(field='frequency_offset', values=('1e5',)),
-                ss.specs.List(field='window', isin='analysis', values=('hann',)),
             ),
             None,
             (
                 # a Repeat is left to the sweep runner, so only its first pass is validated
-                ".loops: {'repeat': 0, 'frequency_offset': 100000.0, 'window': 'hann'}",
+                ".loops: {'repeat': 0, 'frequency_offset': 100000.0}",
                 '.captures[0]',
             ),
         ),
@@ -566,13 +525,12 @@ CHOICE_LOOPS = (
     ss.specs.Repeat(count=2),
     ss.specs.List(field='snr', values=(10.0, 10.0, 20.0)),
     ss.specs.Range(field='duration', start=1e-3, stop=3e-3, step=1e-3),
-    ss.specs.List(field='frequency_resolution', isin='analysis', values=(1e3, 2e3)),
+    ss.specs.List(field='host_resample', values=(True, False)),
 )
 
 
 def choice_sweep(loops=CHOICE_LOOPS):
-    """return a sweep over 2 captures that differ in `frequency_offset` under `loops`,
-    with the analysis that `frequency_resolution` adjusts"""
+    """return a sweep with `loops` over 2 captures that differ in `frequency_offset`"""
     captures = tuple(make_capture(frequency_offset=f) for f in CHOICE_OFFSETS)
     return make_sweep(captures=captures, loops=loops, analysis=SPG)
 
@@ -590,16 +548,14 @@ def test_plan_choices_lists_each_loop_with_a_field_in_declaration_order(subtests
     choices = S.plan_choices(sweep)
     looped = [loop for loop in sweep.loops if loop.field is not None]
 
-    assert [(c.isin, c.field) for c in choices.loops] == [
-        (loop.isin, loop.field) for loop in looped
-    ]
+    assert [c.field for c in choices.loops] == [loop.field for loop in looped]
     for loop, choice in zip(looped, choices.loops):
         with subtests.test(msg=loop.field):
             assert choice.values == tuple(dict.fromkeys(loop.get_points()))
             assert len(choice.labels) == len(choice.values)
 
 
-def test_plan_choices_labels_capture_loop_values_in_the_units_of_the_field():
+def test_plan_choices_labels_loop_values_in_the_units_of_the_field():
     choices = S.plan_choices(choice_sweep())
     snr = next(c for c in choices.loops if c.field == 'snr')
     assert snr.labels == ('10 dB', '20 dB')
@@ -654,7 +610,7 @@ def test_select_plan_by_loop_value_keeps_one_capture_per_entry_and_other_loops()
     (snr,) = [loop for loop in sweep.loops if loop.field == 'snr']
     value = snr.get_points()[-1]
 
-    selected = S.select_plan(sweep, loops={('capture', 'snr'): value})
+    selected = S.select_plan(sweep, loops={'snr': value})
 
     per_entry = point_count(sweep) // len(snr.get_points())
     assert len(selected) == per_entry * len(sweep.captures)
@@ -662,13 +618,6 @@ def test_select_plan_by_loop_value_keeps_one_capture_per_entry_and_other_loops()
     origins = S.loop_capture_origins(sweep)
     entries = list(range(len(sweep.captures))) * per_entry
     assert sorted(origins[c].spec_index for c in selected) == sorted(entries)
-
-
-def test_select_plan_by_analysis_loop_value_reads_adjust_analysis():
-    sweep = choice_sweep(SELECT_LOOPS)
-    selected = S.select_plan(sweep, loops={('analysis', 'frequency_resolution'): 2e3})
-    assert len(selected) == point_count(sweep) // 2 * len(sweep.captures)
-    assert all(c.adjust_analysis['frequency_resolution'] == 2e3 for c in selected)
 
 
 def test_select_plan_by_every_loop_and_the_entry_keeps_one_capture():
@@ -685,107 +634,14 @@ def test_select_plan_by_every_loop_and_the_entry_keeps_one_capture():
 
 def test_select_plan_with_a_value_outside_the_loop_is_empty():
     sweep = choice_sweep(SELECT_LOOPS)
-    assert S.select_plan(sweep, loops={('capture', 'snr'): 30.0}) == ()
+    assert S.select_plan(sweep, loops={'snr': 30.0}) == ()
 
 
 @pytest.mark.parametrize(
     'key',
-    [('capture', 'nope'), ('analysis', 'snr'), ('capture', 'frequency_resolution')],
-    ids=['unknown_field', 'wrong_isin', 'analysis_field_as_capture'],
+    ['nope', 'frequency_offset'],
+    ids=['unknown_field', 'capture_field_without_a_loop'],
 )
 def test_select_plan_rejects_a_key_that_names_no_loop(key):
     with pytest.raises(KeyError):
         S.select_plan(choice_sweep(SELECT_LOOPS), loops={key: 1.0})
-
-
-# %% adjust_analysis
-
-
-@pytest.mark.parametrize('adjustment', [None, frozendict()], ids=['none', 'empty'])
-def test_adjust_analysis_is_unchanged_without_adjustments(synthetic_sweep, adjustment):
-    analysis = synthetic_sweep.analysis
-    assert S.adjust_analysis(analysis, adjustment) == analysis
-
-
-@given(resolution=st.floats(min_value=1e3, max_value=1e5))
-def test_adjust_analysis_replaces_matching_fields_everywhere(
-    synthetic_sweep, resolution
-):
-    analysis = synthetic_sweep.analysis
-    adjustment = frozendict({'frequency_resolution': resolution})
-    adjusted = S.adjust_analysis(analysis, adjustment)
-    assert type(adjusted) is type(analysis)
-    hash(adjusted)
-    before, after = analysis.to_dict(), adjusted.to_dict()
-    measurement_kws = {n: kws for n, kws in before.items() if isinstance(kws, dict)}
-    touched = {n for n, kws in measurement_kws.items() if 'frequency_resolution' in kws}
-    assert touched and touched < set(measurement_kws)
-    for name in before:
-        if name in touched:
-            assert after[name] == {**before[name], 'frequency_resolution': resolution}
-        else:
-            assert after[name] == before[name]
-
-
-def test_adjust_analysis_keeps_the_group_type():
-    """the adjusted analysis is an instance of the group of the input, not of
-    `BuiltinAnalyses`. A binding over another group keeps decoding against that
-    group."""
-    analysis = QuickAnalyses.from_dict({'spectrogram': SPG.spectrogram.to_dict()})
-    adjusted = S.adjust_analysis(analysis, frozendict({'frequency_resolution': 2e4}))
-    assert type(adjusted) is QuickAnalyses
-    assert adjusted.spectrogram.frequency_resolution == pytest.approx(2e4)
-
-
-def test_adjust_analysis_warns_about_unused_keys(synthetic_sweep, caplog):
-    with caplog.at_level(logging.WARNING, logger='striqt.sweep'):
-        result = S.adjust_analysis(
-            synthetic_sweep.analysis, frozendict({'bogus_key': 1})
-        )
-    assert result == synthetic_sweep.analysis
-    assert any('bogus_key' in record.getMessage() for record in caplog.records)
-
-
-# %% analysis_adjustments
-
-STFT = {'window': 'hann', 'frequency_resolution': 1e4}
-TWO_SPECTRA = ss.specs.BundledAnalysis.from_dict({
-    'spectrogram': STFT,
-    'power_spectral_density': STFT,
-    'iq_waveform': {},
-})
-
-
-@given(resolution=st.floats(min_value=1e3, max_value=1e5).filter(lambda r: r != 1e4))
-def test_analysis_adjustments_inverts_adjust_analysis(resolution):
-    adjustment = frozendict({'frequency_resolution': resolution, 'window': 'hamming'})
-    adjusted = S.adjust_analysis(TWO_SPECTRA, adjustment)
-
-    result = S.analysis_adjustments(TWO_SPECTRA, adjusted)
-
-    assert result == dict(adjustment)
-    assert S.adjust_analysis(TWO_SPECTRA, frozendict(result)) == adjusted
-
-
-def test_analysis_adjustments_of_equal_groups_is_empty():
-    assert S.analysis_adjustments(TWO_SPECTRA, TWO_SPECTRA.validate()) == {}
-
-
-ONE_SPECTRUM_CHANGED = TWO_SPECTRA.replace(
-    spectrogram=TWO_SPECTRA.spectrogram.replace(frequency_resolution=2e4)
-)
-INEXPRESSIBLE = {
-    'one_of_2_fields_with_a_name': (ONE_SPECTRUM_CHANGED, 'frequency_resolution'),
-    'measurements_enabled': (TWO_SPECTRA.replace(iq_waveform=None), 'measurements'),
-    'group_type': (
-        QuickAnalyses.from_dict({'spectrogram': STFT}),
-        'analysis groups of one type',
-    ),
-}
-
-
-@pytest.mark.parametrize('case', list(INEXPRESSIBLE))
-def test_analysis_adjustments_rejects_a_change_that_a_flat_mapping_cannot_hold(case):
-    adjusted, match = INEXPRESSIBLE[case]
-    with pytest.raises(ValueError, match=match):
-        S.analysis_adjustments(TWO_SPECTRA, adjusted)

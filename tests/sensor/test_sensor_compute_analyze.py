@@ -5,7 +5,6 @@ and the measurement registry, trigger selection, and the warmup decision
 from __future__ import annotations
 
 import dataclasses
-import logging
 import sys
 from collections.abc import Callable
 from concurrent.futures import Future
@@ -19,7 +18,6 @@ from synthetic_sources import (
     ANALYSIS,
     IQ_ONLY,
     ONE_PORT,
-    PSD_RESOLUTION,
     acquire_corrected,
     filtered,
     preset_sweep,
@@ -148,32 +146,21 @@ def test_select_analysis_evaluates_only_the_returned_group(stages):
 
 
 @pytest.mark.parametrize('kept', ['iq_waveform', 'power_spectral_density'])
-def test_select_analysis_receives_the_adjusted_group(stages, caplog, kept):
-    """`adjust_analysis` applies to the whole group before the hook narrows it. A key
-    of a dropped measurement matches without a warning, and a kept measurement has
-    the adjusted value."""
-    adjusted_resolution = 2 * PSD_RESOLUTION
-    capture = CAPTURE.replace(
-        adjust_analysis={'frequency_resolution': adjusted_resolution}
-    )
-    sweep = preset_sweep('single_tone', (capture,), analysis=ANALYSIS)
-    iq = dataclasses.replace(fresh_raw(stages), capture=capture)
+def test_select_analysis_receives_the_analysis_of_the_sweep(stages, kept):
     received = []
 
     def hook(capture, analysis):
-        received.append(analysis)
+        received.append((capture, analysis))
         return sa.specs.helpers.narrow_analysis_group(analysis, [kept])
 
-    with caplog.at_level(logging.WARNING, logger='striqt.sweep'):
-        result = compute.analyze(
-            iq, delayed_options(sweep_spec=sweep, select_analysis=hook)
-        )
+    iq = fresh_raw(stages)
+    result = compute.analyze(
+        iq, delayed_options(sweep_spec=FULL_SWEEP, select_analysis=hook)
+    )
 
-    assert [rec for rec in caplog.records if rec.levelno >= logging.WARNING] == []
-    (group,) = received
-    assert type(group) is type(ANALYSIS)
-    assert group.power_spectral_density.frequency_resolution == adjusted_resolution
-    assert group.iq_waveform == ANALYSIS.iq_waveform
+    ((capture, group),) = received
+    assert capture is iq.capture
+    assert group is FULL_SWEEP.analysis
     assert set(result.delayed) == {kept}
     assert result.delayed[kept].spec == getattr(group, kept)
 
@@ -183,7 +170,7 @@ def test_select_analysis_receives_the_adjusted_group(stages, caplog, kept):
     [ss.specs.BuiltinTriggers(), {'iq_waveform': {}}],
     ids=['other_group_type', 'dict'],
 )
-def test_select_analysis_must_return_the_adjusted_group_type(stages, returned):
+def test_select_analysis_must_return_the_group_type_of_the_sweep(stages, returned):
     opts = delayed_options(sweep_spec=FULL_SWEEP, select_analysis=lambda c, a: returned)
     with pytest.raises(TypeError, match=type(returned).__name__):
         compute.analyze(fresh_raw(stages), opts)

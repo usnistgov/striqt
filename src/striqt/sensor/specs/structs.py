@@ -33,6 +33,7 @@ from striqt.analysis.specs import (
     BuiltinTriggers,
     Capture,
     Cellular5GNRAnalysis,
+    CellularContext,
     RadioContext,
     SpecBase,
 )
@@ -67,7 +68,6 @@ class SensorCapture(Capture, frozen=True, kw_only=True):
     lo_shift: types.LOShift = 'none'
     host_resample: bool = True
     backend_sample_rate: Optional[types.BackendSampleRate] = None
-    adjust_analysis: types.AnalysisAdjustments = msgspec.field(default_factory=dict)
     external_lo_frequency: types.LOFrequency = None
     burst: types.BurstCount = 1
 
@@ -83,6 +83,17 @@ class SoapyCapture(SensorCapture, frozen=True, kw_only=True):
 
     center_frequency: types.CenterFrequency
     gain: types.Gain
+
+
+class CellCapture(SoapyCapture, frozen=True, kw_only=True):
+    """the capture of one 5G NR channel from a SoapySDR source."""
+
+    ssb_frequency_offset: types.CellSSBFrequencyOffset = 0
+    ssb_case: types.CellSSBCase = 'auto'
+    guard_bandwidth_lower: types.CellGuardBandwidthLower = 0
+    guard_bandwidth_upper: types.CellGuardBandwidthUpper = 0
+    frame_slots: types.CellularFrame = None
+    special_symbols: types.CellularSpecialSymbols = None
 
 
 class SingleToneCapture(SensorCapture, frozen=True, kw_only=True):
@@ -290,8 +301,14 @@ class SoapySource(Source, frozen=True, kw_only=True):
 
         Args:
             capture: an expanded capture of a sweep with this source as `source`
+
+        Returns:
+            a `CellularContext` with the 6 channel fields of `capture` when `capture`
+            is a `CellCapture`, otherwise a `RadioContext`
         """
         context = super().radio_context(capture)
+        if isinstance(capture, CellCapture):
+            return cellular_context(capture, context.trigger_strobe)
         if isinstance(capture, SoapyCapture):
             return context.replace(center_frequency=capture.center_frequency)
         return context
@@ -318,6 +335,28 @@ class SoapySource(Source, frozen=True, kw_only=True):
         from . import action
 
         action.check_soapy_sweep(sweep, source_id, info)
+
+
+def cellular_context(
+    capture: CellCapture, trigger_strobe: Optional[float] = None
+) -> CellularContext:
+    """return the radio context built from the channel fields of `capture`.
+
+    Args:
+        capture: sets `center_frequency` and the 6 channel fields of the context
+        trigger_strobe: the period (in s) of the trigger strobe of the source; None
+            when the source has no strobe
+    """
+    return CellularContext(
+        center_frequency=capture.center_frequency,
+        trigger_strobe=trigger_strobe,
+        ssb_frequency_offset=capture.ssb_frequency_offset,
+        ssb_case=capture.ssb_case,
+        guard_bandwidth_lower=capture.guard_bandwidth_lower,
+        guard_bandwidth_upper=capture.guard_bandwidth_upper,
+        frame_slots=capture.frame_slots,
+        special_symbols=capture.special_symbols,
+    )
 
 
 class FunctionSource(Source, kw_only=True, frozen=True):
@@ -565,13 +604,10 @@ class PlotOptions(SpecBase, frozen=True, kw_only=True, forbid_unknown_fields=Tru
 class LoopBase(SpecBase, tag=str.lower, tag_field='kind', frozen=True, kw_only=True):
     """the base of the entries in the ``loops`` block of a `CapturePlan`.
 
-    A loop with a `field` sets that field of the capture or the analysis, as named
-    by `isin`, to each point in turn. Loops are nested in declaration order,
-    outermost first.
+    Loops are nested in declaration order, outermost first.
     """
 
     field: Union[str, None]
-    isin: types.IsIn = 'capture'
 
     def get_points(self) -> list:
         raise NotImplementedError
@@ -839,11 +875,8 @@ class CapturePlan(
 class Sweep(CapturePlan[SS, SP, SC, SA], frozen=True, kw_only=True):
     """the spec of a sweep.
 
-    `analysis` is an instance of the group that `Schema.analysis` names for the
-    binding, and is evaluated on each expanded capture with the `adjust_analysis`
-    of the capture applied on top. `options` selects the warmup, IQ reuse, and the
-    `loop_only_nyquist` filter of the expansion. Construction validates each unique
-    capture against the registered measurements and the conditioning signal path.
+    Construction validates each unique capture against the registered measurements
+    and the conditioning signal path.
     """
 
     sink: ZarrSink = ZarrSink()
@@ -928,106 +961,45 @@ class ManualYFactorCalibration(CapturePlan[SS, SP, SC, SA], frozen=True, kw_only
 SUPPORTED_SUBCARRIER_SPACINGS = frozenset({30e3})
 
 
-class CellChannel(SpecBase, frozen=True, kw_only=True):
-    """one 5G NR channel of the `cell_channels` table of a `Cellular5GNRSweep`.
+class Cellular5GNRSweep(CapturePlan[SS, SP, SC, SA], frozen=True, kw_only=True):
+    """the spec of a sweep over 5G NR channels, with one `CellCapture` per channel.
 
-    A capture with the `center_frequency` of the channel is acquired at the sample
-    rate that `striqt.waveform.comms_5gnr.nr_sample_rate` derives from
-    `channel_bandwidth` and `subcarrier_spacing`, at or above `min_sample_rate`,
-    with `analysis_bandwidth` equal to `channel_bandwidth`. The cellular measurement
-    parameters are set from the remaining fields through the `adjust_analysis` of
-    the capture, with `ssb_case` None selecting the TS 38.213 §4.1 case for the
-    spacing (``'c'`` at 30 kHz). Only a `subcarrier_spacing` of 30 kHz is accepted, and
-    `tdd_frame_slots` is 1 character per slot of the 10 ms frame or 1 character for
-    every slot.
+    The measurements enabled in `analysis` are evaluated on every capture with the
+    time and frequency resolution that follow from `subcarrier_spacing`.
     """
 
-    center_frequency: types.CenterFrequencyScalar
-    channel_bandwidth: types.ChannelBandwidth
+    sink: ZarrSink = ZarrSink()
+    plot_hint: Union[PlotOptions, None] = None
+    options: SweepOptions = SweepOptions()
     subcarrier_spacing: types.CellularSubcarrierSpacing = 30e3
-    ssb_frequency_offset: types.SSBFrequencyOffset = 0.0
-    ssb_case: Optional[types.CellSSBSymbolIndexes] = None
-    channel_guard_bandwidths: types.ChannelGuardBandwidths = (0.0, 0.0)
-    tdd_frame_slots: types.CellularFrame = None
-    tdd_special_symbols: types.CellularSpecialSymbols = None
-    min_sample_rate: Optional[types.MinSampleRate] = None
+    analysis: Cellular5GNRAnalysis = Cellular5GNRAnalysis()
 
     def __post_init__(self) -> None:
+        from . import action
+
         super().__post_init__()
         if self.subcarrier_spacing not in SUPPORTED_SUBCARRIER_SPACINGS:
             raise SpecValidationError(
                 f'Expected one of {sorted(SUPPORTED_SUBCARRIER_SPACINGS)!r}',
                 ('.subcarrier_spacing',),
             )
-        slots = round(10 * self.subcarrier_spacing / 15e3)
-        if self.tdd_frame_slots is not None and len(self.tdd_frame_slots) not in (
-            1,
-            slots,
-        ):
-            raise SpecValidationError(
-                f'Expected 1 or {slots} slot characters for a 10 ms frame at this '
-                'subcarrier spacing',
-                ('.tdd_frame_slots',),
-            )
-
-
-class Cellular5GNRSweep(CapturePlan[SS, SP, SC, SA], frozen=True, kw_only=True):
-    """the spec of a sweep over 5G NR channels.
-
-    In the derived `Sweep`, the `sample_rate` and `analysis_bandwidth` of each entry
-    of `captures` are computed from the entry of `cell_channels` with the same
-    `center_frequency`. Construction rejects a loop over `center_frequency`, and
-    rejects 2 `cell_channels` entries with the same `center_frequency`. Construction
-    of an instance of a class from `bind_sensor` rejects captures at channels that
-    differ in subcarrier spacing.
-    """
-
-    sink: ZarrSink = ZarrSink()
-    plot_hint: Union[PlotOptions, None] = None
-    options: SweepOptions = SweepOptions()
-    cell_channels: dict[str, CellChannel]
-    analysis: Cellular5GNRAnalysis = Cellular5GNRAnalysis()
-
-    def __post_init__(self) -> None:
-        from . import action
-
-        # checked before the CapturePlan loop checks, which would otherwise report the
-        # same loop with a less specific collision error
-        for i, loop in enumerate(self.loops):
-            if loop.field == 'center_frequency':
-                raise SpecValidationError(
-                    'Expected no loop over center_frequency: list the channels as '
-                    'captures',
-                    (f'.loops[{i}]', '.field'),
-                )
-        super().__post_init__()
-        seen: dict[float, str] = {}
-        for label, channel in self.cell_channels.items():
-            other = seen.setdefault(channel.center_frequency, label)
-            if other != label:
-                raise SpecValidationError(
-                    f'Expected unique center frequencies, but {other!r} and '
-                    f'{label!r} share {channel.center_frequency!r}',
-                    ('.cell_channels', f'[{label!r}]', '.center_frequency'),
-                )
         action.validate_action(self)
 
     @classmethod
     def check_schema(cls, schema: Any) -> None:
-        """raise unless `schema` can configure a sweep over cell channels.
+        """raise unless `schema` can configure a sweep over 5G NR channels.
 
-        The capture type must have a `center_frequency` field. `schema.analysis`
-        must declare every field of `Cellular5GNRAnalysis` with the spec type of the
-        `BuiltinAnalyses` field of that name.
+        `schema.analysis` must declare every field of `Cellular5GNRAnalysis` with the
+        spec type of the `BuiltinAnalyses` field of that name.
 
         Raises:
-            TypeError: if the capture type lacks `center_frequency`, or if
+            TypeError: if the capture type is not a subclass of `CellCapture`, or if
                 `schema.analysis` lacks a field or declares a different spec type
         """
-        if 'center_frequency' not in schema.capture.__struct_fields__:
+        if not issubclass(schema.capture, CellCapture):
             raise TypeError(
-                f'{cls.__name__} needs a capture type with a center_frequency field, '
-                f'but {schema.capture.__name__} has none'
+                f'{cls.__name__} needs a capture type that is a subclass of '
+                f'CellCapture, but {schema.capture.__name__} is not'
             )
         _require_group_fields(
             schema.analysis,

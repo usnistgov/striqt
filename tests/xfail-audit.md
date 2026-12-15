@@ -73,7 +73,6 @@ consequence. No Tier A item is open. A not-planned item has no priority.
 | 6 | `Phy3GPP` cyclic-prefix layout is wrong at 15 kHz and 60 kHz | High | B (spec default) | moderate |
 | 65 | `stft(noverlap=0)` is scaled by `1/nfft` relative to the overlapped path | High | B | design |
 | 82 | `ZarrIQSource.get_resampler` lets the design pick a rate the file cannot supply | High | C | design |
-| 88 | An analysis loop over an un-inferable field breaks `from_delayed` | High | C | moderate |
 | 23 | A second extensions directory with the same module name is never imported | High | C | design |
 | 92 | `design_oafilter` gives a rect window a hop of 0 samples | High | C | design decision |
 | 93 | `design_cola_resampler` rounds the LO offset for the window argument but returns `'hann'` | High | C | small |
@@ -165,22 +164,6 @@ layout table draws the marks from the module's `scs_cp_layout` builder
   `backend_sample_rate`, yet the overlap machinery has no access to the backend.
   Design decision; the xfail is kept whole so that it records that file
   resampling is broken end to end, not only the design.
-
-### 88. An analysis loop over an un-inferable field breaks `from_delayed`
-
-`tests/sensor/test_sensor_compute_datasets.py::test_build_capture_coords_adds_a_window_loop_coordinate`
-
-- **Mechanism.** `analysis/lib/register.py:401` stores
-  `parameter_fields[name] = None` when `infer_coord_info` rejects the field
-  type (`window`, `time_statistic`, `power_detectors`, ...); `datasets.py:327`
-  `_coords_template` then calls `make_var(None)` for an analysis loop over that
-  field and raises `AttributeError`.
-- **Why the test is right.** An analysis loop over `window` is a valid spec
-  (`sweep_strategies.loop_sets` builds them), yet the first `from_delayed` of
-  such a sweep dies.
-- **Impact.** C, B if the downstream project loops over one of these fields.
-- **Fix.** Give the registry an object-dtype fallback for un-inferable fields.
-  Moderate; analysis package.
 
 ### 23. A second extensions directory with the same module name is never imported
 

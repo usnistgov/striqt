@@ -22,7 +22,7 @@ from . import captures, structs, types
 if TYPE_CHECKING:
     from ..lib.typing import SC, TypeAlias
 
-    _LoopPointsDict: TypeAlias = dict[tuple[types.IsIn, str], list]
+    _LoopPointsDict: TypeAlias = dict[str, list]
 
 
 # %% loop expansion
@@ -64,7 +64,7 @@ class CaptureOrigin:
     """index into `sweep.captures`, or None when the sweep lists no captures"""
 
     loop_points: frozendict
-    """the loop value of each looped field, keyed by ``(isin, field)``"""
+    """the loop value of each looped field, keyed by field name"""
 
 
 def loop_captures(
@@ -96,10 +96,6 @@ def loop_captures(
 
     When `sweep.captures` is empty, pass 1 starts from the loop point in place of an
     entry. Passes 1 and 2 must then set every required field of the capture class.
-
-    A loop with ``isin='analysis'`` names a measurement parameter. The points of the
-    analysis loops are merged into the `adjust_analysis` mapping of the capture for
-    every value of `only_fields`.
 
     The tuple is a function of 8 inputs: `sweep.captures`, `sweep.loops`,
     `sweep.capture_adjuster()`, ``sweep.options.loop_only_nyquist``, the capture class,
@@ -255,88 +251,6 @@ def max_by_frequency(
     return map
 
 
-@sa.util.lru_cache()
-def adjust_analysis(
-    analyses: structs.AnalysisGroup,
-    adjust_analysis: Mapping[str, Any] | None,
-) -> structs.AnalysisGroup:
-    if adjust_analysis is None or len(adjust_analysis) == 0:
-        return analyses
-
-    result = analyses.to_dict(unfreeze=True)
-
-    used_names = set()
-
-    for analysis_kws in result.values():
-        matching_names = analysis_kws.keys() & adjust_analysis.keys()
-        used_names |= matching_names
-        for field in matching_names:
-            analysis_kws[field] = adjust_analysis[field]
-
-    unused_names = adjust_analysis.keys() - used_names
-
-    if len(unused_names) > 0:
-        logger = sa.util.get_logger('sweep')
-        logger.warning(
-            f'analysis_adjust keys {unused_names} do not match any analysis parameters'
-        )
-
-    return sa.specs.helpers.freeze(type(analyses).from_dict(result))
-
-
-def bind_analysis(
-    analysis: structs.AnalysisGroup, capture: structs.SensorCapture
-) -> structs.AnalysisGroup:
-    """return `analysis` with the `adjust_analysis` of `capture` applied."""
-    return adjust_analysis(analysis, capture.adjust_analysis)
-
-
-def analysis_adjustments(
-    template: structs.AnalysisGroup, adjusted: structs.AnalysisGroup
-) -> dict[str, Any]:
-    """return the `adjust_analysis` mapping that changes `template` into `adjusted`.
-
-    Args:
-        template: the analysis group to adjust
-        adjusted: a group of the same type with the same measurements enabled
-
-    Returns:
-        a dict from the name of each measurement field that differs between the 2
-        groups to the value in `adjusted`
-
-    Raises:
-        ValueError: if the 2 groups differ in type or in the measurements enabled, or
-            if `adjust_analysis` does not return `adjusted` for `template` and the
-            mapping, which is the case when 2 measurements require different values
-            for fields with the same name
-    """
-    names = type(adjusted).__struct_fields__
-    enabled = [name for name in names if getattr(adjusted, name) is not None]
-    if type(template) is not type(adjusted) or enabled != [
-        name for name in names if getattr(template, name) is not None
-    ]:
-        raise ValueError(
-            'Expected 2 analysis groups of one type with the same measurements enabled'
-        )
-
-    result: dict[str, Any] = {}
-    for name in enabled:
-        before, after = getattr(template, name), getattr(adjusted, name)
-        for field in type(after).__struct_fields__:
-            value = getattr(after, field)
-            if value != getattr(before, field):
-                result[field] = value
-
-    # `adjust_analysis` sets a value on every measurement field with the name of a
-    # key, so the check fails when 2 fields with the same name differ in value
-    if adjust_analysis(template, sa.specs.helpers.freeze(result)) != adjusted:
-        raise ValueError(
-            f'Expected one value for each of the fields {sorted(result)!r} across the '
-            'measurements'
-        )
-    return result
-
-
 def _resolve_capture_cls(sweep: structs.CapturePlan[Any, Any, SC, Any]) -> type[SC]:
     if len(sweep.captures) > 0:
         return type(sweep.captures[0])
@@ -414,8 +328,7 @@ def _expand_capture_loops_with_origins(
         # a capture of field defaults is not built without captures or loop points
         return (), ()
 
-    loop_starts = {k: v[0] for k, v in loop_points.items() if len(v) > 0}
-    defaults = _merge_analysis_loops(loop_starts)
+    defaults = {k: v[0] for k, v in loop_points.items() if len(v) > 0}
     loop_combos = itertools.product(*loop_points.values())
 
     cdicts = cast(tuple[dict, ...], _to_builtins(captures))
@@ -429,28 +342,23 @@ def _expand_capture_loops_with_origins(
         if limit is not None and i * len(captures) >= limit:
             break
 
-        point = dict(zip(loop_points.keys(), values))
-        loop_point = _merge_analysis_loops(point)
+        loop_point = dict(zip(loop_points.keys(), values))
 
         if len(cdicts) > 0:
-            new = (_merge_capture_updates(defaults, c, loop_point) for c in cdicts)
+            new = ({**defaults, **c, **loop_point} for c in cdicts)
         else:
-            new = [_merge_capture_updates(defaults, loop_point)]
+            new = [{**defaults, **loop_point}]
 
         if adjust is not None:
             # `adjust.updates` reads the fields of the looped capture, so the loop
             # point is applied before the updates. The loop point is applied again
             # after the updates, so a field named in both a loop and an update is
             # set to the loop value
-            new = (
-                _merge_capture_updates(c, adjust.updates(c, source_id), loop_point)
-                for c in new
-            )
+            new = ({**c, **adjust.updates(c, source_id), **loop_point} for c in new)
 
-        # analysis loop points are not coerced in _build_loop_points_dict and may
-        # still be an unhashable list or dict from yaml
+        # a point of a container field (a per-port list) is unhashable until frozen
         frozen_point = frozendict({
-            k: sa.specs.helpers.freeze(v) for k, v in point.items()
+            k: sa.specs.helpers.freeze(v) for k, v in loop_point.items()
         })
 
         result += list(new)
@@ -496,46 +404,41 @@ def _build_loop_points_dict(
     capture_cls: type[SC],
     only_fields: tuple[str, ...] | None = None,
 ) -> _LoopPointsDict:
-    """map ``(isin, field)`` to the points of each loop in `loops`.
+    """map the field name of each loop in `loops` to the points of the loop.
 
-    Capture loop points are coerced to the capture field type, while analysis loop
-    points are left as decoded.
+    The points are coerced to the type of the capture field.
 
     Args:
         loops: the loops of the sweep, in declaration order
-        capture_cls: the capture class that declares the looped capture fields
-        only_fields: the field names of the capture loops to keep, beside every
-            analysis loop; None selects every capture loop
+        capture_cls: the capture class that declares the looped fields
+        only_fields: the field names of the loops to keep; None selects every loop
 
     Returns:
         the points of each loop with a `field`, in `loops` order, keyed by
-        ``(loop.isin, loop.field)``; `repeat` loops are omitted
+        `loop.field`; `repeat` loops are omitted
 
     Raises:
-        SpecValidationError: at ``$.loops`` for a capture loop over a field not
-            declared by `capture_cls`, or at ``$.loops[i]`` for a point that
-            does not convert to the type of the field
+        SpecValidationError: at ``$.loops`` for a loop over a field not declared by
+            `capture_cls`, or at ``$.loops[i]`` for a point that does not convert to
+            the type of the field
     """
     loop_points: _LoopPointsDict = {}
-    loop_indexes: dict[tuple[types.IsIn, str], int] = {}
+    loop_indexes: dict[str, int] = {}
 
     for index, loop in enumerate(loops):
         if loop.field is None:
             continue
-        loop_points[loop.isin, loop.field] = loop.get_points()
-        loop_indexes[loop.isin, loop.field] = index
+        loop_points[loop.field] = loop.get_points()
+        loop_indexes[loop.field] = index
 
     if only_fields is not None:
         loop_points = {
-            (isin, name): points
-            for (isin, name), points in loop_points.items()
-            if isin == 'analysis' or name in only_fields
+            name: points for name, points in loop_points.items() if name in only_fields
         }
 
     field_types = sa.specs.helpers.get_capture_field_types(capture_cls)
-    available = {name for isin, name in loop_points if isin == 'capture'}
 
-    extra = available - set(field_types)
+    extra = set(loop_points) - set(field_types)
     if len(extra) > 0:
         raise SpecValidationError(
             f'Object contains unknown field `{min(extra)}` for capture type '
@@ -543,16 +446,14 @@ def _build_loop_points_dict(
             ('.loops',),
         )
 
-    for (isin, name), points in loop_points.items():
-        if isin != 'capture':
-            continue
+    for name, points in loop_points.items():
         try:
-            loop_points[isin, name] = msgspec.convert(
+            loop_points[name] = msgspec.convert(
                 points, list[field_types[name]], strict=False, dec_hook=_dec_hook
             )
         except msgspec.ValidationError as ex:
             raise _loop_point_error(
-                loop_indexes[isin, name], name, points, field_types[name], ex
+                loop_indexes[name], name, points, field_types[name], ex
             ) from ex
 
     return loop_points
@@ -631,38 +532,6 @@ def _expanded_capture_error(
     return SpecValidationError(str(capture_ex), locations=locations)
 
 
-def _merge_analysis_loops(points: _LoopPointsDict) -> dict[str, Any]:
-    """regroup `points` by field, with analysis points under ``'adjust_analysis'``"""
-
-    updates: dict[str, Any] = {}
-    analysis_updates = {}
-    for (target, field), value in points.items():
-        if target == 'capture':
-            updates[field] = value
-        else:
-            analysis_updates[field] = value
-    if analysis_updates:
-        updates['adjust_analysis'] = analysis_updates
-
-    return updates
-
-
-def _merge_capture_updates(*dicts: dict[str, Any]) -> dict[str, Any]:
-    """merge `dicts` left to right, with the later value of a repeated key winning.
-
-    The ``'adjust_analysis'`` mappings of the dicts are merged the same way into
-    one mapping.
-    """
-    capture = {}
-    adjust_analysis = {}
-    for d in dicts:
-        adjust_analysis.update(d.get('adjust_analysis', {}))
-        capture.update(d)
-    if adjust_analysis:
-        capture['adjust_analysis'] = adjust_analysis
-    return capture
-
-
 def _to_builtins(obj: Any) -> Any:
     return msgspec.to_builtins(obj, enc_hook=sa.specs.helpers._enc_hook)
 
@@ -692,20 +561,14 @@ class LoopChoices:
     """the values of one loop of a sweep, with a text label for each value."""
 
     field: str
-    """the capture field or measurement parameter that the loop varies"""
-
-    isin: types.IsIn
-    """``'capture'`` when `field` is a capture field, ``'analysis'`` when `field`
-    is a measurement parameter"""
+    """the name of the looped capture field"""
 
     values: tuple[Any, ...]
     """the distinct loop points in order of first appearance in the expanded plan,
-    coerced to the field type for a capture loop and as decoded for an analysis
-    loop"""
+    coerced to the type of the capture field"""
 
     labels: tuple[str, ...]
-    """one label per entry of `values`, in the units of the capture field for a
-    capture loop and as ``repr`` for an analysis loop"""
+    """one label per entry of `values`, in the units of the capture field"""
 
 
 @dataclasses.dataclass(frozen=True)
@@ -747,16 +610,13 @@ def plan_choices(
     for loop in sweep.loops:
         if loop.field is None:
             continue
-        key = (loop.isin, loop.field)
+        key = loop.field
         values = tuple(
             dict.fromkeys(o.loop_points[key] for o in origins if key in o.loop_points)
         )
-        if loop.isin == 'capture':
-            m = sa.labels.measurand_from_field(capture_cls, loop.field)
-        else:
-            m = None
+        m = sa.labels.measurand_from_field(capture_cls, loop.field)
         labels = tuple(sa.labels.describe_value(v, m) for v in values)
-        loops.append(LoopChoices(loop.field, loop.isin, values, labels))
+        loops.append(LoopChoices(loop.field, values, labels))
 
     return PlanChoices(
         captures=tuple(f'capture {i}' for i in range(len(sweep.captures))),
@@ -773,7 +633,7 @@ def select_plan(
     source_id: types.SourceID | None = None,
     *,
     capture: int | None = None,
-    loops: Mapping[tuple[str, str], Any] | None = None,
+    loops: Mapping[str, Any] | None = None,
 ) -> tuple[SC, ...]:
     """return the expanded captures that match a capture entry and loop values.
 
@@ -782,18 +642,17 @@ def select_plan(
         source_id: as `loop_captures`
         capture: the index into `sweep.captures` of the entry to keep; `None` keeps
             every entry
-        loops: the value to keep for each loop, keyed by ``(isin, field)``; every
+        loops: the value to keep for each loop, keyed by field name; every
             value is kept for a loop absent from the mapping, and for `None`
 
     Returns:
-        the matching captures of `loop_capture_origins`, in expansion order, or
-        empty when none match
+        the matching captures, in expansion order
 
     Raises:
-        KeyError: if a key of `loops` names no loop of `sweep`
+        KeyError: if a key of `loops` is not the `field` of a loop in `sweep`
         msgspec.ValidationError: as `loop_captures`
     """
-    known = {(loop.isin, loop.field) for loop in sweep.loops if loop.field is not None}
+    known = {loop.field for loop in sweep.loops if loop.field is not None}
     wanted = {} if loops is None else dict(loops)
     unknown = set(wanted) - known
     if len(unknown) > 0:
@@ -828,9 +687,8 @@ def describe_capture_origin(
 
     When `loops` holds a `Repeat`, the loop point dict has 1 entry with the loop tag
     as the key and 0 as the value. The dict has 1 entry per loop with a point in
-    `origin`, with the field name as the key. The value for a capture loop is the
-    value of the field in `capture`, and the value for an analysis loop is the point
-    in `origin`. The entries are in `loops` order.
+    `origin`, with the field name as the key and the value of the field in `capture`
+    as the value. The entries are in `loops` order.
 
     Args:
         loops: the `loops` of the sweep, in declaration order
@@ -847,14 +705,12 @@ def describe_capture_origin(
         if loop.field is None:
             # a Repeat is not expanded here, so only the first pass is validated
             points[type(loop).__struct_config__.tag] = 0
-        elif (loop.isin, loop.field) not in origin.loop_points:
+        elif loop.field not in origin.loop_points:
             # dropped by only_fields
             continue
-        elif loop.isin == 'capture':
+        else:
             # the capture value is the coerced value
             points[loop.field] = _read_capture_field(capture, loop.field)
-        else:
-            points[loop.field] = origin.loop_points[loop.isin, loop.field]
 
     locations = []
 

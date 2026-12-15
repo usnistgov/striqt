@@ -22,7 +22,6 @@ from sweep_strategies import (
     make_calibration_sweep,
     make_calibration_sweep_kws,
     make_capture,
-    make_cell_channel,
     make_sweep,
     make_sweep_kws,
 )
@@ -295,7 +294,6 @@ class TestSignalTrigger:
 def test_frequency_bin_range_endpoints_are_inclusive():
     loop = ss.specs.FrequencyBinRange(
         field='frequency_offset',
-        isin='analysis',
         start=-46.08e6,
         stop=46.08e6,
         step=1.44e6,
@@ -416,6 +414,14 @@ def test_has_dynamic_range(source, expected):
 # %% Source.radio_context
 
 SOAPY_CAPTURE_KWS = {'gain': 0.0, 'duration': 1e-3, 'sample_rate': 1e6}
+CELL_FIELDS = {
+    'ssb_frequency_offset': -40.08e6,
+    'ssb_case': 'c',
+    'guard_bandwidth_lower': 875e3,
+    'guard_bandwidth_upper': 575e3,
+    'frame_slots': 'dddsuudddddddsuudddd',
+    'special_symbols': 'ddddddfffffffu',
+}
 RADIO_CONTEXT_CASES = {
     'function_source_without_strobe': (
         ss.specs.FunctionSource(num_rx_ports=1, **MCR),
@@ -431,6 +437,25 @@ RADIO_CONTEXT_CASES = {
         ss.specs.SoapySource(trigger_strobe=20e-3, **MCR),
         ss.specs.SoapyCapture(port=0, center_frequency=3.5e9, **SOAPY_CAPTURE_KWS),
         sa.specs.RadioContext(center_frequency=3.5e9, trigger_strobe=20e-3),
+    ),
+    'soapy_source_cell_capture': (
+        ss.specs.SoapySource(trigger_strobe=20e-3, **MCR),
+        ss.specs.CellCapture(
+            port=0, center_frequency=3.5e9, **SOAPY_CAPTURE_KWS, **CELL_FIELDS
+        ),
+        sa.specs.CellularContext(
+            center_frequency=3.5e9, trigger_strobe=20e-3, **CELL_FIELDS
+        ),
+    ),
+    'soapy_source_cell_capture_defaults': (
+        ss.specs.SoapySource(**MCR),
+        ss.specs.CellCapture(port=0, center_frequency=3.5e9, **SOAPY_CAPTURE_KWS),
+        sa.specs.CellularContext(center_frequency=3.5e9),
+    ),
+    'function_source_cell_capture': (
+        ss.specs.FunctionSource(num_rx_ports=1, **MCR),
+        ss.specs.CellCapture(port=0, center_frequency=3.5e9, **SOAPY_CAPTURE_KWS),
+        sa.specs.RadioContext(),
     ),
     'soapy_source_per_port': (
         ss.specs.SoapySource(**MCR),
@@ -459,7 +484,9 @@ RADIO_CONTEXT_CASES = {
 )
 def test_radio_context_reads_the_source_and_the_capture(case):
     source, capture, expected = RADIO_CONTEXT_CASES[case]
-    assert source.radio_context(capture) == expected
+    context = source.radio_context(capture)
+    assert type(context) is type(expected)
+    assert context == expected
 
 
 # %% SourceTweaks, SoapyTweaks, and tweak_soapy
@@ -637,7 +664,7 @@ class _ConflictingCapture(ss.specs.SingleToneCapture, frozen=True, kw_only=True)
 
 SNR_LOOP = List(field='snr', values=(0.0, 1.0))
 OFFSET_LOOP = List(field='frequency_offset', values=(0.0, 1e3))
-WINDOW_LOOP = List(field='window', isin='analysis', values=('hann',))
+DURATION_LOOP = List(field='duration', values=(1e-3,))
 
 
 class TestSweepLoops:
@@ -645,8 +672,8 @@ class TestSweepLoops:
         'loops',
         [
             (SNR_LOOP, Repeat(count=2)),
-            (SNR_LOOP, Repeat(count=2), WINDOW_LOOP),
-            (SNR_LOOP, OFFSET_LOOP, WINDOW_LOOP, Repeat(count=2)),
+            (SNR_LOOP, Repeat(count=2), DURATION_LOOP),
+            (SNR_LOOP, OFFSET_LOOP, DURATION_LOOP, Repeat(count=2)),
         ],
         ids=['second_of_two', 'between_loops', 'last_of_four'],
     )
@@ -658,7 +685,7 @@ class TestSweepLoops:
         'loops, first, second',
         [
             ((SNR_LOOP, List(field='snr', values=(2.0, 3.0))), 0, 1),
-            ((SNR_LOOP, WINDOW_LOOP, List(field='snr', values=(2.0, 3.0))), 0, 2),
+            ((SNR_LOOP, DURATION_LOOP, List(field='snr', values=(2.0, 3.0))), 0, 2),
             ((Repeat(count=1), SNR_LOOP, List(field='snr', values=(2.0,))), 1, 2),
             (
                 (OFFSET_LOOP, SNR_LOOP, List(field='frequency_offset', values=(5.0,))),
@@ -666,7 +693,7 @@ class TestSweepLoops:
                 2,
             ),
         ],
-        ids=['adjacent', 'after_an_analysis_loop', 'after_a_repeat', 'other_field'],
+        ids=['adjacent', 'after_another_loop', 'after_a_repeat', 'other_field'],
     )
     def test_duplicate_loop_field_is_rejected_at_the_second_occurrence(
         self, loops, first, second
@@ -712,12 +739,8 @@ class TestSweepLoops:
                 ),
                 (List(field='frequency_offset', values=(0.0, 1e6)),),
             ),
-            (
-                (make_capture(snr=3.0), make_capture(snr=10.0)),
-                (List(field='snr', isin='analysis', values=(0.0, 1.0)),),
-            ),
         ],
-        ids=['single_capture_sets_the_field', 'captures_agree', 'analysis_loop'],
+        ids=['single_capture_sets_the_field', 'captures_agree'],
     )
     def test_non_colliding_loops_accepted(self, captures, loops):
         sweep = SweepCls(**make_sweep_kws(captures=captures, loops=loops))
@@ -734,28 +757,27 @@ class TestSweepCaptures:
 
 # %% Sweep: (capture, analysis) validation
 
-# (capture, loops, message tail): each row breaks SPG's resolution rule at a different
-# origin, and the error names the compared values and then that origin
+# a row is (captures, loops, message tail)
 INVALID_RESOLUTION_ORIGINS = {
     'looped_capture': (
-        make_capture(),
+        (make_capture(),),
         (List(field='sample_rate', values=(1e6, 1.005e6)),),
         (
             '(sample_rate: 1005000.0, frequency_resolution: 10000.0) '
             "- at $.loops: {'sample_rate': 1005000.0} on $.captures[0]"
         ),
     ),
-    'adjust_analysis': (
-        make_capture(adjust_analysis={'frequency_resolution': 3e4}),
+    'capture_entry': (
+        (make_capture(sample_rate=1.005e6),),
         (),
-        '(sample_rate: 1000000.0, frequency_resolution: 30000.0) - at $.captures[0]',
+        '(sample_rate: 1005000.0, frequency_resolution: 10000.0) - at $.captures[0]',
     ),
-    'analysis_loop': (
-        make_capture(),
-        (List(field='frequency_resolution', isin='analysis', values=(1e4, 3e4)),),
+    'second_entry_under_a_loop': (
+        (make_capture(), make_capture(sample_rate=1.005e6)),
+        (List(field='snr', values=(10.0, 20.0)),),
         (
-            '(sample_rate: 1000000.0, frequency_resolution: 30000.0) '
-            "- at $.loops: {'frequency_resolution': 30000.0} on $.captures[0]"
+            '(sample_rate: 1005000.0, frequency_resolution: 10000.0) '
+            "- at $.loops: {'snr': 10.0} on $.captures[1]"
         ),
     ),
 }
@@ -766,8 +788,8 @@ class TestSweepAnalysisValidation:
         'origin', list(INVALID_RESOLUTION_ORIGINS), ids=list(INVALID_RESOLUTION_ORIGINS)
     )
     def test_an_invalid_combination_names_its_origin(self, origin):
-        capture, loops, location = INVALID_RESOLUTION_ORIGINS[origin]
-        kws = make_sweep_kws(captures=(capture,), loops=loops, analysis=SPG)
+        captures, loops, location = INVALID_RESOLUTION_ORIGINS[origin]
+        kws = make_sweep_kws(captures=captures, loops=loops, analysis=SPG)
         match = re.escape(f'$.analysis.spectrogram: {RESOLUTION_MSG} {location}')
         raises_on_both_paths(SweepCls, msgspec.ValidationError, match, **kws)
 
@@ -809,74 +831,59 @@ class TestManualYFactorCalibration:
         assert sweep.calibration.enr == pytest.approx(YFACTOR_ENR_DB)
 
 
-# %% CellChannel and Cellular5GNRSweep
+# %% Cellular5GNRSweep
 
-CellChannel = ss.specs.CellChannel
 CellularSweepCls = ss.bindings.air7101b_cellular.sensor.sweep_spec_cls
-CELL_FREQ = 3750e6
 
 
 def make_cell_capture(**kws):
-    kws = {'center_frequency': CELL_FREQ, 'port': (0, 1), 'gain': -10, **kws}
-    return ss.specs.SoapyCapture(duration=0.1, **kws)
+    kws = {
+        'center_frequency': 3750e6,
+        'port': (0, 1),
+        'gain': -10,
+        'sample_rate': 107.52e6,
+        'analysis_bandwidth': 100e6,
+        **kws,
+    }
+    return ss.specs.CellCapture(duration=0.1, **kws)
 
 
 def air_cellular_sweep_kws(**kws):
     return {
         'source': ss.bindings.air7101b.schema.source(),
         'captures': (make_cell_capture(),),
-        'cell_channels': {'a': make_cell_channel()},
         **kws,
     }
 
 
-class TestCellChannel:
+class TestCellular5GNRSweep:
     def test_only_30khz_spacing_is_accepted(self):
         raises_on_both_paths(
-            CellChannel,
+            CellularSweepCls,
             msgspec.ValidationError,
-            r'subcarrier_spacing',
-            center_frequency=CELL_FREQ,
-            channel_bandwidth=100e6,
-            subcarrier_spacing=15e3,
+            r'\$\.subcarrier_spacing',
+            **air_cellular_sweep_kws(subcarrier_spacing=15e3),
         )
 
-    @pytest.mark.parametrize('count', [1, 20], ids=['every_slot', 'frame'])
-    def test_tdd_frame_slots_is_one_slot_or_a_frame(self, count):
-        """3GPP TS 38.211 Table 4.3.2-1: 20 slots per 10 ms frame at 30 kHz"""
-        channel = make_cell_channel(tdd_frame_slots='d' * count)
-        assert len(channel.tdd_frame_slots) == count
+    def test_sample_rate_at_the_minimum_is_accepted(self):
+        for sweep in construct_both(CellularSweepCls, **air_cellular_sweep_kws()):
+            assert sweep.subcarrier_spacing == 30e3
 
-    def test_tdd_frame_slots_rejects_a_partial_frame(self):
-        raises_on_both_paths(
-            CellChannel,
-            msgspec.ValidationError,
-            r'tdd_frame_slots.*1 or 20',
-            center_frequency=CELL_FREQ,
-            channel_bandwidth=100e6,
-            tdd_frame_slots='d' * 19,
-        )
-
-
-class TestCellular5GNRSweep:
-    def test_channels_must_have_distinct_center_frequencies(self):
-        channels = {
-            'a': make_cell_channel(),
-            'b': make_cell_channel(channel_bandwidth=20e6),
-        }
+    def test_sample_rate_below_the_minimum_is_rejected_at_the_capture(self):
+        captures = (make_cell_capture(), make_cell_capture(sample_rate=80.64e6))
         raises_on_both_paths(
             CellularSweepCls,
             msgspec.ValidationError,
-            r"cell_channels\['b'\]\.center_frequency.*'a' and 'b'",
-            **air_cellular_sweep_kws(cell_channels=channels),
+            r'\$\.sample_rate: .*107520000\.0.*\$\.captures\[1\]',
+            **air_cellular_sweep_kws(captures=captures),
         )
 
-    def test_capture_without_a_channel_is_rejected(self):
-        captures = (make_cell_capture(center_frequency=3800e6),)
+    def test_analysis_bandwidth_must_be_a_channel_bandwidth(self):
+        captures = (make_cell_capture(analysis_bandwidth=37e6),)
         raises_on_both_paths(
             CellularSweepCls,
             msgspec.ValidationError,
-            r'captures\[0\]\.center_frequency',
+            r'\$\.analysis_bandwidth: .*\$\.captures\[0\]',
             **air_cellular_sweep_kws(captures=captures),
         )
 

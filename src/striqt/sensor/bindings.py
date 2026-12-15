@@ -128,8 +128,8 @@ air7101b = bind_sensor(
     Schema(
         source=sources.deepwave.Air7101BSourceSpec,
         init_like=sources.deepwave.Air7101BSourceSpec,
-        capture=specs.SoapyCapture,
-        arm_like=specs.SoapyCapture,
+        capture=specs.CellCapture,
+        arm_like=specs.CellCapture,
         peripherals=specs.NoPeripherals,
     ),
 )
@@ -152,8 +152,8 @@ air7201b = bind_sensor(
     Schema(
         source=sources.deepwave.Air7201BSourceSpec,
         init_like=sources.deepwave.Air7201BSourceSpec,
-        capture=specs.SoapyCapture,
-        arm_like=specs.SoapyCapture,
+        capture=specs.CellCapture,
+        arm_like=specs.CellCapture,
         peripherals=specs.NoPeripherals,
     ),
 )
@@ -176,8 +176,8 @@ air8201b = bind_sensor(
     Schema(
         source=sources.deepwave.Air8201BSourceSpec,
         init_like=sources.deepwave.Air8201BSourceSpec,
-        capture=specs.SoapyCapture,
-        arm_like=specs.SoapyCapture,
+        capture=specs.CellCapture,
+        arm_like=specs.CellCapture,
         peripherals=specs.NoPeripherals,
     ),
 )

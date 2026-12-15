@@ -1,5 +1,5 @@
-# Site-style 5G NR channel sweep: the captures name their channel by center_frequency
-# and the runner derives sample_rate and analysis_bandwidth from cell_channels
+# Site-style 5G NR channel sweep: each capture is one channel, with the channel
+# bandwidth in analysis_bandwidth
 
 sensor_binding: site_cellular
 
@@ -24,6 +24,14 @@ captures:
     center_frequency: 3750e6 # Hz
     gain: -10 # dB
     duration: 10e-3 # s
+    sample_rate: 107.52e6 # S/s
+    analysis_bandwidth: 100e6 # Hz
+    ssb_frequency_offset: -40.08e6 # Hz
+    ssb_case: c
+    guard_bandwidth_lower: 875e3 # Hz
+    guard_bandwidth_upper: 575e3 # Hz
+    frame_slots: dddsuudddddddsuudddd
+    special_symbols: ddddddfffffffu
     frequency_offset: -3e6 # Hz
     snr: 80 # dB
     host_resample: true
@@ -33,6 +41,14 @@ captures:
     center_frequency: 3900e6 # Hz
     gain: -10 # dB
     duration: 10e-3 # s
+    sample_rate: 53.76e6 # S/s
+    analysis_bandwidth: 40e6 # Hz
+    ssb_frequency_offset: -10.08e6 # Hz
+    ssb_case: c
+    guard_bandwidth_lower: 505e3 # Hz
+    guard_bandwidth_upper: 505e3 # Hz
+    frame_slots: dddsuudddddddsuudddd
+    special_symbols: ddddddfffffffu
     frequency_offset: -3e6 # Hz
     snr: 80 # dB
     host_resample: true
@@ -44,23 +60,7 @@ loops:
     field: gain
     values: [0, -10]
 
-cell_channels:
-  '3750 MHz':
-    center_frequency: 3750e6
-    channel_bandwidth: 100e6
-    subcarrier_spacing: 30e3
-    ssb_frequency_offset: -40.08e6
-    channel_guard_bandwidths: [875e3, 575e3]
-    tdd_frame_slots: dddsuudddddddsuudddd
-    tdd_special_symbols: ddddddfffffffu
-  '3900 MHz':
-    center_frequency: 3900e6
-    channel_bandwidth: 40e6
-    subcarrier_spacing: 30e3
-    ssb_frequency_offset: -10.08e6
-    channel_guard_bandwidths: [505e3, 505e3]
-    tdd_frame_slots: dddsuudddddddsuudddd
-    tdd_special_symbols: ddddddfffffffu
+subcarrier_spacing: 30e3
 
 analysis:
   power_spectral_density:

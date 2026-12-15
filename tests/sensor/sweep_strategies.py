@@ -200,7 +200,7 @@ def frequency_bin_range_loop(draw, field: str):
 
 
 @st.composite
-def loop_sets(draw, allow_repeat: bool = True, allow_analysis: bool = True):
+def loop_sets(draw, allow_repeat: bool = True):
     fields = draw(st.lists(st.sampled_from(LIST_LOOP_FIELDS), max_size=3, unique=True))
     loops = []
     for field in fields:
@@ -212,10 +212,6 @@ def loop_sets(draw, allow_repeat: bool = True, allow_analysis: bool = True):
         else:
             loop = draw(list_loop(field))
         loops.append(loop)
-    if allow_analysis and draw(st.booleans()):
-        loops.append(
-            ss.specs.List(field='window', isin='analysis', values=('hann', 'hamming'))
-        )
     loops = draw(st.permutations(loops))
     if allow_repeat and draw(st.booleans()):
         # a Repeat is only valid as the outermost loop
@@ -241,7 +237,7 @@ def sweeps(draw, min_captures: int = 1):
 
     # a loop point overwrites its field in every capture, so Sweep rejects captures
     # that disagree on a looped field. capture_kwargs draws those fields freely
-    looped = {l.field for l in loops if l.isin == 'capture' and l.field is not None}
+    looped = {l.field for l in loops if l.field is not None}
     shared = {f: getattr(captures[0], f) for f in looped} if captures else {}
     if shared:
         captures = tuple(c.replace(**shared) for c in captures)
@@ -497,23 +493,21 @@ def save_yfactor_calibration(
 
 # %% cellular sweeps
 #
-# The 3750 MHz channel of sweeps/site/site-cellular.yaml: 100 MHz at 30 kHz spacing,
-# so nr_sample_rate derives 107.52 MS/s (4 x 896 x 30 kHz).
+# The 3750 MHz channel in sweeps/site/site-cellular.yaml has a 100 MHz bandwidth at
+# 30 kHz subcarrier spacing, so the minimum sample rate from nr_sample_rate is
+# 107.52 MS/s (4 x 896 x 30 kHz).
 
-CELL_CHANNEL = ss.specs.CellChannel(
-    center_frequency=3750e6,
-    channel_bandwidth=100e6,
-    ssb_frequency_offset=-40.08e6,
-    channel_guard_bandwidths=(875e3, 575e3),
-    tdd_frame_slots='dddsuudddddddsuudddd',
-    tdd_special_symbols='ddddddfffffffu',
-)
-CELL_LABEL = '3750 MHz'
-
-
-def make_cell_channel(**kws):
-    """return `CELL_CHANNEL` with fields replaced by `kws`, validated"""
-    return ss.specs.CellChannel(**{**CELL_CHANNEL.to_dict(), **kws})
+CELL_FIELDS = {
+    'center_frequency': 3750e6,
+    'sample_rate': 107.52e6,
+    'analysis_bandwidth': 100e6,
+    'ssb_frequency_offset': -40.08e6,
+    'ssb_case': 'c',
+    'guard_bandwidth_lower': 875e3,
+    'guard_bandwidth_upper': 575e3,
+    'frame_slots': 'dddsuudddddddsuudddd',
+    'special_symbols': 'ddddddfffffffu',
+}
 
 
 def cellular_sweep_cls():
@@ -527,32 +521,28 @@ def cellular_sweep_cls():
 
 
 def make_cellular_capture(**kws):
-    """return a site capture at the `CELL_CHANNEL` center frequency with `sample_rate`
-    and `analysis_bandwidth` left at the defaults."""
+    """return a site capture of the `CELL_FIELDS` channel with fields replaced by
+    `kws`."""
     kws = {
         'port': 0,
-        'center_frequency': CELL_CHANNEL.center_frequency,
         'gain': -10,
         'duration': 1e-3,
         # the antenna_index coordinate is integer, so from_delayed rejects None
         'antenna_index': 0,
+        **CELL_FIELDS,
         **kws,
     }
     return cellular_sweep_cls().schema.capture(**kws)
 
 
-def make_cellular_sweep_kws(
-    captures=None, loops=(), cell_channels=None, source=SOURCE, **kws
-) -> dict:
+def make_cellular_sweep_kws(captures=None, loops=(), source=SOURCE, **kws) -> dict:
     if captures is None:
         captures = (make_cellular_capture(),)
-    if cell_channels is None:
-        cell_channels = {CELL_LABEL: CELL_CHANNEL}
+    source = cellular_sweep_cls().schema.source.from_dict(source.to_dict())
     return {
         'source': source,
         'captures': tuple(captures),
         'loops': tuple(loops),
-        'cell_channels': cell_channels,
         'sink': ss.specs.ZarrSink(path=None),
         **kws,
     }
