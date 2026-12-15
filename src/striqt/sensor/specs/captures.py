@@ -6,6 +6,7 @@ import numbers
 from typing import TYPE_CHECKING, get_args
 
 import striqt.analysis as sa
+from striqt.analysis.specs.helpers import SpecValidationError
 
 from . import structs
 
@@ -69,25 +70,27 @@ def validate_ports(capture: structs.SensorCapture) -> None:
     marker is not checked.
 
     Raises:
-        ValueError: if `port` is a tuple with a repeated index, if a `PerPort` field
-            is a tuple when `port` is a scalar, or if a `PerPort` tuple has a length
-            other than the port count
+        SpecValidationError: at ``$.port`` if `port` is a tuple with a repeated
+            index, or at the `PerPort` field that is a tuple when `port` is a
+            scalar or has a length other than the port count
     """
     port = capture.port
     if isinstance(port, tuple) and len(set(port)) != len(port):
-        raise ValueError('port indices must be unique')
+        raise SpecValidationError('port indices must be unique', ('.port',))
 
     for name in _per_port_fields(type(capture)):
         value = getattr(capture, name)
         if not isinstance(value, tuple):
             continue
         if not isinstance(port, tuple):
-            raise ValueError(
-                f'{name} must be a single value unless multiple ports are specified'
+            raise SpecValidationError(
+                f'{name} must be a single value unless multiple ports are specified',
+                (f'.{name}',),
             )
         if len(value) != len(port):
-            raise ValueError(
-                f'{name}, when specified as a tuple, must match port count'
+            raise SpecValidationError(
+                f'{name}, when specified as a tuple, must match port count',
+                (f'.{name}',),
             )
 
 
