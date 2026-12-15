@@ -320,6 +320,13 @@ _CELL = ss.specs.CellCapture(
     analysis_bandwidth=_C1.analysis_bandwidth,
 )
 
+_CELL_FILE = ss.specs.CellFileCapture(
+    port=0,
+    sample_rate=_C1.sample_rate,
+    duration=_C1.duration,
+    analysis_bandwidth=_C1.analysis_bandwidth,
+)
+
 REUSE_CASES = {
     'identical': (_C1, _C1, True),
     'analysis_bandwidth_finite': (_C1, _C1.replace(analysis_bandwidth=4e6), True),
@@ -366,6 +373,12 @@ REUSE_CASES = {
         True,
     ),
     'cell_center_frequency': (_CELL, _CELL.replace(center_frequency=3.6e9), False),
+    'cell_file_channel_fields': (
+        _CELL_FILE,
+        _CELL_FILE.replace(ssb_frequency_offset=30e3, ssb_case='c'),
+        True,
+    ),
+    'cell_file_duration': (_CELL_FILE, _CELL_FILE.replace(duration=1e-3), False),
     'none_first': (None, _C1, False),
     'none_second': (_C1, None, False),
 }

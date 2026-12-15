@@ -83,17 +83,6 @@ class SoapyCapture(SensorCapture):
     gain: types.Gain
 
 
-class CellCapture(SoapyCapture):
-    """the capture of one 5G NR channel from a SoapySDR source."""
-
-    ssb_frequency_offset: types.CellSSBFrequencyOffset = 0
-    ssb_case: types.CellSSBCase = 'auto'
-    guard_bandwidth_lower: types.CellGuardBandwidthLower = 0
-    guard_bandwidth_upper: types.CellGuardBandwidthUpper = 0
-    frame_slots: types.CellularFrame = None
-    special_symbols: types.CellularSpecialSymbols = None
-
-
 class SingleToneCapture(SensorCapture):
     """a capture from a `FunctionSource` that generates one unit-amplitude tone."""
 
@@ -141,6 +130,25 @@ class FileCapture(SensorCapture):
         if self.backend_sample_rate is not None:
             raise TypeError('backend_sample_rate is fixed by the file source')
         return self
+
+
+class CellChannelFields(SpecBase):
+    """the fields of a capture that describe one 5G NR channel."""
+
+    ssb_frequency_offset: types.CellSSBFrequencyOffset = 0
+    ssb_case: types.CellSSBCase = 'auto'
+    guard_bandwidth_lower: types.CellGuardBandwidthLower = 0
+    guard_bandwidth_upper: types.CellGuardBandwidthUpper = 0
+    frame_slots: types.CellularFrame = None
+    special_symbols: types.CellularSpecialSymbols = None
+
+
+class CellCapture(CellChannelFields, SoapyCapture):
+    """the capture of one 5G NR channel from a SoapySDR source."""
+
+
+class CellFileCapture(CellChannelFields, FileCapture):
+    """the capture of one 5G NR channel from a file source."""
 
 
 # %% Source specs
@@ -236,19 +244,26 @@ class Source(SpecBase):
         """return the radio context of an acquisition of `capture` from this source.
 
         The `trigger_strobe` of the context is the `trigger_strobe` of this source,
-        with None in place of 0.
+        with None in place of 0. The `center_frequency` of the context is
+        `capture.center_frequency` when `capture` is a `SoapyCapture`, and None
+        otherwise.
 
         Args:
             capture: an expanded capture of a sweep with this source as `source`
 
         Returns:
-            the `cellular_context` of `capture` when `capture` is a `CellCapture`,
-            otherwise a `RadioContext` with a `center_frequency` of None
+            a `CellularContext` built by `cellular_context` when `capture` is a
+            `CellChannelFields`, otherwise a `RadioContext`
         """
         trigger_strobe = self.trigger_strobe or None
-        if isinstance(capture, CellCapture):
-            return cellular_context(capture, trigger_strobe)
-        return RadioContext(trigger_strobe=trigger_strobe)
+        center_frequency = None
+        if isinstance(capture, SoapyCapture):
+            center_frequency = capture.center_frequency
+        if isinstance(capture, CellChannelFields):
+            return cellular_context(capture, center_frequency, trigger_strobe)
+        return RadioContext(
+            center_frequency=center_frequency, trigger_strobe=trigger_strobe
+        )
 
     def __init_subclass__(cls, **kwargs: Any) -> None:
         super().__init_subclass__(**kwargs)
@@ -298,20 +313,6 @@ class SoapySource(Source):
             raise ValueError(f'signal_trigger must be one of {registered!r}')
         return self
 
-    def radio_context(self, capture: SensorCapture) -> RadioContext:
-        """return the radio context of an acquisition of `capture` from this source.
-
-        The `center_frequency` of the context is `capture.center_frequency` when
-        `capture` is a `SoapyCapture`, and None otherwise.
-
-        Args:
-            capture: an expanded capture of a sweep with this source as `source`
-        """
-        context = super().radio_context(capture)
-        if isinstance(capture, SoapyCapture):
-            return context.replace(center_frequency=capture.center_frequency)
-        return context
-
     def check_sweep(
         self,
         sweep: Sweep[Any, Any, Any, Any],
@@ -337,17 +338,21 @@ class SoapySource(Source):
 
 
 def cellular_context(
-    capture: CellCapture, trigger_strobe: Optional[float] = None
+    capture: CellChannelFields,
+    center_frequency: Optional[types.CenterFrequency] = None,
+    trigger_strobe: Optional[float] = None,
 ) -> CellularContext:
     """return the radio context built from the channel fields of `capture`.
 
     Args:
-        capture: sets `center_frequency` and the 6 channel fields of the context
+        capture: sets the 6 channel fields of the context
+        center_frequency: the carrier frequency (in Hz); None when the frequency
+            is unknown
         trigger_strobe: the period (in s) of the trigger strobe of the source; None
             when the source has no strobe
     """
     return CellularContext(
-        center_frequency=capture.center_frequency,
+        center_frequency=center_frequency,
         trigger_strobe=trigger_strobe,
         ssb_frequency_offset=capture.ssb_frequency_offset,
         ssb_case=capture.ssb_case,
@@ -381,49 +386,11 @@ class NoSource(Source):
     num_rx_ports: int
 
 
-class MATSource(Source):
-    """the ``source`` block of a sweep that reads IQ from a MATLAB ``.mat`` file.
-
-    The file is opened when the source opens and each capture is read from the
-    array at the declared key, in ``complex64``, with the squared magnitude in the
-    declared power units. The backend sample rate is read from the file, so a
-    capture that sets one is rejected.
-    """
+class FileSource(Source):
+    """the ``source`` block of a sweep that reads IQ from a file."""
 
     path: types.WaveformInputPath
-    file_format: types.Format = 'auto'
-    file_metadata: Union[types.FileMetadata, None] = None
-    loop: types.FileLoop = False
-    default_transport_dtype: ClassVar[types.TransportDType] = 'complex64'
-    key: Union[str, None] = None
-    power_units: types.PowerUnits = 'a.u.'
-
-
-class TDMSSource(Source):
-    """a source of IQ from a TDMS file with int16 I and Q channels.
-
-    Full-scale int16 is scaled to the ``reference_level_dBm`` header of the file. The
-    squared magnitude of the scaled IQ is in mW.
-    """
-
-    path: types.WaveformInputPath
-    default_transport_dtype: ClassVar[types.TransportDType] = 'complex64'
-    power_units: types.PowerUnits = 'mW'
-
-
-class ZarrIQSource(Source):
-    """the ``source`` block of a sweep that reads IQ from the ``iq_waveform`` variable of a zarr store.
-
-    The selection narrows the variable to a 2-D array of ``(port, iq_sample)``, and
-    the center frequency, gain, port, and sample rate coordinates of the store are
-    the radio settings of each acquisition. A selection that leaves another number of dimensions is
-    rejected when the source opens.
-    """
-
-    path: types.WaveformInputPath
-    center_frequency: types.CenterFrequency
-    select: types.ZarrSelect = Field(default_factory=frozendict)
-    default_transport_dtype: ClassVar[types.TransportDType] = 'complex64'
+    center_frequency: Optional[types.CenterFrequency] = None
 
     def radio_context(self, capture: SensorCapture) -> RadioContext:
         """return the radio context of an acquisition of `capture` from this source.
@@ -436,6 +403,48 @@ class ZarrIQSource(Source):
         """
         context = super().radio_context(capture)
         return context.replace(center_frequency=self.center_frequency)
+
+
+class MATSource(FileSource):
+    """the ``source`` block of a sweep that reads IQ from a MATLAB ``.mat`` file.
+
+    The file is opened when the source opens and each capture is read from the
+    array at the declared key, in ``complex64``, with the squared magnitude in the
+    declared power units. The backend sample rate is read from the file, so a
+    capture that sets one is rejected.
+    """
+
+    file_format: types.Format = 'auto'
+    file_metadata: Union[types.FileMetadata, None] = None
+    loop: types.FileLoop = False
+    default_transport_dtype: ClassVar[types.TransportDType] = 'complex64'
+    key: Union[str, None] = None
+    power_units: types.PowerUnits = 'a.u.'
+
+
+class TDMSSource(FileSource):
+    """a source of IQ from a TDMS file with int16 I and Q channels.
+
+    Full-scale int16 is scaled to the ``reference_level_dBm`` header of the file. The
+    squared magnitude of the scaled IQ is in mW.
+    """
+
+    default_transport_dtype: ClassVar[types.TransportDType] = 'complex64'
+    power_units: types.PowerUnits = 'mW'
+
+
+class ZarrIQSource(FileSource):
+    """the ``source`` block of a sweep that reads IQ from the ``iq_waveform`` variable of a zarr store.
+
+    The selection narrows the variable to a 2-D array of ``(port, iq_sample)``, and
+    the center frequency, gain, port, and sample rate coordinates of the store are
+    the radio settings of each acquisition. A selection that leaves another number of dimensions is
+    rejected when the source opens.
+    """
+
+    center_frequency: types.CenterFrequency
+    select: types.ZarrSelect = Field(default_factory=frozendict)
+    default_transport_dtype: ClassVar[types.TransportDType] = 'complex64'
 
 
 # %% Sweep metadata - not used in sweep control flow
@@ -1003,13 +1012,15 @@ class Cellular5GNRSweep(CapturePlan[SS, SP, SC, SA]):
         spec type of the `BuiltinAnalyses` field of that name.
 
         Raises:
-            TypeError: if the capture type is not a subclass of `CellCapture`, or if
-                `schema.analysis` lacks a field or declares a different spec type
+            TypeError: if the capture type is not a subclass of
+                `CellChannelFields`, or if `schema.analysis` lacks a field or
+                declares a different spec type
         """
-        if not issubclass(schema.capture, CellCapture):
+        if not issubclass(schema.capture, CellChannelFields):
             raise TypeError(
                 f'{cls.__name__} needs a capture type that is a subclass of '
-                f'CellCapture, but {schema.capture.__name__} is not'
+                f'CellCapture or CellFileCapture, but {schema.capture.__name__} is '
+                'not'
             )
         _require_group_fields(
             schema.analysis,

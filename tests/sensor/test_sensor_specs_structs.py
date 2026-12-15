@@ -403,6 +403,7 @@ def test_has_dynamic_range(source, expected):
 
 SOAPY_CAPTURE_KWS = {'gain': 0.0, 'duration': 1e-3, 'sample_rate': 1e6}
 CELL_CAPTURE = make_cellular_capture(ss.specs.CellCapture, center_frequency=3.5e9)
+FILE_CAPTURE_KWS = {'port': 0, 'duration': 1e-3, 'sample_rate': 1e6}
 RADIO_CONTEXT_CASES = {
     'function_source_without_strobe': (
         ss.specs.FunctionSource(num_rx_ports=1, **MCR),
@@ -464,8 +465,23 @@ RADIO_CONTEXT_CASES = {
     ),
     'zarr_iq_source': (
         ss.specs.ZarrIQSource(path='iq.zarr', center_frequency=2e9, **MCR),
-        ss.specs.FileCapture(port=0, duration=1e-3, sample_rate=1e6),
+        ss.specs.FileCapture(**FILE_CAPTURE_KWS),
         sa.specs.RadioContext(center_frequency=2e9),
+    ),
+    'zarr_iq_source_with_a_cell_file_capture': (
+        ss.specs.ZarrIQSource(path='iq.zarr', center_frequency=2e9, **MCR),
+        ss.specs.CellFileCapture(**FILE_CAPTURE_KWS, ssb_case='c'),
+        sa.specs.CellularContext(center_frequency=2e9, ssb_case='c'),
+    ),
+    'tdms_source_with_a_center_frequency': (
+        ss.specs.TDMSSource(path='iq.tdms', center_frequency=2e9, **MCR),
+        ss.specs.FileCapture(**FILE_CAPTURE_KWS),
+        sa.specs.RadioContext(center_frequency=2e9),
+    ),
+    'mat_source': (
+        ss.specs.MATSource(path='iq.mat', **MCR),
+        ss.specs.CellFileCapture(**FILE_CAPTURE_KWS, ssb_frequency_offset=30e3),
+        sa.specs.CellularContext(ssb_frequency_offset=30e3),
     ),
 }
 
@@ -478,6 +494,41 @@ def test_radio_context_reads_the_source_and_the_capture(case):
     context = source.radio_context(capture)
     assert type(context) is type(expected)
     assert context == expected
+
+
+# %% CellCapture and CellFileCapture
+
+CHANNEL_FIELDS = (
+    'ssb_frequency_offset',
+    'ssb_case',
+    'guard_bandwidth_lower',
+    'guard_bandwidth_upper',
+    'frame_slots',
+    'special_symbols',
+)
+
+
+@pytest.mark.parametrize(
+    'cls, base',
+    [
+        (ss.specs.CellCapture, ss.specs.SoapyCapture),
+        (ss.specs.CellFileCapture, ss.specs.FileCapture),
+    ],
+)
+def test_cell_capture_types_end_with_the_channel_fields(cls, base):
+    assert issubclass(cls, base)
+    assert tuple(cls.model_fields) == tuple(base.model_fields) + CHANNEL_FIELDS
+
+
+@pytest.mark.parametrize('field', ['center_frequency', 'gain'])
+def test_cell_file_capture_has_no_tuned_field(field):
+    with pytest.raises(ValueError, match=field):
+        ss.specs.CellFileCapture(**FILE_CAPTURE_KWS, **{field: 1.0})
+
+
+def test_cell_file_capture_rejects_a_backend_sample_rate():
+    with pytest.raises(TypeError, match='backend_sample_rate'):
+        ss.specs.CellFileCapture(**FILE_CAPTURE_KWS, backend_sample_rate=1e6)
 
 
 # %% SourceTweaks, SoapyTweaks, and tweak_soapy

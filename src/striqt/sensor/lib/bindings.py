@@ -150,6 +150,8 @@ def bind_sensor(
         TypeError: if `sensor` is not a `SensorBinding`, `sensor.sweep_spec_cls` is
             not `specs.ActionSpec`, and `schema.action` is a type other than
             `sensor.sweep_spec_cls`
+        TypeError: if `schema.source` is a `FileSource` subclass and
+            `schema.capture` is not a `FileCapture` subclass
         TypeError: if the `check_schema` of the action spec type rejects `schema`
         TypeError: if the spec type of a field in `schema.analysis` has no
             registered measurement
@@ -162,6 +164,14 @@ def bind_sensor(
 
     if register and key in registry:
         raise TypeError(f'a sensor binding named {key!r} was already registered')
+
+    if issubclass(schema.source, specs.FileSource) and not issubclass(
+        schema.capture, specs.FileCapture
+    ):
+        raise TypeError(
+            f'the file source spec {schema.source.__name__} needs a capture type '
+            f'that is a subclass of FileCapture, but {schema.capture.__name__} is not'
+        )
 
     action_type = _resolve_action_type(sensor, schema)
     action_type.check_schema(schema)

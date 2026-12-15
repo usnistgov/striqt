@@ -223,12 +223,14 @@ loop point. `specs.paths.get_path_fields` calls `path_fields` on the same
 `Cellular5GNRSweep` (`specs/structs.py`) and `Cellular5GNRSweepRunner`
 (`actions/cellular.py`) are the third action.
 
-The `captures` of a `Cellular5GNRSweep` are a `CellCapture` (`specs/structs.py`), a
-`SoapyCapture` with 6 channel fields: `ssb_frequency_offset`, `ssb_case`,
+The `captures` of a `Cellular5GNRSweep` have the 6 channel fields of
+`CellChannelFields` (`specs/structs.py`): `ssb_frequency_offset`, `ssb_case`,
 `guard_bandwidth_lower`, `guard_bandwidth_upper`, `frame_slots`, and
-`special_symbols`. `check_schema` requires a `CellCapture` subclass. The channel
-bandwidth is the `analysis_bandwidth` of the capture, and `sample_rate` is written in
-the spec. Each channel field is stored as a capture coordinate.
+`special_symbols`. 2 capture types subclass `CellChannelFields`: `CellCapture`, a
+`SoapyCapture`, and `CellFileCapture`, a `FileCapture` with no `center_frequency` or
+`gain`. `check_schema` requires a subclass of `CellChannelFields`. The channel bandwidth is the
+`analysis_bandwidth` of the capture, and `sample_rate` is written in the spec. Each
+channel field is stored as a capture coordinate.
 The action spec has `subcarrier_spacing` (30 kHz only). The `analysis` is a
 `Cellular5GNRAnalysis` (`analysis/specs/structs.py`) with one optional field per
 measurement. The value of a field is the settings class of the measurement spec with
@@ -270,15 +272,17 @@ construction. The channel fields reach the measurements, and the signal trigger,
 through the `sa.specs.CellularContext` of each capture (see "Sweep execution" for the
 source side, and "Registry features in a measurement module" in `architecture.md` for
 the measurements that take the context). Under `options.reuse_iq`,
-`sources/buffers.py:is_reusable` ignores the 6 channel fields when both captures are
-a `CellCapture`, so captures that differ only in channel fields share one
-acquisition. The action does not take an `adjust_captures` block.
+`sources/buffers.py:is_reusable` ignores the 6 channel fields when both captures
+are a `CellChannelFields`, so captures that differ only in channel fields
+share one acquisition. The action does not take an `adjust_captures` block.
 
 Bind the action with `bind_sensor`, `action=Cellular5GNRSweep`, and a `CellCapture`
-as `capture` and `arm_like`. The built-in keys are `air7101b_cellular`,
-`air7201b_cellular`, and `air8201b_cellular` in `sensor/bindings.py`, the only
-built-in bindings with a `CellCapture`. The `air7101b`, `air7201b`, and `air8201b`
-bindings and the `*_calibration` binding of each have a `SoapyCapture`.
+or a `CellFileCapture` as `capture` and `arm_like`. `sensor/bindings.py` has 4
+built-in keys: `air7101b_cellular`, `air7201b_cellular`, and `air8201b_cellular` with
+a `CellCapture`, and `zarr_iq_cellular` with a `CellFileCapture`. The `air7101b`,
+`air7201b`, and `air8201b` bindings and the `*_calibration` binding of each have a
+`SoapyCapture`. `bind_sensor` raises `TypeError` for a `FileSource` spec with a
+capture type that is not a `FileCapture` subclass.
 
 ## Extensions and the downstream project
 
@@ -314,25 +318,26 @@ keys `action_spec` (the spec passed in), `sweep_spec` (the built sweep), `runner
 The analysis of a sweep is `sweep.analysis` for every capture, and every loop sets a
 capture field. The radio context of one capture is `source.radio_context(capture)`,
 where the capture is an expanded capture, after the loops and the `adjust_captures`
-block of a legacy sweep. The context is selected by 3 rules:
+block of a legacy sweep. The context is selected by 2 rules:
 
 - `Source.radio_context`, for every source class: the `sa.specs.CellularContext`
-  that `specs.structs.cellular_context` builds from the `center_frequency` and the 6
-  channel fields of a `CellCapture`, and otherwise a `sa.specs.RadioContext` with a
-  `center_frequency` of None. Both have the `trigger_strobe` of the source.
-- `SoapySource.radio_context`: the base context with the `center_frequency` of a
-  `SoapyCapture`.
-- `ZarrIQSource.radio_context`: the base context with the `center_frequency` field
-  of the source. The zarr source raises `ValueError` at open when the field differs
-  from the `center_frequency` coordinate of the selected capture.
+  that `specs.structs.cellular_context` builds from the 6 channel fields of a capture
+  that is a `CellChannelFields`, and otherwise a `sa.specs.RadioContext`. The
+  `center_frequency` is the field of a `SoapyCapture`, and None for another capture
+  type. Both contexts have the `trigger_strobe` of the source.
+- `FileSource.radio_context`, for `MATSource`, `TDMSSource`, and `ZarrIQSource`: the
+  base context with the `center_frequency` field of the source. The field is
+  required on `ZarrIQSource` and defaults to None on the other 2 specs. The zarr
+  source raises `ValueError` at open when the field differs from the
+  `center_frequency` coordinate of the selected capture, and the TDMS source raises
+  when a field that is not None differs from the `carrier_frequency` header.
 
 A source spec for another capture type overrides the method. The context is a
 function of the 2 specs, because sweep validation and the sink allocation run before
-the source is open: the center frequency that `TDMSSource` and `MATSource` read from
-the file at acquisition is not in the context. A measurement registered with
-`CellularContext` rejects the `RadioContext` of a capture that is not a
-`CellCapture`, so the construction of a `Sweep` that enables such a measurement on
-another capture type raises `SpecValidationError` at `$.analysis.<name>`.
+the source is open. A measurement registered with `CellularContext` rejects the
+`RadioContext` of a capture that is not a `CellChannelFields`, so the
+construction of a `Sweep` that enables such a measurement on another capture type
+raises `SpecValidationError` at `$.analysis.<name>`.
 
 The context is carried on the acquisition and computed from the specs elsewhere:
 

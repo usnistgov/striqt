@@ -229,7 +229,9 @@ def test_bound_cellular_sections():
     assert secs['captures'].schema.cls == qualname(ss.specs.CellCapture)
     capture = by_name(secs['captures'].schema.fields)
     assert capture['ssb_frequency_offset'].units == 'Hz'
-    assert capture['ssb_frequency_offset'].owner == qualname(ss.specs.CellCapture)
+    owner = ss.specs.CellCapture.__mro__[1]
+    assert owner.__name__.endswith('CellChannelFields')
+    assert capture['ssb_frequency_offset'].owner == qualname(owner)
     assert 'subcarrier_spacing' in secs
     assert secs['analysis'].kind == 'optional_struct_dict'
     assert secs['analysis'].schema.cls == qualname(sa.specs.Cellular5GNRAnalysis)

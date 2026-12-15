@@ -417,7 +417,9 @@ def is_reusable(
         'host_resample': False,
         'backend_sample_rate': None,
     }
-    if isinstance(c1, specs.CellCapture) and isinstance(c2, specs.CellCapture):
+    if isinstance(c1, specs.CellChannelFields) and isinstance(
+        c2, specs.CellChannelFields
+    ):
         downstream_kws.update(_CELL_CHANNEL_DEFAULTS)
 
     c1_compare = c1.replace(**downstream_kws)

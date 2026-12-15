@@ -34,7 +34,13 @@ def _split_preroll(start_index: int, count: int) -> tuple[int, int, int]:
 
 
 class TDMSSource(base.VirtualSource[specs.TDMSSource, specs.FileCapture]):
-    """a source of IQ waveforms from a TDMS file"""
+    """a source of IQ waveforms from a TDMS file.
+
+    Raises:
+        ImportError: if `nptdms` is not installed
+        ValueError: if `spec.center_frequency` is not None and differs from the
+            `carrier_frequency` header of the file
+    """
 
     acquisition_info_cls: ClassVar[type[specs.AcquisitionInfo]] = (
         specs.FileAcquisitionInfo
@@ -53,9 +59,17 @@ class TDMSSource(base.VirtualSource[specs.TDMSSource, specs.FileCapture]):
         header_fd, iq_fd = fd.groups()
         self._handle = {'header_fd': header_fd, 'iq_fd': iq_fd}
 
+        stored = float(header_fd['carrier_frequency'][0])
+        declared = spec.center_frequency
+        if declared is not None and not np.isclose(stored, declared, rtol=1e-9, atol=0):
+            raise ValueError(
+                f'the center_frequency of the source ({declared!r} Hz) must equal '
+                f'the carrier_frequency header of the file ({stored!r} Hz)'
+            )
+
         self._file_info = specs.FileAcquisitionInfo(
             backend_sample_rate=header_fd['IQ_samples_per_second'][0],
-            center_frequency=header_fd['carrier_frequency'][0],
+            center_frequency=stored,
         )
 
     def get_id(self) -> str:

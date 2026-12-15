@@ -303,6 +303,58 @@ def test_zarr_sweep_rejects_a_cellular_measurement(zarr_iq_file):
     assert message.endswith('at $.captures[0]')
 
 
+CELL_STORE_FREQUENCY = 1e9
+# the minimum sample rate of the cellular action at a 30 kHz subcarrier spacing
+CELL_STORE_RATE = 26.88e6
+
+
+@pytest.fixture(scope='module')
+def cell_store(tmp_path_factory):
+    fields = {**SCALE_ONLY, 'port': 0, 'duration': 20e-3, 'snr': None}
+    fields['sample_rate'] = CELL_STORE_RATE
+    capture = preset_capture('single_tone', **fields, frequency_offset=1e6)
+    (ds,) = run_in_memory(preset_sweep('single_tone', [capture]))
+    ds = ds.assign_coords(
+        center_frequency=('capture', [CELL_STORE_FREQUENCY]),
+        gain=('capture', [0.0]),
+        start_time=('capture', [START_TIME]),
+    )
+    path = tmp_path_factory.mktemp('cell_store') / 'iq.zarr'
+    sa.dump(sa.open_store(path, mode='w'), ds)
+    return path
+
+
+def test_zarr_cellular_sweep_counts_the_candidate_ssbs_at_the_store_frequency(
+    cell_store,
+):
+    # SSB case C has 4 candidate SSBs at the 1 GHz of `CELL_STORE_FREQUENCY` (3GPP TS
+    # 38.213 §4.1)
+    source = ss.specs.ZarrIQSource(
+        path=str(cell_store),
+        center_frequency=CELL_STORE_FREQUENCY,
+        master_clock_rate=CELL_STORE_RATE,
+    )
+    capture = ss.specs.CellFileCapture(
+        port=0,
+        sample_rate=CELL_STORE_RATE,
+        duration=10e-3,
+        analysis_bandwidth=5e6,
+        ssb_case='c',
+    )
+    analysis = sa.specs.Cellular5GNRAnalysis(
+        cellular_5g_pss_correlation=sa.specs.Cellular5GNRSSBCorrelatorSettings()
+    )
+    spec = ss.bindings.zarr_iq_cellular.sensor.sweep_spec_cls(
+        source=source,
+        captures=(capture,),
+        analysis=analysis,
+        sink=ss.specs.ZarrSink(path=None),
+    )
+    (ds,) = run_in_memory(spec)
+    assert ds.cellular_5g_pss_correlation.sizes['cellular_ssb_beam_index'] == 4
+    assert ds.center_frequency.item() == CELL_STORE_FREQUENCY
+
+
 def test_zarr_power_units_of_a_synthetic_store(zarr_iq_file):
     """a store written by the synthetic sources has ``'√mW'`` on `iq_waveform` and the
     family ``'mW'``"""
@@ -520,6 +572,15 @@ def tdms_spec(tdms_file, **kws):
 
 # int16 -> float32 is exact. The scale and the product each round once
 TDMS_SCALING_TOL = {'rtol': accum_rtol(np.float32, 2)}
+
+
+def test_tdms_source_rejects_a_center_frequency_other_than_the_header(tdms_file):
+    spec = tdms_spec(tdms_file, center_frequency=2 * CENTER_FREQUENCY)
+    with pytest.raises(ValueError, match='carrier_frequency'):
+        ss.lib.sources.TDMSSource(spec)
+    assert ss.lib.sources.TDMSSource(
+        tdms_spec(tdms_file, center_frequency=CENTER_FREQUENCY)
+    )
 
 
 def test_tdms_info_has_one_port_per_iq_channel_pair(tdms_file):
