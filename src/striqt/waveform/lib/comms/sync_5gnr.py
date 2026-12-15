@@ -314,27 +314,13 @@ def index_pss_symbols(
 ) -> tuple[int, ...]:
     """return the OFDM symbol index of the PSS in each candidate SSB of a half-frame.
 
-    The indexes follow the cell search cases A through G (3GPP TS 38.213 §4.1). With
-    `symbol_indexes` ``'auto'``, `subcarrier_spacing` selects the case from 6 values:
-
-    - 15 kHz: case A
-    - 30 kHz: case C when `shared_spectrum` is True
-    - 120 kHz: case D
-    - 240 kHz: case E
-    - 480 kHz: case F
-    - 960 kHz: case G
-
-    The number of indexes for case A, B, or C is 4 when `center_frequency` is at or
-    below 3 GHz (1.88 GHz for case C), and 8 otherwise. With `shared_spectrum` True,
-    the number is 10 for case A and 20 for case C at any `center_frequency`. The
-    number is 64 for each of the cases D through G.
-
     Args:
         subcarrier_spacing: the SSB subcarrier spacing (in Hz)
         shared_spectrum: True selects the candidate SSB positions for operation with
             shared spectrum channel access in case A or C
-        symbol_indexes: the cell search case as ``'a'``, ``'b'``, or ``'c'``,
-            ``'auto'``, or a tuple or list of OFDM symbol indexes
+        symbol_indexes: a cell search case letter from ``'a'`` to ``'g'`` in either
+            case, or a tuple or list of OFDM symbol indexes; ``'auto'`` selects the
+            case returned by `select_ssb_case`
         center_frequency: the carrier frequency (in Hz), or a tuple of frequencies
             reduced to the maximum; None selects the number of indexes for a
             frequency above 3 GHz
@@ -346,11 +332,7 @@ def index_pss_symbols(
 
     Raises:
         TypeError: if `symbol_indexes` is not a str, tuple, or list
-        ValueError: if `symbol_indexes` is a str that in lowercase is not ``'auto'``,
-            ``'a'``, ``'b'``, or ``'c'``
-        ValueError: if `symbol_indexes` is ``'auto'`` and `subcarrier_spacing` is
-            30 kHz with `shared_spectrum` False, or is outside the 6 values above
-        ValueError: if `shared_spectrum` is True for a case other than A or C
+        ValueError: if `select_ssb_case` rejects a str `symbol_indexes`
 
     References:
         3GPP TS 38.213, "NR; Physical layer procedures for control", §4.1.
