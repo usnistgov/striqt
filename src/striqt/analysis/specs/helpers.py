@@ -262,20 +262,22 @@ def _is_variadic_tuple(hint: Any) -> bool:
     return get_origin(hint) is tuple and len(args) == 2 and args[1] is Ellipsis
 
 
-def _typevar_bound(var: TypeVar, bounds: Mapping[str, Any] | None) -> Any:
-    if bounds is not None and var.__name__ in bounds:
-        return bounds[var.__name__]
+def _typevar_bound(var: TypeVar) -> Any:
     bound = var.__bound__
-    # a bound written as a string (``bound='specs.Source'``) is a `ForwardRef` with no
-    # namespace here; `bounds` supplies the type in its place
-    if bound is None or isinstance(bound, (str, ForwardRef)):
-        return Any
-    return bound
+    if isinstance(bound, ForwardRef):
+        bound = bound.__forward_arg__
+    if isinstance(bound, str):
+        # a bound written as a string (``bound='specs.Source'``) names an attribute of
+        # an entry of `TYPES_NAMESPACE`
+        head, *names = bound.split('.')
+        found = TYPES_NAMESPACE.get(head, Any)
+        for name in names:
+            found = getattr(found, name, Any)
+        return found
+    return Any if bound is None else bound
 
 
-def _unwrap(
-    hint: Any, bounds: Mapping[str, Any] | None, metas: list[FieldInfo]
-) -> tuple[list[Any], bool]:
+def _unwrap(hint: Any, metas: list[FieldInfo]) -> tuple[list[Any], bool]:
     """return the union members of `hint` and whether a wrapper carries `PER_PORT`.
 
     The `Meta` objects of the wrappers are appended to `metas`, outermost
@@ -290,29 +292,29 @@ def _unwrap(
             for m in reversed(args[1:])
             if isinstance(m, FieldInfo) and m is not PER_PORT
         )
-        members, per_port = _unwrap(args[0], bounds, metas)
+        members, per_port = _unwrap(args[0], metas)
         return members, per_port or any(_marks_per_port(m) for m in args[1:])
     if is_union_origin(origin):
         members: list[Any] = []
         per_port = False
         for arg in get_args(hint):
-            inner, flag = _unwrap(arg, bounds, metas)
+            inner, flag = _unwrap(arg, metas)
             members.extend(inner)
             per_port = per_port or flag
         return members, per_port
     if isinstance(hint, TypeVar):
-        return _unwrap(_typevar_bound(hint, bounds), bounds, metas)
+        return _unwrap(_typevar_bound(hint), metas)
     return [hint], False
 
 
-def resolve_hint(hint: Any, *, bounds: Mapping[str, Any] | None = None) -> ResolvedHint:
+def resolve_hint(hint: Any) -> ResolvedHint:
     """strip the `Annotated`, ``Optional``, and `PerPort` wrappers of a field type hint.
+
+    A `TypeVar` in `hint` resolves to the bound of the variable, and to `Any` for a
+    variable without a bound.
 
     Args:
         hint: a type hint with its `Annotated` wrappers, as `spec_fields` returns it
-        bounds: the type that replaces each `TypeVar` in `hint`, keyed by the name
-            of the variable; a variable absent from `bounds` resolves to its
-            ``bound`` when that is a type, else to `Any`
 
     Returns:
         a `ResolvedHint` with the union members other than None in declaration
@@ -321,7 +323,7 @@ def resolve_hint(hint: Any, *, bounds: Mapping[str, Any] | None = None) -> Resol
         (the tuple side of `PerPort`) is dropped when a scalar member remains
     """
     metas: list[FieldInfo] = []
-    members, per_port = _unwrap(hint, bounds, metas)
+    members, per_port = _unwrap(hint, metas)
     optional = _NoneType in members
     members = [m for m in members if m is not _NoneType]
     scalars = [m for m in members if not _is_variadic_tuple(m)]

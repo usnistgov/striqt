@@ -207,6 +207,7 @@ OUTER = Meta('outer', 'Hz')
 INNER = Meta('inner', 's', gt=0)
 _B = TypeVar('_B', bound=float)
 _U = TypeVar('_U')
+_UNKNOWN = TypeVar('_UNKNOWN', bound='sa.NotAName')
 
 
 def test_resolve_hint_of_a_per_port_optional_scalar():
@@ -238,19 +239,19 @@ def test_resolve_hint_of_a_bool_literal_union():
 
 
 @pytest.mark.parametrize(
-    'hint, bounds, expected',
+    'hint, expected',
     [
-        (_B, None, float),
-        (_U, None, Any),
-        (_U, {'_U': int}, int),
-        (_B, {'_B': int}, int),
-        (Optional[_B], {'_B': str}, str),
+        (_B, float),
+        (_U, Any),
+        (Optional[_B], float),
+        (ss.specs.SS, ss.specs.Source),
+        (ss.specs.SA, sa.specs.AnalysisGroup),
+        (_UNKNOWN, Any),
     ],
-    ids=['bound', 'unbound', 'bounds_arg', 'bounds_over_bound', 'optional'],
+    ids=['bound', 'unbound', 'optional', 'string', 'dotted_string', 'unknown_string'],
 )
-def test_resolve_hint_replaces_a_typevar(hint, bounds, expected):
-    r = resolve_hint(hint, bounds=bounds)
-    assert r.members == (expected,)
+def test_resolve_hint_replaces_a_typevar_by_its_bound(hint, expected):
+    assert resolve_hint(hint).members == (expected,)
 
 
 def test_resolve_hint_metas_are_outermost_first():

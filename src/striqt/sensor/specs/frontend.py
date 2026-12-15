@@ -16,7 +16,6 @@ from typing import Any, Literal, Optional, Union, get_args, get_origin
 import pydantic
 from pydantic.fields import FieldInfo
 
-import striqt.analysis as sa
 from striqt.analysis.specs import helpers
 from striqt.analysis.specs.helpers import field_owners, qualname, resolve_hint
 
@@ -37,16 +36,6 @@ Kind = Literal[
 SectionKind = Literal[
     'struct', 'struct_list', 'tagged_list', 'optional_struct_dict', 'opaque'
 ]
-
-# the generic parameters of `ActionSpec` and `CapturePlan`, which an unbound action
-# class leaves in its field hints; `striqt.sensor.lib.typing` declares each bound as
-# a string, which `resolve_hint` does not evaluate
-_TYPEVAR_BOUNDS: dict[str, type] = {
-    'SS': structs.Source,
-    'SC': structs.SensorCapture,
-    'SP': structs.Peripherals,
-    'SA': sa.specs.AnalysisGroup,
-}
 
 # top-level fields that an editor shows but does not edit, whatever the hint
 _OPAQUE_SECTIONS = frozenset({'adjust_captures', 'plot_hint', 'mock_source'})
@@ -218,7 +207,7 @@ def _shape_one(hint: Any, owner: type) -> _Shape:
         return _Shape('list', item=_element(args[0], owner))
     if origin in (dict, helpers.frozendict) and len(args) == 2:
         key, value = args
-        if resolve_hint(key, bounds=_TYPEVAR_BOUNDS).members != (str,) or value is Any:
+        if resolve_hint(key).members != (str,) or value is Any:
             return _Shape('opaque')
         return _Shape('dict', item=_element(value, owner))
     return _Shape('opaque')
@@ -327,7 +316,7 @@ def _field_schema(
         a None member, `kind` and the nested schemas from the remaining members, and
         the units, names, and bounds from the outermost `Meta` that sets each
     """
-    resolved = resolve_hint(hint, bounds=_TYPEVAR_BOUNDS)
+    resolved = resolve_hint(hint)
     shape = _shape(resolved.members, owner)
     standard_name = _first_extra(resolved.metas, 'standard_name')
     description = _first(resolved.metas, 'description')
@@ -393,7 +382,7 @@ def _is_optional_struct_dict(struct: StructSchema) -> bool:
 
 
 def _struct_of(hint: Any) -> Optional[type[pydantic.BaseModel]]:
-    members = resolve_hint(hint, bounds=_TYPEVAR_BOUNDS).members
+    members = resolve_hint(hint).members
     if len(members) == 1 and _is_struct(members[0]):
         return typing.cast('type[pydantic.BaseModel]', members[0])
     return None
@@ -432,7 +421,7 @@ def _section(spec_cls: type, name: str, hint: Any, field: FieldSchema) -> Sectio
         if name == 'captures':
             element: Any = captures.get_capture_type(typing.cast('Any', spec_cls))
         else:
-            element = get_args(resolve_hint(hint, bounds=_TYPEVAR_BOUNDS).members[0])[0]
+            element = get_args(resolve_hint(hint).members[0])[0]
         cls = _struct_of(element)
         if cls is None:
             return opaque
