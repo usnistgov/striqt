@@ -611,9 +611,6 @@ def test_pss_correlation_grid_follows_the_ssb_case_of_each_capture():
 
 
 def test_pss_correlation_band_is_centered_at_the_ssb_frequency_offset():
-    # A PSS template has unit energy over 127 subcarriers, so a unit tone on one of
-    # those subcarriers correlates to 127**-0.5. The tone is 10 subcarriers from the
-    # first SSB center and 100 subcarriers from the second.
     tone = 10 * SCS
     fields = [
         {'frequency_offset': tone, 'ssb_frequency_offset': offset}

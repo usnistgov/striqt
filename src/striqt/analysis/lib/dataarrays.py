@@ -325,7 +325,6 @@ def _measurement_coords(
     power_units: sw.units.PowerUnits | None,
     radio: specs.RadioContext | None,
 ) -> dict[str, tuple[np.ndarray, dict[str, typing.Any]]]:
-    """return the ``(values, attrs)`` tuple from each coordinate factory of `info`."""
     coords: dict[str, tuple[np.ndarray, dict[str, typing.Any]]] = {}
     for factory in info.coord_factories:
         coord_info = register.registry.coordinates[factory]

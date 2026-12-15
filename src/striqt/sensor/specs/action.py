@@ -399,7 +399,6 @@ def _validate_sweep_corrections(
 def _rejected_resampler_field(
     capture: structs.SensorCapture, master_clock_rate: float
 ) -> str:
-    """return the name of the `capture` field at which a rejected resampler is reported."""
     from ..lib import compute
 
     if capture.lo_shift == 'none':

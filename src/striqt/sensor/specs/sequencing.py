@@ -56,7 +56,7 @@ class CaptureAdjuster(Protocol):
 
 @dataclasses.dataclass(frozen=True)
 class CaptureOrigin:
-    """the position in `sweep.captures` of the entry expanded into one capture."""
+    """the position in `sweep.captures` of the entry from which a capture is expanded."""
 
     spec_index: Optional[int]
     """index into `sweep.captures`, or None when the sweep lists no captures"""
@@ -590,13 +590,6 @@ def plan_choices(
     The values of a loop are the values of the looped field in the captures returned
     by `loop_captures`. A loop that contributes no point to the expanded plan is
     listed with empty `values` and `labels`.
-
-    Args:
-        sweep: the sweep to expand, as `loop_captures`
-        source_id: as `loop_captures`
-
-    Raises:
-        msgspec.ValidationError: as `loop_captures`
     """
     expanded = loop_captures(sweep, source_id)
     capture_cls = captures.get_capture_type(sweep)
