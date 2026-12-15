@@ -5,8 +5,6 @@ from __future__ import annotations as __
 import numbers
 from typing import TYPE_CHECKING, get_args
 
-import msgspec
-
 import striqt.analysis as sa
 
 from . import structs
@@ -47,7 +45,7 @@ def _declared_capture_type(
 ) -> type[structs.SensorCapture]:
     if plan_cls.sensor is not None:
         return plan_cls.schema.capture
-    fields = {f.name: f for f in msgspec.structs.fields(plan_cls)}
+    fields = {f.name: f for f in sa.specs.helpers.spec_fields(plan_cls)}
     return get_args(fields['captures'].type)[0]
 
 
@@ -116,7 +114,7 @@ def split_capture_ports(capture: SC) -> list[SC]:
 
     remaps = [{} for i in range(len(capture.port))]
 
-    for field in capture.__struct_fields__:
+    for field in sa.specs.helpers.field_names(capture):
         values = getattr(capture, field)
         if not isinstance(values, tuple):
             continue

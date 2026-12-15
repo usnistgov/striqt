@@ -180,7 +180,7 @@ def test_capture_fields_groups_follow_the_declaring_classes():
     hierarchy = (sa.specs.Capture, ss.specs.SensorCapture, ss.specs.SoapyCapture)
     assert [g.owner for g in groups] == [qualname(cls) for cls in hierarchy]
     assert [f.name for f in groups[0].fields] == list(
-        sa.specs.Capture.__struct_fields__
+        sa.specs.helpers.field_names(sa.specs.Capture)
     )
     assert [f.name for f in groups[2].fields] == ['center_frequency', 'gain']
 
@@ -336,16 +336,14 @@ def test_analysis_labels_are_the_registered_long_names():
         name: analysis_registry.measurements[type(getattr(ANALYSIS, name))].attrs[
             'long_name'
         ]
-        for name in ANALYSIS.__struct_fields__
+        for name in sa.specs.helpers.field_names(ANALYSIS)
         if getattr(ANALYSIS, name) is not None
     }
     assert len(expected) == 3
     assert summary.analysis_labels(ANALYSIS) == expected
 
 
-class UnregisteredNames(
-    sa.specs.AnalysisGroup, frozen=True, kw_only=True, omit_defaults=True
-):
+class UnregisteredNames(sa.specs.AnalysisGroup):
     toy_power: Optional[sa.specs.IQWaveform] = None
     raw_iq: Optional[sa.specs.IQWaveform] = None
 

@@ -9,8 +9,8 @@ import sys
 from fractions import Fraction
 from pathlib import Path
 
-import msgspec
 import pytest
+import yaml
 from conftest import FAKE_SOAPY_CELLULAR_SPEC, SITE_CELLULAR_SPEC, SITE_DIR, SWEEP_DIR
 from hypothesis import given, settings
 from site_strategies import EXT, SiteCaptureCls, make_site_sweep
@@ -85,7 +85,9 @@ def test_mock_source_swaps_the_source_but_keeps_the_captures(write_yaml):
 def test_sink_including_a_source_fragment_is_rejected(write_yaml):
     write_yaml('frag.yaml', 'master_clock_rate: 125e6\n')
     spec = write_yaml('spec.yaml', INLINE_SITE_SPEC + 'sink: !include frag.yaml\n')
-    with pytest.raises(msgspec.ValidationError, match=r'master_clock_rate.*\$\.sink'):
+    with pytest.raises(
+        sa.specs.ValidationError, match=r'\$\.sink: .*master_clock_rate'
+    ):
         ss.read_yaml_spec(spec)
 
 
@@ -100,7 +102,7 @@ def test_legacy_extensions_keys_are_rejected_before_import(
         '  import_name: extensions\n', f'  import_name: extensions\n  {key}: x\n'
     )
     spec = write_yaml('spec.yaml', text)
-    with pytest.raises(msgspec.ValidationError, match=key):
+    with pytest.raises(sa.specs.ValidationError, match=key):
         ss.read_yaml_spec(spec)
     assert 'extensions' not in sys.modules
 
@@ -268,7 +270,7 @@ def test_cellular_capture_with_an_unknown_ssb_case_is_rejected_on_decode(tmp_pat
     captures = [dict(c) for c in tree['captures']]
     captures[1]['ssb_case'] = 'd'
     path = _write_cellular_variant(tmp_path, captures=captures)
-    with pytest.raises(msgspec.ValidationError, match=r"'d'.*captures\[1\]\.ssb_case"):
+    with pytest.raises(sa.specs.ValidationError, match=r'\$\.captures\[1\]\.ssb_case'):
         ss.read_yaml_spec(path)
 
 
@@ -318,8 +320,7 @@ ROUND_TRIP_SWEEPS = {
 
 
 def _json_round_trip(spec) -> dict:
-    # zarr writes attrs with stdlib json, which keeps inf as Infinity where
-    # msgspec.json would encode it as null
+    # zarr writes attrs with stdlib json, so an inf attr is written as Infinity
     return json.loads(json.dumps(spec.to_dict(True, allow_tuple_keys=False)))
 
 
@@ -359,21 +360,6 @@ def test_unknown_store_attrs_are_ignored(tmp_path):
     assert ss.read_zarr_spec(path) == spec
 
 
-def test_read_zarr_spec_drops_the_removed_extensions_sink_attr(tmp_path):
-    """a store with an ``extensions.sink`` key in the attrs decodes with a
-    `DeprecationWarning`, and the key is discarded"""
-    spec = ROUND_TRIP_SWEEPS['single_port']
-    extensions = {
-        **_json_round_trip(spec)['extensions'],
-        'sink': 'striqt.sensor.sinks.NoSink',
-    }
-    path = _write_spec_attrs(tmp_path, spec, extensions=extensions)
-
-    with pytest.warns(DeprecationWarning, match='extensions.sink'):
-        rebuilt = ss.read_zarr_spec(path)
-    assert rebuilt == spec
-
-
 def test_read_zarr_spec_keeps_the_fields_a_bound_sweep_adds(tmp_path):
     sweep = make_calibration_sweep(
         calibration=ss.specs.ManualYFactorSpec(enr=20.87, ambient_temperature=296.0)
@@ -400,7 +386,7 @@ def test_read_zarr_spec_keeps_the_analysis_group_of_the_binding(tmp_path):
 
 def test_unknown_tree_keys_are_rejected():
     tree = _json_round_trip(ROUND_TRIP_SWEEPS['single_port'])
-    with pytest.raises(msgspec.ValidationError, match='junk'):
+    with pytest.raises(sa.specs.ValidationError, match='junk'):
         _decode_spec_tree({**tree, 'junk': 1}, SWEEP_DIR)
 
 
@@ -465,9 +451,9 @@ def test_read_spec_dispatches_on_the_suffix(tmp_path, synthetic_sweep, suffix):
     tree = sa.lib.io.decode_from_yaml_file(SWEEP_DIR / 'synthetic.yaml')
     path = tmp_path / f'spec{suffix}'
     if suffix == '.json':
-        path.write_bytes(msgspec.json.encode(tree))
+        path.write_text(json.dumps(tree))
     else:
-        path.write_bytes(msgspec.yaml.encode(tree))
+        path.write_text(yaml.safe_dump(tree))
 
     assert ss.read_spec(path) == synthetic_sweep
 

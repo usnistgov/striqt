@@ -1,14 +1,15 @@
 from __future__ import annotations as __
 
-import msgspec
+from pydantic import model_validator
+from typing_extensions import Self
 
+import striqt.analysis as sa
 import striqt.sensor as ss
 
 
-class SharedPlotOptions(
-    ss.specs.SharedPlotOptions, frozen=True, kw_only=True, forbid_unknown_fields=True
-):
-    def __post_init__(self):
+class SharedPlotOptions(ss.specs.SharedPlotOptions):
+    @model_validator(mode='after')
+    def _validate_shared_plot_options(self) -> Self:
         from .util import get_format_fields
 
         if self.row is not None:
@@ -19,33 +20,35 @@ class SharedPlotOptions(
             assert self.row_label_format is not None
             assert self.col not in get_format_fields(self.row_label_format)
             if self.col_wrap is not None:
-                raise msgspec.ValidationError(
+                raise sa.specs.ValidationError(
                     'col_wrap must be None if row is specified'
                 )
 
         assert self.col not in get_format_fields(self.filename_fmt)
         assert self.col not in get_format_fields(self.suptitle_fmt)
         assert self.col
+        return self
 
 
-class DataOptions(
-    ss.specs.DataOptions, frozen=True, kw_only=True, forbid_unknown_fields=True
-):
-    def __post_init__(self):
+class DataOptions(ss.specs.DataOptions):
+    @model_validator(mode='after')
+    def _validate_data_options(self) -> Self:
         from .util import literal_eval
 
-        for k, v in list(self.select.items()):
-            if isinstance(v, str):
-                self.select[k] = literal_eval(v)
+        select = {
+            k: literal_eval(v) if isinstance(v, str) else v
+            for k, v in self.select.items()
+        }
+        self.__dict__['select'] = sa.specs.helpers.freeze(select)
+        return self
 
 
-class PlotOptions(
-    ss.specs.PlotOptions, frozen=True, kw_only=True, forbid_unknown_fields=True
-):
+class PlotOptions(ss.specs.PlotOptions):
     data: DataOptions
     plotter: SharedPlotOptions
 
-    def __post_init__(self):
+    @model_validator(mode='after')
+    def _validate_plot_options(self) -> Self:
         import inspect
 
         from .data_vars import data_var_plotters
@@ -67,6 +70,7 @@ class PlotOptions(
 
         for n in self.data.groupby_dims:
             if n in (self.plotter.row, self.plotter.col):
-                raise msgspec.ValidationError(
+                raise sa.specs.ValidationError(
                     'data.groupby_dims overlaps with plotter.row or plotter.col'
                 )
+        return self

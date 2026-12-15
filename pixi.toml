@@ -21,9 +21,6 @@ profile-sampling = { cmd = "python -m profiling.sampling run --gecko -a -o tests
 python = ">=3.9.0"
 pip = "*"
 
-# I/O and validation
-msgspec = "~=0.19"
-
 # numerical
 array-api-compat = "*"
 dask = "*"

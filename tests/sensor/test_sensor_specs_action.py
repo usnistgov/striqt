@@ -19,7 +19,6 @@ from sweep_strategies import (
     SPG,
     AirSourceIndependentLO,
     RecordingSource,
-    SweepCls,
     air_sweep,
     as_sweep,
     make_capture,
@@ -252,9 +251,9 @@ def test_shared_internal_rx_lo_requires_one_radio_frequency(
 
 def test_shared_internal_rx_lo_skips_a_capture_without_a_center_frequency():
     capture = make_capture(port=(0, 1))
-    assert 'center_frequency' not in type(capture).__struct_fields__
+    assert 'center_frequency' not in sa.specs.helpers.field_names(type(capture))
     assert AIR.schema.source.tweaks.shared_internal_rx_lo
-    sweep = SweepCls(source=AIR.schema.source(), captures=(capture,))
+    sweep = ss.specs.Sweep(source=AIR.schema.source(), captures=(capture,))
     assert sweep.captures == (capture,)
 
 

@@ -628,31 +628,16 @@ def start(session: StudioSession, events: SessionEvents) -> threading.Thread:
 # %% the spec files
 
 
-def validation_pointers(text: str) -> list[str]:
-    """return the JSON pointer of each msgspec path (``$.a[0].b``) in `text`, in order.
-
-    A plain `msgspec.ValidationError` names its path in the message only; a
-    `SpecValidationError` carries the path and the locations as fields, read by
-    `pointers_of`.
-    """
-    import re
-
-    pointers = []
-    for match in re.finditer(r'\$((?:\.[A-Za-z_]\w*|\[\d+\])*)', text):
-        parts = re.findall(r'\.([A-Za-z_]\w*)|\[(\d+)\]', match.group(1))
-        pointers.append(''.join(f'/{name or index}' for name, index in parts))
-    return pointers
-
-
 def revalidate(session: StudioSession) -> None:
-    """load the spec files again and set `provenance`, `edited_spec`, and `validation_errors`.
+    """reload the file at `spec_path` and set `edited_spec` and `validation_errors`.
 
     A YAML spec is read twice: once for the provenance of each value and once as
-    the bound spec. A file that fails to load or decode leaves `edited_spec` None and
-    one error; a `SpecValidationError` adds the JSON pointers of the failing field
-    and of the further locations the error names.
+    the bound spec. `provenance` is set only for a YAML spec. `edited_spec` is None after a failure. `validation_errors` has
+    one entry for a file that fails to load, and one entry for each failure of a
+    file that fails to validate. The entry for a validation failure has the JSON
+    pointer of the failing field in ``'path'`` and the JSON pointers of the further
+    locations named by the failure in ``'locations'``.
     """
-    import msgspec
 
     from striqt.analysis.lib import yaml as spec_yaml
 
@@ -667,17 +652,16 @@ def revalidate(session: StudioSession) -> None:
             return
     try:
         session.edited_spec = ss.read_spec(session.spec_path)
-    except msgspec.ValidationError as ex:
+    except sa.specs.ValidationError as ex:
         session.edited_spec = None
-        text = str(ex)
-        if isinstance(ex, sa.specs.helpers.SpecValidationError):
-            path, locations = sa.specs.helpers.pointers_of(ex)
-        else:
-            pointers = validation_pointers(text) or ['']
-            path, locations = pointers[0], pointers[1:]
-        session.validation_errors = [
-            {'path': path, 'locations': locations, 'message': text}
-        ]
+        session.validation_errors = []
+        for error in ex.errors:
+            path, locations = sa.specs.helpers.pointers_of(error)
+            session.validation_errors.append({
+                'path': path,
+                'locations': locations,
+                'message': str(error),
+            })
     except Exception as ex:
         session.edited_spec = None
         session.validation_errors = [

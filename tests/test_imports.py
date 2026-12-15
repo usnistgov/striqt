@@ -15,7 +15,7 @@ LAZY_IMPORT_CHECK = textwrap.dedent(
     import striqt.sensor
     import numpy as np
 
-    class ToySpec(striqt.analysis.specs.Analysis, frozen=True, kw_only=True):
+    class ToySpec(striqt.analysis.specs.Analysis):
         pass
 
     @striqt.analysis.register.dimension

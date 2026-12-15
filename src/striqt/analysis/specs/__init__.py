@@ -4,7 +4,7 @@ from .structs import *
 
 # isort: split
 from . import cellular, doc, helpers, types
-from .helpers import frozendict
+from .helpers import SpecValidationError, ValidationError, frozendict
 from .types import Meta
 
 for obj in dict(locals()).values():

@@ -7,13 +7,13 @@ the class bound under the ``sensor_binding`` tag unless a `type` is given.
 from __future__ import annotations as __
 
 import contextlib
+import json
 import shutil
 import sys
-import warnings
 from pathlib import Path
-from typing import TYPE_CHECKING, Any, Optional, overload
+from typing import TYPE_CHECKING, Annotated, Any, Optional, overload
 
-import msgspec
+from pydantic import Field
 
 import striqt.analysis as sa
 from striqt.analysis.lib.util import np, xr
@@ -115,16 +115,17 @@ def read_yaml_spec(
 
     Args:
         path: the yaml file
-        type: the action spec type to decode into, or None to select the type
+        type: the action spec class of the returned spec; None selects the class
             bound under the ``sensor_binding`` tag
         output_path: replaces `sink.path` in the returned spec when given
         store_backend: replaces `sink.store` of a `Sweep` spec when given
 
     Returns:
-        an instance of `type`, or of the bound class when `type` is None
+        an instance of `type`, of the bound class when `type` is None, or of the
+        mock class of the binding when the file has a ``mock_source`` entry
 
     Raises:
-        msgspec.ValidationError: if the file does not validate as the spec class, or
+        ValidationError: if the file does not validate as the spec class, or
             if the tag names no registered binding
         TypeError: if `store_backend` is given and the `sink` of the spec is not a
             `ZarrSink`
@@ -156,23 +157,24 @@ def read_json_spec(
 
     Args:
         path: the json file
-        type: the action spec type to decode into, or None to select the type
+        type: the action spec class of the returned spec; None selects the class
             bound under the ``sensor_binding`` tag
         output_path: replaces `sink.path` in the returned spec when given
         store_backend: replaces `sink.store` of a `Sweep` spec when given
 
     Returns:
-        an instance of `type`, or of the bound class when `type` is None
+        an instance of `type`, of the bound class when `type` is None, or of the
+        mock class of the binding when the file has a ``mock_source`` entry
 
     Raises:
-        msgspec.ValidationError: if the file does not validate as the spec class, or
+        ValidationError: if the file does not validate as the spec class, or
             if the tag names no registered binding
         TypeError: if `store_backend` is given and the `sink` of the spec is not a
             `ZarrSink`
         FileNotFoundError: if `extensions.import_path` does not exist
     """
     with open(path, 'rb') as buf:
-        tree = msgspec.json.decode(buf.read(), type=dict)
+        tree = json.loads(buf.read())
 
     return _decode_spec_tree(
         tree,
@@ -197,18 +199,19 @@ def read_spec(
 
     Args:
         path: the yaml or json file
-        type: the action spec type to decode into, or None to select the type
+        type: the action spec class of the returned spec; None selects the class
             bound under the ``sensor_binding`` tag
         output_path: replaces `sink.path` in the returned spec when given
         store_backend: replaces `sink.store` of a `Sweep` spec when given
 
     Returns:
-        an instance of `type`, or of the bound class when `type` is None
+        an instance of `type`, of the bound class when `type` is None, or of the
+        mock class of the binding when the file has a ``mock_source`` entry
 
     Raises:
         ValueError: if the suffix of `path` is none of ``.yaml``, ``.yml``, or
             ``.json``
-        msgspec.ValidationError: if the file does not validate as the spec class, or
+        ValidationError: if the file does not validate as the spec class, or
             if the tag names no registered binding
         TypeError: if `store_backend` is given and the `sink` of the spec is not a
             `ZarrSink`
@@ -234,27 +237,27 @@ def read_zarr_spec(
 ) -> specs.ActionSpec:
     """decode the sweep spec saved in the attrs of the zarr store at `path`.
 
-    The `extensions` block of the attrs is imported before decoding. Only the attrs
-    that name fields of the sweep class, the ``sensor_binding`` tag, and
-    ``mock_source`` are read. An ``extensions.sink`` attr is dropped with a
-    `DeprecationWarning`.
+    The `extensions` block of the attrs is imported before decoding. The spec is
+    decoded from the ``sensor_binding`` attr, the ``mock_source`` attr, and the attrs
+    that name fields of the sweep class.
 
     Args:
         path: the zarr store, a ``.zarr`` directory or ``.zarr.zip`` archive
-        type: the sweep class to decode against, or None to select the class bound
-            under the saved ``sensor_binding`` tag; a saved ``mock_source`` attr
-            selects the mock class of that binding instead
+        type: the sweep class of the returned spec; None selects the class bound
+            under the saved ``sensor_binding`` tag, and a saved ``mock_source``
+            attr selects the mock class of that binding
         output_path: replaces `sink.path` in the returned spec when given
         store_backend: replaces `sink.store` of a `Sweep` spec when given
         extension_root: the directory against which a relative
-            `extensions.import_path` is resolved, or None for the directory of the
-            store
+            `extensions.import_path` is resolved; None selects the directory that
+            contains the store
 
     Returns:
-        an instance of `type`, or of the bound sweep class when `type` is None
+        an instance of `type`, of the bound sweep class when `type` is None, or of
+        the mock class of the binding when the store has a ``mock_source`` attr
 
     Raises:
-        msgspec.ValidationError: if the attrs do not validate as the sweep class, or
+        ValidationError: if the attrs do not validate as the sweep class, or
             if the tag names no registered binding
         TypeError: if `store_backend` is given and the `sink` of the spec is not a
             `ZarrSink`
@@ -266,37 +269,18 @@ def read_zarr_spec(
     if extension_root is None:
         extension_root = Path(path).resolve().parent
 
-    attrs = _drop_removed_extension_sink(attrs)
     sweep_cls = _resolve_sweep_cls(attrs, extension_root, type=type)
 
     # without a registered binding, the `Sweep` fields select the attrs and the
     # tagged union decode reports the unknown tag
     fields_cls = specs.Sweep if sweep_cls is None else sweep_cls
-    fields = set(fields_cls.__struct_fields__)
+    fields = set(sa.specs.helpers.field_names(fields_cls))
     fields |= {specs.structs.SWEEP_TAG_FIELD, 'mock_source'}
     tree = {k: v for k, v in attrs.items() if k in fields}
 
     return _decode_sweep(
         tree, sweep_cls, output_path=output_path, store_backend=store_backend
     )
-
-
-def _drop_removed_extension_sink(attrs: dict[str, Any]) -> dict[str, Any]:
-    """return `attrs` without the ``extensions.sink`` key.
-
-    A `DeprecationWarning` is emitted when the key is present. The sink class that
-    the key names is not applied.
-    """
-    extensions = attrs.get('extensions')
-    if not isinstance(extensions, dict) or 'sink' not in extensions:
-        return attrs
-    warnings.warn(
-        'ignoring the removed extensions.sink attr of this data store',
-        DeprecationWarning,
-        stacklevel=3,
-    )
-    extensions = {k: v for k, v in extensions.items() if k != 'sink'}
-    return {**attrs, 'extensions': extensions}
 
 
 def _decode_spec_tree(
@@ -349,8 +333,8 @@ def _resolve_sweep_cls(
         bound_cls = None
     elif mock_source is not None:
         bound_cls = get_controller(tag, mock_source).sensor.sweep_spec_cls
-        # msgspec decodes `tree` as `bound_cls` only when the tag field of `tree`
-        # equals the class name
+        # `tree` validates as `bound_cls` only when the tag field of `tree` equals
+        # the class name
         tree[specs.structs.SWEEP_TAG_FIELD] = bound_cls.__name__
         return bound_cls
     else:
@@ -372,7 +356,7 @@ def _decode_sweep(
     registered bindings.
 
     Raises:
-        msgspec.ValidationError: if `tree` does not validate as `sweep_cls`, or if
+        ValidationError: if `tree` does not validate as `sweep_cls`, or if
             `sweep_cls` is None and no binding is registered under the tag of `tree`
         TypeError: if `store_backend` is given and the decoded `sink` is not a
             `ZarrSink`
@@ -382,7 +366,13 @@ def _decode_sweep(
 
         sweep_cls = get_tagged_sweep_type()
 
-    spec = sa.specs.helpers.convert_dict(tree, type=sweep_cls)
+    if isinstance(sweep_cls, type):
+        spec = sa.specs.helpers.convert_dict(tree, type=sweep_cls)
+    else:
+        tagged = Annotated[
+            sweep_cls, Field(discriminator=specs.structs.SWEEP_TAG_FIELD)
+        ]
+        spec = sa.specs.helpers.convert(tree, tagged)
 
     sink = spec.sink
     if store_backend is not None:

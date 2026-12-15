@@ -216,5 +216,5 @@ class TestAirstackHardware:
         assert first.info.backend_sample_rate == pytest.approx(125e6)
 
         host_now = soapy.time.time()
-        assert abs(first.info.start_time.timestamp() - host_now) < 5
+        assert abs(first.info.start_time.astype('int64') / 1e9 - host_now) < 5
         assert second.info.start_time - first.info.start_time >= np.timedelta64(1, 'ms')

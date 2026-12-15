@@ -19,7 +19,7 @@ from queue import Empty
 from typing import TYPE_CHECKING, Any, Optional, Protocol
 
 import striqt.analysis as sa
-from striqt.analysis.lib.util import pd, xr
+from striqt.analysis.lib.util import np, xr
 
 from ... import specs
 from .. import compute, io, util
@@ -46,11 +46,10 @@ class ActionRunner(Protocol[TA, SS, SP, SC, SA, PS, PC]):
 
     @property
     def sweep(self) -> specs.Sweep[SS, SP, SC, SA]:
-        """the `Sweep` derived from `spec`, for which the source, peripherals, and sink
-        are opened.
+        """the `Sweep` derived from `spec`, with the source, peripherals, and sink to open.
 
         Raises:
-            msgspec.ValidationError: if a field of `spec` is rejected
+            ValidationError: if a field of `spec` is rejected
         """
         ...
 
@@ -119,14 +118,15 @@ def derive_sweep(
 
     Raises:
         TypeError: if the class of `spec` is not bound to a sensor
-        SpecValidationError: if the `__post_init__` of the `sweep_cls` rejects the
-            derived sweep
+        SpecValidationError: if the `sweep_cls` rejects the derived sweep
     """
     sweep_cls = type(spec).sweep_cls
     if sweep_cls is None:
         raise TypeError(f'{type(spec).__name__} is not bound to a sensor')
 
-    shared = set(type(spec).__struct_fields__) & set(sweep_cls.__struct_fields__)
+    shared = set(sa.specs.helpers.field_names(type(spec))) & set(
+        sa.specs.helpers.field_names(sweep_cls)
+    )
     copied = {name: getattr(spec, name) for name in shared - set(overrides)}
     return sweep_cls(**copied, **overrides)
 
@@ -666,7 +666,7 @@ class AcquisitionIndexer:
         self.capture_count = captures_per_sweep
         self.sweep_index: int = 0
         self.capture_index: int = 0
-        self.sweep_start_time: pd.Timestamp | None = None
+        self.sweep_start_time: np.datetime64 | None = None
 
     def apply(
         self, info: specs.AcquisitionInfo, capture: specs.SensorCapture

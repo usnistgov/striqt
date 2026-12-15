@@ -214,9 +214,9 @@ def decode_from_yaml_file(
     contains the tag. YAML sequences decode as tuples.
 
     Args:
-        path: the YAML file
-        type: `dict` for the mapping as decoded, or a `specs.SpecBase` subclass to
-            convert the mapping into
+        path: the YAML file with the top-level mapping
+        type: `dict` selects the mapping as decoded; a `specs.SpecBase` subclass
+            selects an instance of that class converted from the mapping
 
     Returns:
         the decoded dict, or an instance of `type`
@@ -225,7 +225,7 @@ def decode_from_yaml_file(
         TypeError: when `type` is neither `dict` nor a `specs.SpecBase` subclass
         FileNotFoundError: when `path` or an ``!include`` pattern matches no file
         yaml.YAMLError: when the document is malformed
-        msgspec.ValidationError: when the document does not match `type`
+        ValidationError: when the document does not match `type`
     """
 
     with open(path) as f, _YAMLIncludeConstructor(path):

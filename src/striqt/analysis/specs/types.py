@@ -1,7 +1,6 @@
-import fractions
 from typing import Annotated, Literal, TypeVar, Union
 
-from .helpers import PER_PORT, Meta, resolve_hint
+from .helpers import PER_PORT, Fraction, Meta, resolve_hint
 
 _T = TypeVar('_T')
 
@@ -18,7 +17,7 @@ def is_per_port(hint: object) -> bool:
 
 
 AnalysisBandwidth = Annotated[float, Meta('Analysis bandwidth', 'Hz')]
-AsXArray = Literal['delayed', True, False]
+AsXArray = Union[Literal['delayed'], bool]
 ResolutionMargin = Annotated[
     Union[float, None],
     Meta(
@@ -94,7 +93,7 @@ CyclicStatistics = Annotated[
     ),
 ]
 DetectorPeriod = Annotated[
-    fractions.Fraction,
+    Fraction,
     Meta('Power detector bin duration, a whole multiple of the sample period', 's'),
 ]
 Duration = Annotated[float, Meta('Duration of the analysis waveform', 's')]

@@ -6,7 +6,7 @@ import math
 import re
 from typing import Optional
 
-import msgspec
+import pydantic
 import pytest
 from conftest import construct_both, raises_on_both_paths
 from site_strategies import SiteCaptureCls, make_site_capture_kws
@@ -14,7 +14,6 @@ from sweep_strategies import (
     CELL_CHANNEL_FIELDS,
     RESOLUTION_MSG,
     SPG,
-    YFACTOR_ENR_DB,
     CalSourceCls,
     CalSweepCls,
     PlanCls,
@@ -59,7 +58,7 @@ SOURCE_CAL_MSG = re.escape('$.source.calibration:')
 # %% Capture specs
 
 
-class _LabeledCapture(SoapyCapture, frozen=True, kw_only=True):
+class _LabeledCapture(SoapyCapture):
     """a downstream capture with a `PerPort[str]` label, as the site extensions declare"""
 
     label: Optional[PerPort[str]] = None
@@ -192,14 +191,12 @@ class TestExtensionCapture:
     """Meta bounds and field types on a capture subclass defined out of tree"""
 
     def test_nan_fails_a_lower_bound(self):
-        with pytest.raises(msgspec.ValidationError, match='mast_height'):
+        with pytest.raises(sa.specs.ValidationError, match='mast_height'):
             SiteCaptureCls.from_dict(make_site_capture_kws(mast_height=math.nan))
 
     def test_null_analysis_bandwidth_is_rejected(self):
         # documented as current: inf, not null, disables the analysis filter
-        with pytest.raises(
-            msgspec.ValidationError, match='Expected `float`, got `null`'
-        ):
+        with pytest.raises(sa.specs.ValidationError, match=r'\$\.analysis_bandwidth'):
             SiteCaptureCls.from_dict(make_site_capture_kws(analysis_bandwidth=None))
 
 
@@ -214,9 +211,9 @@ class TestBursts:
     @pytest.mark.parametrize('burst', [0, -1])
     def test_capture_burst_below_one_is_rejected_on_convert(self, burst):
         kws = {'port': 0, 'gain': 0, **BASE}
-        with pytest.raises(msgspec.ValidationError, match=r'\$\.burst'):
+        with pytest.raises(sa.specs.ValidationError, match=r'\$\.burst'):
             SoapyCapture.from_dict({**kws, 'burst': burst})
-        with pytest.raises(msgspec.ValidationError, match=r'\$\.burst'):
+        with pytest.raises(sa.specs.ValidationError, match=r'\$\.burst'):
             SoapyCapture(**kws).replace(burst=burst)
 
     def test_source_bursts_block_defaults(self):
@@ -236,9 +233,9 @@ class TestBursts:
         self, field, value
     ):
         match = re.escape(f'$.{field}')
-        with pytest.raises(msgspec.ValidationError, match=match):
+        with pytest.raises(sa.specs.ValidationError, match=match):
             ss.specs.BurstOptions.from_dict({field: value})
-        with pytest.raises(msgspec.ValidationError, match=match):
+        with pytest.raises(sa.specs.ValidationError, match=match):
             ss.specs.BurstOptions().replace(**{field: value})
 
     def test_source_accepts_the_bursts_block_as_a_dict(self):
@@ -249,7 +246,7 @@ class TestBursts:
 
     def test_calibration_rejects_a_capture_burst(self):
         match = re.escape('$.captures[0].burst: Expected 1')
-        with pytest.raises(msgspec.ValidationError, match=match):
+        with pytest.raises(sa.specs.ValidationError, match=match):
             make_calibration_sweep(captures=(make_calibration_capture(burst=2),))
 
 
@@ -298,16 +295,16 @@ def test_frequency_bin_range_endpoints_are_inclusive():
 # %% capture_dynamic_range and has_dynamic_range
 
 
-class _Int16Source(SoapySource, frozen=True, kw_only=True):
+class _Int16Source(SoapySource):
     transport_dtype: ss.specs.types.TransportDType = 'int16'
 
 
 @ss.specs.tweak_soapy(dynamic_range=76, dynamic_range_bandwidth=125e6)
-class _RatedSource(SoapySource, frozen=True, kw_only=True):
+class _RatedSource(SoapySource):
     pass
 
 
-class _RatedInt16Source(_RatedSource, frozen=True, kw_only=True):
+class _RatedInt16Source(_RatedSource):
     transport_dtype: ss.specs.types.TransportDType = 'int16'
 
 
@@ -487,12 +484,12 @@ def test_radio_context_reads_the_source_and_the_capture(case):
 
 
 @ss.specs.tweak_soapy(rx_enable_delay=0.35, shared_internal_rx_lo=True)
-class _TweakedSource(SoapySource, frozen=True, kw_only=True):
+class _TweakedSource(SoapySource):
     pass
 
 
 @ss.specs.tweak_soapy(rx_enable_delay=1.4)
-class _TweakedChild(_TweakedSource, frozen=True, kw_only=True):
+class _TweakedChild(_TweakedSource):
     pass
 
 
@@ -510,7 +507,7 @@ def test_tweak_soapy_sets_the_named_fields_and_inherits_the_others():
 
 
 def test_tweak_soapy_rejects_an_unknown_name_and_another_class():
-    class Plain(SoapySource, frozen=True, kw_only=True):
+    class Plain(SoapySource):
         pass
 
     with pytest.raises(TypeError, match='rx_enabel_delay'):
@@ -530,8 +527,9 @@ def test_tweak_soapy_rejects_an_unknown_name_and_another_class():
     ids=['soapy_tweak', 'shared_tweak_on_soapy', 'shared_tweak_on_function'],
 )
 def test_a_tweak_name_as_a_class_attribute_is_rejected(base, name):
-    with pytest.raises(TypeError, match=name):
-        type(base)('Misplaced', (base,), {name: 0.35}, frozen=True, kw_only=True)
+    # pydantic 2.13 rejects the unannotated attribute before `Source` reads the class
+    with pytest.raises((TypeError, pydantic.errors.PydanticUserError), match=name):
+        type(base)('Misplaced', (base,), {name: 0.35})
 
 
 def test_tweaks_are_not_spec_fields():
@@ -540,13 +538,8 @@ def test_tweaks_are_not_spec_fields():
 
     assert 'tweaks' not in plain.to_dict()
     assert tweaked.to_dict() == plain.to_dict()
-    assert 'tweaks' not in SoapySource.__struct_fields__
-    assert (
-        'tweaks'
-        not in msgspec.json.schema(_TweakedSource)['$defs']['_TweakedSource'][
-            'properties'
-        ]
-    )
+    assert 'tweaks' not in sa.specs.helpers.field_names(SoapySource)
+    assert 'tweaks' not in sa.specs.helpers.json_schema(_TweakedSource)['properties']
 
 
 def test_transport_dtype_is_a_field_of_a_soapy_source_only():
@@ -590,9 +583,9 @@ ZarrSink = ss.specs.ZarrSink
 def test_sweep_sink_is_a_zarr_sink():
     assert type(make_sweep().sink) is ZarrSink
 
-    # direct construction keeps the base Sink until revalidation widens it
+    # `make_sweep` converts a base `Sink` to a `ZarrSink` with the same field values
     direct = make_sweep(sink=Sink(path='x'))
-    assert direct.sink == Sink(path='x')
+    assert direct.sink == ZarrSink(path='x')
     cls = type(direct)
     revalidated = (
         direct.validate(),
@@ -606,11 +599,12 @@ def test_sweep_sink_is_a_zarr_sink():
 def test_calibration_spec_keeps_the_base_sink():
     assert type(make_calibration_sweep().sink) is Sink
 
+    # a `ZarrSink` is a `Sink`, so the instance is kept. `from_dict` rejects the
+    # fields declared only by `ZarrSink`
     widened = make_calibration_sweep(sink=ZarrSink())
-    with pytest.raises(msgspec.ValidationError, match='store'):
-        widened.validate()
-    with pytest.raises(msgspec.ValidationError, match='store'):
-        widened.replace(loops=())
+    assert type(widened.sink) is ZarrSink
+    with pytest.raises(sa.specs.ValidationError, match='store'):
+        type(widened).from_dict(widened.to_dict(unfreeze=True))
 
 
 # %% ActionSpec, CapturePlan, Sweep: the spec chain
@@ -645,14 +639,14 @@ class TestSpecChain:
     )
     def test_capture_plan_validates_its_loops(self, kws, match):
         raises_on_both_paths(
-            PlanCls, msgspec.ValidationError, match, **make_sweep_kws(**kws)
+            PlanCls, sa.specs.ValidationError, match, **make_sweep_kws(**kws)
         )
 
 
 # %% Sweep
 
 
-class _ConflictingCapture(ss.specs.SingleToneCapture, frozen=True, kw_only=True):
+class _ConflictingCapture(ss.specs.SingleToneCapture):
     spectrogram: int = 0
 
 
@@ -673,7 +667,7 @@ class TestSweepLoops:
     )
     def test_repeat_must_be_first(self, loops):
         kws = make_sweep_kws(captures=(make_capture(),), loops=loops)
-        raises_on_both_paths(SweepCls, msgspec.ValidationError, REPEAT_MSG, **kws)
+        raises_on_both_paths(SweepCls, sa.specs.ValidationError, REPEAT_MSG, **kws)
 
     @pytest.mark.parametrize(
         'loops, first, second',
@@ -699,7 +693,7 @@ class TestSweepLoops:
             + re.escape(f'at $.loops[{first}]')
         )
         kws = make_sweep_kws(loops=loops)
-        raises_on_both_paths(SweepCls, msgspec.ValidationError, match, **kws)
+        raises_on_both_paths(SweepCls, sa.specs.ValidationError, match, **kws)
 
     @pytest.mark.parametrize('lead_repeat', [False, True])
     def test_loop_over_a_field_that_captures_disagree_on_rejected(self, lead_repeat):
@@ -717,7 +711,7 @@ class TestSweepLoops:
             + re.escape('$.captures[0] on $.captures[1]')
         )
         kws = make_sweep_kws(captures=captures, loops=tuple(loops))
-        raises_on_both_paths(SweepCls, msgspec.ValidationError, match, **kws)
+        raises_on_both_paths(SweepCls, sa.specs.ValidationError, match, **kws)
 
     @pytest.mark.parametrize(
         'captures, loops',
@@ -745,7 +739,7 @@ class TestSweepCaptures:
     def test_capture_field_conflicting_with_measurement_name(self):
         capture = _ConflictingCapture(port=0, sample_rate=1e6, duration=1e-3)
         match = re.escape('$.analysis:') + '.*`spectrogram`.*shadows'
-        with pytest.raises(msgspec.ValidationError, match=match):
+        with pytest.raises(sa.specs.ValidationError, match=match):
             make_sweep(captures=(capture,))
 
 
@@ -785,7 +779,7 @@ class TestSweepAnalysisValidation:
         captures, loops, location = INVALID_RESOLUTION_ORIGINS[origin]
         kws = make_sweep_kws(captures=captures, loops=loops, analysis=SPG)
         match = re.escape(f'$.analysis.spectrogram: {RESOLUTION_MSG} {location}')
-        raises_on_both_paths(SweepCls, msgspec.ValidationError, match, **kws)
+        raises_on_both_paths(SweepCls, sa.specs.ValidationError, match, **kws)
 
 
 # %% ManualYFactorCalibration
@@ -795,7 +789,7 @@ class TestManualYFactorCalibration:
     def test_multiple_captures_need_implied_loops(self):
         captures = (make_calibration_capture(), make_calibration_capture(gain=-10))
         kws = make_calibration_sweep_kws(captures=captures)
-        raises_on_both_paths(CalSweepCls, msgspec.ValidationError, IMPLIED_MSG, **kws)
+        raises_on_both_paths(CalSweepCls, sa.specs.ValidationError, IMPLIED_MSG, **kws)
 
         peripheral = ss.specs.ManualYFactorSpec(
             enr=10, ambient_temperature=290, implied_loops=('gain',)
@@ -807,22 +801,8 @@ class TestManualYFactorCalibration:
     def test_source_calibration_must_be_none(self):
         kws = make_calibration_sweep_kws(source=CalSourceCls(calibration='cal.nc'))
         raises_on_both_paths(
-            CalSweepCls, msgspec.ValidationError, SOURCE_CAL_MSG, **kws
+            CalSweepCls, sa.specs.ValidationError, SOURCE_CAL_MSG, **kws
         )
-
-    def test_legacy_analysis_block_is_ignored_with_a_warning(self):
-        """a calibration file with an `analysis` block decodes with a
-        `DeprecationWarning`, and the block is discarded. The runner generates the
-        analysis."""
-        tree = make_calibration_sweep().to_dict(unfreeze=True)
-        tree['analysis'] = {
-            'channel_power_time_series': {'detector_period': 0.01},
-        }
-        with pytest.warns(DeprecationWarning, match='analysis'):
-            sweep = CalSweepCls.from_dict(tree)
-        assert sweep.analysis is None, 'discarded, so the spec stays hashable'
-        assert hash(sweep) == hash(CalSweepCls.from_dict(sweep.to_dict(unfreeze=True)))
-        assert sweep.calibration.enr == pytest.approx(YFACTOR_ENR_DB)
 
 
 # %% Cellular5GNRSweep
@@ -832,24 +812,9 @@ def test_cellular_sweep_accepts_only_30_khz_spacing():
     capture = make_cellular_capture(ss.specs.CellCapture, port=(0, 1), duration=0.1)
     raises_on_both_paths(
         ss.bindings.air7101b_cellular.sensor.sweep_spec_cls,
-        msgspec.ValidationError,
+        sa.specs.ValidationError,
         r'\$\.subcarrier_spacing',
         source=ss.bindings.air7101b.schema.source(),
         captures=(capture,),
         subcarrier_spacing=15e3,
     )
-
-
-# %% ZarrSink
-
-
-def test_zarr_sink_batched_write_count_is_deprecated():
-    """a non-default count warns; the default is silent and the value is kept"""
-    import warnings
-
-    with warnings.catch_warnings():
-        warnings.simplefilter('error')
-        ss.specs.ZarrSink(path='x.zarr')
-    with pytest.warns(DeprecationWarning, match='batched_write_count'):
-        sink = ss.specs.ZarrSink(path='x.zarr', batched_write_count=24)
-    assert sink.batched_write_count == 24

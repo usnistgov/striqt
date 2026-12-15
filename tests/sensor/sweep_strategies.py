@@ -6,8 +6,8 @@ import dataclasses
 import functools
 from typing import ClassVar, Optional
 
-import msgspec
 import numpy as np
+import pydantic
 import xarray as xr
 from hypothesis import strategies as st
 from soapy_factories import MCR, soapy_capture
@@ -18,11 +18,9 @@ import striqt.sensor as ss
 SOURCE = ss.specs.FunctionSource(master_clock_rate=MCR, num_rx_ports=2)
 
 
-class FunctionSourceRated(ss.specs.FunctionSource, kw_only=True, frozen=True):
-    tweaks = msgspec.structs.replace(
-        ss.specs.FunctionSource.tweaks,
-        dynamic_range=40,
-        dynamic_range_bandwidth=15.36e6,
+class FunctionSourceRated(ss.specs.FunctionSource):
+    tweaks = ss.specs.FunctionSource.tweaks.replace(
+        dynamic_range=40, dynamic_range_bandwidth=15.36e6
     )
 
 
@@ -30,7 +28,7 @@ class FunctionSourceRated(ss.specs.FunctionSource, kw_only=True, frozen=True):
 SOURCE_RATED = FunctionSourceRated(master_clock_rate=MCR, num_rx_ports=2)
 
 
-class RecordingSource(ss.specs.FunctionSource, kw_only=True, frozen=True):
+class RecordingSource(ss.specs.FunctionSource):
     calls: ClassVar[list] = []
 
     def check_sweep(self, sweep, source_id=None, info=None) -> None:
@@ -64,9 +62,7 @@ def make_sweep(captures=(), loops=(), adjust_captures=None, **kws):
     return SweepCls(**make_sweep_kws(captures, loops, adjust_captures, **kws))
 
 
-class QuickAnalyses(
-    sa.specs.AnalysisGroup, frozen=True, kw_only=True, omit_defaults=True
-):
+class QuickAnalyses(sa.specs.AnalysisGroup):
     """an analysis group over 2 of the built-in measurements"""
 
     spectrogram: Optional[sa.specs.Spectrogram] = None
@@ -92,9 +88,7 @@ def quick_binding(action=ss.specs.Sweep) -> type[ss.lib.controller.Controller]:
 class ActionCls(
     ss.specs.ActionSpec[
         ss.specs.FunctionSource, ss.specs.Peripherals, ss.specs.BuiltinAnalyses
-    ],
-    frozen=True,
-    kw_only=True,
+    ]
 ):
     """an action spec over the type of `SOURCE` with no captures block"""
 
@@ -105,9 +99,7 @@ class PlanCls(
         ss.specs.Peripherals,
         CaptureCls,
         ss.specs.BuiltinAnalyses,
-    ],
-    frozen=True,
-    kw_only=True,
+    ]
 ):
     """a capture plan over the single_tone capture class with no analysis or options"""
 
@@ -561,18 +553,15 @@ def make_cellular_runner(**kws):
 
 
 # the built-in measurements that a Cellular5GNRSweep generates, and no others
-CellularAnalyses = msgspec.defstruct(
+CellularAnalyses = pydantic.create_model(
     'CellularAnalyses',
-    [
-        (f.name, f.type, None)
-        for f in msgspec.structs.fields(sa.specs.BuiltinAnalyses)
-        if f.name in sa.specs.Cellular5GNRAnalysis.__struct_fields__
-    ],
-    bases=(sa.specs.AnalysisGroup,),
-    frozen=True,
-    kw_only=True,
-    omit_defaults=True,
-    module=__name__,
+    __base__=sa.specs.AnalysisGroup,
+    __module__=__name__,
+    **{
+        f.name: (f.type, None)
+        for f in sa.specs.helpers.spec_fields(sa.specs.BuiltinAnalyses)
+        if f.name in sa.specs.helpers.field_names(sa.specs.Cellular5GNRAnalysis)
+    },
 )
 
 
@@ -597,7 +586,7 @@ AIR = ss.bindings.air7101b
 
 
 @ss.specs.tweak_soapy(shared_internal_rx_lo=False)
-class AirSourceIndependentLO(AIR.schema.source, frozen=True, kw_only=True):
+class AirSourceIndependentLO(AIR.schema.source):
     pass
 
 

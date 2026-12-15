@@ -12,6 +12,9 @@ import dataclasses
 from math import nan
 from typing import Annotated, Optional
 
+from pydantic import model_validator
+from typing_extensions import Self
+
 import striqt.analysis as sa
 from striqt.sensor import bindings, peripherals, sources, specs
 from striqt.sensor.lib.actions import legacy
@@ -27,7 +30,7 @@ SwitchInput = Annotated[int, specs.Meta('RF input switch index', ge=0, le=1)]
 Label = Optional[specs.types.PerPort[str]]
 
 
-class SiteCapture(specs.SingleToneCapture, frozen=True, kw_only=True):
+class SiteCapture(specs.SingleToneCapture):
     center_frequency: specs.types.CenterFrequency
     gain: specs.types.Gain
 
@@ -46,13 +49,14 @@ class SiteCapture(specs.SingleToneCapture, frozen=True, kw_only=True):
     antenna_polarization: Label = ''
     antenna_index: Optional[specs.types.PerPort[int]] = None
 
-    def __post_init__(self):
-        super().__post_init__()
+    @model_validator(mode='after')
+    def _validate_site_capture(self) -> Self:
         if (self.azimuth is None) != (self.elevation is None):
             raise ValueError('azimuth and elevation must be set together')
+        return self
 
 
-class SiteCellCapture(specs.CellCapture, frozen=True, kw_only=True):
+class SiteCellCapture(specs.CellCapture):
     frequency_offset: specs.types.FrequencyOffset = 0
     snr: Optional[specs.types.SNR] = None
 
@@ -63,7 +67,7 @@ class SiteCellCapture(specs.CellCapture, frozen=True, kw_only=True):
     azimuth_offset: float = 0
 
 
-class SiteSurveyCapture(SiteCapture, frozen=True, kw_only=True):
+class SiteSurveyCapture(SiteCapture):
     latitude: float = nan
     longitude: float = nan
     azimuth_repeat: int = 0
@@ -71,7 +75,7 @@ class SiteSurveyCapture(SiteCapture, frozen=True, kw_only=True):
     test_case: int = 0
 
 
-class SitePeripherals(specs.Peripherals, frozen=True, kw_only=True):
+class SitePeripherals(specs.Peripherals):
     control_orientation: bool = False
     connect_x410: bool = True
 
@@ -118,9 +122,7 @@ site_cellular = bindings.bind_sensor(
 )
 
 
-class SiteQuickAnalyses(
-    specs.AnalysisGroup, frozen=True, kw_only=True, omit_defaults=True
-):
+class SiteQuickAnalyses(specs.AnalysisGroup):
     """the analysis group of the measurements in ``fragments/analysis/quick.yaml``, and
     no others."""
 

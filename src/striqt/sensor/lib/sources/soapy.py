@@ -8,6 +8,7 @@ import typing
 import striqt.analysis as sa
 import striqt.waveform as sw
 from striqt.analysis.lib.util import np
+from striqt.analysis.specs import frozendict
 
 from ... import specs
 from .. import util
@@ -29,7 +30,7 @@ SS = typing.TypeVar('SS', bound='specs.SoapySource')
 SC = typing.TypeVar('SC', bound='specs.SoapyCapture')
 
 
-class _SoapyRange(specs.SpecBase, frozen=True, cache_hash=True):
+class _SoapyRange(specs.SpecBase):
     """Represents a range with a minimum, maximum, and step."""
 
     minimum: float
@@ -45,7 +46,7 @@ class _SoapyRange(specs.SpecBase, frozen=True, cache_hash=True):
         return tuple([cls.from_soapy(r) for r in seq])
 
 
-class _SoapyArgInfo(specs.SpecBase, kw_only=True, frozen=True, cache_hash=True):
+class _SoapyArgInfo(specs.SpecBase):
     """Represents information about a configurable device argument."""
 
     name: str
@@ -73,7 +74,7 @@ class _SoapyArgInfo(specs.SpecBase, kw_only=True, frozen=True, cache_hash=True):
         return {arg.key: cls.from_soapy(arg) for arg in soapy_args}
 
 
-class _SoapySensorReading(specs.SpecBase, kw_only=True, frozen=True, cache_hash=True):
+class _SoapySensorReading(specs.SpecBase):
     """a device sensor and the reading taken when the device was probed"""
 
     name: str
@@ -87,43 +88,43 @@ class _SoapySensorReading(specs.SpecBase, kw_only=True, frozen=True, cache_hash=
 #     full_scale: float
 
 
-class _SoapyPortInfo(specs.SpecBase, kw_only=True, frozen=True, cache_hash=True):
+class _SoapyPortInfo(specs.SpecBase):
     """capability metadata of one RX or TX channel"""
 
-    port_info: dict[str, str]
+    port_info: frozendict[str, str]
     full_duplex: bool
     agc: bool
     stream_formats: tuple[str, ...]
     # native_format: NativeFormat
-    stream_args: dict[str, _SoapyArgInfo]
+    stream_args: frozendict[str, _SoapyArgInfo]
     antennas: tuple[str, ...]
     corrections: tuple[str, ...]
-    gains: dict[str, _SoapyRange]
+    gains: frozendict[str, _SoapyRange]
     full_gain_range: _SoapyRange
-    frequencies: dict[str, tuple[_SoapyRange, ...]]
+    frequencies: frozendict[str, tuple[_SoapyRange, ...]]
     full_freq_range: tuple[_SoapyRange, ...]
-    tune_args: dict[str, _SoapyArgInfo]
+    tune_args: frozendict[str, _SoapyArgInfo]
     backend_sample_rate_range: tuple[_SoapyRange, ...]
     master_clock_rates: tuple[float, ...]
     bandwidths: tuple[_SoapyRange, ...]
-    sensors: dict[str, _SoapySensorReading]
-    settings: dict[str, _SoapyArgInfo]
+    sensors: frozendict[str, _SoapySensorReading]
+    settings: frozendict[str, _SoapyArgInfo]
 
 
-class SoapyInfo(specs.SourceInfo, kw_only=True, frozen=True, cache_hash=True):
+class SoapyInfo(specs.SourceInfo):
     """Top-level container for all device capabilities metadata."""
 
     driver: str
     hardware: str
-    hardware_info: dict[str, str]
+    hardware_info: frozendict[str, str]
     num_rx_ports: int
     num_tx_ports: int
     has_timestamps: bool
     clocksources: tuple[str, ...]
     timesources: tuple[str, ...]
-    global_sensors: dict[str, _SoapySensorReading]
+    global_sensors: frozendict[str, _SoapySensorReading]
     registers: tuple[str, ...]
-    settings: dict[str, _SoapyArgInfo]
+    settings: frozendict[str, _SoapyArgInfo]
     gpios: tuple[str, ...]
     uarts: tuple[str, ...]
     rx_ports: tuple[_SoapyPortInfo, ...]
@@ -850,10 +851,7 @@ class SoapySource(SourceBackend[SS, specs.SoapyCapture]):
         if time_ns is None:
             ts = None
         else:
-            from pandas._libs import tslibs
-
-            ts = tslibs.Timestamp(time_ns, unit='ns')
-            ts = typing.cast(tslibs.Timestamp, ts)
+            ts = np.datetime64(time_ns, 'ns')
 
         iq.info = specs.SoapyAcquisitionInfo(
             start_time=ts,

@@ -12,7 +12,6 @@ import itertools
 import math
 import re
 
-import msgspec
 import pytest
 from conftest import SITE_CELLULAR_SSB_SPEC
 from hypothesis import given, strategies as st
@@ -200,7 +199,7 @@ def test_a_bad_loop_point_names_its_position_in_the_declared_loops(only_fields):
 
     match = re.escape(f'$.loops[{bad_index}]')
     # the expansion rather than a Sweep, which rejects a bad point at construction
-    with pytest.raises(msgspec.ValidationError, match=match):
+    with pytest.raises(ss.specs.ValidationError, match=match):
         S._expand_capture_loops_with_origins(
             (make_capture(),), loops, only_fields=only_fields
         )
@@ -226,11 +225,12 @@ def test_loops_that_leave_a_required_field_unset_name_the_loop_point():
     loop point is the only place at which the failure can be reported."""
     loops = (ss.specs.List(field='snr', values=(1.0, 2.0)),)
 
-    with pytest.raises(msgspec.ValidationError) as info:
+    with pytest.raises(ss.specs.ValidationError) as info:
         S.loop_captures(make_sweep(loops=loops))
 
     message = str(info.value)
-    # the expanded tuple index msgspec would report is not a place in the sweep
+    # an index into the captures expanded by `loop_captures` is not a place in the
+    # sweep
     assert '$[0]' not in message
     assert 'port' in message
     assert message.endswith("- at $.loops: {'snr': 1.0}")
@@ -239,7 +239,7 @@ def test_loops_that_leave_a_required_field_unset_name_the_loop_point():
 def test_unknown_loop_field_raises():
     loops = (ss.specs.List(field='nope', values=(1,)),)
     match = r'\$\.loops.*`nope`'
-    with pytest.raises(msgspec.ValidationError, match=match):
+    with pytest.raises(ss.specs.ValidationError, match=match):
         make_sweep(captures=(make_capture(),), loops=loops)
 
 
@@ -346,7 +346,7 @@ def test_ssb_frequency_offset_loop_expands():
                 ss.specs.Range(field='azimuth', start=-45, stop=226, step=2.5),
                 ss.specs.Range(field='elevation', start=0, stop=5, step=5),
             ),
-            '<= 180',
+            'less than or equal to 180',
         ),
         (
             (ss.specs.Range(field='azimuth', start=-180, stop=180, step=90),),
@@ -360,7 +360,7 @@ def test_capture_checks_are_enforced_when_the_sweep_is_constructed(
 ):
     """`validate_sweep` expands the loops from `Sweep.__post_init__`. A `Meta` bound
     that only `_expand_capture_loops_with_origins` re-checks fails at construction."""
-    with pytest.raises(msgspec.ValidationError, match=match):
+    with pytest.raises(ss.specs.ValidationError, match=match):
         site_survey_sweep.replace(loops=loops)
 
 
@@ -373,7 +373,7 @@ def test_range_loop_on_an_int_field_accepts_integral_floats():
 def test_range_loop_on_an_int_field_rejects_fractions():
     loops = (ss.specs.Range(field='azimuth_repeat', start=0, stop=3, step=1.5),)
     match = re.escape('$.loops[0]') + '.*azimuth_repeat'
-    with pytest.raises(msgspec.ValidationError, match=match):
+    with pytest.raises(ss.specs.ValidationError, match=match):
         make_site_sweep(cls=SurveySweepCls, loops=loops)
 
 
