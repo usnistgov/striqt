@@ -616,7 +616,7 @@ def narrow_analysis_group(group: _G, names: Iterable[str]) -> _G:
     """return a copy of `group` with only the measurements in `names` enabled.
 
     Args:
-        group: the analysis group to narrow, with ``omit_defaults=True``
+        group: sets the type of the return value and the values of the kept fields
         names: the field names to keep; each must be an enabled field of `group`
 
     Returns:

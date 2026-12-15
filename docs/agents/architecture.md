@@ -209,8 +209,8 @@ reuses the blocks after that.
 one `Optional` field per registered measurement, named for the measurement.
 `specs.BuiltinTriggers` is the same struct for the two triggers.
 `striqt.sensor.specs.BundledAnalysis` and `BundledTriggers` are aliases of the two.
-Both set `omit_defaults=True`, so `to_dict` and the saved attrs name only the enabled
-measurements.
+`AnalysisGroup.to_dict` drops each field with the value None, so `to_dict` and the
+saved attrs name only the enabled measurements.
 
 The `analysis:` block of a sweep YAML validates against the analysis group of the
 binding, `Schema.analysis`, which defaults to `BuiltinAnalyses`. A binding can
@@ -219,8 +219,7 @@ that an extension registers with `sa.register.measurement`. `bind_sensor` runs
 `check_group_registered` (`analysis/lib/register.py`) on the group. The check requires:
 
 - every field is an `Optional` registered spec type with default `None`;
-- every field is named by the registered measurement name;
-- the group sets `omit_defaults=True`.
+- every field is named by the registered measurement name.
 
 Adding a built-in measurement means registering the measurement in a module that
 `analysis/measurements/__init__.py` imports, and adding a field for the measurement
