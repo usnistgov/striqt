@@ -215,9 +215,10 @@ def test_a_lint_error_denies_the_commit_without_a_review(repo):
     assert reviews(repo) == 0
 
 
-def test_a_commit_message_that_breaks_a_rule_is_denied(repo):
+def test_a_commit_message_is_not_checked(repo):
     stage(repo, 'return 1.')
-    assert 'message-summary' in hook(repo, 'git commit -m "Add the docstring."')
+    assert hook(repo, 'git commit -m "Add the docstring."') is None
+    assert reviews(repo) == 1
 
 
 def test_a_staging_commit_command_is_denied(repo):
@@ -229,13 +230,12 @@ def test_a_passed_review_allows_the_commit_and_is_cached(repo):
     stage(repo, 'return 1.')
     assert hook(repo) is None
     assert hook(repo) is None
-    # the stub runs 2 times: once for the docstring and once for the commit message
-    assert reviews(repo) == 2
+    assert reviews(repo) == 1
     records = list((repo / 'claude-outputs' / 'prose-gate').glob('*.md'))
     assert len(records) == 1
     assert '**pass**' in records[0].read_text()
     assert re.search(
-        r'2 items, \d+ sentences, reviewed in \d+ s', records[0].read_text()
+        r'1 items, \d+ sentences, reviewed in \d+ s', records[0].read_text()
     )
 
 
@@ -249,7 +249,7 @@ def test_a_pass_cached_under_one_reviewer_setting_is_not_reused(
     assert hook(repo) is None
     monkeypatch.setenv(variable, 'high')
     assert hook(repo) is None
-    assert reviews(repo) == 4
+    assert reviews(repo) == 2
 
 
 @pytest.mark.parametrize(
@@ -278,8 +278,7 @@ def test_a_rejection_that_a_second_run_does_not_repeat_allows_the_commit(
     monkeypatch.setenv('STUB_MODE', 'once')
     stage(repo, 'return 1.')
     assert hook(repo) is None
-    # the stub runs 2 times for the docstring and 2 times for the commit message
-    assert reviews(repo) == 4
+    assert reviews(repo) == 2
     record = next((repo / 'claude-outputs' / 'prose-gate').glob('*.md'))
     assert '**fail**' not in record.read_text()
 
@@ -289,7 +288,7 @@ def test_one_rejection_denies_the_commit_without_the_confirm_run(repo, monkeypat
     monkeypatch.setenv('STRIQT_PROSE_GATE_CONFIRM', 'off')
     stage(repo, 'return 1.')
     assert 'noun' in hook(repo)
-    assert reviews(repo) == 2
+    assert reviews(repo) == 1
 
 
 def test_confirmed_keeps_a_rejection_that_the_second_run_repeats():
@@ -343,11 +342,11 @@ def test_check_reviews_the_prose_changed_on_disk(repo, monkeypatch):
         'prose gate: 1 changed items pass',
     )
 
-    # the docstring has cached verdicts from `--check`, so the stub receives only
-    # the commit message at the commit
+    # the docstring has cached verdicts from `--check`, so the stub does not run at
+    # the commit
     git(repo, 'add', 'm.py')
     assert hook(repo) is None
-    assert reviews(repo) == 4
+    assert reviews(repo) == 3
 
 
 def test_check_reports_a_failed_reviewer_run_in_one_line(repo, monkeypatch):
@@ -405,7 +404,6 @@ def deferred(repo, monkeypatch):
 
 def test_a_commit_under_a_deferral_is_linted_without_a_review(deferred):
     stage(deferred, 'return 1.')
-    assert 'message-summary' in hook(deferred, 'git commit -m "Add the docstring."')
     assert hook(deferred) is None
     stage(deferred, 'return basically 1.')
     assert 'not-written: basically' in hook(deferred)
@@ -480,36 +478,6 @@ def test_finish_folds_each_fixup_into_the_last_commit_that_changes_the_file(
     assert prose_gate.run_git(deferred, 'rev-parse', 'HEAD^{tree}') == tree
     assert open_deferral(deferred) is None
     assert hook(deferred, 'git push') is None
-
-
-def test_finish_reviews_the_message_from_an_amend_commit(deferred):
-    add_module(deferred, 'a.py', 'return 1.')
-    assert gate(deferred, '--reword', 'HEAD', 'Add f.').returncode == 1
-    assert gate(deferred, '--reword', 'HEAD', 'Add f').returncode == 0
-    base = open_deferral(deferred)['base']
-    reviewed, linted = prose_gate.deferred_messages(deferred, base)
-    assert ([item.text for item in reviewed], linted) == (['Add f'], [])
-
-    assert gate(deferred, '--finish').returncode == 0
-    assert subjects(deferred) == ['Add f', 'Add the files']
-
-
-def test_finish_lints_the_message_of_a_commit_without_prose(deferred, monkeypatch):
-    (deferred / 'm.py').write_text('def f():\n    return 2\n')
-    git(deferred, 'commit', '-q', '-a', '-m', 'Return 2 from f.')
-    add_module(deferred, 'a.py', 'return 1.')
-    base = open_deferral(deferred)['base']
-    reviewed, linted = prose_gate.deferred_messages(deferred, base)
-    assert [item.text for item in reviewed] == ['Add a']
-    assert [item.text for item in linted] == ['Return 2 from f.']
-
-    done = gate(deferred, '--finish')
-    assert (done.returncode, 'message-summary' in done.stdout) == (1, True)
-    assert reviews(deferred) == 0
-    assert gate(deferred, '--reword', 'HEAD~1', 'Return 2 from f').returncode == 0
-    assert gate(deferred, '--finish').returncode == 0
-    # the stub runs for the docstring in `a.py` and for the message `Add a`
-    assert reviews(deferred) == 2
 
 
 def test_a_range_on_a_remote_branch_is_not_rewritten(deferred):
