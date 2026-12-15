@@ -5,7 +5,6 @@ from __future__ import annotations
 import typing
 from fractions import Fraction
 
-import msgspec
 import numpy as np
 import pytest
 from numeric_checks import COLA_LEVEL_DB, level_error_dB
@@ -247,7 +246,7 @@ def test_measurement_name_trigger_with_its_block_is_rejected_at_the_trigger_fiel
 # %% the settings parts
 
 
-def _optional_inner(field: msgspec.structs.FieldInfo) -> type[msgspec.Struct]:
+def _optional_inner(field: sa.specs.helpers.SpecField) -> type:
     (inner,) = set(typing.get_args(field.type)) - {type(None)}
     return inner
 

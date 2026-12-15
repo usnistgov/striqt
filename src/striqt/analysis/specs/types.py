@@ -17,7 +17,7 @@ def is_per_port(hint: object) -> bool:
 
 
 AnalysisBandwidth = Annotated[float, Meta('Analysis bandwidth', 'Hz')]
-AsXArray = Literal['delayed', True, False]
+AsXArray = Union[Literal['delayed'], bool]
 ResolutionMargin = Annotated[
     Union[float, None],
     Meta(

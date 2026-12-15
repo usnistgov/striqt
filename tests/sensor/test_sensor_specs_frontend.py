@@ -2,9 +2,8 @@
 
 from __future__ import annotations
 
+import json
 from typing import Optional
-
-import msgspec
 
 import striqt.analysis as sa
 import striqt.sensor as ss
@@ -233,7 +232,7 @@ def test_bound_cellular_sections():
 
 def test_schema_json_round_trips():
     j = schema.schema_json(ss.specs.Sweep)
-    assert msgspec.json.decode(msgspec.json.encode(j)) == j
+    assert json.loads(json.dumps(j)) == j
     assert j['action_cls'] == qualname(ss.specs.Sweep)
     assert [s['name'] for s in j['sections']] == list(
         sa.specs.helpers.field_names(ss.specs.Sweep)

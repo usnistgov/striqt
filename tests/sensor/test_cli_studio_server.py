@@ -195,7 +195,7 @@ def test_edit_writes_the_file_and_reports_the_validation(sweeps_copy, monkeypatc
         after_refusal = ws.receive_json()
 
     assert spec_msg['type'] == 'spec'
-    # YAML 1.1 reads `3e-3` as text; msgspec converts the text when decoding the spec
+    # a YAML 1.1 loader reads `3e-3` as text
     assert spec_msg['tree']['captures'][0]['duration'] == '3e-3'
     assert spec_msg['files'][0] == 'synthetic.yaml'
     assert spec_msg['origin']['/captures/0/duration'][0] == 0

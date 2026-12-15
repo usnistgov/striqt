@@ -7,8 +7,6 @@ import dataclasses
 import typing
 import weakref
 
-import msgspec
-
 import striqt.waveform as sw
 from striqt.waveform.lib import tuning
 
@@ -573,7 +571,8 @@ class DelayedDataArray(collections.UserDict):
         return build_dataarray(self, expand_dims=expand_dims)
 
 
-class EvaluationOptions(msgspec.Struct, typing.Generic[TAR]):
+@dataclasses.dataclass
+class EvaluationOptions(typing.Generic[TAR]):
     """the result type and copy policy for one evaluation of an analysis group.
 
     Raises:

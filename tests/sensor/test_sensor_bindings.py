@@ -7,7 +7,6 @@ import typing
 from pathlib import Path
 from typing import Optional
 
-import msgspec
 import numpy as np
 import pytest
 from conftest import SWEEP_DIR, construct_both, raises_on_both_paths
@@ -298,7 +297,7 @@ PSD_ANALYSIS = {
 }
 
 
-def analysis_field(cls) -> msgspec.structs.FieldInfo:
+def analysis_field(cls) -> sa.specs.helpers.SpecField:
     return {f.name: f for f in sa.specs.helpers.spec_fields(cls)}['analysis']
 
 

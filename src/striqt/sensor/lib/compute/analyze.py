@@ -2,10 +2,9 @@
 
 from __future__ import annotations as __
 
+import dataclasses
 import warnings
 from typing import TYPE_CHECKING, Any, Literal, cast, overload
-
-import msgspec
 
 import striqt.analysis as sa
 import striqt.waveform as sw
@@ -151,7 +150,7 @@ def analyze(
         iq = corrections.attach_corrections(
             iq, signal_trigger=trigger, overwrite_x=overwrite_x
         )
-        opts = msgspec.structs.replace(options, as_xarray='delayed', radio=iq.radio)
+        opts = dataclasses.replace(options, as_xarray='delayed', radio=iq.radio)
         opts = cast(sa.EvaluationOptions[Literal['delayed']], opts)
         da_delayed = sa.analyze_by_spec(iq, analysis, capture, opts)
 

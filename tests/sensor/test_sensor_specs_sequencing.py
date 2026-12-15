@@ -229,7 +229,8 @@ def test_loops_that_leave_a_required_field_unset_name_the_loop_point():
         S.loop_captures(make_sweep(loops=loops))
 
     message = str(info.value)
-    # the expanded tuple index msgspec would report is not a place in the sweep
+    # an index into the captures expanded by `loop_captures` is not a place in the
+    # sweep
     assert '$[0]' not in message
     assert 'port' in message
     assert message.endswith("- at $.loops: {'snr': 1.0}")

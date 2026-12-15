@@ -9,8 +9,8 @@ import sys
 from fractions import Fraction
 from pathlib import Path
 
-import msgspec
 import pytest
+import yaml
 from conftest import FAKE_SOAPY_CELLULAR_SPEC, SITE_CELLULAR_SPEC, SITE_DIR, SWEEP_DIR
 from hypothesis import given, settings
 from site_strategies import EXT, SiteCaptureCls, make_site_sweep
@@ -320,8 +320,7 @@ ROUND_TRIP_SWEEPS = {
 
 
 def _json_round_trip(spec) -> dict:
-    # zarr writes attrs with stdlib json, which keeps inf as Infinity where
-    # msgspec.json would encode it as null
+    # zarr writes attrs with stdlib json, so an inf attr is written as Infinity
     return json.loads(json.dumps(spec.to_dict(True, allow_tuple_keys=False)))
 
 
@@ -467,9 +466,9 @@ def test_read_spec_dispatches_on_the_suffix(tmp_path, synthetic_sweep, suffix):
     tree = sa.lib.io.decode_from_yaml_file(SWEEP_DIR / 'synthetic.yaml')
     path = tmp_path / f'spec{suffix}'
     if suffix == '.json':
-        path.write_bytes(msgspec.json.encode(tree))
+        path.write_text(json.dumps(tree))
     else:
-        path.write_bytes(msgspec.yaml.encode(tree))
+        path.write_text(yaml.safe_dump(tree))
 
     assert ss.read_spec(path) == synthetic_sweep
 

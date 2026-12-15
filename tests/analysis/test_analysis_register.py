@@ -572,9 +572,9 @@ def test_registry_validate_annotates_the_analysis_field_path():
 
 
 @pytest.mark.usefixtures('isolated_analysis_registry')
-def test_validator_errors_are_msgspec_validation_errors():
-    """`validate_group` raises a `ValidationError`, the exception type of a
-    sweep decode failure, for a `ValueError` raised by a validator."""
+def test_validator_errors_are_validation_errors():
+    """`validate_group` raises a `ValidationError` for a `ValueError` raised by a
+    validator."""
     build_group_registry(
         lambda capture, spec: (_ for _ in ()).throw(ValueError('nope')), None
     )
@@ -970,7 +970,8 @@ def check_registered(group, *, both=True):
     return register.check_group_registered(group)
 
 
-# (check, the TypeError message a rejection must match, or None when accepted)
+# (check, pattern): `pattern` matches the `TypeError` message of a rejection, and is
+# None for an accepted group
 GROUP_CHECKS = {
     'fields_match': (lambda: check_fields(ToyGroup), None),
     'fields_missing': (
