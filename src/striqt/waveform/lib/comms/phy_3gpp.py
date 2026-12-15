@@ -282,6 +282,12 @@ class Phy3GPP(PhyOFDM):
 
         if generation.upper() == '4G':
             cp_sizes = nfft * xp.array(self.LTE_MIN_CP_SIZES, dtype=int) // 128
+            if int(cp_sizes.min()) < 2:
+                raise ValueError(
+                    f'sample_rate {sample_rate!r} with subcarrier_spacing '
+                    f'{subcarrier_spacing!r} produces a cyclic prefix shorter than '
+                    '2 samples'
+                )
         elif generation.upper() == '5G':
             Tc = Fraction(1, 4096 * 480) * 1000  # T_c of 3GPP TS 38.211 §4.1, in µs
             kappa = 64
