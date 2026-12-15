@@ -68,9 +68,6 @@ def check_frame_slots(spec: specs.Cellular5GNRSweep[Any, Any, Any, Any]) -> None
             )
 
 
-# 3GPP TS 38.213 §4.1: case A has a 15 kHz subcarrier spacing, and cases B and C
-# have a 30 kHz subcarrier spacing
-SSB_CASES: dict[float, tuple[str, ...]] = {15e3: ('a',), 30e3: ('b', 'c')}
 SSB_CASE_MEASUREMENTS = (
     'cellular_5g_pss_correlation',
     'cellular_5g_pss_sync',
@@ -79,50 +76,55 @@ SSB_CASE_MEASUREMENTS = (
 )
 
 
-def reads_ssb_case(spec: specs.Cellular5GNRSweep[Any, Any, Any, Any]) -> bool:
-    """return whether a PSS or SSS measurement runs for the captures of `spec`.
+def ssb_case_specs(
+    spec: specs.Cellular5GNRSweep[Any, Any, Any, Any],
+) -> list[Any]:
+    """return the spec of each PSS or SSS measurement that runs for `spec`.
 
-    The return value is True when `spec.analysis` enables a measurement named in
-    `SSB_CASE_MEASUREMENTS`, or when `spec.source.signal_trigger` selects one.
+    Returns:
+        a list with the spec of each measurement named in `SSB_CASE_MEASUREMENTS`
+        that is not None in the analysis group of `spec` or in a struct
+        `spec.source.signal_trigger`
     """
+    blocks = [cellular_analysis(spec)]
     trigger = spec.source.signal_trigger
-    if isinstance(trigger, str):
-        names = {sa_register.get_signal_trigger_measurement_name(trigger)}
-    elif trigger is None:
-        names = set()
-    else:
-        names = set(trigger.to_dict())
-    names.update(
-        name
-        for name in SSB_CASE_MEASUREMENTS
-        if getattr(spec.analysis, name, None) is not None
-    )
-    return not names.isdisjoint(SSB_CASE_MEASUREMENTS)
+    if trigger is not None and not isinstance(trigger, str):
+        blocks.append(trigger)
+
+    found = []
+    for block in blocks:
+        for name in SSB_CASE_MEASUREMENTS:
+            measurement = getattr(block, name, None)
+            if measurement is not None:
+                found.append(measurement)
+    return found
 
 
 def check_ssb_cases(spec: specs.Cellular5GNRSweep[Any, Any, Any, Any]) -> None:
-    """validate the `ssb_case` of each expanded capture at `spec.subcarrier_spacing`.
+    """validate the `ssb_case` of each expanded capture of `spec`.
 
-    The captures are checked only when `reads_ssb_case` is true for `spec`.
+    Each capture is checked with each measurement spec returned by `ssb_case_specs`.
 
     Raises:
-        SpecValidationError: if the `ssb_case` of a capture is a case letter that
-            is not in `SSB_CASES` at `spec.subcarrier_spacing`, or is ``'auto'``
-            when `SSB_CASES` has 2 cases at `spec.subcarrier_spacing`
+        SpecValidationError: if `striqt.waveform.comms_5gnr.select_ssb_case` rejects
+            the `ssb_case` and `center_frequency` of a capture at the
+            `subcarrier_spacing` and `shared_spectrum` of a measurement
     """
-    if not reads_ssb_case(spec):
+    measurements = ssb_case_specs(spec)
+    if len(measurements) == 0:
         return
-    allowed = SSB_CASES[spec.subcarrier_spacing]
+
     for capture, locate in specs.sequencing.located_captures(spec):
-        case = capture.ssb_case
-        if case in allowed or (case == 'auto' and len(allowed) == 1):
-            continue
-        raise SpecValidationError(
-            f'Expected one of the SSB cases {allowed!r} at a `subcarrier_spacing` '
-            f'of {spec.subcarrier_spacing!r} Hz, got {case!r}',
-            ('.ssb_case',),
-            locate(),
-        )
+        for measurement in measurements:
+            try:
+                sw.comms_5gnr.select_ssb_case(
+                    measurement.subcarrier_spacing,
+                    capture.center_frequency,
+                    measurement.shared_spectrum,
+                    capture.ssb_case,
+                )
+            except ValueError as ex:
+                raise SpecValidationError(str(ex), ('.ssb_case',), locate()) from ex
 
 
 def check_sample_rates(spec: specs.Cellular5GNRSweep[Any, Any, Any, Any]) -> None:

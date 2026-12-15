@@ -14,7 +14,7 @@ import dataclasses
 import math
 import typing
 from fractions import Fraction
-from math import ceil, isclose
+from math import ceil
 
 import array_api_compat
 
@@ -22,6 +22,7 @@ from .. import arrays, fourier, power, util
 from ..arrays import array_namespace, is_cupy_array, isroundmod, pad_along_axis
 from ..typing import CellSSBIndexes
 from ..util import np
+from . import ssb_cases
 from .phy_3gpp import get_3gpp_phy, slot_period
 from .sequences import m_sequence
 
@@ -354,101 +355,18 @@ def index_pss_symbols(
     References:
         3GPP TS 38.213, "NR; Physical layer procedures for control", §4.1.
     """
-    if isinstance(symbol_indexes, str):
-        symbol_indexes = symbol_indexes.lower()  # type: ignore
-    elif isinstance(symbol_indexes, (tuple, list)):
+    if isinstance(symbol_indexes, (tuple, list)):
         return symbol_indexes
-    else:
+    elif not isinstance(symbol_indexes, str):
         raise TypeError('symbol_indexes must be a str, tuple or list')
 
     if isinstance(center_frequency, tuple):
         center_frequency = max(center_frequency)
 
-    if symbol_indexes == 'auto':
-        if isclose(subcarrier_spacing, 15e3):
-            case = 'a'
-        elif isclose(subcarrier_spacing, 30e3):
-            if shared_spectrum:
-                case = 'c'
-            else:
-                raise ValueError('choose case "b" or "c" for 30 kHz subcarrier spacing')
-        elif isclose(subcarrier_spacing, 120e3):
-            case = 'd'
-        elif isclose(subcarrier_spacing, 240e3):
-            case = 'e'
-        elif isclose(subcarrier_spacing, 480e3):
-            case = 'f'
-        elif isclose(subcarrier_spacing, 960e3):
-            case = 'g'
-        else:
-            scs_khz = round(subcarrier_spacing / 1e3)
-            raise ValueError(
-                f'standard cell search parameters do not exist for SCS {scs_khz} kHz'
-            )
-    elif symbol_indexes in ('a', 'b', 'c'):
-        case = symbol_indexes
-    else:
-        raise ValueError('symbol_indexes is an invalid str')
-
-    if shared_spectrum and case not in ('a', 'c'):
-        raise ValueError(f'shared_spectrum unsupported by cell search case {case}')
-
-    # The standardized cell search cases in 3GPP TS 38.213 §4.1
-    if case == 'a':
-        offsets = [2, 8]
-        mult = 14
-        if shared_spectrum:
-            nrange = range(5)
-        else:
-            # TS 38.213 §4.1 uses the upper 2 candidates above 3 GHz only
-            if center_frequency is None or center_frequency > 3e9:
-                nrange = range(4)
-            else:
-                nrange = range(2)
-    elif case == 'b':
-        offsets = [4, 8, 16, 20]
-        mult = 28
-        if center_frequency is None or center_frequency > 3e9:
-            nrange = range(2)
-        else:
-            nrange = range(1)
-    elif case == 'c':
-        offsets = [2, 8]
-        mult = 14
-        if shared_spectrum:
-            nrange = range(10)
-        else:
-            if center_frequency is None or center_frequency > 1.88e9:
-                nrange = range(4)
-            else:
-                # TS 38.213 §4.1 also assigns 2 candidates to paired-spectrum operation
-                # between 1.88 and 3 GHz, which the center frequency alone cannot
-                # identify
-                nrange = range(2)
-    # cases D through G are FR2
-    elif case == 'd':
-        offsets = [4, 8, 16, 20]
-        mult = 28
-        # TS 38.213 §4.1 skips n = 4, 9, 14 so that L_max = 64
-        nrange = [n for n in range(19) if n % 5 != 4]
-    elif case == 'e':
-        offsets = [8, 12, 16, 20, 32, 36, 40, 44]
-        mult = 56
-        # TS 38.213 §4.1 skips n = 4 so that L_max = 64
-        nrange = [n for n in range(9) if n != 4]
-    elif case == 'f' or case == 'g':
-        offsets = [2, 9]
-        mult = 14
-        nrange = range(32)
-    else:
-        raise TypeError
-
-    inds = []
-    for n in nrange:
-        for offset in offsets:
-            inds.append(offset + mult * n)
-
-    return tuple(inds)
+    case = ssb_cases.select_ssb_case(
+        subcarrier_spacing, center_frequency, shared_spectrum, symbol_indexes
+    )
+    return ssb_cases.index_ssb_symbols(case, center_frequency, shared_spectrum)
 
 
 @util.lru_cache()
