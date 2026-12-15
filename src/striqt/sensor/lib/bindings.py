@@ -305,7 +305,8 @@ def get_controller(
         TypeError: if `key` is neither a string nor an `ActionSpec`
     """
     if isinstance(key, specs.ActionSpec):
-        # the sweep class derived by an action is bound but has no registry key
+        # `bind_sensor` binds the sweep class derived from an action spec type
+        # without a registry key
         ctrl_cls = type(key).controller
         if ctrl_cls is None:
             raise KeyError(type(key).__name__)

@@ -114,13 +114,7 @@ class StructSchema:
 
 @dataclasses.dataclass(frozen=True)
 class SectionSchema:
-    """one top-level field of an action spec as an editor section.
-
-    `schema` describes the element for ``'struct_list'`` (a `StructSchema`) and
-    ``'tagged_list'`` (a `FieldSchema` with `tag` and `variants`); the struct for
-    ``'struct'`` and ``'optional_struct_dict'`` (a `StructSchema`); and the field
-    itself for ``'opaque'`` (a `FieldSchema`).
-    """
+    """one top-level field of an action spec as an editor section."""
 
     name: str
     """field name on the action spec"""

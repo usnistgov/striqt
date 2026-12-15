@@ -538,8 +538,8 @@ def test_remaps_see_loop_values_as_the_field_type(site_sweep, values):
     assert [c.channel_name for c in captures] == ['3750 MHz', '3900 MHz']
 
 
-# `make_capture` has an infinite `analysis_bandwidth`, so an `lo_shift` of 'left' is
-# rejected
+# a capture returned by `make_capture` has an infinite `analysis_bandwidth`, so an
+# `lo_shift` of 'left' is rejected
 BAD_LO_SHIFT = Remap(key='frequency_offset', lookup={0.0: 'none', 1e5: 'left'})
 LO_SHIFT_MSG = (
     'frequency shifting may only be applied when an analysis bandwidth is specified'

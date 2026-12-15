@@ -343,13 +343,14 @@ def open_resources(
     caller that sets `SweepCallbacks` hooks must call
     `ConnectionManager.set_callbacks` before entry.
     Entry logs on the ``sweep`` logger at INFO when the resources start to open.
+    With a `spec_path`, the process working directory between entry and exit is the
+    parent directory of `spec_path`.
 
     Args:
         spec: the action spec that selects the action runner and the sensor binding
         spec_path: the file from which `spec` was read, the source of the
-            ``{spec_name}`` and ``{parent_name}`` path fields and of the process
-            working directory between entry and exit; None leaves the directory and
-            those fields unset
+            ``{spec_name}`` and ``{parent_name}`` path fields; None leaves those
+            fields unset
         test_only: if True, open `NoPeripherals` in place of the peripherals and
             skip the compute warmup
 

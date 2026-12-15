@@ -276,11 +276,8 @@ def detector_pairs(draw, spec_type=sa.specs.ChannelPowerTimeSeries, **extra):
 
 @st.composite
 def ssb_correlator_pairs(draw, spec_type=sa.specs.Cellular5GNRPSSCorrelator, **extra):
-    """draw a (capture, spec, radio) triple for the SSB correlators and synchronizers.
-
-    Each `extra` entry maps a spec field name to ``(valid, bad)`` strategies, as in
-    `stft_pairs`.
-    """
+    """draw a (capture, spec, radio) triple for the SSB correlators and
+    synchronizers."""
     samples = draw(st.integers(min_value=1, max_value=2)) * CELL_FRAME
     step = CELL_FS / samples
     scs = draw(st.sampled_from((15e3, 30e3)))

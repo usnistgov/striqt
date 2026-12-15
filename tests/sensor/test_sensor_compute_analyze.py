@@ -105,8 +105,6 @@ def test_analyze_rejects_a_bare_capture(stages):
 
 FULL_SWEEP = preset_sweep('single_tone', (CAPTURE,), analysis=ANALYSIS)
 
-# the correlator requires whole 10 ms frames. The 20 MHz channel has a minimum sample
-# rate of 26.88 MS/s (896 x 30 kHz)
 PSS_SWEEP = as_sweep(
     make_cellular_sweep(
         captures=(
@@ -247,7 +245,6 @@ def test_analyze_passes_the_radio_context_of_the_capture_to_each_measurement():
 
 
 def test_analyze_runs_the_trigger_of_the_acquisition(stages):
-    """the source of `SWEEP` names no trigger, so the shift comes from the acquisition"""
     shift = 3
     trigger = FakeTrigger(shift / CAPTURE.sample_rate, max_lag=0)
     iq = dataclasses.replace(fresh_raw(stages), signal_trigger=trigger)

@@ -317,12 +317,7 @@ def _call_validator(
     spec: specs.Analysis,
     radio: specs.RadioContext | None,
 ) -> None:
-    """call the `validate` function of `info`, when one is registered.
-
-    Args:
-        capture: the `specs.Capture` projection of the capture
-        radio: an instance of `info.radio_context`
-    """
+    """call the `validate` function of `info`, when one is registered."""
     if info.validate is not None:
         _call_with_context(info.validate, info.radio_context, radio, capture, spec)
 
@@ -337,8 +332,9 @@ def call_coord_factory(
 
     Args:
         func: a function registered with `coordinates`
-        radio: the radio context passed through `as_radio_context` to a factory
-            registered with a `radio_context` type
+        radio: the radio context of the capture for a factory registered with a
+            `radio_context` type, an instance of that type; None selects that type
+            with each field at the default
 
     Raises:
         TypeError: when `radio` is not None and not an instance of the
@@ -665,8 +661,8 @@ def measurement(
     The docstring of the wrapper is the docstring of the decorated function with
     5 placeholders filled at registration:
 
-    - ``{args}``: one entry for each of `iq`, `capture`, and `as_xarray`, and one
-      for each field of `spec_type`
+    - ``{args}``: one entry for each of `iq`, `capture`, `as_xarray`, and `radio`,
+      and one for each field of `spec_type`
     - ``{dtype}``: the name of `dtype`
     - ``{dims}``: the dimension names of the output, ``port`` first
     - ``{coords}``: one bullet per coordinate factory in `coord_factories`, or

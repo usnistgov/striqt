@@ -408,10 +408,6 @@ def test_check_sample_rates_accepts_the_captures_of_a_valid_spec():
 
 
 # %% check_ssb_cases
-#
-# 3GPP TS 38.213 §4.1 defines case A at a 15 kHz subcarrier spacing and cases B and C
-# at 30 kHz, so a 30 kHz sweep has no case for 'a', and 'auto' selects neither 'b'
-# nor 'c'
 
 PSS_SOURCES = {
     'string': SOURCE.replace(signal_trigger=PSS_TRIGGER),
@@ -477,8 +473,6 @@ def test_ssb_case_is_not_checked_without_a_sync_measurement():
 
 
 # %% check_frame_slots
-#
-# 3GPP TS 38.211 Table 4.3.2-1: a 10 ms radio frame has 20 slots at 30 kHz
 
 TDD = CELL_FIELDS['frame_slots']
 # a row is (capture fields, message start, message fragment)
@@ -574,7 +568,6 @@ def test_in_memory_run_yields_one_dataset_per_capture():
     assert [ds.ssb_frequency_offset.item() for ds in datasets] == [-40.08e6, -5.04e6]
     for ds in datasets:
         assert (ds.sample_rate.item(), ds.analysis_bandwidth.item()) == (26.88e6, 20e6)
-        # 1 ms at 30 kHz is 2 slots of 14 OFDM symbols
         assert ds.channel_power_time_series.sizes['time_elapsed'] == 28
         assert ds.guard_bandwidth_lower.item() == CELL_FIELDS['guard_bandwidth_lower']
         assert ds.frame_slots.item() == CELL_FIELDS['frame_slots']
@@ -583,7 +576,6 @@ def test_in_memory_run_yields_one_dataset_per_capture():
 
 # %% the cellular context of each capture, through a sweep
 
-# a 20 MHz channel at the minimum sample rate, with the SSB at the channel center
 NARROW = {
     'analysis_bandwidth': 20e6,
     'sample_rate': 26.88e6,
@@ -594,22 +586,17 @@ NARROW = {
 
 
 def narrow_captures(*fields: dict) -> tuple:
-    """return one 10 ms capture of the `NARROW` channel per entry of `fields`"""
     return tuple(
         make_cellular_capture(**{**NARROW, 'duration': FRAME, **kws}) for kws in fields
     )
 
 
 def run_block(field: str, *fields: dict) -> list:
-    """return the `field` array of each capture of a sweep over `fields`"""
     spec = one_block_sweep(field, captures=narrow_captures(*fields))
     name, _ = MEASUREMENTS[field]
     return [ds[name] for ds in run_in_memory(spec)]
 
 
-# 3GPP TS 38.213 §4.1 at 2.5 GHz: case B has 4 candidate blocks at or below 3 GHz,
-# and case C has 8 above 1.88 GHz. The lag search spans 4 OFDM symbols for case B
-# and 5 for case C. One symbol is 274 whole samples at the 7.68 MS/s correlator rate.
 SSB_GRIDS = {'b': (4, 4 * 274), 'c': (8, 5 * 274)}
 
 
@@ -647,10 +634,6 @@ def test_autocorrelation_has_no_uplink_without_an_uplink_slot():
     assert np.isfinite(tdd.values).all()
 
 
-# `TDD` with the `special_symbols` of `CELL_FIELDS` has 14 downlink slots, 4 uplink
-# slots, and 2 special slots of 6 downlink symbols and 1 uplink symbol. The 7
-# flexible symbols of a special slot are counted in neither row. The STFT of one
-# frame yields 279 of the 280 symbols, without the last downlink symbol.
 TDD_DOWNLINK_SYMBOLS = 14 * 14 + 2 * 6 - 1
 TDD_UPLINK_SYMBOLS = 4 * 14 + 2 * 1
 
@@ -667,7 +650,6 @@ def test_resource_histogram_splits_the_fraction_by_the_frame_slots():
 
 @pytest.fixture
 def trigger_calls(monkeypatch):
-    """record the name, capture, and radio context of each `sa.Trigger` call"""
     calls = []
     call = sa.Trigger.__call__
 

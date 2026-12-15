@@ -107,8 +107,6 @@ SSB_REJECTED = {
     ),
     'auto_case_at_30_kHz': (
         capture(),
-        # 'auto' selects no case at 30 kHz outside shared spectrum (3GPP TS 38.213
-        # §4.1 defines cases B and C there)
         {},
         {'ssb_case': 'auto'},
         "ssb_case 'auto' selects no candidate SSBs at subcarrier_spacing 30000.0",
@@ -153,7 +151,6 @@ def test_ssb_beam_index_count_follows_the_center_frequency_of_the_radio(
 def test_ssb_start_time_has_one_entry_per_block_of_the_correlation(
     max_block_count, count
 ):
-    # 4 frames hold 4 discovery periods of 10 ms
     cap = capture(4 * CELL_FRAME)
     spec = sa.specs.Cellular5GNRPSSCorrelator(
         **SSB, discovery_periodicity=10e-3, max_block_count=max_block_count
@@ -175,8 +172,6 @@ def test_ssb_start_time_has_one_entry_per_block_of_the_correlation(
     'so the DataArray cannot be built',
 )
 def test_sss_correlation_labels_each_of_the_1008_templates():
-    """the SSS has one sequence per physical cell ID, 336 cell ID groups for each
-    of 3 sectors (3GPP TS 38.211 §7.4.2.3)."""
     cap = capture()
     iq = testing.circular_awgn(cap.duration, cap.sample_rate)
     da = sa.measurements.cellular_5g_sss_correlation(
@@ -265,7 +260,6 @@ def test_autocorrelation_guards_a_waveform_shorter_than_its_capture():
 
 @pytest.mark.parametrize('frame_slots', ['u', 'U', 'DDDSUUDDDD', 'dddsuudddd'])
 def test_tdd_frame_slots_are_read_in_either_case(frame_slots):
-    """a 10 ms frame has 10 slots at 15 kHz, and 1 character sets every slot."""
     config = cellular.tdd_config_from_str(15e3, frame_slots, 'ddddddfffffffu')
     expected = frame_slots.lower() * (10 // len(frame_slots))
     assert config.frame_slots == expected
@@ -385,8 +379,6 @@ class TestCellular5GSSBSpectrogram:
         'band is one subcarrier above the band centered at ssb_frequency_offset',
     )
     def test_band_holds_the_subcarriers_about_the_ssb_frequency_offset(self):
-        """a band with an even count of subcarriers has the subcarrier at
-        `ssb_frequency_offset` at index ``count // 2``, as `sw.fftfreq`."""
         da = ssb_of(SSB_SPECTROGRAM_PERIODICITY)
 
         freqs = da.cellular_ssb_baseband_frequency.values
@@ -669,9 +661,7 @@ def test_cellular_resource_power_histogram_splits_the_fraction_by_link_direction
 
 
 def test_cellular_resource_power_histogram_extended_prefix_slot_has_12_symbols():
-    # an extended-prefix slot has 12 OFDM symbols (3GPP TS 38.211 Table 4.3.2-2).
-    # At 120 kS/s the STFT (16-sample window hopping 10 samples over 240 samples)
-    # yields 23 windows: the 12 symbols of the downlink slot, then 11 uplink symbols
+    # an extended-prefix slot has 12 OFDM symbols (3GPP TS 38.211 Table 4.3.2-2)
     fs = 120e3
     cap = sa.specs.Capture(
         duration=RESOURCE_GRID_DURATION, sample_rate=fs, analysis_bandwidth=90e3

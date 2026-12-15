@@ -376,8 +376,6 @@ def test_check_sweep_reads_the_json_written_by_convert_spec(
 
 
 def minimum_sample_rates(spec) -> list[float]:
-    # the minimum is the smallest multiple of 896 subcarrier spacings at or above the
-    # channel bandwidth plus a 250 kHz transition band
     rates = []
     for capture in spec.captures:
         step = 896 * spec.subcarrier_spacing
@@ -389,9 +387,6 @@ def minimum_sample_rates(spec) -> list[float]:
 def test_check_sweep_budgets_the_generated_cellular_analysis(
     fake_soapy, monkeypatch, capsys
 ):
-    """``check-sweep`` opens a cellular spec through the runner of the spec. The printed
-    sink path is formatted, and the tolerance table has one row per block of the
-    `analysis:` section of the document, budgeted as the generated measurement."""
     path = SITE_CELLULAR_SPEC
 
     check_sweep.run(str(path))
@@ -466,8 +461,6 @@ def test_cli_run_cellular_ssb_frequency_offset_loop(tmp_path):
     assert offsets.tolist() == loop.get_points()
     assert ds.capture_index.values.tolist() == list(range(len(offsets)))
 
-    # the tone of the source is at `frequency_offset` from the capture center, and
-    # the frequency coordinate is relative to the `ssb_frequency_offset` of each row
     symbols = ['cellular_ssb_index', 'cellular_ssb_symbol_index']
     level = ds.cellular_5g_ssb_spectrogram.mean(symbols)
     peak = level.idxmax('cellular_ssb_baseband_frequency').values

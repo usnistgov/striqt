@@ -101,14 +101,14 @@ def reads_ssb_case(spec: specs.Cellular5GNRSweep[Any, Any, Any, Any]) -> bool:
 
 
 def check_ssb_cases(spec: specs.Cellular5GNRSweep[Any, Any, Any, Any]) -> None:
-    """raise unless the `ssb_case` of each expanded capture is a case at the spacing.
+    """validate the `ssb_case` of each expanded capture at `spec.subcarrier_spacing`.
 
     The captures are checked only when `reads_ssb_case` is true for `spec`.
 
     Raises:
-        SpecValidationError: if the `ssb_case` of a capture is not a case in
-            `SSB_CASES` at `spec.subcarrier_spacing`, or is ``'auto'`` when
-            `SSB_CASES` has 2 cases at `spec.subcarrier_spacing`
+        SpecValidationError: if the `ssb_case` of a capture is a case letter that
+            is not in `SSB_CASES` at `spec.subcarrier_spacing`, or is ``'auto'``
+            when `SSB_CASES` has 2 cases at `spec.subcarrier_spacing`
     """
     if not reads_ssb_case(spec):
         return
@@ -199,8 +199,7 @@ def build_cellular_sweep(
 ) -> specs.Sweep[SS, SP, SC, SA]:
     """return the `Sweep` derived from a `Cellular5GNRSweep`.
 
-    `derive_sweep` copies `spec`, other than the analysis. The analysis is the return
-    value of `cellular_analysis`.
+    The `analysis` field of the `Sweep` is the return value of `cellular_analysis`.
 
     Returns:
         a `Sweep` of the type ``type(spec).sweep_cls``, memoized by `spec`

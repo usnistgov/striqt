@@ -334,7 +334,6 @@ def test_ssb_frequency_offset_loop_expands():
     assert type(loop) is ss.specs.FrequencyBinRange
 
     captures = S.loop_captures(spec)
-    # fragments/loops/ssb_offsets.yaml steps 1.44 MHz from -2.88 MHz through 2.88 MHz
     offsets = [c.ssb_frequency_offset for c in captures]
     assert offsets == pytest.approx([-2.88e6, -1.44e6, 0.0, 1.44e6, 2.88e6])
 

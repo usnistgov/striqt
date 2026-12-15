@@ -75,8 +75,7 @@ class AcquiredIQ(sa.AcquiredIQ):
     source_spec: structs.Source
     resampler: sw.ResamplerDesign
     radio: sa.specs.RadioContext
-    """the radio context of `capture` at the source, passed to the signal trigger and
-    to each measurement"""
+    """the radio context returned by `source_spec.radio_context` for `capture`"""
     format_path: paths.PathFormatter | None = None
     voltage_scale: sw.typing.Array | float = 1
 

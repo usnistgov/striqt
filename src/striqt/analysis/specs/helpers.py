@@ -893,7 +893,8 @@ def infer_coord_info(type_: msgspec.inspect.Type) -> tuple[dict, Any]:
         # a subclass of a builtin type would match its base here
         return {}, BUILTINS[type(type_key)]
     elif isinstance(type_key, mi.CustomType):
-        # a module-level import of pandas fails `tests/test_imports.py`
+        # pandas is imported here because `test_lazy_import` requires that
+        # `import striqt.analysis` does not load pandas
         from pandas import Timestamp
 
         return {}, Timestamp(0)

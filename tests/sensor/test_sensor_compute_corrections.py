@@ -925,9 +925,6 @@ def test_preset_overlaps_are_acquirable(name, resample_path):
     assert overlaps == DOCUMENTED_OVERLAPS[resample_path][name]
 
 
-# the lag search of the PSS trigger spans 4 OFDM symbols for SSB case B. The search
-# spans 5 symbols for case C, where the candidate blocks are 6 symbols apart. One
-# symbol is 274 whole samples at the 7.68 MS/s default rate of the correlator.
 PSS_LAG_SYMBOLS = {'b': 4, 'c': 5}
 
 

@@ -307,9 +307,6 @@ class TestSyncParams:
     def test_sss_is_symbol_2_of_each_candidate_block(
         self, symbol_indexes, scs, shared_spectrum, offsets, period, n
     ):
-        # the first symbols of the candidate blocks are `offsets` + `period` * n
-        # (3GPP TS 38.213 §4.1), and the SSS is symbol 2 of a block (3GPP TS 38.211
-        # Table 7.4.3.1-1)
         block_starts = [offset + period * i for i in n for offset in offsets]
 
         sss = sync_5gnr.sss_params(

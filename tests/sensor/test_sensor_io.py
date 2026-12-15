@@ -266,7 +266,6 @@ def test_cellular_hardware_loop_passes_through(tmp_path):
 def test_cellular_capture_with_an_unknown_ssb_case_is_rejected_on_decode(tmp_path):
     tree = sa.lib.io.decode_from_yaml_file(FAKE_SOAPY_CELLULAR_SPEC)
     captures = [dict(c) for c in tree['captures']]
-    # case D is an FR2 case (3GPP TS 38.213 §4.1), outside the cases of the field
     captures[1]['ssb_case'] = 'd'
     path = _write_cellular_variant(tmp_path, captures=captures)
     with pytest.raises(msgspec.ValidationError, match=r"'d'.*captures\[1\]\.ssb_case"):

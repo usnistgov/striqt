@@ -1,4 +1,4 @@
-"""a registered coordinate factory keeps the parameter types of its call form"""
+"""`register.coordinates` returns a wrapper with the parameter types of the factory"""
 
 from __future__ import annotations
 

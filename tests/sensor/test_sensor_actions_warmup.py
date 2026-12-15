@@ -112,8 +112,6 @@ def test_one_warmup_binding_per_origin():
 
 
 def test_warmup_binding_and_sweep_keep_the_analysis_group(isolated_bindings):
-    """the warmup binding has the analysis group of the origin, and the copied
-    analysis decodes against the same fields."""
     assert warmup.warmup_binding(quick_binding()).schema.analysis is QuickAnalyses
 
     origin = ss.bindings.single_tone
@@ -158,9 +156,6 @@ def test_warmup_sweep_derives_from_a_gpu_sweep():
 
 
 def test_warmup_sweep_derives_from_a_cellular_sweep():
-    """the `Sweep` built from a `Cellular5GNRSweep` is registered under the name of
-    the action class. The PSS sync measurement of the warmup validates against the
-    `CellularContext` of the `NoSource`."""
     spec = make_cellular_sweep(
         captures=(make_cellular_capture(duration=10e-3),),
         analysis=PSS_SYNC,

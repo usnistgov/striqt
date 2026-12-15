@@ -497,7 +497,6 @@ def save_yfactor_calibration(
 # 30 kHz subcarrier spacing, so the minimum sample rate from nr_sample_rate is
 # 107.52 MS/s (4 x 896 x 30 kHz).
 
-# the fields of a `CellCapture` that `Source.radio_context` copies to the context
 CELL_CHANNEL_FIELDS = {
     'ssb_frequency_offset': -40.08e6,
     'ssb_case': 'c',
@@ -525,12 +524,11 @@ def cellular_sweep_cls():
 
 
 def make_cellular_capture(capture_cls=None, **kws):
-    """return a `capture_cls` capture of the `CELL_FIELDS` channel.
+    """return a `capture_cls` capture with the `CELL_FIELDS` values.
 
     Args:
         capture_cls: a `CellCapture` subclass; None selects the capture class of
             `site_cellular`
-        kws: replace the fields of the capture
     """
     kws = {'port': 0, 'gain': -10, 'duration': 1e-3, **CELL_FIELDS, **kws}
     if capture_cls is None:

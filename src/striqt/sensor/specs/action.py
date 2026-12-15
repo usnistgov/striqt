@@ -399,11 +399,7 @@ def _validate_sweep_corrections(
 def _rejected_resampler_field(
     capture: structs.SensorCapture, master_clock_rate: float
 ) -> str:
-    """return the name of the `capture` field at which a rejected resampler is reported.
-
-    The name is ``'lo_shift'`` when `design_resampler` accepts `capture` with an
-    `lo_shift` of ``'none'``, and ``'sample_rate'`` otherwise.
-    """
+    """return the name of the `capture` field at which a rejected resampler is reported."""
     from ..lib import compute
 
     if capture.lo_shift == 'none':
@@ -420,14 +416,7 @@ def _rejected_resampler_field(
 def _located_in_sweep(
     locate: Callable[[], tuple[str, ...]],
 ) -> Generator[None, None, None]:
-    """re-raise a validation failure with the locations that `locate` returns.
-
-    An exception other than `SpecValidationError` propagates unchanged.
-
-    Raises:
-        SpecValidationError: the caught error with the return value of `locate`
-            prepended to the locations of the error
-    """
+    """re-raise a `SpecValidationError` at the locations returned by `locate`."""
     try:
         yield
     except SpecValidationError as ex:

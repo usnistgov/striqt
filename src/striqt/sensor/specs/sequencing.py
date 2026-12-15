@@ -56,7 +56,7 @@ class CaptureAdjuster(Protocol):
 
 @dataclasses.dataclass(frozen=True)
 class CaptureOrigin:
-    """the `sweep.captures` entry of one expanded capture."""
+    """the position in `sweep.captures` of the entry expanded into one capture."""
 
     spec_index: Optional[int]
     """index into `sweep.captures`, or None when the sweep lists no captures"""
@@ -239,11 +239,9 @@ def located_captures(
 ) -> Iterator[tuple[SC, Callable[[], tuple[str, ...]]]]:
     """iterate the expanded captures of `plan` with the location of each.
 
-    The captures are those of `loop_captures`. The `loop_only_nyquist` filter is
-    applied only to a plan with an `options` field.
+    The `loop_only_nyquist` filter is applied only to a plan with an `options` field.
 
     Args:
-        plan: the capture plan to expand
         source_id: as `loop_captures`
 
     Yields:
@@ -267,7 +265,7 @@ def _expand_plan(
     only_fields: tuple[str, ...] | None = None,
     limit: int | None = None,
 ) -> tuple[tuple[SC, ...], tuple[CaptureOrigin, ...]]:
-    """expand `plan` through `_expand_capture_loops_with_origins`.
+    """return the expanded captures of `plan` and the `CaptureOrigin` of each.
 
     Raises:
         SpecValidationError: if `plan` has neither captures nor a sensor binding
@@ -596,9 +594,6 @@ def plan_choices(
     Args:
         sweep: the sweep to expand, as `loop_captures`
         source_id: as `loop_captures`
-
-    Returns:
-        the `PlanChoices` of `sweep`
 
     Raises:
         msgspec.ValidationError: as `loop_captures`

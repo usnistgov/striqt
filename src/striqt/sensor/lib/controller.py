@@ -965,12 +965,12 @@ class Controller(Generic[SS, SP, SC, SA, PS, PC]):
     ) -> list[specs.AcquiredIQ]:
         """acquire the ``capture.burst`` segments of the armed capture.
 
-        The segments are read back to back with the stream enabled. After a stream
-        error or overflow during segment `k`, the backend runs `prepare_retrigger`
-        and the read is repeated, up to ``source_info.retries`` times per burst.
+        The segments are read back to back with the stream enabled. The read is
+        repeated after a stream error or overflow during segment `k`, up to
+        ``source_info.retries`` times per burst.
         Under ``bursts.on_gap='skip'``, segment `k` is read again as a first segment.
-        Under ``'except'``, the segments of the burst still in `queue` are removed
-        and the burst restarts from segment 0.
+        Under ``'except'``, the segments of the burst are removed from `queue`, then
+        the burst restarts from segment 0.
 
         Each segment passes through `finalize` before it is queued or returned. When
         `queue` is full, the put of a segment of a capture with `burst` above 1 is

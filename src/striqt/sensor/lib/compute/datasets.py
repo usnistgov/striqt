@@ -603,8 +603,9 @@ def row_index(
       computed from `capture` and `spec`
 
     Args:
-        radio: the radio context for the coordinate factories registered with a
-            `radio_context` type; None selects a context with every field None
+        radio: the radio context of the capture, an instance of the `radio_context`
+            type of the measurement; None selects that type with each field at the
+            default
 
     Returns:
         one entry per dim of `grid`

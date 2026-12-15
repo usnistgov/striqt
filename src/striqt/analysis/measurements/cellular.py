@@ -337,14 +337,15 @@ def choose_sync_offsets(
     kind: Literal['pss', 'sss'],
     radio: specs.CellularContext,
 ) -> Array:
-    """return the lag (in samples) of the correlation peak of one sync signal.
+    """return the SSB start offset estimated by correlating `iq` with the PSS or SSS.
 
     Args:
-        iq: shape (port, sample), at `capture.sample_rate`
+        iq: shape (port, IQ sample), at `capture.sample_rate`
         kind: the sync signal, ``'pss'`` or ``'sss'``
 
     Returns:
-        the lag at `spec.sample_rate`, in the array namespace of `iq`
+        integer offsets (in IQ samples at `spec.sample_rate`) with shape ``(port,)``,
+        of length 1 when `spec.per_port` is False; the array namespace follows `iq`
     """
     if kind == 'pss':
         corr_type = specs.Cellular5GNRPSSCorrelator
@@ -636,14 +637,14 @@ def _ssb_spectrogram_spec(spec: specs.Cellular5GNRSSBSpectrogram) -> specs.Spect
 
 @dataclasses.dataclass(frozen=True)
 class SSBSpectrogramSizing:
-    """the burst-set spans that the SSB spectrogram reads from one capture."""
+    """the OFDM symbol and IQ sample counts of the burst sets in one capture."""
 
     symbol_count: int
     """the number of OFDM symbols in one burst set"""
     block_count: int
     """the number of burst sets in the capture"""
     block_size: int
-    """the number of samples in one `discovery_periodicity`"""
+    """the number of IQ samples in one `discovery_periodicity`"""
     span_size: int
     """the number of samples read by the STFT of one burst set"""
 
@@ -856,24 +857,24 @@ def tdd_config_from_str(
     *,
     normal_cp: bool = True,
 ) -> NormalizedTDDSlotConfig:
-    """return the normalized TDD slot layout of one 10 ms frame.
+    """return the normalized TDD slot layout of one 10 ms radio frame.
 
     Args:
         subcarrier_spacing: the subcarrier spacing (in Hz) that sets the slot count of
-            the frame, 10 slots at 15 kHz
-        frame_slots: one ``'d'``, ``'u'``, or ``'s'`` character per slot of the frame,
-            or 1 character that sets every slot, in either case; None selects all
-            downlink slots
-        special_symbols: one ``'d'``, ``'u'``, or ``'f'`` character per symbol of an
-            ``'s'`` slot, in either case; None selects a `frame_by_symbol` of one
-            ``'d'`` per slot when `frame_slots` has an ``'s'`` slot
-        normal_cp: True selects 14 symbols per ``'d'`` or ``'u'`` slot, False 12
+            the radio frame, 10 slots at 15 kHz
+        frame_slots: one ``'d'``, ``'u'``, or ``'s'`` character per slot of the radio
+            frame, or 1 character that sets every slot, in upper or lower case; None
+            selects all downlink slots
+        special_symbols: one ``'d'``, ``'u'``, or ``'f'`` character per OFDM symbol of
+            an ``'s'`` slot, in upper or lower case; None selects a `frame_by_symbol`
+            of one ``'d'`` per slot when `frame_slots` has an ``'s'`` slot
+        normal_cp: True selects 14 OFDM symbols per ``'d'`` or ``'u'`` slot, False 12
 
     Raises:
         ValueError: if `frame_slots` has a length other than 1 or the slot count of
-            the frame, if `frame_slots` has a character other than ``'d'``, ``'u'``,
-            or ``'s'`` in either case, or if `special_symbols` has a character other
-            than ``'d'``, ``'u'``, or ``'f'`` in either case
+            the radio frame, if `frame_slots` has a character other than ``'d'``,
+            ``'u'``, or ``'s'`` in upper or lower case, or if `special_symbols` has a
+            character other than ``'d'``, ``'u'``, or ``'f'`` in upper or lower case
     """
 
     expect_slot_count = round(10 * subcarrier_spacing / 15e3)
@@ -1293,27 +1294,26 @@ def apply_mask(
     guard_right: float = 0,
     link_direction: str | tuple[str, ...] = ('downlink', 'uplink'),
 ) -> Array:
-    """split a spectrogram into TDD link directions, masking the rest with NaN.
+    """return one copy of a spectrogram for each TDD link direction.
 
-    The returned array has one copy of `spectrogram` per link direction, with the
-    guard bands and the symbols of the other link directions set to NaN
-    (`build_tdd_link_symbol_masks`). `spectrogram` is not modified.
+    `spectrogram` is not modified.
 
     Args:
-        spectrogram: shape (port, symbol, frequency), in linear power, with one STFT
-            hop per OFDM symbol
+        spectrogram: shape (port, OFDM symbol, frequency), in linear power, with one
+            STFT hop per OFDM symbol
         freqs: ascending baseband frequency (in Hz) of the last axis of
             `spectrogram`, in the array namespace of `spectrogram`
         channel_bandwidth: total width (in Hz) of the occupied channel about 0 Hz
-        tdd_config: the slot layout of one frame, from `tdd_config_from_str`
+        tdd_config: the slot layout of one radio frame, from `tdd_config_from_str`
         guard_left: width (in Hz) nulled at the low-frequency channel edge
         guard_right: width (in Hz) nulled at the high-frequency channel edge
         link_direction: ``'downlink'``, ``'uplink'``, or a tuple of these; one entry
             along the link direction axis of the output per element
 
     Returns:
-        shape (port, link direction, symbol, frequency), in the array namespace of
-        `spectrogram`
+        float array of shape (port, link direction, OFDM symbol, frequency), in linear
+        power, with NaN in the guard bands and at the OFDM symbols of the other link
+        directions; the array namespace follows `spectrogram`
 
     Raises:
         ValueError: if `link_direction` contains a value other than ``'downlink'``
@@ -1360,17 +1360,17 @@ def build_tdd_link_symbol_masks(
     link_direction: tuple[str, ...] = ('downlink', 'uplink'),
     count: int | None = None,
 ) -> np.ndarray:
-    """build per-symbol masks that keep one TDD link direction and NaN the others.
+    """return one mask over OFDM symbols for each TDD link direction.
 
     Args:
-        tdd_config: the slot layout of one frame, from `tdd_config_from_str`
+        tdd_config: the slot layout of one radio frame, from `tdd_config_from_str`
         link_direction: ``'downlink'`` or ``'uplink'`` for each row of the output
-        count: number of symbols along the last axis of the output, tiled and
-            truncated from whole frames; None selects 1 symbol
+        count: number of OFDM symbols along the last axis of the output, tiled and
+            truncated from whole radio frames
 
     Returns:
         float32 numpy array of shape (len(`link_direction`), `count`), with 1 at the
-        symbols of the link direction and NaN elsewhere
+        OFDM symbols of the link direction and NaN elsewhere
     """
     out_shape = (len(link_direction), count or 1)
     out = np.empty(out_shape, dtype='float32')
@@ -1423,7 +1423,7 @@ class ResourceGridSizing:
     """the frame layout and STFT sizing of one capture under a resource grid spec."""
 
     tdd_config: NormalizedTDDSlotConfig
-    """the slot layout of one frame for the cyclic prefix of the spec"""
+    """the slot layout of one radio frame for the cyclic prefix of the spec"""
     spectrogram: specs.Spectrogram
     """the STFT spec with one hop per OFDM symbol"""
     time_bin_averaging: typing.Optional[int]
