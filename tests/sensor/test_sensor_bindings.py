@@ -254,6 +254,22 @@ class TestCheckSchema:
         with pytest.raises(TypeError, match='CellCapture'):
             ss.bindings.bind_sensor('probe', tone_sensor(), schema, register=False)
 
+    @pytest.mark.parametrize(
+        'capture_cls', [ss.specs.CellCapture, ss.specs.SoapyCapture]
+    )
+    def test_file_source_needs_a_file_capture(self, isolated_bindings, capture_cls):
+        schema = dataclasses.replace(
+            ss.bindings.zarr_iq.schema, capture=capture_cls, arm_like=capture_cls
+        )
+        sensor = ss.bindings.Sensor(source_cls=ss.lib.sources.ZarrIQSource)
+        with pytest.raises(TypeError, match='FileCapture'):
+            ss.bindings.bind_sensor('probe', sensor, schema, register=False)
+
+    def test_zarr_cellular_binding_has_a_cell_file_capture(self):
+        schema = ss.bindings.zarr_iq_cellular.schema
+        assert schema.capture is ss.specs.CellFileCapture
+        assert schema.action is ss.specs.Cellular5GNRSweep
+
     def test_cellular_action_accepts_a_cell_capture(self):
         assert ss.specs.Cellular5GNRSweep.check_schema(CELLULAR.schema) is None
 

@@ -71,6 +71,18 @@ zarr_iq = bind_sensor(
 )
 
 
+zarr_iq_cellular = bind_sensor(
+    'zarr_iq_cellular',
+    zarr_iq.sensor,
+    dataclasses.replace(
+        zarr_iq.schema,
+        capture=specs.CellFileCapture,
+        arm_like=specs.CellFileCapture,
+        action=specs.Cellular5GNRSweep,
+    ),
+)
+
+
 # %% Function generator sources
 noise = bind_sensor(
     'noise',
