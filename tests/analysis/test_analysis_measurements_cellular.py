@@ -167,6 +167,26 @@ def test_ssb_start_time_has_one_entry_per_block_of_the_correlation(
     assert_close(start_time, 10e-3 * np.arange(count), rtol=RTOL)
 
 
+@pytest.mark.xfail(
+    strict=True,
+    reason='cellular_5g_sss_correlation is registered with the 3-value '
+    'cellular_cell_id2 coordinate of the PSS (measurements/cellular.py, '
+    '_SSB_CORRELATION_COORDS), but its template axis has the 1008 SSS sequences, '
+    'so the DataArray cannot be built',
+)
+def test_sss_correlation_labels_each_of_the_1008_templates():
+    """the SSS has one sequence per physical cell ID, 336 cell ID groups for each
+    of 3 sectors (3GPP TS 38.211 §7.4.2.3)."""
+    cap = capture()
+    iq = testing.circular_awgn(cap.duration, cap.sample_rate)
+    da = sa.measurements.cellular_5g_sss_correlation(
+        iq, cap, as_xarray=True, radio=Context(**SSB_RADIO), **SSB
+    )
+
+    assert da.shape[1] == 1008
+    assert da.coords[da.dims[1]].size == 1008
+
+
 # %% cellular_cyclic_autocorrelation
 
 # a row is (spec fields, `frame_slots` of the context, message)
@@ -238,6 +258,23 @@ def test_autocorrelation_guards_a_waveform_shorter_than_its_capture():
 
     with pytest.raises(ValueError, match=r'lies past the .* samples of the waveform'):
         body(short_iq, capture(), Context(), **spec.to_dict())
+
+
+# %% tdd_config_from_str
+
+
+@pytest.mark.parametrize('frame_slots', ['u', 'U', 'DDDSUUDDDD', 'dddsuudddd'])
+def test_tdd_frame_slots_are_read_in_either_case(frame_slots):
+    """a 10 ms frame has 10 slots at 15 kHz, and 1 character sets every slot."""
+    config = cellular.tdd_config_from_str(15e3, frame_slots, 'ddddddfffffffu')
+    expected = frame_slots.lower() * (10 // len(frame_slots))
+    assert config.frame_slots == expected
+
+
+@pytest.mark.parametrize('frame_slots', ['x', 'X', 'dddsuuddxd'])
+def test_tdd_frame_slots_reject_an_unknown_character(frame_slots):
+    with pytest.raises(ValueError, match='frame_slots string may only contain'):
+        cellular.tdd_config_from_str(15e3, frame_slots)
 
 
 # %% cellular_stft_window_fractions
@@ -323,6 +360,39 @@ class TestCellular5GSSBSpectrogram:
         # a stationary tone has the same level in every symbol of every block
         peak = spg[..., expected]
         assert peak.max() == peak.min()
+
+    @pytest.mark.xfail(
+        strict=True,
+        reason='sw.binned_mean(count=2, fft=True) pairs the half-subcarrier bin at '
+        'each subcarrier center with the bin below it (measurements/cellular.py, '
+        'cellular_ssb_baseband_frequency, and measurements/spectrum.py, '
+        '_cached_spectrogram), so the coordinate of each subcarrier is '
+        'subcarrier_spacing/4 below the subcarrier center',
+    )
+    def test_tone_at_a_subcarrier_center_peaks_at_its_frequency(self):
+        tone_frequency = SSB_SPECTROGRAM_SCS
+        da = ssb_of(SSB_SPECTROGRAM_PERIODICITY, frequency=tone_frequency)
+
+        freqs = da.cellular_ssb_baseband_frequency.values
+        peak = np.argmax(levels(da), axis=-1)
+        assert_array_equal(freqs[peak], tone_frequency)
+
+    @pytest.mark.xfail(
+        strict=True,
+        reason='the binned frequency axis has one bin fewer than the subcarrier '
+        'grid that sw.fourier.truncate_freqs slices (measurements/cellular.py, '
+        'cellular_5g_ssb_spectrogram and cellular_ssb_baseband_frequency), so the '
+        'band is one subcarrier above the band centered at ssb_frequency_offset',
+    )
+    def test_band_holds_the_subcarriers_about_the_ssb_frequency_offset(self):
+        """a band with an even count of subcarriers has the subcarrier at
+        `ssb_frequency_offset` at index ``count // 2``, as `sw.fftfreq`."""
+        da = ssb_of(SSB_SPECTROGRAM_PERIODICITY)
+
+        freqs = da.cellular_ssb_baseband_frequency.values
+        count = round(SSB_SPECTROGRAM_SAMPLE_RATE / SSB_SPECTROGRAM_SCS)
+        subcarriers = np.round(freqs / SSB_SPECTROGRAM_SCS)
+        assert_array_equal(subcarriers, np.arange(count) - count // 2)
 
     def test_frequency_axis_is_relative_to_the_ssb_frequency_offset_of_the_radio(
         self,

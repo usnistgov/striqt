@@ -9,7 +9,7 @@ from pathlib import Path
 import fake_soapy
 import pytest
 from conftest import FAKE_SOAPY_SPEC, assert_source_released
-from sweep_strategies import RECORDING_SOURCE, RecordingSource
+from sweep_strategies import RECORDING_SOURCE, RecordingSource, make_cellular_sweep
 from synthetic_sources import SCALE_ONLY, preset_capture, preset_sweep, tone_sweep
 
 import striqt.sensor as ss
@@ -69,6 +69,17 @@ def test_test_only_substitutes_no_peripherals(monkeypatch):
     monkeypatch.setattr(binding, 'peripherals_cls', BindingPeripherals)
     with ss.open_resources(sweep, None, test_only=True) as res:
         assert type(res['peripherals']) is ss.peripherals.NoPeripherals
+
+
+# %% the sweep derived by an action
+
+
+def test_the_sweep_derived_by_an_action_opens_with_the_controller_of_the_action():
+    spec = make_cellular_sweep()
+    sweep = ss.lib.actions.registry.lookup(spec)(spec).sweep
+    with ss.open_resources(sweep, None, test_only=True) as res:
+        assert res['sweep_spec'] is sweep
+        assert isinstance(res['source'], type(spec).controller)
 
 
 # %% sink failure

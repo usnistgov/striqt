@@ -355,7 +355,7 @@ def open_resources(
 
     Raises:
         TypeError: on entry, if no action runner is registered for the type of `spec`
-        KeyError: on entry, if no sensor binding is registered for the type of `spec`
+        KeyError: on entry, if `bind_sensor` did not bind the type of `spec`
         ExceptionGroup: on entry, if more than one resource fails to open; when one
             resource fails, entry raises the exception from that resource
     """

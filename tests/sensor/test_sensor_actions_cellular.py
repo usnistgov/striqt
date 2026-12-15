@@ -488,6 +488,16 @@ FRAME_SLOTS_REJECTED = {
         '$.frame_slots: Expected 1 or 20 slot characters',
         ', got 9',
     ),
+    'unknown_character': (
+        {'frame_slots': TDD[:-1] + 'x'},
+        "$.frame_slots: Expected only 'd', 'u', or 's' slot characters",
+        ", got 'x'",
+    ),
+    'unknown_single_character': (
+        {'frame_slots': 'X', 'special_symbols': None},
+        "$.frame_slots: Expected only 'd', 'u', or 's' slot characters",
+        ", got 'x'",
+    ),
     'special_slot_without_symbols': (
         {'special_symbols': None},
         '$.special_symbols: Expected `special_symbols`',
@@ -502,6 +512,7 @@ FRAME_SLOTS_REJECTED = {
 FRAME_SLOTS_ACCEPTED = {
     'unset': {'frame_slots': None, 'special_symbols': None},
     'one_character': {'frame_slots': 'd', 'special_symbols': None},
+    'uppercase_one_character': {'frame_slots': 'D', 'special_symbols': None},
     'whole_frame': {},
     'uppercase_whole_frame': {'frame_slots': TDD.upper()},
 }

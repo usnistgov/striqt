@@ -17,6 +17,7 @@ from sweep_strategies import (
     QuickAnalyses,
     SweepCls,
     make_capture,
+    make_cellular_sweep,
     make_sweep,
     make_sweep_kws,
     quick_binding,
@@ -79,6 +80,16 @@ def test_yaml_spec_decodes_into_the_tagged_class_of_its_binding(subtests):
         assert ss.lib.bindings.get_controller(spec) is ctrl_cls
         assert cls.controller is ctrl_cls
         assert cls.sensor is ctrl_cls.sensor
+
+
+# %% get_controller
+
+
+def test_get_controller_resolves_the_sweep_derived_by_an_action():
+    spec = make_cellular_sweep()
+    sweep = ss.lib.actions.registry.lookup(spec)(spec).sweep
+    assert type(sweep) is not type(spec)
+    assert ss.lib.bindings.get_controller(sweep) is type(spec).controller
 
 
 # %% bind_sensor: action selection and module
@@ -151,7 +162,6 @@ class TestBindSensor:
             )
 
     def test_unregistered_binding_stays_out_of_the_union(self, isolated_bindings):
-        """`get_controller` finds registered bindings only"""
         union_before = isolated_bindings.get_tagged_sweep_type()
         ss.bindings.bind_sensor(
             'unregistered_test', tone_sensor(), tone_schema(), register=False

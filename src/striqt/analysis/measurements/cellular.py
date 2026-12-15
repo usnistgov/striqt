@@ -862,8 +862,8 @@ def tdd_config_from_str(
         subcarrier_spacing: the subcarrier spacing (in Hz) that sets the slot count of
             the frame, 10 slots at 15 kHz
         frame_slots: one ``'d'``, ``'u'``, or ``'s'`` character per slot of the frame,
-            in either case, or 1 lowercase character that sets every slot; None
-            selects all downlink slots
+            or 1 character that sets every slot, in either case; None selects all
+            downlink slots
         special_symbols: one ``'d'``, ``'u'``, or ``'f'`` character per symbol of an
             ``'s'`` slot, in either case; None selects a `frame_by_symbol` of one
             ``'d'`` per slot when `frame_slots` has an ``'s'`` slot
@@ -871,10 +871,9 @@ def tdd_config_from_str(
 
     Raises:
         ValueError: if `frame_slots` has a length other than 1 or the slot count of
-            the frame, if a 1-character `frame_slots` is not a lowercase ``'d'``,
-            ``'u'``, or ``'s'``, if a longer `frame_slots` has a character other than
-            those 3 letters in either case, or if `special_symbols` has a character
-            other than ``'d'``, ``'u'``, or ``'f'`` in either case
+            the frame, if `frame_slots` has a character other than ``'d'``, ``'u'``,
+            or ``'s'`` in either case, or if `special_symbols` has a character other
+            than ``'d'``, ``'u'``, or ``'f'`` in either case
     """
 
     expect_slot_count = round(10 * subcarrier_spacing / 15e3)
@@ -882,7 +881,7 @@ def tdd_config_from_str(
     if frame_slots is None:
         frame_slots = expect_slot_count * 'd'
     elif len(frame_slots) == 1:
-        frame_slots = expect_slot_count * frame_slots
+        frame_slots = expect_slot_count * frame_slots.lower()
     elif len(frame_slots) != expect_slot_count:
         raise ValueError(
             f'frame_slots must have length {expect_slot_count} to match the slot count at {round(subcarrier_spacing / 1e3)} kHz '

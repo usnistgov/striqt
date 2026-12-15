@@ -170,6 +170,13 @@ def test_design_resampler_errors_name_the_sample_rate(build):
         build()
 
 
+def test_design_resampler_errors_from_an_lo_shift_name_the_lo_shift():
+    capture = make_capture(analysis_bandwidth=math.inf, lo_shift='left')
+    match = re.escape('$.captures[0].lo_shift: frequency shifting may only be applied')
+    with pytest.raises(SpecValidationError, match=match):
+        make_sweep(captures=(capture,))
+
+
 def test_a_looped_capture_is_located_by_its_loop_point():
     loops = (ss.specs.List(field='lo_shift', values=('none', 'left')),)
     capture = make_capture(analysis_bandwidth=math.inf)

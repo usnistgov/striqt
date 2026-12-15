@@ -383,14 +383,37 @@ def _validate_sweep_corrections(
             if isinstance(capture, structs.FileCapture):
                 continue
 
-            with validation_path(*_capture_field_path(origin, 'sample_rate')):
-                design = compute.design_resampler(
-                    capture, sweep.source.master_clock_rate
-                )
+            mcr = sweep.source.master_clock_rate
+            try:
+                design = compute.design_resampler(capture, mcr)
+            except (ValueError, TypeError):
+                field = _rejected_resampler_field(capture, mcr)
+                with validation_path(*_capture_field_path(origin, field)):
+                    raise
 
             if compute.needs_resample(design, capture) and corrections.USE_OARESAMPLE:
                 with validation_path(*_capture_field_path(origin, 'lo_shift')):
                     corrections.validate_oaresample_shift(design)
+
+
+def _rejected_resampler_field(
+    capture: structs.SensorCapture, master_clock_rate: float
+) -> str:
+    """return the name of the `capture` field at which a rejected resampler is reported.
+
+    The name is ``'lo_shift'`` when `design_resampler` accepts `capture` with an
+    `lo_shift` of ``'none'``, and ``'sample_rate'`` otherwise.
+    """
+    from ..lib import compute
+
+    if capture.lo_shift == 'none':
+        return 'sample_rate'
+    unshifted = capture.replace(lo_shift='none')
+    try:
+        compute.design_resampler(unshifted, master_clock_rate)
+    except (ValueError, TypeError):
+        return 'sample_rate'
+    return 'lo_shift'
 
 
 @contextlib.contextmanager

@@ -35,7 +35,8 @@ def check_frame_slots(spec: specs.Cellular5GNRSweep[Any, Any, Any, Any]) -> None
     Raises:
         SpecValidationError: if the `frame_slots` of a capture has a length other
             than 1 or the count of slots in a 10 ms radio frame at
-            `spec.subcarrier_spacing`, or has an ``'s'`` slot when the
+            `spec.subcarrier_spacing`, has a character other than ``'d'``, ``'u'``,
+            or ``'s'`` in either case, or has an ``'s'`` slot when the
             `special_symbols` of the capture is None
     """
     slots = round(10 * spec.subcarrier_spacing / 15e3)
@@ -48,6 +49,14 @@ def check_frame_slots(spec: specs.Cellular5GNRSweep[Any, Any, Any, Any]) -> None
                 f'Expected 1 or {slots} slot characters for a 10 ms radio frame at '
                 f'a `subcarrier_spacing` of {spec.subcarrier_spacing!r} Hz, got '
                 f'{len(frame_slots)}',
+                ('.frame_slots',),
+                locate(),
+            )
+        unknown = sorted(set(frame_slots.lower()) - set('dus'))
+        if unknown:
+            raise SpecValidationError(
+                "Expected only 'd', 'u', or 's' slot characters in either case, got "
+                f'{"".join(unknown)!r}',
                 ('.frame_slots',),
                 locate(),
             )

@@ -559,9 +559,9 @@ def test_validate_sweep_reports_a_per_source_override():
     with pytest.raises(msgspec.ValidationError) as excinfo:
         ss.specs.action.validate_sweep(sweep, 'ab12')
 
-    assert str(excinfo.value).endswith(
-        f": {LO_SHIFT_MSG} - at $.loops: {{'frequency_offset': 100000.0}} "
-        'on $.captures[0]'
+    assert str(excinfo.value) == (
+        f'$.captures[0].lo_shift: {LO_SHIFT_MSG} - '
+        "at $.loops: {'frequency_offset': 100000.0} on $.captures[0]"
     )
 
 
