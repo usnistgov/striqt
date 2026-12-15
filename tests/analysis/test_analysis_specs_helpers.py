@@ -37,7 +37,7 @@ import striqt.waveform as sw
 from striqt.analysis.specs.helpers import (
     Meta,
     SpecValidationError,
-    convert_dict,
+    convert,
     convert_spec,
     convert_spec_cached,
     field_owners,
@@ -359,18 +359,18 @@ def test_json_schema_of_bound_sweep(synthetic_sweep):
         assert description == capture_attrs[name]['standard_name'], name
 
 
-# %% convert_dict, convert_spec and the encode/decode hooks
+# %% convert, convert_spec and the encode/decode hooks
 
 
-def test_convert_dict_lax_floats():
+def test_convert_lax_floats():
     # loop points arrive as strings from YAML, and strict=False coerces a string to
     # float
-    assert convert_dict('1e6', float) == pytest.approx(1e6)
+    assert convert('1e6', float) == pytest.approx(1e6)
 
 
 @given(x=st.fractions())
-def test_convert_dict_fraction_roundtrip(x):
-    assert convert_dict(str(x), sa.specs.types.Fraction) == x
+def test_convert_fraction_roundtrip(x):
+    assert convert(str(x), sa.specs.types.Fraction) == x
 
 
 @pytest.mark.parametrize(
@@ -383,14 +383,14 @@ def test_convert_dict_fraction_roundtrip(x):
     ],
     ids=['1e-3', '1/28000', '13/28', '1/2'],
 )
-def test_convert_dict_fraction_snaps_floats(value, expected):
-    assert convert_dict(value, sa.specs.types.Fraction) == expected
+def test_convert_fraction_snaps_floats(value, expected):
+    assert convert(value, sa.specs.types.Fraction) == expected
 
 
-def test_convert_dict_fraction_keeps_strings_and_ints_exact():
+def test_convert_fraction_keeps_strings_and_ints_exact():
     big = fractions.Fraction(1152921504606847, 1152921504606846976)
-    assert convert_dict(str(big), sa.specs.types.Fraction) == big
-    assert convert_dict(1, sa.specs.types.Fraction) == fractions.Fraction(1)
+    assert convert(str(big), sa.specs.types.Fraction) == big
+    assert convert(1, sa.specs.types.Fraction) == fractions.Fraction(1)
 
 
 class DictField(sa.specs.SpecBase):

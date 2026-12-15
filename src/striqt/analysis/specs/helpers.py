@@ -917,13 +917,6 @@ def convert(obj: Any, type_: Any) -> Any:
         raise from_pydantic(ex, obj) from None
 
 
-def convert_dict(obj: Any, type: type[_T]) -> _T:
-    """return `obj` converted to `type`, a spec class or any other type hint."""
-    if isinstance(obj, Mapping) and getattr(type, 'model_fields', None) is not None:
-        return cast(Any, type)(**obj)
-    return convert(obj, type)
-
-
 def convert_spec(other: Any, type: type[_T]) -> _T:
     """return `other` converted to an instance of `type`.
 
@@ -937,7 +930,7 @@ def convert_spec(other: Any, type: type[_T]) -> _T:
     if other.__class__ is type:
         return other
     if isinstance(other, Mapping):
-        return convert_dict(other, type)
+        return cast(Any, type)(**other)
     fields = cast(Any, type).model_fields
     return cast(Any, type)(**{
         k: getattr(other, k) for k in fields if hasattr(other, k)
