@@ -87,8 +87,10 @@ The validators of a class run after the validators of its bases, and run only wh
 every field of the instance validates. A validator has a name that no base class
 uses, because a validator with the name of a base class validator replaces it.
 
-A list or dict field value is stored as a tuple or a `frozendict`, so an instance is
-hashable. `to_dict` returns builtin values without calling the pydantic serializer.
+A mapping field is annotated `frozendict[K, V]` (`analysis/specs/helpers.py`), and
+a sequence field `tuple[T, ...]`. A dict input validates against `K` and `V` and is
+stored as a `frozendict`, and a list input is stored as a tuple, so an instance is
+hashable. A container in a value annotated `Any` is frozen at every depth. `to_dict` returns builtin values without calling the pydantic serializer.
 
 ### Measurement specs with 2 parts
 

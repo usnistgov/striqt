@@ -4,6 +4,7 @@ from typing import Annotated, Any, Literal, Optional, Union
 
 import striqt.waveform as sw
 from striqt.analysis.lib.util import np
+from striqt.analysis.specs.helpers import frozendict
 from striqt.analysis.specs.types import *
 
 AmbientTemperature = Annotated[
@@ -50,7 +51,7 @@ ExtensionPath = Annotated[
     Meta('path to append to sys.path before extension imports'),
 ]
 FileMetadata = Annotated[
-    dict[str, Any], Meta('any capture fields not included in the file')
+    frozendict[str, Any], Meta('any capture fields not included in the file')
 ]
 FileLoop = Annotated[
     bool, Meta('whether to loop the file to create longer IQ waveforms')
@@ -223,4 +224,6 @@ SkipWarmup = Annotated[
     Meta('if True, suppress empty buffer runs for GPU backends'),
 ]
 WaveformInputPath = Annotated[str, Meta('path to the waveform data file')]
-ZarrSelect = Annotated[dict, Meta('dictionary to select in the data as .sel(**select)')]
+ZarrSelect = Annotated[
+    frozendict[str, Any], Meta('dictionary to select in the data as .sel(**select)')
+]

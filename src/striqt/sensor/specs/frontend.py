@@ -216,7 +216,7 @@ def _shape_one(hint: Any, owner: type) -> _Shape:
         return _Shape('opaque')
     if origin is list and args:
         return _Shape('list', item=_element(args[0], owner))
-    if origin is dict and len(args) == 2:
+    if origin in (dict, helpers.frozendict) and len(args) == 2:
         key, value = args
         if resolve_hint(key, bounds=_TYPEVAR_BOUNDS).members != (str,) or value is Any:
             return _Shape('opaque')

@@ -27,6 +27,7 @@ class SiteCapture(ss.specs.SingleToneCapture):
 class FieldProbe(sa.specs.SpecBase):
     average_rbs: sa.specs.types.CellularAverageRBs = False
     window: sa.specs.types.WindowType = 'hamming'
+    offsets: sa.specs.frozendict[str, float] = sa.specs.frozendict()
 
 
 # %% struct_schema
@@ -149,6 +150,13 @@ def test_struct_schema_of_a_window_union_is_opaque():
     f = by_name(schema.struct_schema(FieldProbe).fields)['window']
     assert f.kind == 'opaque'
     assert f.read_only
+
+
+def test_struct_schema_of_a_frozendict_field():
+    f = by_name(schema.struct_schema(FieldProbe).fields)['offsets']
+    assert f.kind == 'dict'
+    assert f.item.kind == 'number'
+    assert f.default == {}
 
 
 # %% spec_schema

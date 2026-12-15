@@ -8,6 +8,7 @@ import typing
 import striqt.analysis as sa
 import striqt.waveform as sw
 from striqt.analysis.lib.util import np
+from striqt.analysis.specs import frozendict
 
 from ... import specs
 from .. import util
@@ -90,24 +91,24 @@ class _SoapySensorReading(specs.SpecBase):
 class _SoapyPortInfo(specs.SpecBase):
     """capability metadata of one RX or TX channel"""
 
-    port_info: dict[str, str]
+    port_info: frozendict[str, str]
     full_duplex: bool
     agc: bool
     stream_formats: tuple[str, ...]
     # native_format: NativeFormat
-    stream_args: dict[str, _SoapyArgInfo]
+    stream_args: frozendict[str, _SoapyArgInfo]
     antennas: tuple[str, ...]
     corrections: tuple[str, ...]
-    gains: dict[str, _SoapyRange]
+    gains: frozendict[str, _SoapyRange]
     full_gain_range: _SoapyRange
-    frequencies: dict[str, tuple[_SoapyRange, ...]]
+    frequencies: frozendict[str, tuple[_SoapyRange, ...]]
     full_freq_range: tuple[_SoapyRange, ...]
-    tune_args: dict[str, _SoapyArgInfo]
+    tune_args: frozendict[str, _SoapyArgInfo]
     backend_sample_rate_range: tuple[_SoapyRange, ...]
     master_clock_rates: tuple[float, ...]
     bandwidths: tuple[_SoapyRange, ...]
-    sensors: dict[str, _SoapySensorReading]
-    settings: dict[str, _SoapyArgInfo]
+    sensors: frozendict[str, _SoapySensorReading]
+    settings: frozendict[str, _SoapyArgInfo]
 
 
 class SoapyInfo(specs.SourceInfo):
@@ -115,15 +116,15 @@ class SoapyInfo(specs.SourceInfo):
 
     driver: str
     hardware: str
-    hardware_info: dict[str, str]
+    hardware_info: frozendict[str, str]
     num_rx_ports: int
     num_tx_ports: int
     has_timestamps: bool
     clocksources: tuple[str, ...]
     timesources: tuple[str, ...]
-    global_sensors: dict[str, _SoapySensorReading]
+    global_sensors: frozendict[str, _SoapySensorReading]
     registers: tuple[str, ...]
-    settings: dict[str, _SoapyArgInfo]
+    settings: frozendict[str, _SoapyArgInfo]
     gpios: tuple[str, ...]
     uarts: tuple[str, ...]
     rx_ports: tuple[_SoapyPortInfo, ...]

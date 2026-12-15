@@ -34,6 +34,7 @@ from striqt.analysis.specs import (
     CellularContext,
     RadioContext,
     SpecBase,
+    frozendict,
 )
 from striqt.analysis.specs.helpers import SpecValidationError
 
@@ -425,7 +426,7 @@ class ZarrIQSource(Source):
 
     path: types.WaveformInputPath
     center_frequency: types.CenterFrequency
-    select: types.ZarrSelect = Field(default_factory=dict)
+    select: types.ZarrSelect = Field(default_factory=frozendict)
     default_transport_dtype: ClassVar[types.TransportDType] = 'complex64'
 
     def radio_context(self, capture: SensorCapture) -> RadioContext:
@@ -586,7 +587,7 @@ class DataOptions(SpecBase):
     groupby_dims: tuple[str, ...] = ()
     sweep_index: int
     query: Union[str, None] = None
-    select: dict[str, Any] = Field(default_factory=dict)
+    select: frozendict[str, Any] = Field(default_factory=frozendict)
 
 
 class PlotOptions(SpecBase):
@@ -598,7 +599,7 @@ class PlotOptions(SpecBase):
     # further validation in striqt.figures.specs subclass
     data: DataOptions
     plotter: SharedPlotOptions
-    variables: dict[str, dict[str, Any]] = Field(default_factory=dict)
+    variables: frozendict[str, frozendict[str, Any]] = Field(default_factory=frozendict)
 
 
 # %% Sequencing specs
@@ -663,7 +664,7 @@ class List(LoopBase):
     kind: Literal['list'] = 'list'
     field: str
     values: tuple[
-        Union[dict[str, Any], tuple[Any, ...], str, float, int, bool, None], ...
+        Union[frozendict[str, Any], tuple[Any, ...], str, float, int, bool, None], ...
     ]
 
     def get_points(self) -> list:

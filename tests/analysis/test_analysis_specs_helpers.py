@@ -5,6 +5,7 @@ from __future__ import annotations
 
 import fractions
 import pickle
+import re
 from typing import (
     Annotated,
     Any,
@@ -403,6 +404,37 @@ def test_spec_dict_fields_are_frozen_below_the_annotated_depth(construct):
     assert spec.d == {'a': (1, {'b': 2})}
     assert type(spec.d['a'][1]) is frozendict
     hash(spec)
+
+
+class FrozendictField(sa.specs.SpecBase):
+    gains: frozendict[str, float] = Field(default_factory=frozendict)
+    nested: frozendict[str, frozendict[str, Any]] = frozendict()
+
+
+def test_a_frozendict_field_converts_the_values_and_is_frozen(construct):
+    spec = construct(FrozendictField, gains={'a': '1.5'}, nested={'x': {'y': [1]}})
+    assert type(spec.gains) is frozendict
+    assert spec.gains == {'a': 1.5}
+    assert type(spec.nested['x']) is frozendict
+    assert spec.nested['x']['y'] == (1,)
+    assert FrozendictField().gains == frozendict()
+    assert spec.to_dict() == {'gains': {'a': 1.5}, 'nested': {'x': {'y': (1,)}}}
+    assert FrozendictField.from_dict(spec.to_dict()) == spec
+    hash(spec)
+
+
+@pytest.mark.parametrize(
+    ('kws', 'path'),
+    [
+        ({'gains': [1, 2]}, '$.gains'),
+        ({'gains': {'a': 'x'}}, '$.gains.a'),
+        ({'nested': {'x': 3}}, '$.nested.x'),
+    ],
+    ids=['not_a_mapping', 'bad_value', 'bad_nested_mapping'],
+)
+def test_a_frozendict_field_rejects_a_value_at_its_path(construct, kws, path):
+    with pytest.raises(sa.specs.ValidationError, match=re.escape(path)):
+        construct(FrozendictField, **kws)
 
 
 def test_convert_spec_downcasts_to_base_capture():

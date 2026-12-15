@@ -39,7 +39,7 @@ class CaptureRemap(specs.SpecBase):
     """
 
     key: Union[str, tuple[str, ...]]
-    lookup: dict[Union[tuple[Any, ...], Any], Any]
+    lookup: frozendict[Union[tuple[Any, ...], Any], Any]
     required: bool = True
     default: Any = UNSET
 
@@ -73,8 +73,8 @@ class CaptureRemap(specs.SpecBase):
 
 
 _CaptureMapScalarType = Union[float, int, str, bool, None]
-_AdjustSourceCapturesMap = dict[str, Union[CaptureRemap, _CaptureMapScalarType]]
-AdjustCapturesType = dict[
+_AdjustSourceCapturesMap = frozendict[str, Union[CaptureRemap, _CaptureMapScalarType]]
+AdjustCapturesType = frozendict[
     Union[specs.types.SourceID, Literal['defaults']], _AdjustSourceCapturesMap
 ]
 
@@ -113,7 +113,7 @@ class LegacySweep(specs.Sweep[SS, SP, SC, SA]):
     value.
     """
 
-    adjust_captures: AdjustCaptures = Field(default_factory=dict)
+    adjust_captures: AdjustCaptures = Field(default_factory=frozendict)
 
     def model_post_init(self, context: Any, /) -> None:
         # `model_post_init` runs before the ``mode='after'`` validators of the base
@@ -128,7 +128,7 @@ class LegacySweep(specs.Sweep[SS, SP, SC, SA]):
 class LegacyManualYFactorCalibration(specs.ManualYFactorCalibration[SS, SP, SC, SA]):
     """a `ManualYFactorCalibration` with `adjust_captures` applied to each capture."""
 
-    adjust_captures: AdjustCaptures = Field(default_factory=dict)
+    adjust_captures: AdjustCaptures = Field(default_factory=frozendict)
 
     def model_post_init(self, context: Any, /) -> None:
         # `model_post_init` runs before the ``mode='after'`` validators of the base

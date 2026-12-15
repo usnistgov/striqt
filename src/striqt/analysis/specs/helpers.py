@@ -39,7 +39,7 @@ from typing import (
 import numpy as np
 import pydantic
 from pydantic.fields import FieldInfo
-from pydantic_core import PydanticUndefined
+from pydantic_core import PydanticUndefined, core_schema
 
 from striqt.waveform.lib import util
 
@@ -146,6 +146,18 @@ class frozendict(Mapping[_K, _V]):
 
     def update(self, other: dict[_K, _V], /):
         raise TypeError(f"'{self.__class__.__name__}' object is frozen")
+
+    @classmethod
+    def __get_pydantic_core_schema__(cls, source: Any, handler: Any) -> Any:
+        # pydantic validates a `frozendict[K, V]` field as a ``dict[K, V]``, then
+        # `freeze` returns the dict as a `frozendict`
+        args = get_args(source) or (Any, Any)
+        inner = handler.generate_schema(dict[args[0], args[1]])
+        return core_schema.no_info_after_validator_function(
+            freeze,
+            inner,
+            serialization=core_schema.plain_serializer_function_ser_schema(dict),
+        )
 
 
 def Meta(
@@ -933,7 +945,14 @@ def convert_spec(other: Any, type: type[_T]) -> _T:
 
 
 # %% field type introspection
-_COORD_DEFAULTS: dict[Any, Any] = {float: 0.0, bool: False, int: 0, str: '', dict: {}}
+_COORD_DEFAULTS: dict[Any, Any] = {
+    float: 0.0,
+    bool: False,
+    int: 0,
+    str: '',
+    dict: {},
+    frozendict: {},
+}
 
 
 def infer_coord_info(hint: Any) -> tuple[dict[str, Any], Any]:
