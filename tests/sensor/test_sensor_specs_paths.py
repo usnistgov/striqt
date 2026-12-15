@@ -44,6 +44,7 @@ def test_path_fields_with_spec_path(synthetic_sweep, synthetic_spec_path):
         'spec_name',
         'parent_name',
         'source_id',
+        'source_name',
     }
     assert fields['sensor_binding'] == 'single_tone'
     assert fields['spec_name'] == 'synthetic'
@@ -57,9 +58,17 @@ def test_path_fields_accept_a_callable_source_id(synthetic_sweep):
     assert fields['source_id'] == 'abcd'
 
 
+@pytest.mark.parametrize('name, expected', [('radio03', 'radio03'), (None, '')])
+def test_path_fields_source_name_is_empty_without_a_name(
+    synthetic_sweep, name, expected
+):
+    fields = P.get_path_fields(synthetic_sweep, source_id='abcd', source_name=name)
+    assert fields['source_name'] == expected
+
+
 def test_path_fields_of_an_action_spec_without_captures():
     fields = P.get_path_fields(ActionCls(source=SOURCE), source_id='abcd')
-    assert set(fields) == {'start_time', 'sensor_binding', 'source_id'}
+    assert set(fields) == {'start_time', 'sensor_binding', 'source_id', 'source_name'}
     assert fields['sensor_binding'] == 'ActionCls'
 
 
@@ -78,6 +87,17 @@ def test_formatter_substitutes_fields(
     formatter = P.PathFormatter(synthetic_sweep, spec_path=synthetic_spec_path)
     result = formatter('outputs/{spec_name}-{source_id}.zarr')
     assert result == f'outputs/synthetic-{fake_source_id}.zarr'
+
+
+@pytest.mark.parametrize('name, expected', [('radio03', 'radio03'), (None, '')])
+def test_formatter_substitutes_the_source_name_from_the_lookup(
+    synthetic_sweep, fake_source_id, monkeypatch, name, expected
+):
+    monkeypatch.setattr(
+        ss.lib.controller.lookup, 'name', lambda spec, timeout=0.5: name
+    )
+    result = P.PathFormatter(synthetic_sweep)('{source_name}/{source_id}.zarr')
+    assert result == f'{expected}/{fake_source_id}.zarr'
 
 
 def test_formatter_expands_user(synthetic_sweep, synthetic_spec_path, fake_source_id):

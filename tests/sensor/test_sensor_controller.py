@@ -88,6 +88,33 @@ def test_failed_open_wakes_a_thread_waiting_for_the_id(isolated_lookup, monkeypa
     assert isinstance(outcome[0], (ss.lib.util.ThreadInterruptRequest, RuntimeError))
 
 
+@pytest.mark.parametrize('name', ['radio03', None])
+def test_lookup_name_is_the_backend_name_until_close(
+    isolated_lookup, monkeypatch, name
+):
+    monkeypatch.setattr(ss.lib.sources.SingleToneSource, 'get_name', lambda self: name)
+    with TONE.from_source_spec(SOURCE) as ctrl:
+        assert ctrl.source_name == name
+        assert isolated_lookup.name(SOURCE) == name
+        assert isolated_lookup.id(SOURCE) == ctrl.source_id
+    assert SOURCE not in isolated_lookup._name
+    with pytest.raises(TimeoutError):
+        isolated_lookup.name(SOURCE, timeout=0.01)
+
+
+def test_failed_get_name_fails_the_open_and_the_name_lookup(
+    isolated_lookup, monkeypatch
+):
+    def get_name(self):
+        raise OSError('no hostname')
+
+    monkeypatch.setattr(ss.lib.sources.SingleToneSource, 'get_name', get_name)
+    with pytest.raises(OSError, match='no hostname'):
+        TONE.from_source_spec(SOURCE)
+    with pytest.raises(TimeoutError):
+        isolated_lookup.name(SOURCE, timeout=0.01)
+
+
 def test_close_is_idempotent():
     closes = []
     ctrl = TONE.from_source_spec(SOURCE)

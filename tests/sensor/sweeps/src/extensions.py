@@ -84,6 +84,10 @@ class SiteToneSource(sources.SingleToneSource):
     def get_id(self):
         return RADIO_ID
 
+    @classmethod
+    def identify(cls, spec):
+        return RADIO_ID, None
+
 
 def _schema(capture_cls):
     return bindings.Schema(

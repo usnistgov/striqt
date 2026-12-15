@@ -47,6 +47,7 @@ class lookup:
 
     _obj: ClassVar[dict[specs.Source, PendingSlot]] = defaultdict(Event)
     _id: ClassVar[dict[specs.Source, Event | str | BaseException]] = defaultdict(Event)
+    _name: ClassVar[dict[specs.Source, str | None]] = {}
     _ready: ClassVar[dict[specs.Source, Event | bool]] = defaultdict(Event)
     _lock = RLock()
 
@@ -103,6 +104,24 @@ class lookup:
         """lookup a source ID from a source specification."""
         cls.instance(spec, timeout)
         return cls._wait_id(spec)
+
+    @classmethod
+    def name(cls, spec: specs.Source, timeout: float = 0.5) -> str | None:
+        """return the source name of the controller registered for `spec`.
+
+        The call blocks until the controller has set the source id.
+
+        Returns:
+            the return value of `get_name` on the backend; None for a source
+            without a name
+
+        Raises:
+            TimeoutError: if no controller is registered within `timeout` seconds
+            RuntimeError: if the controller closes before an id is set
+        """
+        cls.instance(spec, timeout)
+        cls._wait_id(spec)
+        return cls._name.get(spec)
 
     @classmethod
     def power_units(cls, spec: specs.Source, timeout=0.5) -> sw.units.PowerUnits:
@@ -169,6 +188,7 @@ class lookup:
                 if isinstance(old, Event):
                     old.set()
                 table[spec] = Event()
+            cls._name.pop(spec, None)
 
     @classmethod
     def _register(cls, spec: specs.Source, controller: Controller) -> None:
@@ -209,9 +229,16 @@ class lookup:
             raise TypeError('source was already setup')
 
     @classmethod
-    def _set_id(cls, spec: specs.Source, id: str):
+    def _set_id(cls, spec: specs.Source, id: str, name: str | None = None) -> None:
+        """store `id` and `name` for `spec` and wake the waiters on the id.
+
+        Raises:
+            TypeError: if an id is already stored for `spec`
+        """
         obj = cls._id[spec]
         if isinstance(obj, Event):
+            # a waiter on the id reads the name next, so the name is stored first
+            cls._name[spec] = name
             cls._id[spec] = id
             obj.set()
         else:
@@ -464,7 +491,7 @@ class Controller(Generic[SS, SP, SC, SA, PS, PC]):
             # reference to the controller, or to _buffers, which holds the
             # controller, would keep the controller alive
             self._finalizer = weakref.finalize(self, _close_backend, self.backend)
-            lookup._set_id(spec, self.source_id)
+            lookup._set_id(spec, self.source_id, self.source_name)
         except BaseException as ex:
             try:
                 lookup._raise(spec, ex)
@@ -653,6 +680,11 @@ class Controller(Generic[SS, SP, SC, SA, PS, PC]):
     @functools.cached_property
     def source_id(self) -> str:
         return self.backend.get_id()
+
+    @functools.cached_property
+    def source_name(self) -> str | None:
+        """the return value of `get_name` on the backend; None for a source with no name"""
+        return self.backend.get_name()
 
     @functools.cached_property
     def source_info(self) -> specs.SourceInfo:
