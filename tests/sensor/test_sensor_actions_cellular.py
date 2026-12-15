@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import functools
 import typing
 from fractions import Fraction
 
@@ -19,10 +20,11 @@ from sweep_strategies import (
     make_cellular_sweep_kws,
     restricted_cellular_binding,
 )
-from synthetic_sources import run_in_memory
+from synthetic_sources import fs_sdr, run_in_memory
 
 import striqt.analysis as sa
 import striqt.sensor as ss
+import striqt.waveform as sw
 from striqt.sensor.lib.actions import (
     Cellular5GNRSweepRunner,
     cellular,
@@ -231,7 +233,7 @@ def test_struct_trigger_needs_no_pss_sync_block():
 
 
 def test_other_string_trigger_is_rejected():
-    source = SOURCE.replace(signal_trigger='cellular_5g_sss_sync')
+    source = SOURCE.replace(signal_trigger='cellular_5g_pss_correlation')
     with pytest.raises(msgspec.ValidationError, match=r'source\.signal_trigger'):
         one_block_sweep('iq_waveform', source=source)
 
@@ -663,21 +665,11 @@ def trigger_calls(monkeypatch):
     return calls
 
 
-SSS_TRIGGER = 'cellular_5g_sss_sync'
 # a row is (source, enabled blocks, trigger measurement). `iq_waveform` reads the
 # aligned IQ, so the trigger runs once for each capture.
 TRIGGER_SWEEPS = {
     'pss_string': (PSS_SOURCES['string'], ('iq_waveform', PSS_TRIGGER), PSS_TRIGGER),
     'pss_struct': (PSS_SOURCES['struct'], ('iq_waveform',), PSS_TRIGGER),
-    'sss_struct': (
-        SOURCE.replace(
-            signal_trigger=ss.specs.BuiltinTriggers(
-                cellular_5g_sss_sync=sa.specs.Cellular5GNSSSSync(subcarrier_spacing=SCS)
-            )
-        ),
-        ('iq_waveform',),
-        SSS_TRIGGER,
-    ),
 }
 
 
@@ -700,3 +692,74 @@ def test_trigger_receives_the_cellular_context_of_each_capture(trigger_calls, ca
         ('b', 0.0),
         ('c', -48 * SCS),
     ]
+
+
+# %% the delay of a planted SSB, through a sweep
+
+SYNC_RATE = 7.68e6
+PLANTED_DELAY = 1001
+# the first candidate SSB starts at OFDM symbol 4 in case B and at OFDM symbol 2 in
+# case C (3GPP TS 38.213 §4.1)
+FIRST_SSB_SYMBOL = {'b': 4, 'c': 2}
+PLANTED = {'ssb_frequency_offset': -48 * SCS}
+
+
+@functools.lru_cache
+def ssb_symbols(capture) -> tuple:
+    """return a (start index, IQ samples) pair for the PSS and one for the SSS."""
+    args = (capture.sample_rate, SCS, capture.ssb_frequency_offset)
+    nfft = round(capture.sample_rate / SCS)
+    symbols = []
+    # the cyclic prefix of the first OFDM symbol in a 30 kHz slot is 16 samples
+    # longer than the other prefixes, at an FFT size of 1024 (3GPP TS 38.211 §5.3.1)
+    for i, build in enumerate((sw.comms_5gnr.pss_5g_nr, sw.comms_5gnr.sss_5g_nr)):
+        symbol = build(*args)[0].copy()
+        cp = symbol.size - nfft
+        symbol[:cp] = symbol[-cp:]
+        index = FIRST_SSB_SYMBOL[capture.ssb_case] + 2 * i
+        symbols.append((16 * nfft // 1024 + index * symbol.size, symbol))
+    return tuple(symbols)
+
+
+@functools.lru_cache
+def ssb_record(capture) -> np.ndarray:
+    """return 2 radio frames of IQ samples at the source sample rate."""
+    record = np.zeros(2 * round(FRAME * capture.sample_rate), dtype='complex64')
+    for start, symbol in ssb_symbols(capture):
+        first = PLANTED_DELAY + start
+        record[first : first + symbol.size] = symbol
+    return sw.fourier.resample(record, round(2 * FRAME * fs_sdr(capture)))
+
+
+@pytest.fixture
+def planted_ssb(monkeypatch):
+    def get_waveform(self, count, start_index, *, port=0, xp=np, dtype='complex64'):
+        record = ssb_record(self._capture)
+        return record[np.arange(start_index, start_index + count) % record.size]
+
+    source_cls = restricted_cellular_binding().sensor.source_cls
+    monkeypatch.setattr(source_cls, 'get_waveform', get_waveform)
+
+
+def test_pss_sync_is_the_delay_of_the_planted_ssb(planted_ssb):
+    fields = [{**PLANTED, 'ssb_case': case} for case in FIRST_SSB_SYMBOL]
+    delays = [da.item() for da in run_block(PSS_TRIGGER, *fields)]
+    planted = PLANTED_DELAY / NARROW['sample_rate']
+    assert delays == pytest.approx([planted, planted], abs=0.5 / SYNC_RATE)
+
+
+@pytest.mark.parametrize('case', list(TRIGGER_SWEEPS))
+def test_trigger_shifts_the_planted_ssb_to_the_frame_start(planted_ssb, case):
+    source, fields, _ = TRIGGER_SWEEPS[case]
+    analysis = sa.specs.Cellular5GNRAnalysis(**{f: BLOCKS[f] for f in fields})
+    (capture,) = narrow_captures(PLANTED)
+    spec = make_cellular_sweep(captures=(capture,), analysis=analysis, source=source)
+
+    (ds,) = run_in_memory(spec)
+
+    (start, pss), _ = ssb_symbols(capture)
+    correlation = np.abs(np.correlate(ds.iq_waveform.values.ravel()[:4096], pss))
+    half_lag = capture.sample_rate / SYNC_RATE / 2
+    assert abs(correlation.argmax() - start) <= half_lag
+    energy = np.vdot(pss, pss).real
+    assert abs(level_error_dB(correlation.max(), energy)) < COLA_LEVEL_DB
