@@ -78,6 +78,7 @@ consequence. Item 95 is the open Tier A item. A not-planned item has no priority
 | 23 | A second extensions directory with the same module name is never imported | High | C | design |
 | 92 | `design_oafilter` gives a rect window a hop of 0 samples | High | C | design decision |
 | 93 | `design_cola_resampler` rounds the LO offset for the window argument but returns `'hann'` | High | C | small |
+| 97 | The `center_frequency` of a `ZarrIQSource` is not compared with the store | High | C | design decision |
 
 Not planned (see "Not planned: retired with `adjust_captures`"):
 
@@ -153,8 +154,7 @@ and
   the count of labels, not a coordinate name.
 - **Impact.** A sweep with `cellular_5g_sss_correlation` in `analysis:` fails at
   the first capture. No in-tree sweep enables the measurement, and the
-  registry contract test omits the correlators. `cellular_5g_sss_sync` is
-  registered without coordinate factories and is not affected.
+  registry contract test omits the correlators.
 - **Fix.** Decide the coordinate of the template axis: one physical cell ID
   coordinate of 1008 values, or the `cellular_cell_id2` dimension with a second
   dimension for the 336 cell ID groups, which reshapes the output. Design
@@ -298,6 +298,36 @@ layout table draws the marks from the module's `scs_cp_layout` builder
   `window=None` once item 92 lets `oaresample` accept it. Small, once the
   intended default window is decided.
 
+### 97. The `center_frequency` of a `ZarrIQSource` is not compared with the store
+
+`tests/sensor/test_sensor_sources_file.py::test_zarr_radio_context_has_the_center_frequency_of_the_store`
+
+- **Mechanism.** `ZarrIQSource.radio_context` (`sensor/specs/structs.py`) sets
+  the `center_frequency` of the context from the source spec field.
+  `ZarrIQSource.arm` (`sensor/lib/sources/file.py`) reads the `center_frequency`
+  coordinate of the store into `FileAcquisitionInfo`, and the 2 values are not
+  compared. The `center_frequency` of a `CellCapture` bound to the source is
+  replaced in the context and in the capture coordinate, and is read only by
+  `check_ssb_cases`.
+- **Why the test is right.** The coordinate of the store is the frequency of the
+  stored IQ, and the class docstring states that the coordinates of the store
+  are the radio settings of each acquisition. The test sets the source field to
+  twice the store value and asserts that the context and the acquisition info
+  agree.
+- **Impact.** C. The built-in `zarr_iq` binding has a `FileCapture`, and only
+  the measurements registered with `CellularContext` read
+  `radio.center_frequency`, so no in-tree sweep reaches the defect. An
+  out-of-tree binding of `ZarrIQSource` with a `CellCapture` reaches it, and
+  `bind_sensor` accepts that schema. With a store at 1 GHz and a source field of
+  3.5 GHz, `cellular_5g_pss_correlation` with `ssb_case='c'` returns 8 candidate
+  SSBs, while the `center_frequency` coordinate of the dataset is 1 GHz, where
+  case C has 4. With `'auto'` at 30 kHz the source field selects case B or C.
+- **Fix.** Design decision: compare the source field with the store coordinate
+  when the source arms and raise on a difference, or remove the source field and
+  build the context after the store is read. A fix that raises turns the test
+  into a `pytest.raises`. The same decision covers the `center_frequency` of a
+  `CellCapture` on a file source.
+
 ## Not planned: retired with `adjust_captures`
 
 `adjust_captures` and its remaps are to be deprecated and removed in favor of a
@@ -373,6 +403,14 @@ and `[tuple_key]`
   detection. Moderate.
 
 ## Observations without an xfail
+
+- **`cyclic_sample_lag` does not read `generation`.** The coordinate factory
+  (`analysis/measurements/cellular.py`) builds its frame model with the `'4G'`
+  default, while the validator and the body pass `spec.generation`. The lag
+  count is the FFT size plus the normal cyclic prefix, which is `9 * nfft / 128`
+  under both generations wherever the `'5G'` model is defined. The coordinate
+  agreed with the data in 267 runs through `as_xarray=True` over 7 sample rates,
+  both generations, and 11 `subcarrier_spacings` values. Nothing pinned.
 
 - **`read_iq`'s silent `break` is unreachable today.** `controller.py:501-504`
   drops the tail of the buffer if `received + request > buffer_count`. With the
