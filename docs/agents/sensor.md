@@ -240,6 +240,9 @@ The action does 2 things:
 2. **Checks.** `check_sample_rates` requires the `sample_rate` of each expanded
    capture to be at least `striqt.waveform.comms_5gnr.nr_sample_rate` for the
    `analysis_bandwidth` of that capture, and the error names that rate.
+   `check_frame_slots` requires a `frame_slots` of 1 character or of one character
+   per slot of the 10 ms radio frame at `subcarrier_spacing`, and `special_symbols`
+   where `frame_slots` has an `s` slot. Each error is located at the capture field.
    `check_signal_trigger` requires the analysis to enable the measurement of a string
    `signal_trigger`.
 
