@@ -3,11 +3,13 @@
 from __future__ import annotations as __
 
 import dataclasses
+import json
 from collections import ChainMap, defaultdict
 from collections.abc import Hashable, Mapping
 from typing import Annotated, Any, Literal, Optional, Union, cast
 
-import msgspec
+from pydantic import Field, model_validator
+from typing_extensions import Self
 
 import striqt.analysis as sa
 from striqt.analysis.specs.helpers import Meta, SpecValidationError, frozendict
@@ -18,7 +20,17 @@ from ..typing import SA, SC, SP, SS
 # %% spec types
 
 
-class CaptureRemap(specs.SpecBase, frozen=True, kw_only=True):
+class _Unset:
+    """the type of the `UNSET` sentinel"""
+
+    def __repr__(self) -> str:
+        return 'UNSET'
+
+
+UNSET: Any = _Unset()
+
+
+class CaptureRemap(specs.SpecBase):
     """a lookup from the value of other capture fields to the value of one capture field.
 
     The lookup maps each value of the capture fields named by the key to the value of
@@ -27,22 +39,21 @@ class CaptureRemap(specs.SpecBase, frozen=True, kw_only=True):
     """
 
     key: Union[str, tuple[str, ...]]
-    lookup: dict[Union[tuple[Any, ...], Any], Any]
+    lookup: frozendict[Union[tuple[Any, ...], Any], Any]
     required: bool = True
-    default: Any = msgspec.UNSET
+    default: Any = UNSET
 
-    def __post_init__(self):
-        super().__post_init__()
+    @model_validator(mode='after')
+    def _validate_capture_remap(self) -> Self:
         if not isinstance(self.key, tuple) or len(self.key) == 1:
-            super().__post_init__()
-            return
+            return self
 
         lookup = dict(self.lookup)
         for k in self.lookup:
             if not isinstance(k, tuple):
                 try:
-                    new_key = msgspec.json.decode(k, type=tuple)
-                except (msgspec.DecodeError, TypeError) as ex:
+                    new_key = tuple(json.loads(k))
+                except (ValueError, TypeError) as ex:
                     raise SpecValidationError(
                         f'Expected a JSON array string as the key for fields '
                         f'{self.key!r}, got `{k!r}`',
@@ -50,13 +61,20 @@ class CaptureRemap(specs.SpecBase, frozen=True, kw_only=True):
                     ) from ex
                 lookup[new_key] = lookup.pop(k)
         lookup = sa.specs.helpers.freeze(lookup)
-        msgspec.structs.force_setattr(self, 'lookup', lookup)
-        super().__post_init__()
+        self.__dict__['lookup'] = lookup
+        return self
+
+    def to_dict(self, unfreeze: bool = False, allow_tuple_keys: bool = True) -> dict:
+        """return the field values as builtins, without `default` when `default` is `UNSET`."""
+        map = super().to_dict(unfreeze, allow_tuple_keys)
+        if self.default is UNSET:
+            del map['default']
+        return map
 
 
 _CaptureMapScalarType = Union[float, int, str, bool, None]
-_AdjustSourceCapturesMap = dict[str, Union[CaptureRemap, _CaptureMapScalarType]]
-AdjustCapturesType = dict[
+_AdjustSourceCapturesMap = frozendict[str, Union[CaptureRemap, _CaptureMapScalarType]]
+AdjustCapturesType = frozendict[
     Union[specs.types.SourceID, Literal['defaults']], _AdjustSourceCapturesMap
 ]
 
@@ -88,35 +106,35 @@ class RemapAdjuster:
         return _get_source_capture_adjustments(self.adjust, source_id)
 
 
-class LegacySweep(specs.Sweep[SS, SP, SC, SA], frozen=True, kw_only=True):
+class LegacySweep(specs.Sweep[SS, SP, SC, SA]):
     """a `Sweep` with `adjust_captures` applied to each expanded capture.
 
     A field named in both a loop of `loops` and `adjust_captures` is set to the loop
     value.
     """
 
-    adjust_captures: AdjustCaptures = msgspec.field(default_factory=dict)
+    adjust_captures: AdjustCaptures = Field(default_factory=frozendict)
 
-    def __post_init__(self) -> None:
-        fixed = _convert_label_lookup_keys(self)
-        msgspec.structs.force_setattr(self, 'adjust_captures', fixed)
-        super().__post_init__()
+    def model_post_init(self, context: Any, /) -> None:
+        # `model_post_init` runs before the ``mode='after'`` validators of the base
+        # class, so those validators expand the captures with the converted lookup keys
+        super().model_post_init(context)
+        self.__dict__['adjust_captures'] = _convert_label_lookup_keys(self)
 
     def capture_adjuster(self) -> Optional[specs.sequencing.CaptureAdjuster]:
         return _remap_adjuster(self.adjust_captures)
 
 
-class LegacyManualYFactorCalibration(
-    specs.ManualYFactorCalibration[SS, SP, SC, SA], frozen=True, kw_only=True
-):
+class LegacyManualYFactorCalibration(specs.ManualYFactorCalibration[SS, SP, SC, SA]):
     """a `ManualYFactorCalibration` with `adjust_captures` applied to each capture."""
 
-    adjust_captures: AdjustCaptures = msgspec.field(default_factory=dict)
+    adjust_captures: AdjustCaptures = Field(default_factory=frozendict)
 
-    def __post_init__(self) -> None:
-        fixed = _convert_label_lookup_keys(self)
-        msgspec.structs.force_setattr(self, 'adjust_captures', fixed)
-        super().__post_init__()
+    def model_post_init(self, context: Any, /) -> None:
+        # `model_post_init` runs before the ``mode='after'`` validators of the base
+        # class, so those validators expand the captures with the converted lookup keys
+        super().model_post_init(context)
+        self.__dict__['adjust_captures'] = _convert_label_lookup_keys(self)
 
     def capture_adjuster(self) -> Optional[specs.sequencing.CaptureAdjuster]:
         return _remap_adjuster(self.adjust_captures)
@@ -214,20 +232,20 @@ def adjust_captures(
             try:
                 return lookup_spec.lookup[k]
             except KeyError:
-                if lookup_spec.default != msgspec.UNSET:
+                if lookup_spec.default != UNSET:
                     return lookup_spec.default
 
                 if isinstance(field_default, CaptureRemap):
                     default = field_default.default
                     required = field_default.required
                 else:
-                    default = msgspec.UNSET
+                    default = UNSET
                     required = False
 
-                if default != msgspec.UNSET:
+                if default != UNSET:
                     return default
                 elif not lookup_spec.required or required:
-                    return msgspec.UNSET
+                    return UNSET
                 else:
                     raise SpecValidationError(
                         f'Object missing a lookup entry for key `{k!r}`',
@@ -241,8 +259,8 @@ def adjust_captures(
 
         if isinstance(key, tuple) and len(key) > 1:
             values = tuple(lookup_one(k) for k in key)
-            if any(v == msgspec.UNSET for v in values):
-                return msgspec.UNSET
+            if any(v == UNSET for v in values):
+                return UNSET
             return values
         return lookup_one(key[0] if isinstance(key, tuple) else key)
 
@@ -255,7 +273,7 @@ def adjust_captures(
 
         key = get_key(lookup_spec.key, field)
         v = do_lookup(lookup_spec, key, field_default=default_fields.get(field, None))
-        if v != msgspec.UNSET:
+        if v != UNSET:
             ret[field] = v
 
     return ret
@@ -344,7 +362,7 @@ def _convert_label_lookup_keys(
         result[source_id] = {}
         lookup_types = dict(field_types)
         for field, v in lookup_map.items():
-            if field == 'port' or field in specs.Capture.__struct_fields__:
+            if field == 'port' or field in sa.specs.helpers.field_names(specs.Capture):
                 raise SpecValidationError(
                     f'Object contains reserved capture field `{field}`', at_source
                 )
@@ -371,9 +389,9 @@ def _convert_label_lookup_keys(
             lookup = {}
             try:
                 for k, value in v.lookup.items():
-                    lookup_key = msgspec.convert(k, key_type, strict=False)
+                    lookup_key = sa.specs.helpers.convert(k, key_type)
                     lookup[lookup_key] = value
-            except msgspec.ValidationError as ex:
+            except SpecValidationError as ex:
                 keys = specs.captures.ensure_tuple(v.key)
                 names = ', '.join(f'`{k}`' for k in keys)
                 plural = 'fields' if len(keys) > 1 else 'field'
@@ -388,9 +406,8 @@ def _convert_label_lookup_keys(
             )
             lookup_types[field] = str
 
-    depth = sa.specs.helpers.inspect_freeze_depths(type(sweep))['adjust_captures']
-    fixed = msgspec.convert(result, AdjustCapturesType, strict=False)
-    return sa.specs.helpers.freeze(fixed, depth)  # ty: ignore[invalid-explicit-return]
+    fixed = sa.specs.helpers.convert(result, AdjustCapturesType)
+    return sa.specs.helpers.freeze(fixed)
 
 
 @sa.util.lru_cache()

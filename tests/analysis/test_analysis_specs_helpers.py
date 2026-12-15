@@ -5,6 +5,7 @@ from __future__ import annotations
 
 import fractions
 import pickle
+import re
 from typing import (
     Annotated,
     Any,
@@ -16,7 +17,7 @@ from typing import (
     get_origin,
 )
 
-import msgspec
+import numpy as np
 import pytest
 from analysis_strategies import (
     frozendict_dicts,
@@ -27,7 +28,8 @@ from analysis_strategies import (
     scalars,
 )
 from hypothesis import given, settings, strategies as st
-from msgspec import inspect as mi
+from pydantic import Field, model_validator
+from typing_extensions import Self
 
 import striqt.analysis as sa
 import striqt.sensor as ss
@@ -35,7 +37,6 @@ import striqt.waveform as sw
 from striqt.analysis.specs.helpers import (
     Meta,
     SpecValidationError,
-    compose,
     convert_dict,
     convert_spec,
     convert_spec_cached,
@@ -44,7 +45,6 @@ from striqt.analysis.specs.helpers import (
     frozendict,
     get_capture_type_attrs,
     infer_coord_info,
-    inspect_freeze_depths,
     is_union_origin,
     json_schema,
     lru_cache_on_converted,
@@ -179,46 +179,6 @@ class TestUnfreeze:
         assert has_frozen_below(result) == has_frozen_below(frozen, max(max_depth, 1))
 
 
-# %% inspect_freeze_depths
-
-
-class DepthProbe(msgspec.Struct):
-    a: dict[str, list[dict[str, int]]]
-    b: Annotated[list[int], Meta('b')]
-    c: tuple[int, ...]
-    d: set[int]
-    e: Optional[dict[str, Any]]
-    f: tuple[str, float]
-    g: Union[int, list[list[int]]]
-    hh: int
-    i: fractions.Fraction
-
-
-def test_freeze_depths_count_dict_list_and_tuple_nesting():
-    # sets and scalars contribute no depth, and freeze() does not convert sets
-    assert inspect_freeze_depths(DepthProbe) == {
-        'a': 3,
-        'b': 1,
-        'c': 1,
-        'e': 1,
-        'f': 1,
-        'g': 2,
-    }
-
-
-def test_freeze_depths_of_real_specs(synthetic_sweep):
-    assert inspect_freeze_depths(ss.specs.SingleToneCapture) == {
-        'port': 1,
-        'external_lo_frequency': 1,
-    }
-    assert inspect_freeze_depths(legacy.CaptureRemap) == {'key': 1, 'lookup': 1}
-    assert inspect_freeze_depths(type(synthetic_sweep)) == {
-        'captures': 1,
-        'loops': 1,
-        'adjust_captures': 2,
-    }
-
-
 # %% Meta and get_capture_type_attrs
 
 
@@ -226,16 +186,16 @@ def test_freeze_depths_of_real_specs(synthetic_sweep):
 def test_meta_units_key_only_when_given(units):
     meta = Meta('Center frequency', units, gt=0)
     assert meta.description == 'Center frequency'
-    assert meta.gt == 0
+    assert sa.specs.helpers.meta_constraints(meta) == {'gt': 0}
     expected = {'standard_name': 'Center frequency'}
     if units is not None:
         expected['units'] = units
-    assert meta.extra == expected
+    assert sa.specs.helpers.meta_extra(meta) == expected
 
 
 def test_capture_type_attrs():
     attrs = get_capture_type_attrs(ss.specs.SingleToneCapture)
-    assert set(attrs) == set(ss.specs.SingleToneCapture.__struct_fields__)
+    assert set(attrs) == set(sa.specs.helpers.field_names(ss.specs.SingleToneCapture))
     assert attrs['duration'] == {
         'standard_name': 'Duration of the analysis waveform',
         'units': 's',
@@ -338,7 +298,7 @@ def test_is_union_origin(hint, expected):
 # %% field_owners and qualname
 
 
-class OwnerBase(msgspec.Struct):
+class OwnerBase(sa.specs.SpecBase):
     a: int = 0
 
 
@@ -352,7 +312,7 @@ def test_field_owners_of_soapy_capture():
     assert owners['duration'] is sa.specs.structs.Capture
     assert owners['port'] is ss.specs.SensorCapture
     assert owners['gain'] is ss.specs.SoapyCapture
-    assert list(owners) == list(ss.specs.SoapyCapture.__struct_fields__)
+    assert list(owners) == list(sa.specs.helpers.field_names(ss.specs.SoapyCapture))
 
 
 def test_field_owners_keeps_a_redeclared_field_with_its_first_declaring_class():
@@ -371,40 +331,27 @@ def test_qualname():
 # %% json_schema
 
 
-class SchemaProbe(msgspec.Struct):
-    f: fractions.Fraction
-    d: frozendict
-
-
-class SchemaUnknown(msgspec.Struct):
+class SchemaProbe(sa.specs.SpecBase):
+    f: sa.specs.types.Fraction
     z: complex
 
 
-def _properties(schema: dict) -> dict:
-    name = schema['$ref'].rsplit('/', 1)[-1]
-    return schema['$defs'][name]['properties']
-
-
 def test_json_schema_custom_types():
-    props = _properties(json_schema(SchemaProbe))
-    assert props['f'] == {'type': ['string', 'number']}
-    assert props['d'] == {'type': 'object'}
-
-
-def test_json_schema_unknown_type_raises():
-    with pytest.raises(TypeError, match='no schema handler'):
-        json_schema(SchemaUnknown)
+    props = json_schema(SchemaProbe)['properties']
+    # pydantic 2.14 writes the JSON schema of a fraction field as an `anyOf` with a
+    # number member before the string member
+    string = props['f'].get('anyOf', [props['f']])[-1]
+    assert (string['type'], string['format']) == ('string', 'fraction')
+    assert props['z']['type'] == 'string'
 
 
 def test_json_schema_of_bound_sweep(synthetic_sweep):
     schema = json_schema(type(synthetic_sweep))
-    name = schema['$ref'].rsplit('/', 1)[-1]
-    sweep_def = schema['$defs'][name]
-    assert sweep_def['properties']['sensor_binding'] == {'enum': [name]}
-    assert 'sensor_binding' in sweep_def['required']
+    name = schema['title']
+    assert schema['properties']['sensor_binding']['const'] == name
 
     # the schema descriptions are the `Meta` standard names of the capture fields
-    capture_ref = sweep_def['properties']['captures']['items']['$ref']
+    capture_ref = schema['properties']['captures']['items']['$ref']
     capture_props = schema['$defs'][capture_ref.rsplit('/', 1)[-1]]['properties']
     capture_attrs = get_capture_type_attrs(ss.specs.SingleToneCapture)
     for name in ('duration', 'port'):
@@ -423,7 +370,7 @@ def test_convert_dict_lax_floats():
 
 @given(x=st.fractions())
 def test_convert_dict_fraction_roundtrip(x):
-    assert convert_dict(str(x), fractions.Fraction) == x
+    assert convert_dict(str(x), sa.specs.types.Fraction) == x
 
 
 @pytest.mark.parametrize(
@@ -437,17 +384,17 @@ def test_convert_dict_fraction_roundtrip(x):
     ids=['1e-3', '1/28000', '13/28', '1/2'],
 )
 def test_convert_dict_fraction_snaps_floats(value, expected):
-    assert convert_dict(value, fractions.Fraction) == expected
+    assert convert_dict(value, sa.specs.types.Fraction) == expected
 
 
 def test_convert_dict_fraction_keeps_strings_and_ints_exact():
     big = fractions.Fraction(1152921504606847, 1152921504606846976)
-    assert convert_dict(str(big), fractions.Fraction) == big
-    assert convert_dict(1, fractions.Fraction) == fractions.Fraction(1)
+    assert convert_dict(str(big), sa.specs.types.Fraction) == big
+    assert convert_dict(1, sa.specs.types.Fraction) == fractions.Fraction(1)
 
 
-class DictField(sa.specs.SpecBase, frozen=True):
-    d: dict[str, Any] = msgspec.field(default_factory=dict)
+class DictField(sa.specs.SpecBase):
+    d: dict[str, Any] = Field(default_factory=dict)
 
 
 def test_spec_dict_fields_are_frozen_below_the_annotated_depth(construct):
@@ -457,6 +404,37 @@ def test_spec_dict_fields_are_frozen_below_the_annotated_depth(construct):
     assert spec.d == {'a': (1, {'b': 2})}
     assert type(spec.d['a'][1]) is frozendict
     hash(spec)
+
+
+class FrozendictField(sa.specs.SpecBase):
+    gains: frozendict[str, float] = Field(default_factory=frozendict)
+    nested: frozendict[str, frozendict[str, Any]] = frozendict()
+
+
+def test_a_frozendict_field_converts_the_values_and_is_frozen(construct):
+    spec = construct(FrozendictField, gains={'a': '1.5'}, nested={'x': {'y': [1]}})
+    assert type(spec.gains) is frozendict
+    assert spec.gains == {'a': 1.5}
+    assert type(spec.nested['x']) is frozendict
+    assert spec.nested['x']['y'] == (1,)
+    assert FrozendictField().gains == frozendict()
+    assert spec.to_dict() == {'gains': {'a': 1.5}, 'nested': {'x': {'y': (1,)}}}
+    assert FrozendictField.from_dict(spec.to_dict()) == spec
+    hash(spec)
+
+
+@pytest.mark.parametrize(
+    ('kws', 'path'),
+    [
+        ({'gains': [1, 2]}, '$.gains'),
+        ({'gains': {'a': 'x'}}, '$.gains.a'),
+        ({'nested': {'x': 3}}, '$.nested.x'),
+    ],
+    ids=['not_a_mapping', 'bad_value', 'bad_nested_mapping'],
+)
+def test_a_frozendict_field_rejects_a_value_at_its_path(construct, kws, path):
+    with pytest.raises(sa.specs.ValidationError, match=re.escape(path)):
+        construct(FrozendictField, **kws)
 
 
 def test_convert_spec_downcasts_to_base_capture():
@@ -490,7 +468,7 @@ def test_to_dict_without_tuple_keys_roundtrips_string_components():
     [(float, 0.0), (bool, False), (int, 0), (str, ''), (dict[str, Any], {})],
 )
 def test_infer_coord_info_builtins(type_, default):
-    attrs, value = infer_coord_info(mi.type_info(type_))
+    attrs, value = infer_coord_info(type_)
     assert attrs == {}
     assert value == default
     assert type(value) is type(default)
@@ -516,13 +494,10 @@ def test_infer_coord_info_literal_returns_a_type_object():
     assert value is str
 
 
-def test_infer_coord_info_custom_types():
-    import pandas as pd
-
-    assert infer_coord_info(mi.type_info(pd.Timestamp))[1] == pd.Timestamp(0)
-    # every custom type is presumed to be a timestamp
-    fraction = mi.type_info(fractions.Fraction)
-    assert infer_coord_info(fraction)[1] == pd.Timestamp(0)
+def test_infer_coord_info_timestamp_is_the_epoch_in_ns():
+    value = infer_coord_info(Optional[ss.specs.types.StartTime])[1]
+    assert value == np.datetime64(0, 'ns')
+    assert value.dtype == np.dtype('datetime64[ns]')
 
 
 def test_infer_coord_info_rejects_ambiguous_union():
@@ -531,8 +506,10 @@ def test_infer_coord_info_rejects_ambiguous_union():
 
 
 def test_infer_coord_info_rejects_unsupported_types():
-    with pytest.raises(TypeError, match='unsupported msgspec field type'):
-        infer_coord_info(mi.type_info(list[int]))
+    with pytest.raises(TypeError, match='unsupported field type'):
+        infer_coord_info(list[int])
+    with pytest.raises(TypeError, match='unsupported field type'):
+        infer_coord_info(fractions.Fraction)
 
 
 # %% convert_spec_cached
@@ -560,7 +537,7 @@ def test_convert_spec_cached_drops_sensor_only_fields():
     projected = convert_spec_cached(sa.specs.Capture, capture)
 
     assert type(projected) is sa.specs.Capture
-    assert set(msgspec.structs.asdict(projected)) == {
+    assert set(projected.to_dict()) == {
         'duration',
         'sample_rate',
         'analysis_bandwidth',
@@ -796,7 +773,7 @@ def test_validation_path_prepends_to_a_spec_validation_error():
     [
         (ValueError, r'\$\.x: too large'),
         (TypeError, r'\$\.x'),
-        (msgspec.ValidationError, r'\$\.x'),
+        (sa.specs.ValidationError, r'\$\.x'),
     ],
     ids=['ValueError', 'TypeError', 'ValidationError'],
 )
@@ -810,22 +787,24 @@ def test_validation_path_passes_through_other_exceptions():
         raise KeyError('nope')
 
 
-class _RaisingSpec(sa.specs.SpecBase, frozen=True, kw_only=True):
+class _RaisingSpec(sa.specs.SpecBase):
     nfft: int = 8
 
-    def __post_init__(self):
-        super().__post_init__()
+    @model_validator(mode='after')
+    def _validate_raising_spec(self) -> Self:
         if self.nfft != 8:
             raise SpecValidationError('nfft must be 8', ('.nfft',))
+        return self
 
 
-class _RaisingLocatedSpec(sa.specs.SpecBase, frozen=True, kw_only=True):
+class _RaisingLocatedSpec(sa.specs.SpecBase):
     nfft: int = 8
 
-    def __post_init__(self):
-        super().__post_init__()
+    @model_validator(mode='after')
+    def _validate_raising_located_spec(self) -> Self:
         if self.nfft != 8:
             raise SpecValidationError('nfft must be 8', ('.nfft',), ('.captures[3]',))
+        return self
 
 
 @pytest.mark.parametrize(
@@ -837,7 +816,7 @@ class _RaisingLocatedSpec(sa.specs.SpecBase, frozen=True, kw_only=True):
             '$.nfft: nfft must be 8',
         ),
         (
-            lambda: msgspec.json.decode(b'{"nfft": 9}', type=_RaisingSpec),
+            lambda: sa.specs.helpers.convert({'nfft': 9}, _RaisingSpec),
             (),
             '$.nfft: nfft must be 8',
         ),
@@ -847,19 +826,18 @@ class _RaisingLocatedSpec(sa.specs.SpecBase, frozen=True, kw_only=True):
             '$.nfft: nfft must be 8 - at $.captures[3]',
         ),
         (
-            lambda: msgspec.json.decode(b'{"nfft": 9}', type=_RaisingLocatedSpec),
+            lambda: sa.specs.helpers.convert({'nfft': 9}, _RaisingLocatedSpec),
             ('.captures[3]',),
             '$.nfft: nfft must be 8 - at $.captures[3]',
         ),
     ],
-    ids=['convert', 'json_decode', 'convert_located', 'json_decode_located'],
+    ids=['from_dict', 'convert', 'from_dict_located', 'convert_located'],
 )
-def test_spec_validation_error_survives_msgspec_decoding(
+def test_spec_validation_error_survives_pydantic_validation(
     decode, expected_locations, expected_str
 ):
-    """msgspec re-raises a plain `ValueError` from `__post_init__` as a
-    `msgspec.ValidationError`, but a `ValidationError` subclass propagates unchanged.
-    The path assembled in `__post_init__` is preserved."""
+    """pydantic wraps a `SpecValidationError` raised by a validator in its own error.
+    `from_pydantic` restores the path and the locations assembled by the validator."""
     with pytest.raises(SpecValidationError) as excinfo:
         decode()
 
@@ -868,123 +846,47 @@ def test_spec_validation_error_survives_msgspec_decoding(
     assert str(excinfo.value) == expected_str
 
 
-# %% compose
+# %% spec classes with 2 bases that declare fields
 
 
-class _Grid(msgspec.Struct, frozen=True, kw_only=True, forbid_unknown_fields=True):
+class _Grid(sa.specs.SpecBase):
     frequency_resolution: float
-    window_fill: float = 1.0
+    fractional_overlap: sa.specs.types.Fraction = fractions.Fraction(0)
 
-    def __post_init__(self) -> None:
+    @model_validator(mode='after')
+    def _check_grid(self) -> Self:
         if self.frequency_resolution <= 0:
             raise ValueError('frequency_resolution must be positive')
+        return self
 
 
-class _Taper(msgspec.Struct, frozen=True, kw_only=True):
-    window: str
-    tags: list[str] = msgspec.field(default_factory=list)
-    trim_stopband: bool = msgspec.field(default=True, name='trim')
+class _Taper(sa.specs.SpecBase):
+    window: str = 'hann'
+    trim: bool = True
 
 
-class _TaperAndAperture(_Taper, frozen=True, kw_only=True):
-    time_aperture: Optional[float] = None
+class _Spectrum(_Taper, _Grid):
+    pass
 
 
-def test_compose_adds_the_mixin_fields_to_a_subclass_of_the_base():
-    cls = compose(_Grid, _Taper)
-
-    assert cls.__mro__[1] is _Grid
-    assert not issubclass(cls, _Taper)
-    assert cls.__module__ == _Grid.__module__
-    assert cls.__struct_fields__ == (
+def test_a_class_with_2_field_bases_has_the_fields_of_both_base_first():
+    assert sa.specs.helpers.field_names(_Spectrum) == (
         'frequency_resolution',
-        'window_fill',
+        'fractional_overlap',
         'window',
-        'tags',
-        'trim_stopband',
+        'trim',
     )
-    expected = {f.name: f for f in msgspec.structs.fields(_Taper)}
-    for field in msgspec.structs.fields(cls)[2:]:
-        ref = expected[field.name]
-        assert (
-            field.type,
-            field.default,
-            field.default_factory,
-            field.encode_name,
-        ) == (
-            ref.type,
-            ref.default,
-            ref.default_factory,
-            ref.encode_name,
-        )
+    spec = _Spectrum(frequency_resolution=2, window='hamming')
+    assert isinstance(spec, _Grid) and isinstance(spec, _Taper)
+    assert _Spectrum.from_dict(spec.to_dict()) == spec
+    assert field_owners(_Spectrum)['window'] is _Taper
 
 
-def test_composed_struct_decodes_validates_and_runs_the_base_post_init():
-    cls = compose(_Grid, _Taper)
-
-    obj = msgspec.json.decode(
-        b'{"frequency_resolution": 2, "window": "hann"}', type=cls
-    )
-    assert obj == cls(frequency_resolution=2.0, window='hann')
-    assert (
-        obj.tags == [] and obj.tags is not cls(frequency_resolution=1, window='x').tags
-    )
-    assert msgspec.json.decode(msgspec.json.encode(obj), type=cls) == obj
-    assert msgspec.to_builtins(obj)['trim'] is True
-
-    with pytest.raises(msgspec.ValidationError, match=r'\$\.window'):
-        msgspec.json.decode(b'{"frequency_resolution": 2, "window": 1}', type=cls)
-    with pytest.raises(msgspec.ValidationError, match='unknown field'):
-        msgspec.json.decode(
-            b'{"frequency_resolution": 2, "window": "hann", "bogus": 1}', type=cls
-        )
-    with pytest.raises(ValueError, match='must be positive'):
-        cls(frequency_resolution=0.0, window='hann')
-    with pytest.raises(TypeError):
-        cls(2.0, 'hann')
-    with pytest.raises(AttributeError):
-        obj.window = 'boxcar'
-
-
-def test_compose_declares_a_field_shared_with_the_base_once():
-    first = compose(_Grid, _Taper)
-    cls = compose(first, _TaperAndAperture)
-
-    assert cls.__struct_fields__ == first.__struct_fields__ + ('time_aperture',)
-
-
-@pytest.mark.parametrize(
-    'fields',
-    [
-        [('window_fill', int, 1)],
-        [('window_fill', float, 0.5)],
-        [('window_fill', float, msgspec.field(default_factory=float))],
-    ],
-    ids=['type', 'default', 'default_factory'],
-)
-def test_compose_rejects_a_field_that_differs_from_the_base(fields):
-    mixin = msgspec.defstruct('Mixin', fields, frozen=True, kw_only=True)
-    with pytest.raises(TypeError, match=r'Mixin\.window_fill differs'):
-        compose(_Grid, mixin)
-
-
-def test_compose_rejects_a_mixin_with_a_method_or_post_init():
-    class WithMethod(msgspec.Struct, frozen=True, kw_only=True):
-        window: str
-
-        def describe(self) -> str:
-            return self.window
-
-    class WithPostInit(msgspec.Struct, frozen=True, kw_only=True):
-        window: str
-
-        def __post_init__(self) -> None:
-            pass
-
-    with pytest.raises(TypeError, match=r"WithMethod defines \['describe'\]"):
-        compose(_Grid, WithMethod)
-    with pytest.raises(TypeError, match=r"WithPostInit defines \['__post_init__'\]"):
-        compose(_Grid, WithPostInit)
+def test_a_class_with_2_field_bases_runs_the_validators_of_each_base(construct):
+    with pytest.raises(sa.specs.ValidationError, match='must be positive'):
+        construct(_Spectrum, frequency_resolution=-1)
+    with pytest.raises(sa.specs.ValidationError, match='bogus'):
+        construct(_Spectrum, frequency_resolution=1, bogus=1)
 
 
 # %% narrow_analysis_group

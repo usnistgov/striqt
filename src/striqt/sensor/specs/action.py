@@ -26,7 +26,7 @@ def validate_action(spec: structs.ActionSpec[Any, Any, Any]) -> None:
     An unbound spec, or a spec type with no runner, is not checked.
 
     Raises:
-        msgspec.ValidationError: if a field of `spec` is rejected when the `Sweep` is
+        ValidationError: if a field of `spec` is rejected when the `Sweep` is
             derived
     """
     if type(spec).sweep_cls is None:
@@ -188,9 +188,9 @@ def _validate_measurement_names(sweep: structs.Sweep) -> None:
     """
     if len(sweep.captures) == 0 and sweep.sensor is None:
         return
-    coord_fields = set(captures.get_capture_type(sweep).__struct_fields__)
+    coord_fields = set(sa.specs.helpers.field_names(captures.get_capture_type(sweep)))
 
-    invalid = set(sweep.analysis.__struct_fields__) & coord_fields
+    invalid = set(sa.specs.helpers.field_names(sweep.analysis)) & coord_fields
     if len(invalid) > 0:
         raise SpecValidationError(
             f'Object contains measurement `{min(invalid)}`, which '

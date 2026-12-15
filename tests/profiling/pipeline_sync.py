@@ -74,7 +74,7 @@ TONE_OFFSET_STEP = 7e6
 
 
 # %% The sweep
-class ToneCellCapture(ss.specs.CellCapture, frozen=True, kw_only=True):
+class ToneCellCapture(ss.specs.CellCapture):
     """a `CellCapture` with the tone fields read by `SingleToneSource`."""
 
     frequency_offset: ss.specs.types.FrequencyOffset = 0

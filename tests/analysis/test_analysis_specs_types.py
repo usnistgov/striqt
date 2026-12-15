@@ -6,7 +6,7 @@ from typing import Optional, Union, get_args
 
 import pytest
 from conftest import construct_both
-from msgspec import Meta
+from pydantic.fields import FieldInfo
 
 import striqt.analysis as sa
 import striqt.sensor as ss
@@ -47,7 +47,7 @@ def test_is_per_port_reads_the_marker_through_annotated_and_optional(hint, expec
 def test_parse_type_and_meta_keeps_the_meta_and_drops_the_marker():
     clean, metas = parse_type_and_meta(T.Gain)
     assert clean == Union[float, tuple[float, ...]]
-    assert all(isinstance(m, Meta) for m in metas)
+    assert all(isinstance(m, FieldInfo) for m in metas)
     assert metas[0].description == 'Gain setting for each channel'
 
 

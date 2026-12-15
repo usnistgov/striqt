@@ -269,7 +269,7 @@ def build_calibration_sweep(
     Raises:
         TypeError: if the class of `spec` is not bound to a sensor
         SpecValidationError: if `calibration_analysis` rejects `spec`, or if the
-            `__post_init__` of the `sweep_cls` rejects the derived sweep
+            `sweep_cls` rejects the derived sweep
     """
     return core.derive_sweep(
         spec,
@@ -418,7 +418,7 @@ class ManualYFactorRunner(Generic[SS, SP, SC, SA, PS, PC]):
 
         Raises:
             TypeError: if the class of `spec` is not bound to a sensor
-            msgspec.ValidationError: if `build_calibration_sweep` rejects `spec`
+            ValidationError: if `build_calibration_sweep` rejects `spec`
         """
         return build_calibration_sweep(self.spec)
 

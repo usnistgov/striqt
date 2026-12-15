@@ -183,7 +183,7 @@ def check_signal_trigger(spec: specs.Cellular5GNRSweep[Any, Any, Any, Any]) -> N
             ('.source', '.signal_trigger'),
         )
     name = sa_register.get_signal_trigger_measurement_name(trigger)
-    if name not in sa.specs.Cellular5GNRAnalysis.__struct_fields__:
+    if name not in sa.specs.helpers.field_names(sa.specs.Cellular5GNRAnalysis):
         raise SpecValidationError(
             f'The cellular analysis has no `{name}` block for the trigger '
             f'{trigger!r}; use the struct form of signal_trigger',

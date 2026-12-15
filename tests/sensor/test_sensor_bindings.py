@@ -3,10 +3,10 @@
 from __future__ import annotations
 
 import dataclasses
+import typing
 from pathlib import Path
 from typing import Optional
 
-import msgspec
 import numpy as np
 import pytest
 from conftest import SWEEP_DIR, construct_both, raises_on_both_paths
@@ -53,11 +53,13 @@ def tone_schema(**kws) -> ss.bindings.Schema:
 
 
 def test_tagged_union_arms_match_the_registry():
-    info = msgspec.inspect.type_info(ss.lib.bindings.get_tagged_sweep_type())
+    arms = typing.get_args(ss.lib.bindings.get_tagged_sweep_type())
     registry = ss.lib.bindings.registry
-    assert {t.tag for t in info.types} == set(registry)
-    for t in info.types:
-        assert registry[t.tag].sensor.sweep_spec_cls is t.cls
+    tags = {cls: sa.specs.helpers.tag_of(cls) for cls in arms}
+    assert {tag[1] for tag in tags.values()} == set(registry)
+    for cls, (field, tag) in tags.items():
+        assert field == ss.specs.structs.SWEEP_TAG_FIELD
+        assert registry[tag].sensor.sweep_spec_cls is cls
 
 
 def test_yaml_spec_decodes_into_the_tagged_class_of_its_binding(subtests):
@@ -106,7 +108,7 @@ class TestBindSensor:
         sweep_cls = ctrl_cls.sensor.sweep_spec_cls
         assert issubclass(sweep_cls, ss.specs.ManualYFactorCalibration)
         assert sweep_cls.__name__ == 'action_test'
-        assert 'calibration' in sweep_cls.__struct_fields__
+        assert 'calibration' in sa.specs.helpers.field_names(sweep_cls)
 
     def test_a_non_sweep_action_gets_a_companion_sweep_class(self, isolated_bindings):
         """the companion class has the spec types and binding of the action and is
@@ -125,7 +127,7 @@ class TestBindSensor:
         assert companion.controller is ctrl_cls
         assert companion.sweep_cls is companion
         assert 'companion_test.sweep' not in isolated_bindings.registry
-        assert 'mock_source' in companion.__struct_fields__
+        assert 'mock_source' in sa.specs.helpers.field_names(companion)
 
     def test_sweep_spec_cls_still_selects_the_sweep_base(self, isolated_bindings):
         ctrl_cls = ss.bindings.bind_sensor(
@@ -185,36 +187,6 @@ def test_derived_calibration_binding_records_the_extension_module():
 
     assert S.EXT.site_single_tone_calibration.__module__ == S.EXT.__name__
     assert S.EXT.site_single_tone.__module__ == S.EXT.__name__
-
-
-# %% bind_manual_yfactor_calibration
-
-
-def test_bind_manual_yfactor_calibration_is_deprecated(isolated_bindings):
-    with pytest.warns(DeprecationWarning, match='bind_sensor'):
-        derived = ss.lib.bindings.bind_manual_yfactor_calibration(
-            'deprecated_cal_test', TONE
-        )
-    direct = ss.bindings.bind_sensor(
-        'direct_cal_test',
-        TONE.sensor,
-        dataclasses.replace(TONE.schema, action=legacy.LegacyManualYFactorCalibration),
-        register=False,
-        module='some.extension',
-    )
-    assert derived.schema == direct.schema
-    assert derived.schema.action is legacy.LegacyManualYFactorCalibration
-    for ctrl_cls in (derived, direct):
-        action_cls = ctrl_cls.sensor.sweep_spec_cls
-        assert action_cls.__mro__[1] is legacy.LegacyManualYFactorCalibration
-        assert action_cls.sweep_cls.__mro__[1] is legacy.LegacySweep
-    assert (
-        derived.sensor.sweep_spec_cls.__struct_fields__
-        == direct.sensor.sweep_spec_cls.__struct_fields__
-    )
-    assert derived.__module__ == __name__
-    assert direct.__module__ == 'some.extension'
-    assert isolated_bindings.registry['deprecated_cal_test'] is derived
 
 
 # %% cellular bindings and ActionSpec.check_schema
@@ -300,9 +272,7 @@ class TestCheckSchema:
 # %% Schema.analysis and the bound analysis field
 
 
-class SpectrogramOnly(
-    sa.specs.AnalysisGroup, frozen=True, kw_only=True, omit_defaults=True
-):
+class SpectrogramOnly(sa.specs.AnalysisGroup):
     spectrogram: Optional[sa.specs.Spectrogram] = None
 
 
@@ -314,8 +284,8 @@ PSD_ANALYSIS = {
 }
 
 
-def analysis_field(cls) -> msgspec.structs.FieldInfo:
-    return {f.name: f for f in msgspec.structs.fields(cls)}['analysis']
+def analysis_field(cls) -> sa.specs.helpers.SpecField:
+    return {f.name: f for f in sa.specs.helpers.spec_fields(cls)}['analysis']
 
 
 class TestAnalysisSchema:
@@ -333,8 +303,8 @@ class TestAnalysisSchema:
         field = analysis_field(cls)
         assert field.type is QuickAnalyses
         assert field.default_factory is QuickAnalyses
-        default_fields = SweepCls.__struct_fields__
-        assert cls.__struct_fields__ == tuple(
+        default_fields = sa.specs.helpers.field_names(SweepCls)
+        assert sa.specs.helpers.field_names(cls) == tuple(
             name for name in default_fields if name != 'adjust_captures'
         )
         assert cls.__mro__.index(ss.specs.Sweep) == 1
@@ -365,9 +335,7 @@ class TestAnalysisSchema:
         )
 
     def test_bind_sensor_rejects_an_unregistered_spec_type(self):
-        class Unregistered(
-            sa.specs.AnalysisGroup, frozen=True, kw_only=True, omit_defaults=True
-        ):
+        class Unregistered(sa.specs.AnalysisGroup):
             capture: Optional[sa.specs.Capture] = None
 
         with pytest.raises(TypeError, match='Capture is not a registered'):
@@ -379,9 +347,7 @@ class TestAnalysisSchema:
             )
 
     def test_bind_sensor_rejects_a_field_named_unlike_its_measurement(self):
-        class Renamed(
-            sa.specs.AnalysisGroup, frozen=True, kw_only=True, omit_defaults=True
-        ):
+        class Renamed(sa.specs.AnalysisGroup):
             psd: Optional[sa.specs.PowerSpectralDensity] = None
 
         with pytest.raises(
@@ -406,7 +372,7 @@ class TestAnalysisSchema:
 # %% extension measurements
 
 
-class ToyPower(sa.specs.Analysis, frozen=True, kw_only=True):
+class ToyPower(sa.specs.Analysis):
     scale: float = 1.0
 
 
@@ -428,9 +394,7 @@ def test_an_extension_measurement_runs_from_the_analysis_block(
     ) -> np.ndarray:
         return np.full(x.shape[0], scale, dtype='float32')
 
-    class ToyAnalyses(
-        sa.specs.AnalysisGroup, frozen=True, kw_only=True, omit_defaults=True
-    ):
+    class ToyAnalyses(sa.specs.AnalysisGroup):
         toy_power: Optional[ToyPower] = None
         channel_power_time_series: Optional[sa.specs.ChannelPowerTimeSeries] = None
 

@@ -11,8 +11,6 @@ import math
 from collections.abc import Mapping
 from typing import Any, Literal, Union
 
-import msgspec
-
 import striqt.waveform as sw
 from striqt.waveform.lib.units import SIPrefix
 
@@ -56,7 +54,7 @@ def measurand_from_attrs(
     )
 
 
-def measurand_from_field(capture_cls: type[msgspec.Struct], field: str) -> Measurand:
+def measurand_from_field(capture_cls: type, field: str) -> Measurand:
     """return the `Measurand` of the `Meta` metadata of `field` in `capture_cls`.
 
     Raises:

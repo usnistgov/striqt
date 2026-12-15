@@ -2,9 +2,8 @@
 
 from __future__ import annotations
 
+import json
 from typing import Optional
-
-import msgspec
 
 import striqt.analysis as sa
 import striqt.sensor as ss
@@ -21,13 +20,14 @@ def sections(spec_cls: type) -> dict:
     return {s.name: s for s in schema.spec_schema(spec_cls).sections}
 
 
-class SiteCapture(ss.specs.SingleToneCapture, frozen=True, kw_only=True):
+class SiteCapture(ss.specs.SingleToneCapture):
     antenna_model: Optional[PerPort[str]] = None
 
 
-class FieldProbe(msgspec.Struct, frozen=True):
+class FieldProbe(sa.specs.SpecBase):
     average_rbs: sa.specs.types.CellularAverageRBs = False
     window: sa.specs.types.WindowType = 'hamming'
+    offsets: sa.specs.frozendict[str, float] = sa.specs.frozendict()
 
 
 # %% struct_schema
@@ -102,7 +102,7 @@ def test_struct_schema_of_a_tagged_loop():
     assert [f.name for f in s.fields] == ['field', 'start', 'stop', 'step']
 
 
-class _GuardBands(ss.specs.SpecBase, frozen=True, kw_only=True):
+class _GuardBands(ss.specs.SpecBase):
     guard_bandwidths: tuple[float, float] = (0.0, 0.0)
 
 
@@ -152,12 +152,19 @@ def test_struct_schema_of_a_window_union_is_opaque():
     assert f.read_only
 
 
+def test_struct_schema_of_a_frozendict_field():
+    f = by_name(schema.struct_schema(FieldProbe).fields)['offsets']
+    assert f.kind == 'dict'
+    assert f.item.kind == 'number'
+    assert f.default == {}
+
+
 # %% spec_schema
 
 
 def test_sweep_sections():
     secs = sections(ss.specs.Sweep)
-    assert list(secs) == list(ss.specs.Sweep.__struct_fields__)
+    assert list(secs) == list(sa.specs.helpers.field_names(ss.specs.Sweep))
 
     assert secs['captures'].kind == 'struct_list'
     assert secs['captures'].schema.cls == qualname(ss.specs.SensorCapture)
@@ -176,7 +183,7 @@ def test_sweep_sections():
     assert analysis.kind == 'optional_struct_dict'
     assert analysis.schema.cls == qualname(sa.specs.BuiltinAnalyses)
     names = [f.name for f in analysis.schema.fields]
-    assert names == list(sa.specs.BuiltinAnalyses.__struct_fields__)
+    assert names == list(sa.specs.helpers.field_names(sa.specs.BuiltinAnalyses))
     for f in analysis.schema.fields:
         assert f.kind == 'struct'
         assert f.optional
@@ -212,7 +219,7 @@ def test_bound_calibration_sections():
     assert secs['captures'].schema.cls == qualname(
         ss.specs.captures.get_capture_type(spec_cls)
     )
-    assert secs['analysis'].kind == 'opaque'
+    assert 'analysis' not in secs
     assert secs['mock_source'].kind == 'opaque'
 
 
@@ -235,6 +242,8 @@ def test_bound_cellular_sections():
 
 def test_schema_json_round_trips():
     j = schema.schema_json(ss.specs.Sweep)
-    assert msgspec.json.decode(msgspec.json.encode(j)) == j
+    assert json.loads(json.dumps(j)) == j
     assert j['action_cls'] == qualname(ss.specs.Sweep)
-    assert [s['name'] for s in j['sections']] == list(ss.specs.Sweep.__struct_fields__)
+    assert [s['name'] for s in j['sections']] == list(
+        sa.specs.helpers.field_names(ss.specs.Sweep)
+    )

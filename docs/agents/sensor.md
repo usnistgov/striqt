@@ -17,7 +17,7 @@ Each binding gets one tagged subclass of the action spec type. The type is
 (`sensor/lib/actions/legacy.py`) when `Schema.action` is None and
 `Sensor.sweep_spec_cls` is `specs.ActionSpec`. None and `specs.ActionSpec` are the
 defaults of those 2 fields.
-One `msgspec.defstruct` call builds that subclass and re-annotates
+One `pydantic.create_model` call builds that subclass and re-annotates
 `source`, `peripherals`, `captures` (when the action declares that field), and
 `analysis` (when the action is a `Sweep`) with the types of the schema. The tagged
 classes of registered bindings are unioned into the type returned by
@@ -49,8 +49,7 @@ Action specs form a data-only chain in `specs/structs.py`:
 - `Sweep`, a subclass of `CapturePlan`: adds `plot_hint`, `analysis`, and `options`,
   and narrows `sink` to `ZarrSink`, which adds the zarr store fields. `validate_sweep`
   checks a `Sweep`.
-- `ManualYFactorCalibration`, a subclass of `CapturePlan`: adds `calibration`. The
-  `analysis` field is deprecated and ignored.
+- `ManualYFactorCalibration`, a subclass of `CapturePlan`: adds `calibration`.
 
 `specs/sequencing.py` expands the `loops` of a `CapturePlan` over its `captures`
 through 3 public functions and the private `_expand_plan`:
@@ -143,8 +142,8 @@ exposes:
 - `sweep`, a read-only property: the `Sweep` that `open_resources` opens the hardware
   for. Reading the property runs the derivation (`build_calibration_sweep`,
   `build_cellular_sweep`, both `lru_cache`d on the spec) and raises when the spec
-  cannot be converted. A bound spec reads `sweep` at the end of `__post_init__`
-  through `specs.action.validate_action`, so a bound spec that constructs is one that
+  cannot be converted. A validator of a bound spec reads `sweep` through
+  `specs.action.validate_action`, so a bound spec that constructs is one that
   the runner can run. `SweepRunner.sweep` is the spec itself.
 - `open_sink(format_path)`: returns the sink that `open_resources` enters. A
   `sink.path` of None writes nothing.
@@ -199,12 +198,7 @@ are in `lib/compute/cal_lookups.py`. There is no calibration peripheral, derived
 class, or toggle loop.
 
 `bind_sensor(name, ctrl_cls.sensor, dataclasses.replace(ctrl_cls.schema, action=ManualYFactorCalibration))`
-binds the sensor of `ctrl_cls` for a Y-factor calibration.
-`bind_manual_yfactor_calibration` calls `bind_sensor` with the schema of `ctrl_cls`,
-with `action` replaced by `LegacyManualYFactorCalibration`, and emits a
-`DeprecationWarning`.
-`lib/bindings.py` defines `bind_manual_yfactor_calibration`, and
-`striqt.sensor.calibration` re-exports `bind_manual_yfactor_calibration`. In
+binds the sensor of `ctrl_cls` for a Y-factor calibration. In
 `sensor/bindings.py`, the schema of the binding under each built-in `*_calibration` key
 has `action` set to `LegacyManualYFactorCalibration`.
 
@@ -232,10 +226,9 @@ loop point. `specs.paths.get_path_fields` calls `path_fields` on the same
 The `captures` of a `Cellular5GNRSweep` have the 6 channel fields of
 `CellChannelFields` (`specs/structs.py`): `ssb_frequency_offset`, `ssb_case`,
 `guard_bandwidth_lower`, `guard_bandwidth_upper`, `frame_slots`, and
-`special_symbols`. 2 capture types have the fields, each composed with
-`helpers.compose`: `CellCapture`, a `SoapyCapture`, and `CellFileCapture`, a
-`FileCapture` with no `center_frequency` or `gain`. `check_schema` requires a
-subclass of a type in `CELL_CAPTURE_TYPES`. The channel bandwidth is the
+`special_symbols`. 2 capture types subclass `CellChannelFields`: `CellCapture`, a
+`SoapyCapture`, and `CellFileCapture`, a `FileCapture` with no `center_frequency` or
+`gain`. `check_schema` requires a subclass of `CellChannelFields`. The channel bandwidth is the
 `analysis_bandwidth` of the capture, and `sample_rate` is written in the spec. Each
 channel field is stored as a capture coordinate.
 The action spec has `subcarrier_spacing` (30 kHz only). The `analysis` is a
@@ -279,8 +272,8 @@ construction. The channel fields reach the measurements, and the signal trigger,
 through the `sa.specs.CellularContext` of each capture (see "Sweep execution" for the
 source side, and "Registry features in a measurement module" in `architecture.md` for
 the measurements that take the context). Under `options.reuse_iq`,
-`sources/buffers.py:is_reusable` ignores the 6 channel fields when the type of both
-captures is in `CELL_CAPTURE_TYPES`, so captures that differ only in channel fields
+`sources/buffers.py:is_reusable` ignores the 6 channel fields when both captures
+are a `CellChannelFields`, so captures that differ only in channel fields
 share one acquisition. The action does not take an `adjust_captures` block.
 
 Bind the action with `bind_sensor`, `action=Cellular5GNRSweep`, and a `CellCapture`
@@ -329,7 +322,7 @@ block of a legacy sweep. The context is selected by 2 rules:
 
 - `Source.radio_context`, for every source class: the `sa.specs.CellularContext`
   that `specs.structs.cellular_context` builds from the 6 channel fields of a capture
-  with a type in `CELL_CAPTURE_TYPES`, and otherwise a `sa.specs.RadioContext`. The
+  that is a `CellChannelFields`, and otherwise a `sa.specs.RadioContext`. The
   `center_frequency` is the field of a `SoapyCapture`, and None for another capture
   type. Both contexts have the `trigger_strobe` of the source.
 - `FileSource.radio_context`, for `MATSource`, `TDMSSource`, and `ZarrIQSource`: the
@@ -342,7 +335,7 @@ block of a legacy sweep. The context is selected by 2 rules:
 A source spec for another capture type overrides the method. The context is a
 function of the 2 specs, because sweep validation and the sink allocation run before
 the source is open. A measurement registered with `CellularContext` rejects the
-`RadioContext` of a capture with a type outside `CELL_CAPTURE_TYPES`, so the
+`RadioContext` of a capture that is not a `CellChannelFields`, so the
 construction of a `Sweep` that enables such a measurement on another capture type
 raises `SpecValidationError` at `$.analysis.<name>`.
 
@@ -537,7 +530,7 @@ between 2 captures or from the value written at open. Store metadata is staged i
 at `close` for a `.zarr.zip`, which is written in place, so no store key is written
 twice. `close` writes the partial chunks, trims the arrays to the rows written, and
 consolidates the metadata. A row group written for a re-acquired burst segment stays in
-the store (see `on_gap` above). `ZarrSink.batched_write_count` is deprecated and ignored.
+the store (see `on_gap` above).
 `Zipper` remains for the `zip-zarr` CLI.
 
 ### Timestamps and the trigger strobe

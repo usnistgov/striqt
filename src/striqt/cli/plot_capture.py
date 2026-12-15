@@ -67,8 +67,6 @@ def run(
 ):
     import multiprocessing
 
-    import msgspec
-
     from striqt import figures as sf
 
     if yaml_path is None:
@@ -82,8 +80,10 @@ def run(
             )
         opts = sf.specs.PlotOptions.from_dict(plot_hint)
     else:
-        yaml_text = Path(yaml_path).read_bytes()
-        opts = msgspec.yaml.decode(yaml_text, type=sf.specs.PlotOptions, strict=False)
+        import yaml
+
+        tree = yaml.safe_load(Path(yaml_path).read_bytes())
+        opts = sf.specs.PlotOptions.from_dict(tree)
 
     import os
     from concurrent import futures

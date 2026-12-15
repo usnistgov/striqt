@@ -1,29 +1,27 @@
-"""spec structs for sensor actions, action blocks, sources, peripherals, and captures.
+"""spec classes for sensor actions, action blocks, sources, peripherals, and captures.
 
-msgspec resolves the field annotations at runtime. Field types are written as
-`Union`/`Optional`, with every referenced name bound in this module.
+pydantic resolves the field annotations when each class is created.
 """
 
 from __future__ import annotations as __
 
 import math
-import warnings
 from typing import (
     TYPE_CHECKING,
+    Annotated,
     Any,
     ClassVar,
     Generic,
+    Literal,
     Optional,
     Union,
     cast,
 )
 
-import msgspec
+from pydantic import BeforeValidator, Field, model_validator
+from typing_extensions import Self
 
 import striqt.analysis as sa
-
-# pd must be bound here for msgspec to resolve the 'pd.Timestamp' types in `types`
-from striqt.analysis.lib.util import pd  # noqa: F401
 
 # re-exported through striqt.sensor.specs as the annotation of any analysis bundle
 from striqt.analysis.specs import (
@@ -35,8 +33,9 @@ from striqt.analysis.specs import (
     CellularContext,
     RadioContext,
     SpecBase,
+    frozendict,
 )
-from striqt.analysis.specs.helpers import SpecValidationError, compose
+from striqt.analysis.specs.helpers import SpecValidationError
 
 from ..lib.typing import SA, SC, SP, SS, TypeVar, hint_signature
 from . import types
@@ -46,7 +45,6 @@ if TYPE_CHECKING:
 
     _T = TypeVar('_T')
     _TS = TypeVar('_TS')
-    from typing_extensions import Self as _Self
 
     from ..lib.typing import ClassDecorator
 
@@ -54,7 +52,7 @@ if TYPE_CHECKING:
 # %% Capture specs
 
 
-class SensorCapture(Capture, frozen=True, kw_only=True):
+class SensorCapture(Capture):
     """Capture specification for a generic waveform with resampling support.
 
     Construction rejects a `port` tuple with a repeated index, a tuple in a `PerPort`
@@ -70,28 +68,29 @@ class SensorCapture(Capture, frozen=True, kw_only=True):
     external_lo_frequency: types.LOFrequency = None
     burst: types.BurstCount = 1
 
-    def __post_init__(self):
+    @model_validator(mode='after')
+    def _validate_sensor_capture(self) -> Self:
         from . import captures
 
-        super().__post_init__()
         captures.validate_ports(self)
+        return self
 
 
-class SoapyCapture(SensorCapture, frozen=True, kw_only=True):
+class SoapyCapture(SensorCapture):
     """the capture of a SoapySDR source: a `SensorCapture` with a tuned frequency and gain."""
 
     center_frequency: types.CenterFrequency
     gain: types.Gain
 
 
-class SingleToneCapture(SensorCapture, frozen=True, kw_only=True):
+class SingleToneCapture(SensorCapture):
     """a capture from a `FunctionSource` that generates one unit-amplitude tone."""
 
     frequency_offset: types.FrequencyOffset = 0
     snr: Optional[types.SNR] = None
 
 
-class DiracDeltaCapture(SensorCapture, frozen=True, kw_only=True):
+class DiracDeltaCapture(SensorCapture):
     """the capture of a `FunctionSource` that generates one impulse in a field of zeros.
 
     The impulse is at the sample nearest the time offset from the start of the
@@ -102,7 +101,7 @@ class DiracDeltaCapture(SensorCapture, frozen=True, kw_only=True):
     power: types.Power = 0
 
 
-class SawtoothCapture(SensorCapture, kw_only=True, frozen=True, dict=True):
+class SawtoothCapture(SensorCapture):
     """the capture of a `FunctionSource` that generates a real sawtooth ramp.
 
     Each ramp rises from 0 toward the peak amplitude over one period, and the ramps
@@ -113,7 +112,7 @@ class SawtoothCapture(SensorCapture, kw_only=True, frozen=True, dict=True):
     power: types.Power = 0
 
 
-class NoiseCapture(SensorCapture, kw_only=True, frozen=True, dict=True):
+class NoiseCapture(SensorCapture):
     """the capture of a `FunctionSource` that generates circular white Gaussian noise.
 
     The noise is drawn independently on each port, with a total power (mW) equal to
@@ -123,16 +122,17 @@ class NoiseCapture(SensorCapture, kw_only=True, frozen=True, dict=True):
     noise_psd: types.PSD = 1e-17
 
 
-class FileCapture(SensorCapture, frozen=True, kw_only=True):
+class FileCapture(SensorCapture):
     """Capture specification read from a file, with support for None sentinels"""
 
-    def __post_init__(self):
-        super().__post_init__()
+    @model_validator(mode='after')
+    def _validate_file_capture(self) -> Self:
         if self.backend_sample_rate is not None:
             raise TypeError('backend_sample_rate is fixed by the file source')
+        return self
 
 
-class CellChannelFields(SpecBase, frozen=True, kw_only=True):
+class CellChannelFields(SpecBase):
     """the fields of a capture that describe one 5G NR channel."""
 
     ssb_frequency_offset: types.CellSSBFrequencyOffset = 0
@@ -143,38 +143,18 @@ class CellChannelFields(SpecBase, frozen=True, kw_only=True):
     special_symbols: types.CellularSpecialSymbols = None
 
 
-# msgspec rejects 2 bases that both declare fields, so each `_*Fields` class is
-# composed at run time, and the class statement is read only by the type checker
-if TYPE_CHECKING:
-
-    class _CellCaptureFields(
-        SoapyCapture, CellChannelFields, frozen=True, kw_only=True
-    ): ...
-
-    class _CellFileCaptureFields(
-        FileCapture, CellChannelFields, frozen=True, kw_only=True
-    ): ...
-
-else:
-    _CellCaptureFields = compose(SoapyCapture, CellChannelFields)
-    _CellFileCaptureFields = compose(FileCapture, CellChannelFields)
-
-
-class CellCapture(_CellCaptureFields, frozen=True, kw_only=True):
+class CellCapture(CellChannelFields, SoapyCapture):
     """the capture of one 5G NR channel from a SoapySDR source."""
 
 
-class CellFileCapture(_CellFileCaptureFields, frozen=True, kw_only=True):
+class CellFileCapture(CellChannelFields, FileCapture):
     """the capture of one 5G NR channel from a file source."""
-
-
-CELL_CAPTURE_TYPES = (CellCapture, CellFileCapture)
 
 
 # %% Source specs
 
 
-class BurstOptions(SpecBase, frozen=True, kw_only=True):
+class BurstOptions(SpecBase):
     """the `bursts` block of a `Source`: the policy for the segments of a capture burst.
 
     A capture with `burst` above 1 is acquired as that many back-to-back segments
@@ -188,7 +168,7 @@ class BurstOptions(SpecBase, frozen=True, kw_only=True):
     trigger_on: types.TriggerOn = 'first'
 
 
-class SourceTweaks(SpecBase, frozen=True, kw_only=True, forbid_unknown_fields=True):
+class SourceTweaks(SpecBase):
     """the properties of a source that are fixed for a source class.
 
     A source class holds one instance in `tweaks`. The values are not fields of the
@@ -200,7 +180,7 @@ class SourceTweaks(SpecBase, frozen=True, kw_only=True, forbid_unknown_fields=Tr
     dynamic_range_bandwidth: types.DynamicRangeBandwidth = None
 
 
-class SoapyTweaks(SourceTweaks, frozen=True, kw_only=True, forbid_unknown_fields=True):
+class SoapyTweaks(SourceTweaks):
     """the properties of a SoapySDR device that are fixed for a `SoapySource` class."""
 
     rx_enable_delay: types.RxEnableDelay = 0.0
@@ -208,7 +188,7 @@ class SoapyTweaks(SourceTweaks, frozen=True, kw_only=True, forbid_unknown_fields
     share_stream_across_ports: types.ShareStreamAcrossPorts = False
 
 
-class Source(SpecBase, frozen=True, kw_only=True):
+class Source(SpecBase):
     """run-time characteristics of the radio that are left invariant during a sweep"""
 
     tweaks: ClassVar[SourceTweaks] = SourceTweaks()
@@ -221,22 +201,23 @@ class Source(SpecBase, frozen=True, kw_only=True):
     signal_trigger: Union[str, BuiltinTriggers, None] = None
 
     array_backend: types.ArrayBackend = 'numpy'
-    bursts: BurstOptions = msgspec.field(default_factory=BurstOptions)
+    bursts: BurstOptions = Field(default_factory=BurstOptions)
 
-    # unannotated so that a subclass can declare this as a schema field. The source
-    # implementations read the attribute.
-    calibration = None
-    transport_dtype = 'float32'
+    # a subclass may declare `calibration` or `transport_dtype` as a field. On an
+    # instance of a class without the field, `__getattr__` returns None for
+    # `calibration` and `default_transport_dtype` for `transport_dtype`
+    default_transport_dtype: ClassVar[types.TransportDType] = 'float32'
     if TYPE_CHECKING:
-        calibration: str | None
-        transport_dtype: types.TransportDType
+        calibration: str | None = None
+        transport_dtype: types.TransportDType = 'float32'
+    else:
 
-    def __post_init__(self):
-        if isinstance(self.bursts, dict):
-            # the binding call form of Controller passes the fields of to_dict()
-            bursts = msgspec.convert(self.bursts, BurstOptions)
-            msgspec.structs.force_setattr(self, 'bursts', bursts)
-        super().__post_init__()
+        def __getattr__(self, name: str) -> Any:
+            if name == 'calibration':
+                return None
+            if name == 'transport_dtype':
+                return type(self).default_transport_dtype
+            return super().__getattr__(name)
 
     def check_sweep(
         self,
@@ -271,14 +252,14 @@ class Source(SpecBase, frozen=True, kw_only=True):
             capture: an expanded capture of a sweep with this source as `source`
 
         Returns:
-            a `CellularContext` built by `cellular_context` when the type of
-            `capture` is in `CELL_CAPTURE_TYPES`, otherwise a `RadioContext`
+            a `CellularContext` built by `cellular_context` when `capture` is a
+            `CellChannelFields`, otherwise a `RadioContext`
         """
         trigger_strobe = self.trigger_strobe or None
         center_frequency = None
         if isinstance(capture, SoapyCapture):
             center_frequency = capture.center_frequency
-        if isinstance(capture, CELL_CAPTURE_TYPES):
+        if isinstance(capture, CellChannelFields):
             return cellular_context(capture, center_frequency, trigger_strobe)
         return RadioContext(
             center_frequency=center_frequency, trigger_strobe=trigger_strobe
@@ -286,7 +267,9 @@ class Source(SpecBase, frozen=True, kw_only=True):
 
     def __init_subclass__(cls, **kwargs: Any) -> None:
         super().__init_subclass__(**kwargs)
-        misplaced = sorted(set(vars(cls)) & set(type(cls.tweaks).__struct_fields__))
+        misplaced = sorted(
+            set(vars(cls)) & set(sa.specs.helpers.field_names(type(cls.tweaks)))
+        )
         if misplaced:
             raise TypeError(
                 f'{cls.__name__} sets {misplaced} as class attributes; set these '
@@ -294,7 +277,7 @@ class Source(SpecBase, frozen=True, kw_only=True):
             )
 
 
-class SoapySource(Source, frozen=True, kw_only=True):
+class SoapySource(Source):
     """the ``source`` block of a sweep for a SoapySDR device.
 
     Raises:
@@ -315,10 +298,9 @@ class SoapySource(Source, frozen=True, kw_only=True):
     adc_overload_limit: types.ADCOverloadLimit = -1
     if_overload_limit: types.IFOverloadLimit = None
 
-    def __post_init__(self):
+    @model_validator(mode='after')
+    def _validate_soapy_source(self) -> Self:
         from striqt.analysis.lib.register import registry
-
-        super().__post_init__()
 
         if self.transport_dtype not in ('int16', 'float32'):
             raise ValueError("transport_dtype must be 'int16' or 'float32'")
@@ -332,6 +314,7 @@ class SoapySource(Source, frozen=True, kw_only=True):
         elif trigger not in registry.signal_trigger:
             registered = {k for k in registry.signal_trigger if isinstance(k, str)}
             raise ValueError(f'signal_trigger must be one of {registered!r}')
+        return self
 
     def check_sweep(
         self,
@@ -358,7 +341,7 @@ class SoapySource(Source, frozen=True, kw_only=True):
 
 
 def cellular_context(
-    capture: Union[CellCapture, CellFileCapture],
+    capture: CellChannelFields,
     center_frequency: Optional[types.CenterFrequency] = None,
     trigger_strobe: Optional[float] = None,
 ) -> CellularContext:
@@ -383,7 +366,7 @@ def cellular_context(
     )
 
 
-class FunctionSource(Source, kw_only=True, frozen=True):
+class FunctionSource(Source):
     """the ``source`` block of a sweep for a synthetic waveform generator.
 
     The source generates the waveform of each capture at the declared port count, in
@@ -392,10 +375,10 @@ class FunctionSource(Source, kw_only=True, frozen=True):
 
     # make these configurable, to support matching hardware for warmup sweeps
     num_rx_ports: int
-    transport_dtype = 'complex64'
+    default_transport_dtype: ClassVar[types.TransportDType] = 'complex64'
 
 
-class NoSource(Source, frozen=True, kw_only=True):
+class NoSource(Source):
     """the ``source`` block of a sweep that acquires empty buffers.
 
     The number of buffer rows is the declared port count, so the buffers of a warmup
@@ -406,7 +389,7 @@ class NoSource(Source, frozen=True, kw_only=True):
     num_rx_ports: int
 
 
-class FileSource(Source, kw_only=True, frozen=True):
+class FileSource(Source):
     """the ``source`` block of a sweep that reads IQ from a file."""
 
     path: types.WaveformInputPath
@@ -425,7 +408,7 @@ class FileSource(Source, kw_only=True, frozen=True):
         return context.replace(center_frequency=self.center_frequency)
 
 
-class MATSource(FileSource, kw_only=True, frozen=True):
+class MATSource(FileSource):
     """the ``source`` block of a sweep that reads IQ from a MATLAB ``.mat`` file.
 
     The file is opened when the source opens and each capture is read from the
@@ -437,23 +420,23 @@ class MATSource(FileSource, kw_only=True, frozen=True):
     file_format: types.Format = 'auto'
     file_metadata: Union[types.FileMetadata, None] = None
     loop: types.FileLoop = False
-    transport_dtype = 'complex64'
+    default_transport_dtype: ClassVar[types.TransportDType] = 'complex64'
     key: Union[str, None] = None
     power_units: types.PowerUnits = 'a.u.'
 
 
-class TDMSSource(FileSource, frozen=True, kw_only=True):
+class TDMSSource(FileSource):
     """a source of IQ from a TDMS file with int16 I and Q channels.
 
     Full-scale int16 is scaled to the ``reference_level_dBm`` header of the file. The
     squared magnitude of the scaled IQ is in mW.
     """
 
-    transport_dtype = 'complex64'
+    default_transport_dtype: ClassVar[types.TransportDType] = 'complex64'
     power_units: types.PowerUnits = 'mW'
 
 
-class ZarrIQSource(FileSource, frozen=True, kw_only=True):
+class ZarrIQSource(FileSource):
     """the ``source`` block of a sweep that reads IQ from the ``iq_waveform`` variable of a zarr store.
 
     The selection narrows the variable to a 2-D array of ``(port, iq_sample)``, and
@@ -463,8 +446,8 @@ class ZarrIQSource(FileSource, frozen=True, kw_only=True):
     """
 
     center_frequency: types.CenterFrequency
-    select: types.ZarrSelect = msgspec.field(default_factory=dict)
-    transport_dtype = 'complex64'
+    select: types.ZarrSelect = Field(default_factory=frozendict)
+    default_transport_dtype: ClassVar[types.TransportDType] = 'complex64'
 
 
 # %% Sweep metadata - not used in sweep control flow
@@ -488,7 +471,10 @@ def tweak_soapy(**kwargs: Any) -> ClassDecorator:
     def decorate(cls: type[_TS]) -> type[_TS]:
         if not (isinstance(cls, type) and issubclass(cls, SoapySource)):
             raise TypeError('tweak_soapy decorates a subclass of SoapySource')
-        cls.tweaks = msgspec.structs.replace(cls.tweaks, **kwargs)
+        unknown = sorted(set(kwargs) - set(sa.specs.helpers.field_names(SoapyTweaks)))
+        if unknown:
+            raise TypeError(f'{unknown} are not fields of SoapyTweaks')
+        cls.tweaks = cls.tweaks.replace(**kwargs)
         return cls
 
     return decorate
@@ -572,16 +558,14 @@ def capture_dynamic_range(
     return None
 
 
-class Description(SpecBase, frozen=True, kw_only=True):
+class Description(SpecBase):
     """the ``description`` block of an action spec: free-text metadata stored with the spec"""
 
     summary: Optional[str] = None
     version: str = 'unversioned'
 
 
-class SharedPlotOptions(
-    SpecBase, frozen=True, kw_only=True, forbid_unknown_fields=True
-):
+class SharedPlotOptions(SpecBase):
     """the ``plotter`` block of a plot hint: the facet layout and the title and filename templates.
 
     The column and row facets are distinct dataset dimensions, and the title,
@@ -600,7 +584,7 @@ class SharedPlotOptions(
     filename_fmt: str = '{name} {start_time}.svg'
 
 
-class DataOptions(SpecBase, frozen=True, kw_only=True, forbid_unknown_fields=True):
+class DataOptions(SpecBase):
     """the ``data`` block of a plot hint: the subset of a dataset that one figure plots.
 
     The dataset is narrowed by the sweep index, the query, and the selection, and
@@ -611,10 +595,10 @@ class DataOptions(SpecBase, frozen=True, kw_only=True, forbid_unknown_fields=Tru
     groupby_dims: tuple[str, ...] = ()
     sweep_index: int
     query: Union[str, None] = None
-    select: dict[str, Any] = msgspec.field(default_factory=dict)
+    select: frozendict[str, Any] = Field(default_factory=frozendict)
 
 
-class PlotOptions(SpecBase, frozen=True, kw_only=True, forbid_unknown_fields=True):
+class PlotOptions(SpecBase):
     """the ``plot_hint`` block of a `Sweep`: the data subset, the facet layout, and the plot function arguments of each variable.
 
     One figure is drawn per group of the data block for each variable entry.
@@ -623,25 +607,28 @@ class PlotOptions(SpecBase, frozen=True, kw_only=True, forbid_unknown_fields=Tru
     # further validation in striqt.figures.specs subclass
     data: DataOptions
     plotter: SharedPlotOptions
-    variables: dict[str, dict[str, Any]] = msgspec.field(default_factory=dict)
+    variables: frozendict[str, frozendict[str, Any]] = Field(default_factory=frozendict)
 
 
 # %% Sequencing specs
 
 
-class LoopBase(SpecBase, tag=str.lower, tag_field='kind', frozen=True, kw_only=True):
+class LoopBase(SpecBase):
     """the base of the entries in the ``loops`` block of a `CapturePlan`.
 
     Loops are nested in declaration order, outermost first.
     """
 
+    __tag_field__: ClassVar[Optional[str]] = 'kind'
+
+    kind: str
     field: Union[str, None]
 
     def get_points(self) -> list:
         raise NotImplementedError
 
 
-class Range(LoopBase, frozen=True, kw_only=True):
+class Range(LoopBase):
     """a loop over the values of a field in equal steps from a start toward a stop.
 
     The last point is the point nearest the stop, so the stop is a point when the
@@ -649,6 +636,7 @@ class Range(LoopBase, frozen=True, kw_only=True):
     stop.
     """
 
+    kind: Literal['range'] = 'range'
     field: str
     start: float
     stop: float
@@ -664,12 +652,13 @@ class Range(LoopBase, frozen=True, kw_only=True):
         return a.tolist()
 
 
-class Repeat(LoopBase, frozen=True, kw_only=True):
+class Repeat(LoopBase):
     """a loop that repeats the whole expanded capture sequence a number of times.
 
     A `Repeat` is accepted only as the first (outermost) loop, and names no field.
     """
 
+    kind: Literal['repeat'] = 'repeat'
     field: None = None
     count: int = 1
 
@@ -677,17 +666,20 @@ class Repeat(LoopBase, frozen=True, kw_only=True):
         return list(range(self.count))
 
 
-class List(LoopBase, frozen=True, kw_only=True):
+class List(LoopBase):
     """a loop over an explicit list of values of a field, in the listed order."""
 
+    kind: Literal['list'] = 'list'
     field: str
-    values: tuple[Union[dict[str, Any], str, float, int, bool, None], ...]
+    values: tuple[
+        Union[frozendict[str, Any], tuple[Any, ...], str, float, int, bool, None], ...
+    ]
 
     def get_points(self) -> list:
         return list(self.values)
 
 
-class FrequencyBinRange(LoopBase, frozen=True, kw_only=True):
+class FrequencyBinRange(LoopBase):
     """a loop over a field on a grid of equal steps symmetric about 0.
 
     The points are spaced by `step` on a grid centered on 0 that spans
@@ -696,6 +688,7 @@ class FrequencyBinRange(LoopBase, frozen=True, kw_only=True):
     half the step.
     """
 
+    kind: Literal['frequencybinrange'] = 'frequencybinrange'
     field: str
     start: float
     stop: float
@@ -717,19 +710,21 @@ class FrequencyBinRange(LoopBase, frozen=True, kw_only=True):
         return points.tolist()
 
 
-LoopSpec = Union[Repeat, List, Range, FrequencyBinRange]
+LoopSpec = Annotated[
+    Union[Repeat, List, Range, FrequencyBinRange], Field(discriminator='kind')
+]
 
 
 # %% Peripheral specs
-class Peripherals(SpecBase, frozen=True, kw_only=True):
+class Peripherals(SpecBase):
     """the base of the ``peripherals`` block of an action spec, with no fields of its own"""
 
 
-class NoPeripherals(Peripherals, frozen=True, kw_only=True):
+class NoPeripherals(Peripherals):
     """the ``peripherals`` block of a sensor binding without peripheral hardware, with no fields"""
 
 
-class ManualYFactorSpec(Peripherals, frozen=True, kw_only=True):
+class ManualYFactorSpec(Peripherals):
     """the `calibration:` block of a `ManualYFactorCalibration`.
 
     `detector_period` None selects the one `duration` shared by the captures and
@@ -749,7 +744,7 @@ BundledAnalysis = BuiltinAnalyses
 BundledTriggers = BuiltinTriggers
 
 
-class Sink(SpecBase, frozen=True, kw_only=True):
+class Sink(SpecBase):
     """the output block of every action spec"""
 
     path: Optional[str] = '{spec_name}-{start_time}'
@@ -759,26 +754,29 @@ class Sink(SpecBase, frozen=True, kw_only=True):
     log_level: str = 'info'
 
 
-class ZarrSink(Sink, frozen=True, kw_only=True):
+class ZarrSink(Sink):
     """the output block of a `Sweep`: the settings of the zarr store written by the sweep."""
 
     store: types.StoreFormat = 'directory'
     max_threads: types.CompressionThreads = None
-    batched_write_count: types.BatchedWriteCount = 1
     max_chunk_bytes: types.ChunkBytes = 10_000_000
 
-    def __post_init__(self):
-        super().__post_init__()
-        if self.batched_write_count != 1:
-            warnings.warn(
-                'ZarrSink.batched_write_count is ignored and will be removed: the sink '
-                'writes each capture as the chunks of the store fill',
-                DeprecationWarning,
-                stacklevel=2,
-            )
+
+def _widen_sink(value: Any) -> Any:
+    if type(value) is Sink:
+        return value.to_dict()
+    return value
 
 
-class Extension(SpecBase, frozen=True, kw_only=True):
+# a `Sink` instance validates as a `ZarrSink` with the same field values, e.g., the
+# `Sink` copied from a calibration spec
+if TYPE_CHECKING:
+    _SweepSink = ZarrSink
+else:
+    _SweepSink = Annotated[ZarrSink, BeforeValidator(_widen_sink)]
+
+
+class Extension(SpecBase):
     """the `extensions:` block of an action spec.
 
     `import_path` is inserted into ``sys.path`` and `import_name` is imported before
@@ -790,7 +788,7 @@ class Extension(SpecBase, frozen=True, kw_only=True):
     import_name: types.ModuleName = None
 
 
-class SweepOptions(SpecBase, frozen=True, kw_only=True):
+class SweepOptions(SpecBase):
     """the ``options`` block of a `Sweep`: IQ reuse, the Nyquist filter of the expansion, and the GPU warmup.
 
     With IQ reuse, the IQ of the previous acquisition serves a capture with the same
@@ -816,8 +814,8 @@ def _require_group_fields(
         TypeError: if `group` lacks one of `names`, or declares the field with a spec
             type other than that of the `BuiltinAnalyses` field
     """
-    fields = {f.name: f.type for f in msgspec.structs.fields(group)}
-    builtin = {f.name: f.type for f in msgspec.structs.fields(BuiltinAnalyses)}
+    fields = {f.name: f.type for f in sa.specs.helpers.spec_fields(group)}
+    builtin = {f.name: f.type for f in sa.specs.helpers.spec_fields(BuiltinAnalyses)}
     for name in names:
         if name not in fields:
             raise TypeError(
@@ -831,7 +829,19 @@ def _require_group_fields(
             )
 
 
-class ActionSpec(SpecBase, Generic[SS, SP, SA], frozen=True, kw_only=True):
+class _TypeVarBounds:
+    """the namespace of ``specs`` in the string bounds of `SS`, `SP`, and `SC`"""
+
+    Source = Source
+    SensorCapture = SensorCapture
+    Peripherals = Peripherals
+    SpecBase = SpecBase
+
+
+sa.specs.helpers.TYPES_NAMESPACE.update(specs=_TypeVarBounds, sa=sa)
+
+
+class ActionSpec(SpecBase, Generic[SS, SP, SA]):
     """the top-level spec that an action runs.
 
     An instance is decoded from a file against the tagged class of a sensor binding
@@ -840,8 +850,7 @@ class ActionSpec(SpecBase, Generic[SS, SP, SA], frozen=True, kw_only=True):
     types of the binding named by the ``sensor_binding`` tag.
     """
 
-    # the subclasses that bind_sensor creates add the tag field, which msgspec reads
-    # to select the subclass to decode:
+    # `bind_sensor` adds the tag field to the tagged subclass of each binding:
     #
     # sensor_binding: str
 
@@ -871,9 +880,7 @@ class ActionSpec(SpecBase, Generic[SS, SP, SA], frozen=True, kw_only=True):
         """
 
 
-class CapturePlan(
-    ActionSpec[SS, SP, SA], Generic[SS, SP, SC, SA], frozen=True, kw_only=True
-):
+class CapturePlan(ActionSpec[SS, SP, SA], Generic[SS, SP, SC, SA]):
     """the spec of an action that runs a sequence of captures expanded from loops.
 
     The `loops` are expanded over `captures` into the sequence of captures run by
@@ -885,34 +892,35 @@ class CapturePlan(
     captures: tuple[SC, ...] = ()
     loops: tuple[LoopSpec, ...] = ()
 
-    def __post_init__(self) -> None:
+    @model_validator(mode='after')
+    def _validate_capture_plan(self) -> Self:
         from . import action
 
-        super().__post_init__()
         action._validate_loops(self.loops)
         action._validate_loop_capture_collisions(self.loops, self.captures)
+        return self
 
     def capture_adjuster(self) -> Optional[sequencing.CaptureAdjuster]:
         """return the `CaptureAdjuster` applied to each expanded capture, or None."""
         return None
 
 
-class Sweep(CapturePlan[SS, SP, SC, SA], frozen=True, kw_only=True):
+class Sweep(CapturePlan[SS, SP, SC, SA]):
     """the spec of a sweep.
 
     Construction validates each unique capture against the registered measurements
     and the conditioning signal path.
     """
 
-    sink: ZarrSink = ZarrSink()
+    sink: _SweepSink = ZarrSink()
     plot_hint: Union[PlotOptions, None] = None
     analysis: SA = cast(SA, BuiltinAnalyses())
     options: SweepOptions = SweepOptions(reuse_iq=False, loop_only_nyquist=False)
 
-    def __post_init__(self) -> None:
+    @model_validator(mode='after')
+    def _validate_sweep(self) -> Self:
         from . import action
 
-        super().__post_init__()
         group = action.analysis_group_type(self)
         if not isinstance(self.analysis, group):
             raise SpecValidationError(
@@ -922,36 +930,23 @@ class Sweep(CapturePlan[SS, SP, SC, SA], frozen=True, kw_only=True):
             )
         action.validate_sweep(self)
         action.validate_action(self)
+        return self
 
 
-class ManualYFactorCalibration(CapturePlan[SS, SP, SC, SA], frozen=True, kw_only=True):
+class ManualYFactorCalibration(CapturePlan[SS, SP, SC, SA]):
     """the spec of a Y-factor calibration with a hand-switched noise diode.
 
-    An `analysis` block is accepted, discarded, and reported with a
-    `DeprecationWarning`. More than one capture is accepted only when
-    `calibration.implied_loops` names the fields in which the captures differ.
-    `source.calibration` must be None, and every capture must have `burst` equal to
-    1. A bound spec is rejected when the runner cannot derive the calibration sweep.
+    More than one capture is accepted only when `calibration.implied_loops` is not
+    empty. A spec is rejected when `source.calibration` is not None or a capture has
+    `burst` other than 1. A bound spec is rejected when the runner cannot derive the
+    calibration sweep.
     """
 
     calibration: ManualYFactorSpec
-    analysis: Any = None
 
-    def __post_init__(self) -> None:
+    @model_validator(mode='after')
+    def _validate_manual_y_factor_calibration(self) -> Self:
         from . import action
-
-        super().__post_init__()
-
-        if self.analysis is not None:
-            warnings.warn(
-                'the `analysis` block of a calibration is ignored: the calibration '
-                'generates its own analysis. The block is accepted until the next '
-                'release.',
-                DeprecationWarning,
-                stacklevel=2,
-            )
-            # the block is a dict, which the frozen struct's hash cannot include
-            msgspec.structs.force_setattr(self, 'analysis', None)
 
         if len(self.captures) > 1 and not self.calibration.implied_loops:
             raise SpecValidationError(
@@ -972,6 +967,7 @@ class ManualYFactorCalibration(CapturePlan[SS, SP, SC, SA], frozen=True, kw_only
                 ('.source', '.calibration'),
             )
         action.validate_action(self)
+        return self
 
     @classmethod
     def check_schema(cls, schema: Any) -> None:
@@ -986,29 +982,30 @@ class ManualYFactorCalibration(CapturePlan[SS, SP, SC, SA], frozen=True, kw_only
 SUPPORTED_SUBCARRIER_SPACINGS = frozenset({30e3})
 
 
-class Cellular5GNRSweep(CapturePlan[SS, SP, SC, SA], frozen=True, kw_only=True):
+class Cellular5GNRSweep(CapturePlan[SS, SP, SC, SA]):
     """the spec of a sweep over 5G NR channels, with one `CellCapture` per channel.
 
     The measurements enabled in `analysis` are evaluated on every capture with the
     time and frequency resolution that follow from `subcarrier_spacing`.
     """
 
-    sink: ZarrSink = ZarrSink()
+    sink: _SweepSink = ZarrSink()
     plot_hint: Union[PlotOptions, None] = None
     options: SweepOptions = SweepOptions()
     subcarrier_spacing: types.CellularSubcarrierSpacing = 30e3
     analysis: Cellular5GNRAnalysis = Cellular5GNRAnalysis()
 
-    def __post_init__(self) -> None:
+    @model_validator(mode='after')
+    def _validate_cellular5_g_n_r_sweep(self) -> Self:
         from . import action
 
-        super().__post_init__()
         if self.subcarrier_spacing not in SUPPORTED_SUBCARRIER_SPACINGS:
             raise SpecValidationError(
                 f'Expected one of {sorted(SUPPORTED_SUBCARRIER_SPACINGS)!r}',
                 ('.subcarrier_spacing',),
             )
         action.validate_action(self)
+        return self
 
     @classmethod
     def check_schema(cls, schema: Any) -> None:
@@ -1018,11 +1015,11 @@ class Cellular5GNRSweep(CapturePlan[SS, SP, SC, SA], frozen=True, kw_only=True):
         spec type of the `BuiltinAnalyses` field of that name.
 
         Raises:
-            TypeError: if the capture type is not a subclass of a type in
-                `CELL_CAPTURE_TYPES`, or if `schema.analysis` lacks a field or
+            TypeError: if the capture type is not a subclass of
+                `CellChannelFields`, or if `schema.analysis` lacks a field or
                 declares a different spec type
         """
-        if not issubclass(schema.capture, CELL_CAPTURE_TYPES):
+        if not issubclass(schema.capture, CellChannelFields):
             raise TypeError(
                 f'{cls.__name__} needs a capture type that is a subclass of '
                 f'CellCapture or CellFileCapture, but {schema.capture.__name__} is '
@@ -1030,43 +1027,42 @@ class Cellular5GNRSweep(CapturePlan[SS, SP, SC, SA], frozen=True, kw_only=True):
             )
         _require_group_fields(
             schema.analysis,
-            Cellular5GNRAnalysis.__struct_fields__,
+            sa.specs.helpers.field_names(Cellular5GNRAnalysis),
             cls.__name__,
         )
 
 
 # %% Non-Sweep specs
-# a msgspec.Struct stands in for a dataclass here to support kw_only=True on
-# python < 3.10. `AcquisitionInfo` and its subclasses are internal messages, so the
-# fields are not validated at run time and are checked only by the type checker.
-class AcquisitionInfo(msgspec.Struct, kw_only=True, frozen=True):
+# `AcquisitionInfo` and its subclasses are internal messages. `__init__` checks the
+# names of the keywords and does not validate the values
+class AcquisitionInfo(SpecBase):
     """the metadata of one acquisition"""
-
-    # duck-type methods and structure of SpecBase
 
     source_id: types.SourceID = ''
     sweep_index: int = 0
     capture_index: int = 0
     burst_index: int = 0
 
-    def replace(self, **attrs) -> _Self:
-        """return a copy of `self` with the fields named in `attrs` replaced"""
-        return msgspec.structs.replace(self, **attrs)
+    def __init__(self, **data: Any) -> None:
+        fields = type(self).model_fields
+        unknown = sorted(set(data) - set(fields))
+        if unknown:
+            raise TypeError(f'Unexpected keyword argument {unknown[0]!r}')
+        values = {}
+        for name, info in fields.items():
+            if name in data:
+                values[name] = data[name]
+            elif info.is_required():
+                raise TypeError(f'Missing required argument {name!r}')
+            else:
+                values[name] = info.get_default(call_default_factory=True)
+        object.__setattr__(self, '__dict__', values)
+        object.__setattr__(self, '__pydantic_fields_set__', set(data))
+        object.__setattr__(self, '__pydantic_extra__', None)
+        object.__setattr__(self, '__pydantic_private__', {'_hash': None})
 
-    def to_dict(self) -> dict:
-        """return the fields of `self` as a dict"""
-        return msgspec.structs.asdict(self)
 
-    @classmethod
-    def from_dict(cls: type[_T], d: dict) -> _T:
-        try:
-            return cls(**d)
-        except:
-            print(d)
-            raise
-
-
-class SoapyAcquisitionInfo(AcquisitionInfo, kw_only=True, frozen=True):
+class SoapyAcquisitionInfo(AcquisitionInfo):
     """extra coordinate information returned from an acquisition"""
 
     sweep_start_time: Union[types.SweepStartTime, None] = None
@@ -1075,7 +1071,7 @@ class SoapyAcquisitionInfo(AcquisitionInfo, kw_only=True, frozen=True):
     source_id: types.SourceID = ''
 
 
-class FileAcquisitionInfo(AcquisitionInfo, kw_only=True, frozen=True):
+class FileAcquisitionInfo(AcquisitionInfo):
     """the `AcquisitionInfo` of a file source: the radio settings read from the file.
 
     The center frequency, gain, port, and backend sample rate are read from the file
@@ -1089,7 +1085,7 @@ class FileAcquisitionInfo(AcquisitionInfo, kw_only=True, frozen=True):
     source_id: types.SourceID = ''
 
 
-class SourceInfo(SpecBase, kw_only=True, frozen=True, cache_hash=True):
+class SourceInfo(SpecBase):
     """the capabilities of an open source, as returned by `get_info`.
 
     With a port count of None, a port tuple of any length is accepted. The retry

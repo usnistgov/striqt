@@ -42,7 +42,6 @@ if not os.environ.get('MPLCONFIGDIR'):
 if '--benchmark-only' not in sys.argv:
     os.environ.setdefault('GLIBC_TUNABLES', '')
 
-import msgspec
 import numpy as np
 import pytest
 from hypothesis import HealthCheck, settings, strategies as st
@@ -570,12 +569,14 @@ def raises_on_both_paths(cls, exc, match, **kws):
     """assert that constructing `cls` from `kws` raises `exc` matching `match`, both
     directly and through `from_dict`.
 
-    On the `from_dict` path, `msgspec.ValidationError` is accepted in place of `exc`,
-    and nested spec values in `kws` are converted to builtins.
+    `ValidationError` is accepted in place of `exc` on both paths. On the
+    `from_dict` path, nested spec values in `kws` are converted to builtins.
     """
-    with pytest.raises(exc, match=match):
+    import striqt.analysis as sa
+
+    with pytest.raises((exc, sa.specs.ValidationError), match=match):
         cls(**kws)
-    with pytest.raises((exc, msgspec.ValidationError), match=match):
+    with pytest.raises((exc, sa.specs.ValidationError), match=match):
         cls.from_dict(_spec_kws_to_builtins(kws))
 
 
@@ -585,11 +586,9 @@ def construct_both(cls, **kws):
 
 
 def _spec_kws_to_builtins(kws: dict) -> dict:
-    # nested capture specs have frozendict fields, and msgspec needs the spec enc_hook
-    # to encode a frozendict
     import striqt.analysis as sa
 
-    return msgspec.to_builtins(kws, enc_hook=sa.specs.helpers._enc_hook)
+    return sa.specs.helpers.to_builtins(kws)
 
 
 # %% Site-style sweeps: extension module binding + per-source overrides

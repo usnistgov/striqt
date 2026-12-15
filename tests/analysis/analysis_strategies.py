@@ -180,7 +180,7 @@ def _split_capture(params: dict) -> tuple[sa.specs.Capture, dict]:
 def _split_radio(params: dict) -> tuple[sa.specs.CellularContext, dict]:
     """split a drawn parameter set into a `CellularContext` and the remaining fields."""
     params = dict(params)
-    fields = sa.specs.CellularContext.__struct_fields__
+    fields = sa.specs.helpers.field_names(sa.specs.CellularContext)
     radio = sa.specs.CellularContext(**{
         k: params.pop(k) for k in fields if k in params
     })
@@ -232,7 +232,7 @@ def stft_pairs(draw, spec_type=sa.specs.Spectrogram, **extra):
         'integration_bandwidth': st.sampled_from((1.5 * resolution, 2 * fs)),
         'lo_bandstop': st.sampled_from((1.5 * resolution, 2 * fs)),
     }
-    if 'time_aperture' in spec_type.__struct_fields__:
+    if 'time_aperture' in sa.specs.helpers.field_names(spec_type):
         valid['time_aperture'] = draw(st.sampled_from((None, hop_period)))
         perturbations['time_aperture'] = st.sampled_from((
             2 * hop_period,

@@ -417,8 +417,8 @@ def is_reusable(
         'host_resample': False,
         'backend_sample_rate': None,
     }
-    if isinstance(c1, specs.structs.CELL_CAPTURE_TYPES) and isinstance(
-        c2, specs.structs.CELL_CAPTURE_TYPES
+    if isinstance(c1, specs.CellChannelFields) and isinstance(
+        c2, specs.CellChannelFields
     ):
         downstream_kws.update(_CELL_CHANNEL_DEFAULTS)
 

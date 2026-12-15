@@ -3,7 +3,8 @@ from __future__ import annotations as __
 from typing import Annotated, Any, Literal, Optional, Union
 
 import striqt.waveform as sw
-from striqt.analysis.lib.util import pd
+from striqt.analysis.lib.util import np
+from striqt.analysis.specs.helpers import frozendict
 from striqt.analysis.specs.types import *
 
 AmbientTemperature = Annotated[
@@ -50,7 +51,7 @@ ExtensionPath = Annotated[
     Meta('path to append to sys.path before extension imports'),
 ]
 FileMetadata = Annotated[
-    dict[str, Any], Meta('any capture fields not included in the file')
+    frozendict[str, Any], Meta('any capture fields not included in the file')
 ]
 FileLoop = Annotated[
     bool, Meta('whether to loop the file to create longer IQ waveforms')
@@ -100,7 +101,7 @@ SNR = Annotated[
     ),
 ]
 SourceID = Annotated[str, Meta('Source UUID string')]
-StartTime = Annotated['pd.Timestamp', Meta('Capture acquisition start time')]
+StartTime = Annotated[np.datetime64, Meta('Capture acquisition start time')]
 StoreFormat = Annotated[
     Literal['zip', 'directory'], Meta('serialization output format of the sink')
 ]
@@ -114,7 +115,6 @@ ChunkBytes = Annotated[
         'Upper bound on the uncompressed size of one chunk of each variable', 'B', gt=0
     ),
 ]
-BatchedWriteCount = Annotated[int, Meta('ignored, with no effect on the sink')]
 BurstCount = Annotated[
     int,
     Meta(
@@ -142,7 +142,7 @@ TriggerOn = Annotated[
     ),
 ]
 SweepStartTime = Annotated[
-    'pd.Timestamp', Meta('Acquisition start time of the first capture')
+    np.datetime64, Meta('Acquisition start time of the first capture')
 ]
 TimeOffset = Annotated[float, Meta('start time offset', 's')]
 TimeSource = Annotated[
@@ -223,4 +223,6 @@ SkipWarmup = Annotated[
     Meta('if True, suppress empty buffer runs for GPU backends'),
 ]
 WaveformInputPath = Annotated[str, Meta('path to the waveform data file')]
-ZarrSelect = Annotated[dict, Meta('dictionary to select in the data as .sel(**select)')]
+ZarrSelect = Annotated[
+    frozendict[str, Any], Meta('dictionary to select in the data as .sel(**select)')
+]

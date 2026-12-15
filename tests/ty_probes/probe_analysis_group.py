@@ -10,7 +10,7 @@ import striqt.analysis as sa
 import striqt.sensor as ss
 
 
-class Quick(sa.specs.AnalysisGroup, frozen=True, kw_only=True, omit_defaults=True):
+class Quick(sa.specs.AnalysisGroup):
     spectrogram: Optional[sa.specs.Spectrogram] = None
 
 

@@ -51,9 +51,9 @@ import list is the export list. Ruff's F401 is switched off for these files thro
 
 ## Specs are the schema
 
-Every configurable thing is a frozen, validated `msgspec.Struct` that subclasses
+Every configurable thing is a frozen `pydantic.BaseModel` that subclasses
 `specs.SpecBase` (`analysis/specs/structs.py`, `sensor/specs/structs.py`). These
-structs are at once the YAML schema, the JSON schema, the function keyword arguments,
+classes are at once the YAML schema, the JSON schema, the function keyword arguments,
 and the names of the variables, coordinates, and attrs in saved zarr files. Renaming
 a spec field renames the YAML key and the on-disk metadata field.
 
@@ -68,49 +68,48 @@ A field with one value per port is `Annotated[PerPort[Scalar], Meta(...)]`
 (`analysis/specs/types.py`) is `Union[T, tuple[T, ...]]` with the `PER_PORT` marker in
 its `Annotated` metadata: a scalar applies to every port, and a tuple has one entry per
 entry of `port`. `is_per_port(hint)` reads the marker through `Annotated` and
-`Optional` wrappers; `parse_type_and_meta` and msgspec ignore it, so the JSON schema
-and the field attrs are those of the union. `sensor/specs/captures.py:split_capture_ports`
+`Optional` wrappers; `parse_type_and_meta` ignores it, so the field attrs are those of
+the union, and the JSON schema of the field has a `per_port` key. `sensor/specs/captures.py:split_capture_ports`
 distributes every tuple-valued field whose length equals the port count, marker or
 not, so a downstream capture type with `Union[str, tuple[str, ...], None]` fields splits
 as before.
 
-### Composed measurement specs
+### Validation
 
-msgspec rejects a struct with 2 bases that both declare fields, so a set of fields
-shared by several measurement specs cannot be a second base class. The STFT family in
-`analysis/specs/structs.py` is the only family built from 2 parts:
+`SpecBase` validates the field values on direct construction, in `from_dict`, and
+in `replace`. A value that does not validate raises `SpecValidationError`
+(`analysis/specs/helpers.py`), exported as `specs.ValidationError`.
+`helpers.from_pydantic` builds the error from the error list of pydantic: `path` is
+the field path of the first failure, rendered as `$.captures[0].gain`, and `others`
+holds the further failures of the same validation. A rule across 2 or more fields is
+a method decorated with `pydantic.model_validator(mode='after')` that returns `self`.
+The validators of a class run after the validators of its bases, and run only when
+every field of the instance validates. A validator has a name that no base class
+uses, because a validator with the name of a base class validator replaces it.
 
-- a base part (`STFTBase`, `FrequencyAnalysisSpecBase`), which subclasses `Analysis`
-  and is the base class at run time;
+A mapping field is annotated `frozendict[K, V]` (`analysis/specs/helpers.py`), and
+a sequence field `tuple[T, ...]`. A dict input validates against `K` and `V` and is
+stored as a `frozendict`, and a list input is stored as a tuple, so an instance is
+hashable. A container in a value annotated `Any` is frozen at every depth. `to_dict` returns builtin values without calling the pydantic serializer.
+
+### Measurement specs with 2 parts
+
+The STFT family in `analysis/specs/structs.py` is the only family built from 2 parts:
+
+- a base part (`STFTBase`, `FrequencyAnalysisSpecBase`), which subclasses `Analysis`;
 - a settings part (`STFTSettings`, `SpectrogramSettings`,
   `PowerSpectralDensitySettings`), which subclasses `SpecBase` and has the remaining
   fields.
 
-`helpers.compose(base, *mixins)` returns a subclass of the base part with the fields
-of the settings part copied, and the measurement spec is a class statement on that
-struct. `compose` builds 3 structs: `FrequencyAnalysisSpecBase` from `STFTBase` and
-`STFTSettings`, and `Spectrogram` and `PowerSpectralDensity` from
-`FrequencyAnalysisSpecBase` and the settings part of each:
+A measurement spec lists both parts as bases, the settings part first, so the fields
+of the base part come first in `to_dict` and in the schema:
 
 ```python
-if TYPE_CHECKING:
-    class _SpectrogramFields(
-        FrequencyAnalysisSpecBase, SpectrogramSettings, kw_only=True, frozen=True
-    ): ...
-else:
-    _SpectrogramFields = helpers.compose(FrequencyAnalysisSpecBase, SpectrogramSettings)
-
-
-class Spectrogram(_SpectrogramFields, kw_only=True, frozen=True):
+class Spectrogram(SpectrogramSettings, FrequencyAnalysisSpecBase):
     """the keyword block of `spectrogram`."""
 ```
 
-The class statement under `TYPE_CHECKING` gives ty the fields of both parts. A
-composed spec is not an instance of its settings part at run time, although ty
-accepts `isinstance(spec, SpectrogramSettings)`, so code converts between the two
-through `to_dict` and does not narrow on a settings part. Each field is declared in
-one part. `compose` copies fields only and raises `TypeError` for a settings part
-with a `__post_init__`, so a `__post_init__` is written on the class statement.
+A spec is an instance of both parts. Each field is declared in one part.
 
 Every other measurement spec with a settings class subclasses that class, which
 subclasses `Analysis`, and declares the remaining fields in the class body:

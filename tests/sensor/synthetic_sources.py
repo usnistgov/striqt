@@ -463,11 +463,11 @@ def outer_join(datasets):
     return xr.concat(padded, 'capture', join='outer', combine_attrs='drop_conflicts')
 
 
-class ToyRows(sa.specs.Analysis, frozen=True, kw_only=True):
+class ToyRows(sa.specs.Analysis):
     rate: float = 3000.0
 
 
-class ToyTwin(sa.specs.Analysis, frozen=True, kw_only=True):
+class ToyTwin(sa.specs.Analysis):
     rate: float = 3000.0
 
 
@@ -513,9 +513,7 @@ def toy_rows_sweep(durations, *, twin_rate=None, sink=None):
     ) -> np.ndarray:
         return body(x, capture, rate)[:, 0]
 
-    class ToyAnalyses(
-        sa.specs.AnalysisGroup, frozen=True, kw_only=True, omit_defaults=True
-    ):
+    class ToyAnalyses(sa.specs.AnalysisGroup):
         toy_rows: Optional[ToyRows] = None
         toy_twin: Optional[ToyTwin] = None
 

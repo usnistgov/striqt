@@ -12,7 +12,6 @@ from __future__ import annotations
 import fractions
 import re
 
-import msgspec
 import numpy as np
 import pytest
 from analysis_strategies import (
@@ -118,7 +117,7 @@ class TestChannelPowerTimeSeries:
         typed as a tuple of str, unlike `cyclic_statistics`. The spec rejects a float
         entry."""
         iq = testing.tone(DURATION, FS, frequency=1e5)
-        with pytest.raises(msgspec.ValidationError, match='Expected `str`'):
+        with pytest.raises(sa.specs.ValidationError, match='power_detectors'):
             cpts(iq, power_detectors=('peak', 0.5))
 
     @pytest.mark.parametrize(
@@ -156,7 +155,7 @@ class TestChannelPowerTimeSeries:
         3 once given IQ. The validator rejects each before any IQ is acquired."""
         iq = testing.tone(duration, FS, frequency=1e5)
         with pytest.raises(
-            msgspec.ValidationError, match=re.escape(message)
+            sa.specs.ValidationError, match=re.escape(message)
         ) as excinfo:
             cpts(iq, duration=duration, as_xarray=False, **kwargs)
 
@@ -263,7 +262,7 @@ class TestCyclicChannelPower:
         read, at the field path of the measurement."""
         iq = testing.tone(duration, FS, frequency=1e5)
         with pytest.raises(
-            msgspec.ValidationError, match=re.escape(message)
+            sa.specs.ValidationError, match=re.escape(message)
         ) as excinfo:
             cyclic(iq, duration=duration, as_xarray=False, **kwargs)
 
@@ -385,7 +384,7 @@ def test_channel_power_histogram_rejects_an_unknown_detector_at_its_own_path():
     that reject the time series reject the histogram, at the path of the histogram."""
     iq = sa.testing.tone(HIST_DURATION, FS)
     with pytest.raises(
-        msgspec.ValidationError, match="power_detectors entry 'bogus'"
+        sa.specs.ValidationError, match="power_detectors entry 'bogus'"
     ) as ex:
         sa.measurements.channel_power_histogram(
             iq,

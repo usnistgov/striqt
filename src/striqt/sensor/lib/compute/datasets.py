@@ -7,8 +7,6 @@ from collections import defaultdict
 from collections.abc import Mapping
 from typing import Any, Literal
 
-import msgspec
-
 import striqt.analysis as sa
 import striqt.waveform as sw
 from striqt.analysis.lib import register as sa_register
@@ -21,14 +19,22 @@ from ..typing import TAR, Callable, Sequence
 SOURCE_ID_NAME = 'source_id'
 
 
-class EvaluationOptions(sa.EvaluationOptions[TAR], kw_only=True):
-    sweep_spec: specs.Sweep
-    extra_attrs: dict[str, Any] = msgspec.field(default_factory=dict)
+@dataclasses.dataclass
+class EvaluationOptions(sa.EvaluationOptions[TAR]):
+    # python 3.9 has no keyword-only dataclass fields, so a field after the
+    # defaulted fields of the base needs a default
+    sweep_spec: specs.Sweep = None  # ty: ignore[invalid-assignment]
+    extra_attrs: dict[str, Any] = dataclasses.field(default_factory=dict)
     cache_callback: Callable | None = None
     select_analysis: (
         Callable[[specs.SensorCapture, specs.AnalysisGroup], specs.AnalysisGroup] | None
     ) = None
     expand_dims: Sequence[str] = (CAPTURE_DIM,)
+
+    def __post_init__(self) -> None:
+        super().__post_init__()
+        if self.sweep_spec is None:
+            raise TypeError("missing the keyword argument 'sweep_spec'")
 
 
 @dataclasses.dataclass
@@ -357,7 +363,7 @@ def _coords_template(
             return v
 
     for spec_cls in (capture_cls, info_cls):
-        for field in msgspec.structs.fields(spec_cls):
+        for field in sa.specs.helpers.spec_fields(spec_cls):
             if field.name.startswith('_'):
                 continue
             coord_vars[field.name] = make_var(field)

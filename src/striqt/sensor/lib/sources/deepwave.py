@@ -21,7 +21,7 @@ else:
     dynamic_range=74,
     dynamic_range_bandwidth=100e6,
 )
-class Air7101BSourceSpec(specs.SoapySource, kw_only=True, frozen=True):
+class Air7101BSourceSpec(specs.SoapySource):
     master_clock_rate: specs.types.MasterClockRate = 125e6
     array_backend: specs.types.ArrayBackend = 'cupy'
     receive_retries: specs.types.ReceiveRetries = 3
@@ -36,7 +36,7 @@ class Air7101BSourceSpec(specs.SoapySource, kw_only=True, frozen=True):
     dynamic_range=74,
     dynamic_range_bandwidth=100e6,
 )
-class Air7201BSourceSpec(specs.SoapySource, kw_only=True, frozen=True):
+class Air7201BSourceSpec(specs.SoapySource):
     master_clock_rate: specs.types.MasterClockRate = 125e6
     array_backend: specs.types.ArrayBackend = 'cupy'
     receive_retries: specs.types.ReceiveRetries = 3
@@ -51,7 +51,7 @@ class Air7201BSourceSpec(specs.SoapySource, kw_only=True, frozen=True):
     dynamic_range=74,
     dynamic_range_bandwidth=100e6,
 )
-class Air8201BSourceSpec(specs.SoapySource, kw_only=True, frozen=True):
+class Air8201BSourceSpec(specs.SoapySource):
     master_clock_rate: specs.types.MasterClockRate = 125e6
     array_backend: specs.types.ArrayBackend = 'cupy'
     receive_retries: specs.types.ReceiveRetries = 3

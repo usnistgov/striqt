@@ -169,22 +169,6 @@ def test_ask_operator_raises_when_the_run_stops():
 # %% validation
 
 
-@pytest.mark.parametrize(
-    ('text', 'pointers'),
-    [
-        ('Expected `int`, got `str` - at `$.captures[0].gain`', ['/captures/0/gain']),
-        ('$.loops[2]: a loop names no field', ['/loops/2']),
-        (
-            '$.analysis.spectrogram: too long - at $.captures[0] on $.captures[1]',
-            ['/analysis/spectrogram', '/captures/0', '/captures/1'],
-        ),
-        ('no path here', []),
-    ],
-)
-def test_validation_pointers(text, pointers):
-    assert session.validation_pointers(text) == pointers
-
-
 def test_revalidate_reports_the_path_of_a_bad_value(sweeps_copy):
     path = sweeps_copy / 'synthetic.yaml'
     state = session.StudioSession(spec_path=str(path))
@@ -199,6 +183,20 @@ def test_revalidate_reports_the_path_of_a_bad_value(sweeps_copy):
     assert state.edited_spec is None
     (error,) = state.validation_errors
     assert '/captures/0' in [error['path'], *error['locations']]
+
+
+def test_revalidate_reports_every_bad_value(sweeps_copy):
+    path = sweeps_copy / 'synthetic.yaml'
+    state = session.StudioSession(spec_path=str(path))
+
+    text = path.read_text().replace('duration: 2e-3 # s', 'duration: abc # s', 1)
+    path.write_text(text + 'bogus_section: 1\n')
+    session.revalidate(state)
+    assert state.edited_spec is None
+    assert len(state.validation_errors) == 2
+    paths = [error['path'] for error in state.validation_errors]
+    assert any(p.startswith('/captures/0') for p in paths)
+    assert any('bogus_section' in e['message'] for e in state.validation_errors)
 
 
 # %% the worker thread

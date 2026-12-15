@@ -11,8 +11,6 @@ import typing
 from fractions import Fraction
 from typing import TYPE_CHECKING, Any, Callable, Literal, cast, overload
 
-import msgspec
-
 from .. import specs
 from . import util
 
@@ -978,11 +976,10 @@ def _optional_spec_fields(group_type: type[specs.AnalysisGroup]) -> dict[str, ty
         the spec type of each field, keyed by field name, in field order
 
     Raises:
-        TypeError: when a field is not an optional spec with default None, or when
-            `group_type` is defined without ``omit_defaults=True``
+        TypeError: when a field is not an optional spec with default None
     """
     actual: dict[str, type] = {}
-    for field in msgspec.structs.fields(group_type):
+    for field in specs.helpers.spec_fields(group_type):
         args = set(typing.get_args(field.type))
         if type(None) not in args or len(args) != 2 or field.default is not None:
             raise TypeError(
@@ -990,10 +987,6 @@ def _optional_spec_fields(group_type: type[specs.AnalysisGroup]) -> dict[str, ty
                 f'with default None, not {field.type!r}'
             )
         (actual[field.name],) = args - {type(None)}
-    if not group_type.__struct_config__.omit_defaults:
-        raise TypeError(
-            f'{group_type.__qualname__} must be defined with omit_defaults=True'
-        )
     return actual
 
 
@@ -1005,13 +998,12 @@ def check_group_fields(
     Field order is not checked.
 
     Args:
-        group_type: the struct to check
+        group_type: the analysis group class with the fields compared to `expected`
         expected: the spec type of each measurement, keyed by registered name
 
     Raises:
         TypeError: when a field of `group_type` is not an optional spec with default
-            None, when `group_type` is defined without ``omit_defaults=True``, or
-            when the fields differ from `expected` in name or spec type
+            None, or when the fields differ from `expected` in name or spec type
     """
     actual = _optional_spec_fields(group_type)
     if actual != expected:
@@ -1032,8 +1024,7 @@ def check_group_registered(group_type: type[specs.AnalysisGroup]) -> None:
 
     Raises:
         TypeError: when a field of `group_type` is not an optional spec with default
-            None, when `group_type` is defined without ``omit_defaults=True``, when a
-            spec type is not registered, or when a field name differs from the
+            None, when a spec type is not registered, or when a field name differs from the
             registered name of the measurement
     """
     for name, spec_type in _optional_spec_fields(group_type).items():

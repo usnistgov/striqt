@@ -928,7 +928,7 @@ class TestSoapySourceAcquire:
         assert iq.conjugate == (conjugate,)
         assert iq.extra_data['adc_headroom'].dtype == np.int8
         if keep_timestamp:
-            assert iq.info.start_time.value == time_ns
+            assert int(iq.info.start_time.astype('int64')) == time_ns
         else:
             assert iq.info.start_time is None
 

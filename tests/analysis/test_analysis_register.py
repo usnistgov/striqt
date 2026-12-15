@@ -11,7 +11,6 @@ import weakref
 from fractions import Fraction
 from typing import ClassVar, Optional
 
-import msgspec
 import numpy as np
 import pytest
 from analysis_strategies import (
@@ -31,15 +30,15 @@ from striqt.analysis.specs.helpers import SpecValidationError
 CAPTURE = sa.specs.Capture(duration=1e-4, sample_rate=1e6)
 
 
-class ToySpec(sa.specs.Analysis, frozen=True, kw_only=True):
+class ToySpec(sa.specs.Analysis):
     nfft: int = 8
 
 
-class OtherToySpec(sa.specs.Analysis, frozen=True, kw_only=True):
+class OtherToySpec(sa.specs.Analysis):
     scale: float = 1.0
 
 
-class ToyGroup(sa.specs.AnalysisGroup, frozen=True, kw_only=True, omit_defaults=True):
+class ToyGroup(sa.specs.AnalysisGroup):
     toy: Optional[ToySpec] = None
     other_toy: Optional[OtherToySpec] = None
 
@@ -573,15 +572,15 @@ def test_registry_validate_annotates_the_analysis_field_path():
 
 
 @pytest.mark.usefixtures('isolated_analysis_registry')
-def test_validator_errors_are_msgspec_validation_errors():
-    """`validate_group` raises a `msgspec.ValidationError`, the exception type of a
-    sweep decode failure, for a `ValueError` raised by a validator."""
+def test_validator_errors_are_validation_errors():
+    """`validate_group` raises a `ValidationError` for a `ValueError` raised by a
+    validator."""
     build_group_registry(
         lambda capture, spec: (_ for _ in ()).throw(ValueError('nope')), None
     )
     group = ToyGroup(toy=ToySpec())
 
-    with pytest.raises(msgspec.ValidationError):
+    with pytest.raises(sa.specs.ValidationError):
         register.validate_group(CAPTURE, group)
 
 
@@ -941,26 +940,15 @@ def test_registered_tolerance_is_a_dB_budget_that_grows_with_input_error(spec):
 # %% check_group_fields and check_group_registered
 
 
-class SubsetGroup(
-    sa.specs.AnalysisGroup, frozen=True, kw_only=True, omit_defaults=True
-):
+class SubsetGroup(sa.specs.AnalysisGroup):
     toy: Optional[ToySpec] = None
 
 
-class RenamedGroup(
-    sa.specs.AnalysisGroup, frozen=True, kw_only=True, omit_defaults=True
-):
+class RenamedGroup(sa.specs.AnalysisGroup):
     renamed: Optional[ToySpec] = None
 
 
-class KeptDefaultsGroup(sa.specs.AnalysisGroup, frozen=True, kw_only=True):
-    toy: Optional[ToySpec] = None
-    other_toy: Optional[OtherToySpec] = None
-
-
-class NotOptionalGroup(
-    sa.specs.AnalysisGroup, frozen=True, kw_only=True, omit_defaults=True
-):
+class NotOptionalGroup(sa.specs.AnalysisGroup):
     toy: ToySpec = ToySpec()
     other_toy: Optional[OtherToySpec] = None
 
@@ -982,9 +970,8 @@ def check_registered(group, *, both=True):
     return register.check_group_registered(group)
 
 
-# (check, the TypeError message a rejection must match, or None when accepted). Only a
-# group with ``omit_defaults=True`` omits the disabled measurements from `to_dict` and
-# the saved attrs, so both checks reject a group without it.
+# (check, pattern): `pattern` matches the `TypeError` message of a rejection, and is
+# None for an accepted group
 GROUP_CHECKS = {
     'fields_match': (lambda: check_fields(ToyGroup), None),
     'fields_missing': (
@@ -1002,10 +989,6 @@ GROUP_CHECKS = {
         r"wrong spec type \['toy'\]",
     ),
     'fields_not_optional': (lambda: check_fields(NotOptionalGroup), 'Optional'),
-    'fields_without_omit_defaults': (
-        lambda: check_fields(KeptDefaultsGroup),
-        'omit_defaults',
-    ),
     'registered_match': (lambda: check_registered(ToyGroup), None),
     'registered_subset': (lambda: check_registered(SubsetGroup), None),
     'registered_unregistered_type': (
@@ -1017,10 +1000,6 @@ GROUP_CHECKS = {
         "renamed must be named 'toy'",
     ),
     'registered_not_optional': (lambda: check_registered(NotOptionalGroup), 'Optional'),
-    'registered_without_omit_defaults': (
-        lambda: check_registered(KeptDefaultsGroup),
-        'omit_defaults',
-    ),
 }
 
 
@@ -1044,7 +1023,7 @@ def test_registry_and_any_analysis_agree():
         for spec_type, info in register.registry.measurements.items()
     }
     register.check_group_fields(sa.specs.BuiltinAnalyses, expected)
-    assert set(sa.specs.BuiltinAnalyses.__struct_fields__) == set(expected)
+    assert set(sa.specs.helpers.field_names(sa.specs.BuiltinAnalyses)) == set(expected)
 
 
 def test_trigger_registry_and_any_signal_trigger_agree():
@@ -1054,8 +1033,8 @@ def test_trigger_registry_and_any_signal_trigger_agree():
         if isinstance(key, str)
     }
     register.check_group_fields(sa.specs.BuiltinTriggers, expected)
-    triggers = set(sa.specs.BuiltinTriggers.__struct_fields__)
-    assert triggers <= set(sa.specs.BuiltinAnalyses.__struct_fields__)
+    triggers = set(sa.specs.helpers.field_names(sa.specs.BuiltinTriggers))
+    assert triggers <= set(sa.specs.helpers.field_names(sa.specs.BuiltinAnalyses))
 
 
 # %% KwArgCache
@@ -1204,11 +1183,11 @@ def test_coordinate_registration_names_itself_and_keeps_its_units():
 # %% hooks= on measurement registration: the change applied to the output
 
 
-class KeepBitsToySpec(sa.specs.Analysis, frozen=True, kw_only=True):
+class KeepBitsToySpec(sa.specs.Analysis):
     keepbits: Optional[int] = 14
 
 
-class MarginToySpec(sa.specs.Analysis, frozen=True, kw_only=True):
+class MarginToySpec(sa.specs.Analysis):
     resolution_margin: Optional[float] = 20
 
 

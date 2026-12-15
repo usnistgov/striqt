@@ -768,13 +768,16 @@ def test_derive_sweep_copies_the_shared_fields_and_applies_the_overrides():
 
     assert type(sweep) is sweep_cls
     assert (sweep.analysis, sweep.options) == (analysis, options)
-    shared = set(type(spec).__struct_fields__) & set(sweep_cls.__struct_fields__)
+    shared = set(sa.specs.helpers.field_names(type(spec))) & set(
+        sa.specs.helpers.field_names(sweep_cls)
+    )
     assert {'source', 'captures', 'loops', 'description', 'peripherals'} <= shared
-    for name in shared - {'analysis', 'options'}:
+    for name in shared - {'analysis', 'options', 'sink'}:
         assert getattr(sweep, name) == getattr(spec, name), name
+    assert sweep.sink == ss.specs.ZarrSink(**spec.sink.to_dict())
 
 
-class _UnboundAction(ss.specs.SpecBase, frozen=True, kw_only=True):
+class _UnboundAction(ss.specs.SpecBase):
     sweep_cls: ClassVar[None] = None
 
 

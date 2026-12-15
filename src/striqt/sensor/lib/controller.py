@@ -423,7 +423,7 @@ class Controller(Generic[SS, SP, SC, SA, PS, PC]):
             source_cls.__doc__ or '',
         ))
 
-        descs, types = sa.specs.doc.describe_msgspec_fields(source_spec)
+        descs, types = sa.specs.doc.describe_spec_fields(source_spec)
         arg_descs = [
             f'    - **{n}** (*{t}*): {d}\n'
             for n, t, d in zip(descs, types.values(), descs.values())
@@ -432,7 +432,7 @@ class Controller(Generic[SS, SP, SC, SA, PS, PC]):
 
         # document cls.arm()
         capture_spec = cls.schema.capture
-        descs, types = sa.specs.doc.describe_msgspec_fields(capture_spec)
+        descs, types = sa.specs.doc.describe_spec_fields(capture_spec)
         arg_descs = [
             f'    - **{n}** (*{t}*): {d}\n'
             for n, t, d in zip(descs, types.values(), descs.values())

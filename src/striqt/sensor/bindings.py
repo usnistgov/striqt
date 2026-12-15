@@ -12,7 +12,6 @@ from .lib.actions import legacy
 from .lib.bindings import (
     Sensor,
     SensorBinding,
-    bind_manual_yfactor_calibration,
     bind_sensor,
 )
 from .lib.controller import Controller
