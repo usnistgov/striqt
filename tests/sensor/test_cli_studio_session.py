@@ -292,6 +292,38 @@ def test_worker_previews_runs_and_applies_in_turn(tmp_path):
     assert 'running' in modes
 
 
+def test_configure_and_run_use_the_site_captures_of_the_open_source(sweeps_copy):
+    import striqt.analysis as sa
+    import striqt.sensor as ss
+
+    path = sweeps_copy / 'site' / 'site-captures.yaml'
+    spec = ss.read_yaml_spec(path)
+    radio_id = '48b02d17a587'
+    entry = spec.site_captures[radio_id]
+    state = session.StudioSession(spec_path=str(path))
+    events, _, _, _ = recording_events(state)
+
+    with ss.open_resources(ss.specs.action.null_sink(spec), path) as resources:
+        session.configure(state, spec, None, resources)
+        opened = state.open
+        assert state.applied_spec is spec
+        assert opened.source_id == radio_id
+        assert opened.action_spec.captures == entry
+        assert opened.action_spec.sink == spec.sink
+        assert len(opened.choices.captures) == len(entry)
+        assert {'center_frequency', 'port'} <= opened.varying_fields
+        assert radio_id in opened.sink_path
+
+        session.run_sweep(state, resources, events, session.StartRun())
+
+    run = state.run
+    assert run.error is None, run.error
+    assert (run.count, run.per_sweep, run.acquired) == (2, 2, 2)
+    (store,) = (sweeps_copy / 'outputs' / radio_id).glob('*.zarr.zip')
+    ds = sa.load(store)
+    assert ds.center_frequency.values.tolist() == [c.center_frequency for c in entry]
+
+
 def test_failed_apply_keeps_the_previous_spec(monkeypatch):
     """an applied spec that does not open is recorded as `apply_error` and the worker
     reopens the previous spec"""

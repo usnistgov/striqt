@@ -202,6 +202,25 @@ def test_sweep_sections():
         assert secs[name].kind == 'struct'
 
 
+def test_site_captures_is_a_read_only_section_beside_captures():
+    secs = sections(ss.specs.Sweep)
+    deployed = secs['site_captures']
+    assert deployed.kind == 'opaque'
+    assert deployed.read_only
+    assert deployed.field.kind == 'dict'
+    assert deployed.field.item.kind == 'list'
+    assert deployed.field.item.item.kind == 'struct'
+    assert deployed.field.default == {}
+    assert 'source id' in deployed.field.standard_name
+
+    assert secs['captures'].kind == 'struct_list'
+    assert not secs['captures'].read_only
+
+    properties = sa.specs.helpers.json_schema(ss.specs.Sweep)['properties']
+    assert properties['site_captures']['type'] == 'object'
+    assert properties['site_captures']['additionalProperties']['type'] == 'array'
+
+
 def test_unbound_sweep_has_no_binding():
     s = schema.spec_schema(ss.specs.Sweep)
     assert s.sensor_binding is None

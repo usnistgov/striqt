@@ -38,7 +38,12 @@ SectionKind = Literal[
 ]
 
 # top-level fields that an editor shows but does not edit, whatever the hint
-_OPAQUE_SECTIONS = frozenset({'adjust_captures', 'plot_hint', 'mock_source'})
+_OPAQUE_SECTIONS = frozenset({
+    'adjust_captures',
+    'site_captures',
+    'plot_hint',
+    'mock_source',
+})
 
 
 @dataclasses.dataclass(frozen=True)

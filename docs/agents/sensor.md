@@ -43,9 +43,11 @@ Action specs form a data-only chain in `specs/structs.py`:
 
 - `ActionSpec`: `description`, `source`, `peripherals`, `extensions`, and `sink`. The
   `sink` is a `Sink` with `path`, `log_path`, and `log_level`.
-- `CapturePlan` subclasses `ActionSpec` and adds `captures` and `loops`. Construction
-  rejects a `Repeat` loop that is not the outermost loop, 2 loops over the same field,
-  and a loop over a field that the `captures` entries set to different values.
+- `CapturePlan` subclasses `ActionSpec` and adds `captures`, `site_captures`, and
+  `loops`. Construction rejects a `Repeat` loop that is not the outermost loop, 2 loops
+  over the same field, and a loop over a field that the `captures` entries set to
+  different values. A spec sets `captures` or `site_captures`, not both (see
+  "Capture lists by source" below).
 - `Sweep`, a subclass of `CapturePlan`: adds `plot_hint`, `analysis`, and `options`,
   and narrows `sink` to `ZarrSink`, which adds the zarr store fields. `validate_sweep`
   checks a `Sweep`.
@@ -218,6 +220,61 @@ the 2 action specs returns a `RemapAdjuster` when `adjust_captures` is not empty
 loop point. `specs.paths.get_path_fields` calls `path_fields` on the same
 `RemapAdjuster`.
 
+### Capture lists by source
+
+`CapturePlan.site_captures` maps a source id or a source name to a capture list, so
+that the same spec file runs on each sensor of a deployment with the captures of that
+sensor. Construction rejects a spec that sets both `captures` and `site_captures`,
+and validates each entry as the `captures` of a copy of the spec. The validators of
+`Sweep`, `ManualYFactorCalibration`, and `Cellular5GNRSweep` run on each copy and
+return early for the spec itself. `specs/sequencing.py:_expand_plan` raises
+`SpecValidationError` at `.site_captures` for a spec with an entry, so a caller of
+`loop_captures`, `plan_choices`, or `count_acquisitions` passes a resolved spec.
+
+`specs.action.resolve_site_captures(spec, source_id, source_name)` returns the
+resolved spec: a copy with one entry as `captures` and an empty `site_captures`.
+The entry is selected by 2 rules, in order:
+
+1. the entry with the key `source_id`;
+2. the entry with the key `source_name`, when `source_name` is not None.
+
+The id is tried first because Jetsons cloned from the same image share a hostname.
+The function raises `SpecValidationError` at `.site_captures` when neither key is
+present. An entry is a whole capture list. The fields of an entry are not merged with
+the fields of another entry, and `defaults` is a key like any other, unlike the
+`defaults` key of an `adjust_captures` block.
+
+`lib/resources.py:_open` resolves the spec once, before the runner, the controller,
+and the sink are built. `resources['action_spec']` and `resources['sweep_spec']` are
+thus resolved, and the attrs of the stored dataset have the selected list as
+`captures`. The device is not open at that point, so `_open` calls the classmethod
+`identify(spec.source)` on the source class of the binding. `identify` returns the id
+and the name of the source, or None, by source class:
+
+- `Airstack1Source`: the MAC address of `eth0` and the hostname of the Jetson.
+- `TDMSSource`, `MATSource`, and `ZarrIQSource`: the `path` of the source spec, and
+  None for the name.
+- `TestSourceBase` (the function sources): an empty id, and None for the name.
+- `NoSource`: `'null'`, and None for the name.
+- `SourceBackend`, which `SoapySource` inherits: None, because the id is read from the
+  open device. `_open` then raises `SpecValidationError` at `.site_captures`.
+
+`Controller.source_name` is the return value of `get_name` on the open backend. The
+`{source_name}` path field is that name, or an empty string for None.
+
+A front end reads one of 2 specs. `check-sweep`, `sensor-sweep`, and the preview and
+run of `striqt-studio` read the resolved spec from the open resources. `convert-spec`
+and the spec editor of `striqt-studio` read the spec decoded from the files, so both
+keep every entry. The editor shows `site_captures` as a read-only section
+(`_OPAQUE_SECTIONS` in `specs/frontend.py`).
+`tests/sensor/sweeps/site/site-captures.yaml` includes one file per key from
+`tests/sensor/sweeps/site_captures/`.
+
+An `adjust_captures` block sets fields on each expanded capture by source id, and may
+set a field from the value of another field (a remap). `site_captures` selects a
+capture list and sets no field, so each field value is written in each capture of an
+entry.
+
 ## The cellular sweep
 
 `Cellular5GNRSweep` (`specs/structs.py`) and `Cellular5GNRSweepRunner`
@@ -274,7 +331,8 @@ source side, and "Registry features in a measurement module" in `architecture.md
 the measurements that take the context). Under `options.reuse_iq`,
 `sources/buffers.py:is_reusable` ignores the 6 channel fields when both captures
 are a `CellChannelFields`, so captures that differ only in channel fields
-share one acquisition. The action does not take an `adjust_captures` block.
+share one acquisition. The action does not take an `adjust_captures` block, so the
+captures of each source of a cellular sweep are written in `site_captures`.
 
 Bind the action with `bind_sensor`, `action=Cellular5GNRSweep`, and a `CellCapture`
 or a `CellFileCapture` as `capture` and `arm_like`. `sensor/bindings.py` has 4
@@ -312,8 +370,8 @@ cannot be executed on a laptop. A cupy-only change is unverified until someone r
 `open_resources(spec, spec_path, test_only=...)` returns a `ConnectionManager`; on
 entry the manager builds the runner registered for the type of the spec and opens the
 source, peripherals, and sink for `runner.sweep`. The yielded `Resources` dict has the
-keys `action_spec` (the spec passed in), `sweep_spec` (the built sweep), `runner`, and
-`callbacks`.
+keys `action_spec` (the spec passed in, resolved for the source when the spec has
+`site_captures`), `sweep_spec` (the built sweep), `runner`, and `callbacks`.
 
 The analysis of a sweep is `sweep.analysis` for every capture, and every loop sets a
 capture field. The radio context of one capture is `source.radio_context(capture)`,
@@ -387,12 +445,12 @@ beside `confirm_labels`; `striqt-studio` registers `log_overloads` from its own
 `cli/studio/` is the browser page of `striqt-studio`. `session.py:worker` holds one open
 `Resources` in a thread named `striqt-studio` and executes the commands queued by the
 websocket handlers in order, so a preview, a run, and a reopen never overlap. The facts
-derived from the open resources (the sweep, source id, plan choices, varying fields,
-adjustments, output path, plot variables, and plotter) live in one `OpenSpec` on the
-session, None while closed. A preview runs `iterate_captures(res, captures=...,
+derived from the open resources (the sweep, the resolved action spec with the sink of
+the applied spec, source id, plan choices, varying fields, adjustments, output path,
+plot variables, and plotter) live in one `OpenSpec` on the session, None while closed. A preview runs `iterate_captures(res, captures=...,
 sink=NoSink(...), callbacks=...)` over the captures selected in the page, with
-`select_analysis` narrowed to the displayed variable. A run builds the runner of the
-applied spec, opens `runner.open_sink(format_path, force=overwrite)`, and runs
+`select_analysis` narrowed to the displayed variable. A run builds the runner of
+`OpenSpec.action_spec`, opens `runner.open_sink(format_path, force=overwrite)`, and runs
 `iterate_sweep(res, sink=..., runner=..., action_spec=..., sweep_spec=...,
 callbacks=cli/sensor_sweep.py:logging_callbacks(...))`, the same overload and spectrogram
 SNR hooks as `sensor-sweep` plus a `prompt` hook answered from the page; `logs.py`

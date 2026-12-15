@@ -57,6 +57,10 @@ def run(path: str) -> None:
     with manager as res:
         assert isinstance(spec.sensor, ss.lib.bindings.SensorBinding)
         source_id = res['source'].backend.get_id()
+        # `res['action_spec']` is `run_spec` with the `site_captures` entry for
+        # the source as `captures`, so the sink read from the file is set on that
+        # spec for the paths printed below
+        spec = res['action_spec'].replace(sink=spec.sink)
 
         print(f'source_id: {source_id!r}')
 
@@ -95,7 +99,10 @@ def run(path: str) -> None:
         print('\n\nFormat fields available for use in paths:')
         print(80 * '▀')
         afields = ss.specs.paths.get_path_fields(
-            spec, source_id=source_id, spec_path=path
+            spec,
+            source_id=source_id,
+            spec_path=path,
+            source_name=res['source'].source_name,
         )
         afields = {f'{{{k}}}': v for k, v in afields.items()}
         afields_repr = pformat(afields, indent=2, sort_dicts=False)
