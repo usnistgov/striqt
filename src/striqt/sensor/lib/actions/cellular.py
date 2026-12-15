@@ -5,7 +5,6 @@ The `Sweep` is built once per spec and memoized by `build_cellular_sweep`.
 
 from __future__ import annotations as __
 
-from collections.abc import Iterator
 from typing import Any
 
 import striqt.analysis as sa
@@ -30,21 +29,6 @@ def cellular_analysis(
     return specs.action.analysis_group_type(spec).from_spec(builtin)
 
 
-def _located_captures(
-    spec: specs.Cellular5GNRSweep[Any, Any, Any, Any],
-) -> Iterator[tuple[Any, tuple[str, ...]]]:
-    """yield each expanded capture of `spec` with its location in the spec."""
-    args, kws = specs.sequencing._expansion_args(
-        spec, None, None, None, spec.options.loop_only_nyquist
-    )
-    expanded = specs.sequencing._expand_capture_loops_with_origins(*args, **kws)
-    for capture, origin in zip(*expanded):
-        yield (
-            capture,
-            specs.sequencing.describe_capture_origin(spec.loops, capture, origin),
-        )
-
-
 def check_frame_slots(spec: specs.Cellular5GNRSweep[Any, Any, Any, Any]) -> None:
     """raise if the `frame_slots` of an expanded capture is not a valid radio frame.
 
@@ -55,7 +39,7 @@ def check_frame_slots(spec: specs.Cellular5GNRSweep[Any, Any, Any, Any]) -> None
             `special_symbols` of the capture is None
     """
     slots = round(10 * spec.subcarrier_spacing / 15e3)
-    for capture, locations in _located_captures(spec):
+    for capture, locate in specs.sequencing.located_captures(spec):
         frame_slots = capture.frame_slots
         if frame_slots is None:
             continue
@@ -65,13 +49,13 @@ def check_frame_slots(spec: specs.Cellular5GNRSweep[Any, Any, Any, Any]) -> None
                 f'a `subcarrier_spacing` of {spec.subcarrier_spacing!r} Hz, got '
                 f'{len(frame_slots)}',
                 ('.frame_slots',),
-                locations,
+                locate(),
             )
         if 's' in frame_slots.lower() and capture.special_symbols is None:
             raise SpecValidationError(
                 "Expected `special_symbols`, since `frame_slots` has an 's' slot",
                 ('.special_symbols',),
-                locations,
+                locate(),
             )
 
 
@@ -120,7 +104,7 @@ def check_ssb_cases(spec: specs.Cellular5GNRSweep[Any, Any, Any, Any]) -> None:
     if not reads_ssb_case(spec):
         return
     allowed = SSB_CASES[spec.subcarrier_spacing]
-    for capture, locations in _located_captures(spec):
+    for capture, locate in specs.sequencing.located_captures(spec):
         case = capture.ssb_case
         if case in allowed or (case == 'auto' and len(allowed) == 1):
             continue
@@ -128,7 +112,7 @@ def check_ssb_cases(spec: specs.Cellular5GNRSweep[Any, Any, Any, Any]) -> None:
             f'Expected one of the SSB cases {allowed!r} at a `subcarrier_spacing` '
             f'of {spec.subcarrier_spacing!r} Hz, got {case!r}',
             ('.ssb_case',),
-            locations,
+            locate(),
         )
 
 
@@ -144,14 +128,14 @@ def check_sample_rates(spec: specs.Cellular5GNRSweep[Any, Any, Any, Any]) -> Non
             TS 38.104 FR1 channel bandwidth at `spec.subcarrier_spacing`, or if the
             `sample_rate` of a capture is below the minimum
     """
-    for capture, locations in _located_captures(spec):
+    for capture, locate in specs.sequencing.located_captures(spec):
         try:
             minimum = sw.comms_5gnr.nr_sample_rate(
                 capture.analysis_bandwidth, spec.subcarrier_spacing
             )
         except ValueError as ex:
             raise SpecValidationError(
-                str(ex), ('.analysis_bandwidth',), locations
+                str(ex), ('.analysis_bandwidth',), locate()
             ) from ex
         if capture.sample_rate < minimum:
             raise SpecValidationError(
@@ -159,7 +143,7 @@ def check_sample_rates(spec: specs.Cellular5GNRSweep[Any, Any, Any, Any]) -> Non
                 f'(`analysis_bandwidth`) of {capture.analysis_bandwidth!r} Hz, got '
                 f'{capture.sample_rate!r}',
                 ('.sample_rate',),
-                locations,
+                locate(),
             )
 
 

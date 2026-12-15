@@ -14,7 +14,7 @@ from studio_helpers import (
     preview_session,
     recording_events,
 )
-from synthetic_sources import ANALYSIS, TONE_OFFSETS, tone_captures
+from synthetic_sources import ANALYSIS, TONE_OFFSETS
 
 from striqt.cli.studio import session
 from striqt.sensor.specs import sequencing
@@ -24,8 +24,7 @@ from striqt.sensor.specs import sequencing
 
 def test_select_displayed_narrows_to_the_selected_variable():
     state = session.StudioSession(selected_variable='iq_waveform')
-    (capture,) = tone_captures(TONE_OFFSETS[:1])
-    narrowed = session.select_displayed(state, capture, ANALYSIS)
+    narrowed = session.select_displayed(state, ANALYSIS)
     assert type(narrowed) is type(ANALYSIS)
     assert list(narrowed.to_dict()) == ['iq_waveform']
     assert narrowed.iq_waveform == ANALYSIS.iq_waveform
@@ -33,8 +32,7 @@ def test_select_displayed_narrows_to_the_selected_variable():
 
 def test_select_displayed_passes_an_unknown_selection_through():
     state = session.StudioSession(selected_variable='spectrogram')
-    (capture,) = tone_captures(TONE_OFFSETS[:1])
-    assert session.select_displayed(state, capture, ANALYSIS) is ANALYSIS
+    assert session.select_displayed(state, ANALYSIS) is ANALYSIS
 
 
 # %% selected_captures

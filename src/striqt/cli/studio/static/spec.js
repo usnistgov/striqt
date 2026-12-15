@@ -10,8 +10,8 @@ import {
     portCount, setEdit, insertEdit,
 } from './spec_yaml.js';
 import {
-    READ_ONLY_GLYPH, fieldTip, isReadOnly, errorsAt, markProvenance, markErrors, sectionShell,
-    renderGrid, valueCell, entryHeader,
+    READ_ONLY_GLYPH, fieldTip, errorsAt, markProvenance, markErrors, sectionShell,
+    renderGrid, entryHeader,
 } from './spec_grid.js';
 
 // %% the tab
@@ -266,8 +266,6 @@ function renderSection(section, ctx) {
             return renderStruct(section, ctx);
         case 'optional_struct_dict':
             return renderOptionalStructDict(section, ctx);
-        case 'dict':
-            return renderDict(section, ctx);
         default:
             return renderOpaque(section, ctx);
     }
@@ -468,52 +466,6 @@ function renderOptionalStructDict(section, ctx) {
         card.append(preOf(table[key]));
         wrap.append(card);
     }
-    return wrap;
-}
-
-function renderDict(section, ctx) {
-    const base = pointer([section.name]);
-    const mapping = valueAt(ctx.tree, base);
-    const entries = isObject(mapping) ? mapping : {};
-    const item = section.schema;
-    const wrap = sectionShell(section, ctx);
-    const structLike = item.kind === 'struct' && !isReadOnly(item);
-    for (const key of Object.keys(entries)) {
-        const ptr = child(base, key);
-        const card = el('div', 'entry dict-entry');
-        card.append(entryHeader(ptr, key, ctx, () => {
-            ctx.send([{ pointer: ptr, op: 'delete' }]);
-        }));
-        if (structLike) {
-            card.append(renderGrid(item.fields, [{ pointer: ptr }], ctx));
-        } else {
-            const table = el('table', 'spec-grid');
-            const tr = el('tr');
-            tr.append(valueCell(item, ptr, ctx));
-            table.append(tr);
-            card.append(table);
-        }
-        wrap.append(card);
-    }
-    const addRow = el('div', 'add-row');
-    const keyInput = el('input', 'text-input');
-    keyInput.type = 'text';
-    keyInput.placeholder = 'new key';
-    keyInput.spellcheck = false;
-    const add = () => {
-        const key = keyInput.value.trim();
-        if (key === '' || key in entries) {
-            return;
-        }
-        ctx.send([setEdit(child(base, key), structLike ? '{}' : 'null', ctx)]);
-    };
-    keyInput.addEventListener('keydown', (event) => {
-        if (event.key === 'Enter') {
-            add();
-        }
-    });
-    addRow.append(keyInput, iconButton('+', 'add the key', add, 'add'));
-    wrap.append(addRow);
     return wrap;
 }
 

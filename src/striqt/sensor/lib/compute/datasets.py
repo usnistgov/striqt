@@ -30,9 +30,6 @@ class EvaluationOptions(sa.EvaluationOptions[TAR], kw_only=True):
     ) = None
     expand_dims: Sequence[str] = (CAPTURE_DIM,)
 
-    def __post_init__(self):
-        super().__post_init__()
-
 
 @dataclasses.dataclass
 class DelayedDataset:
@@ -436,7 +433,7 @@ class VariableGrid:
     """the attrs of each coordinate in `coords`, without the attrs that differ between
     captures"""
     attrs: dict[str, Any]
-    """the registered and spec attrs, without the attrs that differ between captures"""
+    """the registered attrs and the fields of the measurement spec"""
     mixed: bool
     """True when the coordinate values of a dim, or the length of a dim without a
     coordinate, differ between 2 captures"""
@@ -522,23 +519,22 @@ def measurement_grids(
             `striqt.analysis.register.dimension`
     """
     distinct = list(dict.fromkeys(captures))
+    radios = [sweep.source.radio_context(capture) for capture in distinct]
     names = [name for name, kws in sweep.analysis.to_dict().items() if kws]
     grids: dict[str, VariableGrid] = {}
 
     for name in names:
-        per_pair = []
-        for capture in distinct:
-            # the registry wrapper passes the validated spec to the factories and
-            # the attrs, so a Fraction default reads back as a string
-            spec = getattr(sweep.analysis, name).validate()
-            info = sa_register.registry.measurements[type(spec)]
-            radio = sweep.source.radio_context(capture)
+        # the registry wrapper passes the validated spec to the factories and the
+        # attrs, so a Fraction default reads back as a string
+        spec = getattr(sweep.analysis, name).validate()
+        info = sa_register.registry.measurements[type(spec)]
+        per_capture = []
+        for capture, radio in zip(distinct, radios):
             coords = sa.dataarrays.measurement_coords(
                 info, capture, spec, power_units, radio
             )
             sizes = sa.dataarrays.measurement_dim_sizes(info, capture, spec)
-            per_pair.append((coords, spec, sizes))
-        info = sa_register.registry.measurements[type(per_pair[0][1])]
+            per_capture.append((coords, sizes))
         dims = sa.dataarrays.measurement_dims(info)
 
         union: dict[str, np.ndarray] = {}
@@ -546,17 +542,17 @@ def measurement_grids(
         lengths: dict[str, int] = {}
         mixed = False
         for dim in dims:
-            if dim in per_pair[0][2]:
-                sizes = [pair_sizes[dim] for _, _, pair_sizes in per_pair]
+            if dim in per_capture[0][1]:
+                sizes = [capture_sizes[dim] for _, capture_sizes in per_capture]
                 lengths[dim] = max(sizes)
                 mixed = mixed or min(sizes) != max(sizes)
                 continue
-            if dim not in per_pair[0][0]:
+            if dim not in per_capture[0][0]:
                 raise NotImplementedError(
                     f'dimension {dim!r} of measurement {name!r} has neither a '
                     'coordinate factory with that name nor a registered length'
                 )
-            arrays = [coords[dim][0] for coords, _, _ in per_pair]
+            arrays = [coords[dim][0] for coords, _ in per_capture]
             if all(_equivalent(arrays[0], a) for a in arrays[1:]):
                 union[dim] = arrays[0]
             elif any(a.ndim != 1 for a in arrays):
@@ -569,16 +565,12 @@ def measurement_grids(
                 mixed = True
             lengths[dim] = len(union[dim])
             coord_attrs[dim] = drop_conflicts([
-                coords[dim][1] for coords, _, _ in per_pair
+                coords[dim][1] for coords, _ in per_capture
             ])
 
         dtype = np.dtype(info.dtype)
         if mixed and dtype.kind in 'biu':
             dtype = np.promote_types(dtype, np.float32)
-        attrs = drop_conflicts([
-            sa.dataarrays.measurement_attrs(info, spec, {}, power_units)
-            for _, spec, _ in per_pair
-        ])
         grids[name] = VariableGrid(
             name=name,
             dims=dims,
@@ -586,7 +578,7 @@ def measurement_grids(
             dtype=dtype,
             coords=union,
             coord_attrs=coord_attrs,
-            attrs=attrs,
+            attrs=sa.dataarrays.measurement_attrs(info, spec, {}, power_units),
             mixed=mixed,
         )
 
@@ -611,8 +603,8 @@ def row_index(
       computed from `capture` and `spec`
 
     Args:
-        radio: the radio context for the coordinate factories registered with
-            `radio_context` True; None selects a context with every field None
+        radio: the radio context for the coordinate factories registered with a
+            `radio_context` type; None selects a context with every field None
 
     Returns:
         one entry per dim of `grid`
@@ -723,7 +715,6 @@ def capture_coord_storage(
 
 
 def capture_coords_template(
-    sweep: specs.Sweep,
     captures: Sequence[specs.SensorCapture],
     source_id: str,
     info_cls: type[specs.AcquisitionInfo],
@@ -850,7 +841,7 @@ def sweep_template(
             grid.attrs,
         )
     capture_coords, encoding, encoders = capture_coords_template(
-        sweep, captures, source_id, info_cls
+        captures, source_id, info_cls
     )
     encoding.update(rounded_output_encoding(sweep))
 

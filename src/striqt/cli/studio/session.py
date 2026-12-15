@@ -215,9 +215,7 @@ def _logger() -> logging.LoggerAdapter:
 
 
 def select_displayed(
-    session: StudioSession,
-    capture: ss.specs.SensorCapture,
-    analysis: ss.specs.AnalysisGroup,
+    session: StudioSession, analysis: ss.specs.AnalysisGroup
 ) -> ss.specs.AnalysisGroup:
     """return `analysis` narrowed to the variable on display.
 
@@ -448,9 +446,7 @@ def run_preview(
 
     callbacks = SweepCallbacks(
         on_analyzed=on_analyzed,
-        select_analysis=lambda capture, analysis: select_displayed(
-            session, capture, analysis
-        ),
+        select_analysis=lambda capture, analysis: select_displayed(session, analysis),
     )
     with ss.sinks.NoSink(resources['sweep_spec']) as sink:
         generator = actions.iterate_captures(

@@ -3,9 +3,10 @@
 from __future__ import annotations as __
 
 import contextlib
+import functools
 import math
 from collections import Counter
-from collections.abc import Generator, Iterator
+from collections.abc import Generator
 from typing import TYPE_CHECKING, Any, Callable
 
 import striqt.analysis as sa
@@ -185,12 +186,9 @@ def _validate_measurement_names(sweep: structs.Sweep) -> None:
     Raises:
         SpecValidationError: at ``$.analysis``, for the first such measurement
     """
-    if len(sweep.captures) > 0:
-        coord_fields = set(sweep.captures[0].__struct_fields__)
-    elif sweep.schema is not None:
-        coord_fields = set(sweep.schema.capture.__struct_fields__)
-    else:
+    if len(sweep.captures) == 0 and sweep.sensor is None:
         return
+    coord_fields = set(captures.get_capture_type(sweep).__struct_fields__)
 
     invalid = set(sweep.analysis.__struct_fields__) & coord_fields
     if len(invalid) > 0:
@@ -218,23 +216,22 @@ def _validate_bursts(
             capture
     """
     strobe = sweep.source.trigger_strobe or 0
-    for capture, origin in sequencing.loop_capture_origins(sweep, source_id).items():
+    for capture, locate in sequencing.located_captures(sweep, source_id):
         if capture.burst == 1:
             continue
-        locations = sequencing.describe_capture_origin(sweep.loops, capture, origin)
         if sweep.options.reuse_iq:
             raise SpecValidationError(
                 'Expected false, since the reuse cache holds one acquisition and a '
                 'capture burst produces several',
                 ('.options', '.reuse_iq'),
-                locations,
+                locate(),
             )
         if strobe and not sw.isroundmod(capture.duration, strobe):
             raise SpecValidationError(
                 'Expected a whole number of `trigger_strobe` periods, since the '
                 'segments of a burst start on the strobe grid',
                 ('.duration',),
-                locations,
+                locate(),
             )
 
 
@@ -253,7 +250,7 @@ def _validate_port_sequence(
             the pattern
     """
     first: tuple[int, ...] | None = None
-    for capture, origin in sequencing.loop_capture_origins(sweep, source_id).items():
+    for capture, locate in sequencing.located_captures(sweep, source_id):
         ports = captures.ensure_tuple(capture.port)
         if first is None:
             first = ports
@@ -262,7 +259,6 @@ def _validate_port_sequence(
             continue
         if ports == first:
             continue
-        locations = sequencing.describe_capture_origin(sweep.loops, capture, origin)
         if len(first) == 1:
             expected = 'one port, as in the first capture'
         else:
@@ -271,7 +267,7 @@ def _validate_port_sequence(
             f'Expected {expected}, since a sweep cycles between single ports or '
             f'acquires the same ports in every capture',
             ('.port',),
-            locations,
+            locate(),
         )
 
 
@@ -301,19 +297,18 @@ def check_soapy_sweep(
     if not sweep.source.tweaks.shared_internal_rx_lo:
         return
     mcr = sweep.source.master_clock_rate
-    for capture, origin in sequencing.loop_capture_origins(sweep, source_id).items():
+    for capture, locate in sequencing.located_captures(sweep, source_id):
         if not isinstance(capture, structs.SoapyCapture):
             continue
         frequencies = compute.radio_frequencies(capture, mcr)
         if len({round(f, 3) for f in frequencies}) <= 1:
             continue
-        locations = sequencing.describe_capture_origin(sweep.loops, capture, origin)
         raise SpecValidationError(
             f'Expected one frequency requested from the radio for all ports, after '
             f'`external_lo_frequency`, since one internal local oscillator tunes '
             f'every receiver port of the source; got {frequencies!r} Hz',
             ('.center_frequency',),
-            locations,
+            locate(),
         )
 
 
@@ -333,16 +328,15 @@ def _validate_sweep_analysis(
     if len(sweep.analysis.to_dict()) == 0:
         return
 
-    def key(capture: structs.SensorCapture) -> tuple[Any, Any]:
+    seen = set()
+    for capture, locate in sequencing.located_captures(sweep, source_id):
+        radio = sweep.source.radio_context(capture)
         projected = sa.specs.helpers.convert_spec_cached(sa.specs.Capture, capture)
-        return projected, sweep.source.radio_context(capture)
-
-    origins = _unique_capture_origins(sweep, source_id, key)
-    for capture, origin in origins:
-        with _located_in_sweep(sweep.loops, capture, origin):
-            sa_register.validate_group(
-                capture, sweep.analysis, sweep.source.radio_context(capture)
-            )
+        if (projected, radio) in seen:
+            continue
+        seen.add((projected, radio))
+        with _located_in_sweep(locate):
+            sa_register.validate_group(capture, sweep.analysis, radio)
 
 
 def _validate_sweep_corrections(
@@ -370,11 +364,16 @@ def _validate_sweep_corrections(
         with validation_path('.source', '.signal_trigger'):
             compute.get_trigger_from_spec(sweep.source, sweep.analysis)
 
-    def key(capture: SC) -> structs.SensorCapture:
-        return sa.specs.helpers.convert_spec_cached(structs.SensorCapture, capture)
-
-    for capture, origin in _unique_capture_origins(sweep, source_id, key):
-        with _located_in_sweep(sweep.loops, capture, origin):
+    seen = set()
+    for capture, origin in sequencing.loop_capture_origins(sweep, source_id).items():
+        projected = sa.specs.helpers.convert_spec_cached(structs.SensorCapture, capture)
+        if projected in seen:
+            continue
+        seen.add(projected)
+        locate = functools.partial(
+            sequencing.describe_capture_origin, sweep.loops, capture, origin
+        )
+        with _located_in_sweep(locate):
             if math.isfinite(capture.analysis_bandwidth):
                 with validation_path(
                     *_capture_field_path(origin, 'analysis_bandwidth')
@@ -394,56 +393,22 @@ def _validate_sweep_corrections(
                     corrections.validate_oaresample_shift(design)
 
 
-def _unique_capture_origins(
-    sweep: structs.Sweep[Any, Any, SC, Any],
-    source_id: types.SourceID | None,
-    key: Callable[[SC], Any],
-) -> Iterator[tuple[SC, sequencing.CaptureOrigin]]:
-    """iterate the captures of `sweep` with distinct values of ``key(capture)``.
-
-    The iterator is empty for a sweep with neither `captures` nor a sensor
-    binding.
-
-    Yields:
-        ``(capture, origin)`` for the first capture with each key value, in
-        expansion order; iteration ends when the captures are exhausted
-    """
-    if len(sweep.captures) == 0 and sweep.sensor is None:
-        # loop_captures rejects this combination, and such a sweep stays constructible
-        return
-
-    seen = set()
-
-    for capture, origin in sequencing.loop_capture_origins(sweep, source_id).items():
-        dedupe = key(capture)
-
-        if dedupe in seen:
-            continue
-
-        seen.add(dedupe)
-        yield capture, origin
-
-
 @contextlib.contextmanager
 def _located_in_sweep(
-    loops: tuple[structs.LoopSpec, ...],
-    capture: structs.SensorCapture,
-    origin: sequencing.CaptureOrigin,
+    locate: Callable[[], tuple[str, ...]],
 ) -> Generator[None, None, None]:
-    """re-raise a validation failure at the origin entry and loop point of `capture`.
+    """re-raise a validation failure with the locations that `locate` returns.
 
     An exception other than `SpecValidationError` propagates unchanged.
 
     Raises:
-        SpecValidationError: the caught error with the locations from
-            `sequencing.describe_capture_origin` appended
+        SpecValidationError: the caught error with the return value of `locate`
+            prepended to the locations of the error
     """
     try:
         yield
     except SpecValidationError as ex:
-        raise ex.at(
-            *sequencing.describe_capture_origin(loops, capture, origin)
-        ) from ex.__cause__
+        raise ex.at(*locate()) from ex.__cause__
 
 
 def _capture_field_path(

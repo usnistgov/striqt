@@ -114,22 +114,18 @@ def test_max_by_frequency_is_the_maximum(gains, data):
 
 
 @given(sweep=sweeps(), limit=st.none() | st.integers(min_value=0, max_value=12))
-def test_limit_keeps_a_prefix_and_origins_index_it(sweep, limit):
-    """the origins are keyed by the first occurrence of each distinct capture in the
-    expansion that `limit` keeps, and `capture_index` is the position of that
-    occurrence"""
+def test_limit_keeps_a_prefix_and_origins_index_the_expansion(sweep, limit):
     full = S.loop_captures(sweep)
     assert isinstance(full, tuple)
     assert all(type(c) is CaptureCls for c in full)
 
-    captures = S.loop_captures(sweep, limit=limit)
-    assert captures == full[:limit]
+    assert S.loop_captures(sweep, limit=limit) == full[:limit]
 
-    origins = S.loop_capture_origins(sweep, limit=limit)
+    origins = S.loop_capture_origins(sweep)
     assert isinstance(origins, frozendict)
-    assert tuple(origins) == tuple(dict.fromkeys(captures))
+    assert tuple(origins) == tuple(dict.fromkeys(full))
     for capture, origin in origins.items():
-        assert origin.capture_index == captures.index(capture)
+        assert origin.capture_index == full.index(capture)
 
 
 def test_repeat_is_not_expanded(synthetic_sweep):
@@ -183,12 +179,9 @@ def test_only_fields_keeps_the_named_loops():
     sweep = make_sweep(
         captures=(make_capture(frequency_offset=7.0),), loops=ONLY_FIELDS_LOOPS
     )
-    origins = S.loop_capture_origins(sweep, only_fields=('snr',))
-    result = tuple(origins)
-    assert result == S.loop_captures(sweep, only_fields=('snr',))
+    result = S.loop_captures(sweep, only_fields=('snr',))
     assert [c.frequency_offset for c in result] == [7.0] * 2
     assert [c.snr for c in result] == [10.0, 20.0]
-    assert all(set(o.loop_points) == {'snr'} for o in origins.values())
 
 
 @pytest.mark.parametrize(
@@ -276,16 +269,23 @@ def test_loop_only_nyquist_keeps_bandwidths_within_the_sample_rate(
     [(False, [0.5e6, 2e6, math.inf]), (True, [0.5e6, math.inf])],
     ids=['keep_all', 'drop_above_nyquist'],
 )
-def test_expansion_args_take_the_nyquist_filter_as_an_argument(
+def test_located_captures_filter_nyquist_only_for_a_plan_with_options(
     loop_only_nyquist, expected
 ):
-    # a CapturePlan has no `options`; the argument is the only source of the flag
     captures = (make_capture(sample_rate=1e6),)
     loops = (ss.specs.List(field='analysis_bandwidth', values=(0.5e6, 2e6, math.inf)),)
-    plan = make_plan(captures=captures, loops=loops)
-    args, kws = S._expansion_args(plan, None, None, None, loop_only_nyquist)
-    expanded, _ = S._expand_capture_loops_with_origins(*args, **kws)
-    assert [c.analysis_bandwidth for c in expanded] == expected
+    if loop_only_nyquist:
+        options = ss.specs.SweepOptions(loop_only_nyquist=True)
+        plan = make_sweep(captures=captures, loops=loops, options=options)
+    else:
+        # a CapturePlan has no `options`
+        plan = make_plan(captures=captures, loops=loops)
+    located = list(S.located_captures(plan))
+    assert [c.analysis_bandwidth for c, _ in located] == expected
+    assert [locate() for _, locate in located] == [
+        (f".loops: {{'analysis_bandwidth': {bandwidth!r}}}", '.captures[0]')
+        for bandwidth in expected
+    ]
 
 
 def test_tuple_port_fields_survive_looping(subtests):
@@ -413,12 +413,6 @@ def test_count_acquisitions_is_unbounded_when_looping(synthetic_sweep):
     assert S.count_acquisitions(synthetic_sweep, loop=True) == -1
 
 
-def test_expand_bursts_repeats_each_capture_in_place():
-    captures = (make_capture(burst=2), make_capture(burst=1, lo_shift='left'))
-    expanded = S.expand_bursts(captures)
-    assert expanded == (captures[0], captures[0], captures[1])
-
-
 # %% loop_capture_origins
 
 
@@ -513,8 +507,10 @@ def test_describe_capture_origin_names_the_loop_point_and_the_entry(
     captures, loops, only_fields, expected
 ):
     sweep = make_sweep(captures=captures, loops=loops)
-    origins = S.loop_capture_origins(sweep, only_fields=only_fields, limit=1)
-    ((capture, origin),) = origins.items()
+    expanded, origins = S._expand_capture_loops_with_origins(
+        sweep.captures, sweep.loops, cls=CaptureCls, only_fields=only_fields
+    )
+    capture, origin = expanded[0], origins[0]
     assert S.describe_capture_origin(sweep.loops, capture, origin) == expected
 
 

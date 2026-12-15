@@ -715,9 +715,6 @@ class ManualYFactorSpec(Peripherals, frozen=True, kw_only=True):
     detector_period: Optional[types.DetectorPeriod] = None
 
 
-ManualYFactorPeripheral = ManualYFactorSpec
-
-
 # %% Top-level Sweep specifications
 # compatibility names for the bundles, which striqt.analysis.specs defines
 BundledAnalysis = BuiltinAnalyses
@@ -852,9 +849,9 @@ class CapturePlan(
     """the spec of an action that runs a sequence of captures expanded from loops.
 
     The `loops` are expanded over `captures` into the sequence of captures run by
-    the action. Construction rejects a
-    `Repeat` loop that is not the outermost entry, 2 loops over the same field, and
-    a capture loop over a field that the `captures` entries set to different values.
+    the action. Construction rejects a `Repeat` loop that is not the outermost entry,
+    2 loops over the same field, and a loop over a field that the `captures` entries
+    set to different values.
     """
 
     captures: tuple[SC, ...] = ()

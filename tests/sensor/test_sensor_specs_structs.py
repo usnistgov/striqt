@@ -817,7 +817,7 @@ class TestManualYFactorCalibration:
         kws = make_calibration_sweep_kws(captures=captures)
         raises_on_both_paths(CalSweepCls, msgspec.ValidationError, IMPLIED_MSG, **kws)
 
-        peripheral = ss.specs.ManualYFactorPeripheral(
+        peripheral = ss.specs.ManualYFactorSpec(
             enr=10, ambient_temperature=290, implied_loops=('gain',)
         )
         kws = make_calibration_sweep_kws(captures=captures, calibration=peripheral)

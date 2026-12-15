@@ -21,19 +21,6 @@ if TYPE_CHECKING:
     from .datasets import DelayedDataset
 
 
-SOURCE_ID_NAME = 'source_id'
-
-
-@overload
-def get_trigger_from_spec(setup: specs.Source, analysis: None = None) -> None: ...
-
-
-@overload
-def get_trigger_from_spec(
-    setup: specs.Source, analysis: specs.AnalysisGroup
-) -> sa.Trigger: ...
-
-
 @sa.util.lru_cache()
 def get_trigger_from_spec(
     setup: specs.Source, analysis: specs.AnalysisGroup | None = None
@@ -50,10 +37,7 @@ def get_trigger_from_spec(
         raise ValueError(
             f'signal_trigger {meas_name!r} requires an analysis specification for {setup.signal_trigger!r}'
         )
-    elif isinstance(analysis, specs.AnalysisGroup):
-        return sa.Trigger.from_spec(name, analysis)
-    elif isinstance(analysis, sa.specs.Analysis):
-        return sa.Trigger(setup.signal_trigger, analysis)
+    return sa.Trigger.from_spec(name, analysis)
 
 
 @sa.util.lru_cache()

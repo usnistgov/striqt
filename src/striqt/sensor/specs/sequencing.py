@@ -3,10 +3,11 @@
 from __future__ import annotations as __
 
 import dataclasses
+import functools
 import itertools
 import math
-from collections.abc import Iterable, Mapping
-from typing import TYPE_CHECKING, Any, Optional, Protocol, cast
+from collections.abc import Iterable, Iterator, Mapping
+from typing import TYPE_CHECKING, Any, Callable, Optional, Protocol, cast
 
 import msgspec
 
@@ -82,8 +83,8 @@ def loop_captures(
     `Repeat` is not expanded.
 
     The capture class is that of `sweep.captures[0]`, or `schema.capture` of the
-    sensor binding when `sweep.captures` is empty. The points of a capture loop are
-    coerced to the type of the looped field in the capture class.
+    sensor binding when `sweep.captures` is empty. The points of a loop are coerced
+    to the type of the looped field in the capture class.
 
     Each capture is assembled in 3 passes. A field set in several passes is set to
     the value from the last of those passes:
@@ -112,8 +113,7 @@ def loop_captures(
             ``options.loop_only_nyquist`` flag
         source_id: the hex id of the source for which pass 2 computes the values;
             None selects the values common to every source
-        only_fields: the field names of the capture loops to keep; None selects
-            every capture loop
+        only_fields: the field names of the loops to keep; None selects every loop
         limit: the maximum number of expanded captures before the
             `loop_only_nyquist` filter; None selects every expanded capture
 
@@ -122,18 +122,15 @@ def loop_captures(
         of the sweep
 
     Raises:
-        msgspec.ValidationError: if a capture loop names a field that the capture
-            class does not declare, if the sweep has neither captures nor a sensor
+        msgspec.ValidationError: if a loop names a field that the capture class
+            does not declare, if the sweep has neither captures nor a sensor
             binding, if a loop point does not convert to the type of the capture
             field, or if an expanded capture does not convert to the capture class
             (a `Meta` bound, a `Capture.__post_init__` rule, or a required field
             left unset)
     """
 
-    args, kws = _expansion_args(
-        sweep, source_id, only_fields, limit, sweep.options.loop_only_nyquist
-    )
-    return _expand_capture_loops_with_origins(*args, **kws)[0]
+    return _expand_plan(sweep, source_id, only_fields, limit)[0]
 
 
 def repeat_captures(
@@ -187,33 +184,24 @@ def count_acquisitions(
     return sum(c.burst for c in repeat_captures(sweep, source_id))
 
 
-def expand_bursts(captures: Iterable[SC]) -> tuple[SC, ...]:
-    """return `captures` with each entry repeated `burst` times in place."""
-    return tuple(c for c in captures for _ in range(c.burst))
-
-
 def loop_capture_origins(
     sweep: structs.Sweep[Any, Any, SC, Any],
     source_id: types.SourceID | None = None,
-    *,
-    only_fields: tuple[str, ...] | None = None,
-    limit: int | None = None,
 ) -> frozendict[SC, CaptureOrigin]:
     """map each capture returned by `loop_captures` to the origin of the capture.
 
-    The arguments are those of `loop_captures`.
+    Args:
+        sweep: the sweep to expand, as `loop_captures`
+        source_id: as `loop_captures`
 
     Returns:
         a `frozendict` from each distinct capture to the `CaptureOrigin` of the first
         occurrence of the capture, keyed in expansion order
 
     Raises:
-        msgspec.ValidationError: if `loop_captures` raises for the same arguments
+        msgspec.ValidationError: as `loop_captures`
     """
-    args, kws = _expansion_args(
-        sweep, source_id, only_fields, limit, sweep.options.loop_only_nyquist
-    )
-    captures, origins = _expand_capture_loops_with_origins(*args, **kws)
+    captures, origins = _expand_plan(sweep, source_id)
 
     # setdefault keeps the first origin of a repeated capture, where
     # frozendict(zip(...)) would keep the last
@@ -251,42 +239,67 @@ def max_by_frequency(
     return map
 
 
-def _resolve_capture_cls(sweep: structs.CapturePlan[Any, Any, SC, Any]) -> type[SC]:
-    if len(sweep.captures) > 0:
-        return type(sweep.captures[0])
-    elif sweep.sensor is None:
+def located_captures(
+    plan: structs.CapturePlan[Any, Any, SC, Any],
+    source_id: types.SourceID | None = None,
+) -> Iterator[tuple[SC, Callable[[], tuple[str, ...]]]]:
+    """iterate the expanded captures of `plan` with the location of each.
+
+    The captures are those of `loop_captures`. The `loop_only_nyquist` filter is
+    applied only to a plan with an `options` field.
+
+    Args:
+        plan: the capture plan to expand
+        source_id: as `loop_captures`
+
+    Yields:
+        ``(capture, locate)`` in expansion order, where ``locate()`` returns the
+        locations that `describe_capture_origin` gives for `capture`; iteration
+        ends when the captures are exhausted
+
+    Raises:
+        msgspec.ValidationError: as `loop_captures`
+    """
+    for capture, origin in zip(*_expand_plan(plan, source_id)):
+        yield (
+            capture,
+            functools.partial(describe_capture_origin, plan.loops, capture, origin),
+        )
+
+
+def _expand_plan(
+    plan: structs.CapturePlan[Any, Any, SC, Any],
+    source_id: types.SourceID | None,
+    only_fields: tuple[str, ...] | None = None,
+    limit: int | None = None,
+) -> tuple[tuple[SC, ...], tuple[CaptureOrigin, ...]]:
+    """expand `plan` through `_expand_capture_loops_with_origins`.
+
+    Raises:
+        SpecValidationError: if `plan` has neither captures nor a sensor binding
+    """
+    if len(plan.captures) == 0 and plan.sensor is None:
         raise SpecValidationError(
             'Expected a non-empty `captures` list, unless the sweep is bound to a '
             'sensor with striqt.sensor.bind_sensor',
             ('.captures',),
         )
-    else:
-        from .dataclasses import Schema
 
-        assert isinstance(sweep.schema, Schema)
-        return sweep.schema.capture
+    # a `CapturePlan` other than a `Sweep` may have no `options`
+    options = getattr(plan, 'options', None)
 
-
-def _expansion_args(
-    plan: structs.CapturePlan[Any, Any, SC, Any],
-    source_id: types.SourceID | None,
-    only_fields: tuple[str, ...] | None,
-    limit: int | None,
-    loop_only_nyquist: bool,
-) -> tuple[tuple, dict]:
-    """marshal `plan` into the arguments of `_expand_capture_loops_with_origins`."""
-
-    args = (plan.captures, plan.loops, plan.capture_adjuster())
     # lru_cache keys on keyword insertion order, so one fixed order maps equal plans
     # to one cache entry and the expanded captures are identical, not just equal
-    kws = {
-        'source_id': source_id,
-        'cls': _resolve_capture_cls(plan),
-        'only_fields': only_fields,
-        'loop_only_nyquist': loop_only_nyquist,
-        'limit': limit,
-    }
-    return args, kws
+    return _expand_capture_loops_with_origins(
+        plan.captures,
+        plan.loops,
+        plan.capture_adjuster(),
+        source_id=source_id,
+        cls=cast('type[SC]', captures.get_capture_type(plan)),
+        only_fields=only_fields,
+        loop_only_nyquist=options is not None and options.loop_only_nyquist,
+        limit=limit,
+    )
 
 
 @sa.util.lru_cache()
@@ -604,7 +617,7 @@ def plan_choices(
         msgspec.ValidationError: as `loop_captures`
     """
     origins = tuple(loop_capture_origins(sweep, source_id).values())
-    capture_cls = _resolve_capture_cls(sweep)
+    capture_cls = captures.get_capture_type(sweep)
 
     loops = []
     for loop in sweep.loops:
