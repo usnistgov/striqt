@@ -18,7 +18,11 @@ if typing.TYPE_CHECKING:
     from typing_extensions import Unpack
 
     from ..lib.typing import Array, Measurement, ToleranceKws
-    from ..specs.structs import _Cellular5GNRSSBCorrelator, _Cellular5GNRSSBSync
+    from ..specs.structs import _Cellular5GNRSSBBlockCorrelator, _Cellular5GNRSSBSync
+
+    _Cellular5GNRSSBCorrelator = typing.Union[
+        _Cellular5GNRSSBBlockCorrelator, _Cellular5GNRSSBSync
+    ]
 
 
 # %% 5G NR synchronization block helpers
@@ -285,44 +289,71 @@ def cellular_stft_window_fractions(
         return Fraction(3, 8), Fraction(5, 8)
 
 
-# %% cellular_5g_pss_correlation and cellular_5g_pss_sync
-_pss_correlator_cache = register.KwArgCache([CAPTURE_DIM, 'spec', 'radio'])
+# %% 5G NR PSS and SSS correlation and sync
+_ssb_correlator_cache = register.KwArgCache([CAPTURE_DIM, 'spec', 'kind', 'radio'])
 
 
-@_pss_correlator_cache.apply
-def correlate_5g_pss(
+@_ssb_correlator_cache.apply
+def correlate_5g_sync(
     iq: Array,
     capture: specs.Capture,
-    spec: specs.Cellular5GNRPSSCorrelator,
+    spec: specs.Cellular5GNRPSSCorrelator | specs.Cellular5GNRSSSCorrelator,
+    kind: Literal['pss', 'sss'],
     radio: specs.CellularContext,
 ) -> Array:
+    """correlate the synchronization blocks of `iq` with the templates of one sync signal.
+
+    Args:
+        iq: shape (port, sample), at `capture.sample_rate`
+        kind: the sync signal, ``'pss'`` or ``'sss'``
+
+    Returns:
+        shape (port, template, synchronization block, candidate SSB, lag), in the
+        array namespace of `iq`
+    """
     xp = sw.array_namespace(iq)
 
-    spans = get_5g_ssb_spans(iq, capture=capture, spec=spec, kind='pss', radio=radio)
+    spans = get_5g_ssb_spans(iq, capture=capture, spec=spec, kind=kind, radio=radio)
 
-    params = sync_params(spec, 'pss', radio)
-    pss_seq = sw.comms_5gnr.pss_5g_nr(spec.sample_rate, spec.subcarrier_spacing, xp=xp)
+    params = sync_params(spec, kind, radio)
+    if kind == 'pss':
+        build = sw.comms_5gnr.pss_5g_nr
+    else:
+        build = sw.comms_5gnr.sss_5g_nr
+    templates = build(spec.sample_rate, spec.subcarrier_spacing, xp=xp)
 
-    return sw.comms_5gnr.correlate_sync_spans(spans, pss_seq, params=params)
+    return sw.comms_5gnr.correlate_sync_spans(spans, templates, params=params)
 
 
-_pss_sync_cache = register.KwArgCache([CAPTURE_DIM, 'spec', 'radio'])
+_ssb_sync_cache = register.KwArgCache([CAPTURE_DIM, 'spec', 'kind', 'radio'])
 
 
-@_pss_sync_cache.apply
-def choose_pss_sync_offsets(
+@_ssb_sync_cache.apply
+def choose_sync_offsets(
     iq: Array,
     capture: specs.Capture,
     *,
-    spec: specs.Cellular5GNPSSSync,
+    spec: specs.Cellular5GNPSSSync | specs.Cellular5GNSSSSync,
+    kind: Literal['pss', 'sss'],
     radio: specs.CellularContext,
 ) -> Array:
-    # R.shape -> (..., port index, cell Nid2, SSB index, symbol start index, IQ sample index)
+    """return the lag (in samples) of the correlation peak of one sync signal.
 
-    corr_spec = specs.Cellular5GNRPSSCorrelator.from_spec(spec).validate()
+    Args:
+        iq: shape (port, sample), at `capture.sample_rate`
+        kind: the sync signal, ``'pss'`` or ``'sss'``
 
-    r = correlate_5g_pss(iq, capture=capture, spec=corr_spec, radio=radio)
-    params = sync_params(spec, 'pss', radio)
+    Returns:
+        the lag at `spec.sample_rate`, in the array namespace of `iq`
+    """
+    if kind == 'pss':
+        corr_type = specs.Cellular5GNRPSSCorrelator
+    else:
+        corr_type = specs.Cellular5GNRSSSCorrelator
+    corr_spec = corr_type.from_spec(spec).validate()
+
+    r = correlate_5g_sync(iq, capture=capture, spec=corr_spec, kind=kind, radio=radio)
+    params = sync_params(spec, kind, radio)
     return sw.comms_5gnr.choose_ssb_offset(
         r,
         params,
@@ -332,13 +363,42 @@ def choose_pss_sync_offsets(
     )
 
 
+def _sync_delay(
+    x: Array,
+    capture: specs.Capture,
+    spec: specs.Cellular5GNPSSSync | specs.Cellular5GNSSSSync,
+    kind: Literal['pss', 'sss'],
+    radio: specs.CellularContext,
+) -> Array:
+    offs = choose_sync_offsets(x, capture=capture, spec=spec, kind=kind, radio=radio)
+    delay = round(spec.delay * spec.sample_rate) / spec.sample_rate
+    return delay + offs / spec.sample_rate
+
+
+def _sync_correlation(
+    x: Array,
+    capture: specs.Capture,
+    spec: specs.Cellular5GNRPSSCorrelator | specs.Cellular5GNRSSSCorrelator,
+    kind: Literal['pss', 'sss'],
+    radio: specs.CellularContext,
+) -> tuple[Array, dict[str, Any]]:
+    R = correlate_5g_sync(x, capture=capture, spec=spec, kind=kind, radio=radio)
+
+    if spec.max_block_count is not None:
+        R = sw.arrays.axis_slice(R, 0, spec.max_block_count, axis=-3)
+
+    metadata = shared.bandwidth_attrs(spec.subcarrier_spacing, sw.units.AMPLITUDE)
+
+    return R, metadata
+
+
 @register.hint_keywords(specs.Cellular5GNPSSSync)
 @register.signal_trigger(specs.Cellular5GNPSSSync, lag_coord_func=cellular_ssb_lag)
 @register.measurement(
     specs.Cellular5GNPSSSync,
     coord_factories=[],
     dtype='float32',
-    caches=(_pss_correlator_cache, ssb_iq_cache, _pss_sync_cache),
+    caches=(_ssb_correlator_cache, ssb_iq_cache, _ssb_sync_cache),
     standard_name='PSS synchronization delay',
     long_name='Cellular 5G PSS synchronization',
     units='s',
@@ -367,9 +427,7 @@ def cellular_5g_pss_sync(
     """
 
     spec = specs.Cellular5GNPSSSync.from_dict(kwargs).validate()
-    offs = choose_pss_sync_offsets(x, capture=capture, spec=spec, radio=radio)
-    delay = round(spec.delay * spec.sample_rate) / spec.sample_rate
-    return delay + offs / spec.sample_rate
+    return _sync_delay(x, capture, spec, 'pss', radio)
 
 
 @register.hint_keywords(specs.Cellular5GNRPSSCorrelator)
@@ -377,7 +435,7 @@ def cellular_5g_pss_sync(
     specs.Cellular5GNRPSSCorrelator,
     coord_factories=_SSB_CORRELATION_COORDS,
     dtype='complex64',
-    caches=(_pss_correlator_cache, ssb_iq_cache),
+    caches=(_ssb_correlator_cache, ssb_iq_cache),
     standard_name='PSS cross-covariance',
     long_name='Cellular 5G PSS correlation',
     validate=validated_5g_ssb_sync_params,
@@ -415,62 +473,7 @@ def cellular_5g_pss_correlation(
     """
 
     spec = specs.Cellular5GNRPSSCorrelator.from_dict(kwargs).validate()
-
-    R = correlate_5g_pss(x, capture=capture, spec=spec, radio=radio)
-
-    if spec.max_block_count is not None:
-        R = sw.arrays.axis_slice(R, 0, spec.max_block_count, axis=-3)
-
-    metadata = shared.bandwidth_attrs(spec.subcarrier_spacing, sw.units.AMPLITUDE)
-
-    return R, metadata
-
-
-# %% cellular_5g_sss_correlation and cellular_5g_sss_sync
-_sss_correlator_cache = register.KwArgCache([CAPTURE_DIM, 'spec', 'radio'])
-
-
-@_sss_correlator_cache.apply
-def correlate_5g_sss(
-    iq: Array,
-    capture: specs.Capture,
-    spec: specs.Cellular5GNRSSSCorrelator,
-    radio: specs.CellularContext,
-) -> Array:
-    xp = sw.array_namespace(iq)
-
-    spans = get_5g_ssb_spans(iq, capture=capture, spec=spec, kind='sss', radio=radio)
-
-    params = sync_params(spec, 'sss', radio)
-    sss_seq = sw.comms_5gnr.sss_5g_nr(spec.sample_rate, spec.subcarrier_spacing, xp=xp)
-
-    return sw.comms_5gnr.correlate_sync_spans(spans, sss_seq, params=params)
-
-
-_sss_sync_cache = register.KwArgCache([CAPTURE_DIM, 'spec', 'radio'])
-
-
-@_sss_sync_cache.apply
-def choose_sss_sync_offsets(
-    iq: Array,
-    capture: specs.Capture,
-    *,
-    spec: specs.Cellular5GNSSSSync,
-    radio: specs.CellularContext,
-) -> Array:
-    # R.shape -> (..., port index, cell Nid2, SSB index, symbol start index, IQ sample index)
-
-    corr_spec = specs.Cellular5GNRSSSCorrelator.from_spec(spec).validate()
-
-    r = correlate_5g_sss(iq, capture=capture, spec=corr_spec, radio=radio)
-    params = sync_params(spec, 'sss', radio)
-    return sw.comms_5gnr.choose_ssb_offset(
-        r,
-        params,
-        max_beams=spec.max_beams,
-        per_port=spec.per_port,
-        window_fill=spec.window_fill,
-    )
+    return _sync_correlation(x, capture, spec, 'pss', radio)
 
 
 @register.hint_keywords(specs.Cellular5GNSSSSync)
@@ -479,7 +482,7 @@ def choose_sss_sync_offsets(
     specs.Cellular5GNSSSSync,
     coord_factories=[],
     dtype='float32',
-    caches=(_sss_correlator_cache, ssb_iq_cache, _sss_sync_cache),
+    caches=(_ssb_correlator_cache, ssb_iq_cache, _ssb_sync_cache),
     standard_name='SSS synchronization delay',
     long_name='Cellular 5G SSS synchronization',
     units='s',
@@ -508,9 +511,7 @@ def cellular_5g_sss_sync(
     """
 
     spec = specs.Cellular5GNSSSSync.from_dict(kwargs).validate()
-    offs = choose_sss_sync_offsets(x, capture=capture, spec=spec, radio=radio)
-    delay = round(spec.delay * spec.sample_rate) / spec.sample_rate
-    return delay + offs / spec.sample_rate
+    return _sync_delay(x, capture, spec, 'sss', radio)
 
 
 @register.hint_keywords(specs.Cellular5GNRSSSCorrelator)
@@ -518,7 +519,7 @@ def cellular_5g_sss_sync(
     specs.Cellular5GNRSSSCorrelator,
     coord_factories=_SSB_CORRELATION_COORDS,
     dtype='complex64',
-    caches=(_sss_correlator_cache, ssb_iq_cache),
+    caches=(_ssb_correlator_cache, ssb_iq_cache),
     standard_name='SSS cross-covariance',
     long_name='Cellular 5G SSS correlation',
     validate=validated_5g_ssb_sync_params,
@@ -556,15 +557,7 @@ def cellular_5g_sss_correlation(
     """
 
     spec = specs.Cellular5GNRSSSCorrelator.from_dict(kwargs).validate()
-
-    R = correlate_5g_sss(x, capture=capture, spec=spec, radio=radio)
-
-    if spec.max_block_count is not None:
-        R = sw.arrays.axis_slice(R, 0, spec.max_block_count, axis=-3)
-
-    metadata = shared.bandwidth_attrs(spec.subcarrier_spacing, sw.units.AMPLITUDE)
-
-    return R, metadata
+    return _sync_correlation(x, capture, spec, 'sss', radio)
 
 
 # %% cellular_5g_ssb_spectrogram
@@ -575,8 +568,7 @@ def cellular_ssb_symbol_index(
 ):
     """index of each OFDM symbol in the first 2 ms of the burst set, at
     `subcarrier_spacing`"""
-    symbol_count = round(28 * spec.subcarrier_spacing / 15e3)
-    return np.arange(symbol_count, dtype='uint16')
+    return np.arange(_burst_symbol_count(spec.subcarrier_spacing), dtype='uint16')
 
 
 @register.coordinates(
@@ -642,12 +634,26 @@ def _ssb_spectrogram_spec(spec: specs.Cellular5GNRSSBSpectrogram) -> specs.Spect
     )
 
 
+@dataclasses.dataclass(frozen=True)
+class SSBSpectrogramSizing:
+    """the burst-set spans that the SSB spectrogram reads from one capture."""
+
+    symbol_count: int
+    """the number of OFDM symbols in one burst set"""
+    block_count: int
+    """the number of burst sets in the capture"""
+    block_size: int
+    """the number of samples in one `discovery_periodicity`"""
+    span_size: int
+    """the number of samples read by the STFT of one burst set"""
+
+
 def validated_ssb_spectrogram_sizing(
     capture: specs.Capture,
     spec: specs.Cellular5GNRSSBSpectrogram,
     radio: specs.CellularContext,
-) -> spectrum.SpectrogramSizing:
-    """return the STFT sizing of the SSB spectrogram computed from `capture`.
+) -> SSBSpectrogramSizing:
+    """return the burst-set spans of the SSB spectrogram computed from `capture`.
 
     Raises:
         ValueError: if the STFT does not fit the capture (as
@@ -670,7 +676,7 @@ def validated_ssb_spectrogram_sizing(
         offset_field='ssb_frequency_offset',
     )
 
-    symbol_count = _burst_symbol_count(spec)
+    symbol_count = _burst_symbol_count(spec.subcarrier_spacing)
     discovery_symbols = _discovery_symbol_count(spec)
     if discovery_symbols < symbol_count:
         raise ValueError(
@@ -693,38 +699,21 @@ def validated_ssb_spectrogram_sizing(
             f'burst symbols kept: {kept})'
         )
 
-    return sizing
+    return SSBSpectrogramSizing(
+        symbol_count=symbol_count,
+        block_count=kept // symbol_count,
+        block_size=discovery_symbols * sizing.hop_size,
+        span_size=(symbol_count - 1) * sizing.hop_size + sizing.nfft,
+    )
 
 
-def _ssb_burst_spans(
-    capture: specs.Capture,
-    spec: specs.Cellular5GNRSSBSpectrogram,
-    radio: specs.CellularContext,
-) -> tuple[int, int, int]:
-    """return ``(block_count, block_size, span_size)`` of the burst-set spans in samples.
-
-    `block_count` is the number of burst sets in the capture, `block_size` the
-    samples of one `discovery_periodicity`, and `span_size` the samples that the STFT
-    of one burst set reads: the hops of its symbols and the last window.
-    """
-    sizing = validated_ssb_spectrogram_sizing(capture, spec, radio)
-    symbol_count = _burst_symbol_count(spec)
-    discovery_symbols = _discovery_symbol_count(spec)
-    window_count = spectrum.spectrogram_window_count(capture, sizing)
-    full_periods, trailing = divmod(window_count, discovery_symbols)
-    block_count = full_periods + (1 if trailing >= symbol_count else 0)
-    span_size = (symbol_count - 1) * sizing.hop_size + sizing.nfft
-    return block_count, discovery_symbols * sizing.hop_size, span_size
-
-
-def _burst_symbol_count(spec: specs.Cellular5GNRSSBSpectrogram) -> int:
+def _burst_symbol_count(subcarrier_spacing: float) -> int:
     """return the OFDM symbol count of the SSB burst set in the first 2 ms of a frame"""
-    return round(28 * spec.subcarrier_spacing / 15e3)
+    return round(Fraction(2, 1000) / specs.cellular.symbol_period(subcarrier_spacing))
 
 
 def _discovery_symbol_count(spec: specs.Cellular5GNRSSBSpectrogram) -> int:
-    # normal cyclic prefix only (14 symbols per slot)
-    symbol_period = sw.comms_5gnr.slot_period(spec.subcarrier_spacing) / 14
+    symbol_period = float(specs.cellular.symbol_period(spec.subcarrier_spacing))
     discovery_symbols = round(spec.discovery_periodicity / symbol_period)
     if discovery_symbols < 1:
         raise ValueError(
@@ -792,14 +781,15 @@ def cellular_5g_ssb_spectrogram(
     spec = specs.Cellular5GNRSSBSpectrogram.from_dict(kwargs).validate()
     xp = sw.array_namespace(x)
 
-    symbol_count = _burst_symbol_count(spec)
-    block_count, block_size, span_size = _ssb_burst_spans(capture, spec, radio)
+    sizing = validated_ssb_spectrogram_sizing(capture, spec, radio)
+    symbol_count, block_count = sizing.symbol_count, sizing.block_count
+    span_size = sizing.span_size
 
     # the STFT of one burst set reads the span at the start of each discovery
     # period, so the spans are stacked as rows before the transform
     spans = xp.empty((x.shape[0], block_count, span_size), dtype=x.dtype)
     for block in range(block_count):
-        start = block * block_size
+        start = block * sizing.block_size
         spans[:, block] = x[:, start : start + span_size]
     span_capture = specs.Capture(
         duration=span_size / capture.sample_rate,
@@ -864,8 +854,7 @@ def tdd_config_from_str(
     frame_slots: str | None,
     special_symbols: str | None = None,
     *,
-    normal_cp=True,
-    flex_as=None,
+    normal_cp: bool = True,
 ) -> NormalizedTDDSlotConfig:
     """return the normalized TDD slot layout of one 10 ms frame.
 
@@ -879,8 +868,6 @@ def tdd_config_from_str(
             ``'s'`` slot, in either case; None selects a `frame_by_symbol` of one
             ``'d'`` per slot when `frame_slots` has an ``'s'`` slot
         normal_cp: True selects 14 symbols per ``'d'`` or ``'u'`` slot, False 12
-        flex_as: the link direction, ``'d'`` or ``'u'``, with weight 1 at ``'f'``
-            symbols; None selects a `nan` weight at ``'f'`` symbols in both directions
 
     Raises:
         ValueError: if `frame_slots` has a length other than 1 or the slot count of
@@ -891,9 +878,6 @@ def tdd_config_from_str(
     """
 
     expect_slot_count = round(10 * subcarrier_spacing / 15e3)
-
-    if flex_as is not None:
-        flex_as = flex_as.lower()
 
     if frame_slots is None:
         frame_slots = expect_slot_count * 'd'
@@ -928,19 +912,19 @@ def tdd_config_from_str(
         )
 
     if normal_cp:
-        symbols_per_slot = 14
+        symbols_per_slot = specs.cellular.SYMBOLS_PER_SLOT
     else:
         symbols_per_slot = 12
 
     downlink_code_to_value = {
         'd': 1.0,
         'u': float('nan'),
-        'f': 1.0 if flex_as == 'd' else float('nan'),
+        'f': float('nan'),
     }
     uplink_code_to_value = {
         'd': float('nan'),
         'u': 1.0,
-        'f': 1.0 if flex_as == 'u' else float('nan'),
+        'f': float('nan'),
     }
 
     code_mapping = {'downlink': downlink_code_to_value, 'uplink': uplink_code_to_value}
@@ -989,10 +973,7 @@ def subcarrier_spacing(
     capture: specs.Capture, spec: specs.CellularCyclicAutocorrelator
 ):
     """subcarrier spacing of each numerology, in the order of `subcarrier_spacings`"""
-    if isinstance(spec.subcarrier_spacings, tuple):
-        return list(spec.subcarrier_spacings)
-    else:
-        return [spec.subcarrier_spacings]
+    return list(_subcarrier_spacing_tuple(spec))
 
 
 @register.coordinates(dtype='str', standard_name='Link direction')
@@ -1130,7 +1111,7 @@ def validated_autocorrelation_lag_count(
             'frame_range must select at least one frame '
             f'(frame_range: {spec.frame_range!r})'
         )
-    frame_size = round(capture.sample_rate * 10e-3)
+    frame_size = round(capture.sample_rate * specs.cellular.FRAME_PERIOD)
     samples = shared.capture_sample_count(capture)
     if min(frame_range) < 0 or (max(frame_range) + 1) * frame_size > samples:
         raise ValueError(
@@ -1273,13 +1254,10 @@ def cellular_cyclic_autocorrelation(
     dtype='float32',
     standard_name='Cellular resource grid bin power',
     units=sw.units.DB_POWER,
-    radio_context=specs.CellularContext,
 )
 @specs.helpers.lru_cache_on_converted(specs.Capture)
 def cellular_resource_power_bin(
-    capture: specs.Capture,
-    spec: specs.CellularResourcePowerHistogram,
-    radio: specs.CellularContext,
+    capture: specs.Capture, spec: specs.CellularResourcePowerHistogram
 ) -> tuple[np.ndarray, dict[str, typing.Any]]:
     """center of each power bin, from `power_low` to `power_high` in steps of
     `power_resolution`, with ``-inf`` and ``inf`` catch-all bins at each end
@@ -1295,7 +1273,9 @@ def cellular_resource_power_bin(
         power_resolution=spec.power_resolution,
     )
 
-    sizing = validated_resource_grid_sizing(capture, spec, radio)
+    sizing = spectrum.validated_spectrogram_sizing(
+        capture, _resource_grid_spectrogram_spec(spec)
+    )
     metadata = shared.bandwidth_attrs(
         sizing.noise_bandwidth,
         sw.units.DB_POWER,
@@ -1305,19 +1285,14 @@ def cellular_resource_power_bin(
 
 
 def apply_mask(
-    spectrogram,
-    freqs,
+    spectrogram: Array,
+    freqs: Array,
     *,
-    channel_bandwidth,
-    subcarrier_spacing,
-    frame_slots: str,
-    special_symbols: typing.Optional[str],
-    guard_left=None,
-    guard_right=None,
-    link_direction=('downlink', 'uplink'),
-    flex_as=None,
-    normal_cp=True,
-    xp=np,
+    channel_bandwidth: float,
+    tdd_config: NormalizedTDDSlotConfig,
+    guard_left: float = 0,
+    guard_right: float = 0,
+    link_direction: str | tuple[str, ...] = ('downlink', 'uplink'),
 ) -> Array:
     """split a spectrogram into TDD link directions, masking the rest with NaN.
 
@@ -1328,27 +1303,24 @@ def apply_mask(
     Args:
         spectrogram: shape (port, symbol, frequency), in linear power, with one STFT
             hop per OFDM symbol
-        freqs: ascending baseband frequency (in Hz) of the last axis of `spectrogram`
+        freqs: ascending baseband frequency (in Hz) of the last axis of
+            `spectrogram`, in the array namespace of `spectrogram`
         channel_bandwidth: total width (in Hz) of the occupied channel about 0 Hz
-        subcarrier_spacing: in Hz
-        frame_slots: the slot types in one frame, as for `tdd_config_from_str`
-        special_symbols: the symbol types of the special slot, as for
-            `tdd_config_from_str`
+        tdd_config: the slot layout of one frame, from `tdd_config_from_str`
         guard_left: width (in Hz) nulled at the low-frequency channel edge
         guard_right: width (in Hz) nulled at the high-frequency channel edge
         link_direction: ``'downlink'``, ``'uplink'``, or a tuple of these; one entry
             along the link direction axis of the output per element
-        flex_as: ``'d'`` or ``'u'``, the link direction that claims flexible
-            symbols; None masks flexible symbols from both
-        normal_cp: 14 symbols per slot when True, 12 when False
 
     Returns:
-        shape (port, link direction, symbol, frequency)
+        shape (port, link direction, symbol, frequency), in the array namespace of
+        `spectrogram`
 
     Raises:
         ValueError: if `link_direction` contains a value other than ``'downlink'``
             or ``'uplink'``
     """
+    xp = sw.array_namespace(spectrogram)
 
     if isinstance(link_direction, str):
         link_direction = (link_direction,)
@@ -1363,15 +1335,10 @@ def apply_mask(
             'only "downlink" or "uplink" are valid values for link_direction tuple'
         )
 
-    masks = build_tdd_link_symbol_masks(
-        subcarrier_spacing=subcarrier_spacing,
-        frame_slots=frame_slots,
-        special_symbols=special_symbols,
-        link_direction=link_direction,
-        count=spectrogram.shape[-2],
-        xp=xp,
-        flex_as=flex_as,
-        normal_cp=normal_cp,
+    masks = xp.asarray(
+        build_tdd_link_symbol_masks(
+            tdd_config, link_direction=link_direction, count=spectrogram.shape[-2]
+        )
     )
 
     out = masks[np.newaxis, :, :, np.newaxis] * spectrogram[:, np.newaxis, :, :]
@@ -1389,51 +1356,25 @@ def apply_mask(
 
 @util.lru_cache()
 def build_tdd_link_symbol_masks(
-    subcarrier_spacing: float,
-    frame_slots: str,
-    special_symbols: typing.Optional[str] = None,
+    tdd_config: NormalizedTDDSlotConfig,
     *,
     link_direction: tuple[str, ...] = ('downlink', 'uplink'),
     count: int | None = None,
-    normal_cp=True,
-    flex_as=None,
-    xp=np,
-) -> Array:
+) -> np.ndarray:
     """build per-symbol masks that keep one TDD link direction and NaN the others.
 
     Args:
-        subcarrier_spacing: in Hz; sets the number of slots per 10 ms frame
-        frame_slots: the slot types in one frame as a string of ``'d'``, ``'u'``, and
-            ``'s'`` characters, one per slot, or a single character for every slot
-        special_symbols: the symbol types of each ``'s'`` slot as a string of
-            ``'d'``, ``'u'``, and ``'f'`` characters, as for `tdd_config_from_str`
+        tdd_config: the slot layout of one frame, from `tdd_config_from_str`
         link_direction: ``'downlink'`` or ``'uplink'`` for each row of the output
         count: number of symbols along the last axis of the output, tiled and
-            truncated from whole frames
-        normal_cp: 14 symbols per slot when True, 12 when False
-        flex_as: ``'d'`` or ``'u'``, the link direction that claims flexible
-            symbols; None masks flexible symbols from both
+            truncated from whole frames; None selects 1 symbol
 
     Returns:
-        float32 array of shape (len(`link_direction`), `count`), with 1 at the
+        float32 numpy array of shape (len(`link_direction`), `count`), with 1 at the
         symbols of the link direction and NaN elsewhere
-
-    Raises:
-        ValueError: if `frame_slots` has the wrong length for `subcarrier_spacing`,
-            or if either string contains a character outside the alphabet of that
-            string
     """
-
-    tdd_config = tdd_config_from_str(
-        subcarrier_spacing=subcarrier_spacing,
-        frame_slots=frame_slots,
-        special_symbols=special_symbols,
-        normal_cp=normal_cp,
-        flex_as=flex_as,
-    )
-
     out_shape = (len(link_direction), count or 1)
-    out = xp.empty(out_shape, dtype='float32')
+    out = np.empty(out_shape, dtype='float32')
     for i, direction in enumerate(link_direction):
         single_mask = [
             tdd_config.code_maps[direction][k] for k in tdd_config.frame_by_symbol
@@ -1445,7 +1386,7 @@ def build_tdd_link_symbol_masks(
             frame_count = ceil(count / len(single_mask))
 
         mask = (single_mask * frame_count)[:count]
-        out[i] = xp.asarray(mask)
+        out[i] = np.asarray(mask)
 
     return out
 
@@ -1482,18 +1423,12 @@ def _resource_grid_spectrogram_spec(
 class ResourceGridSizing:
     """the frame layout and STFT sizing of one capture under a resource grid spec."""
 
-    frame_slots: str
-    """normalized slot string of one frame"""
+    tdd_config: NormalizedTDDSlotConfig
+    """the slot layout of one frame for the cyclic prefix of the spec"""
     spectrogram: specs.Spectrogram
     """the STFT spec with one hop per OFDM symbol"""
     time_bin_averaging: typing.Optional[int]
     """STFT hops in one slot, or None when `average_slots` is False"""
-    noise_bandwidth: float
-    """the `noise_bandwidth` (in Hz) of the `spectrum.SpectrogramSizing` computed
-    from `spectrogram`"""
-    resolution_bandwidth: float
-    """the `resolution_bandwidth` (in Hz) of the `spectrum.SpectrogramSizing`
-    computed from `spectrogram`"""
 
 
 def validated_resource_grid_sizing(
@@ -1525,6 +1460,7 @@ def validated_resource_grid_sizing(
         subcarrier_spacing=spec.subcarrier_spacing,
         frame_slots=radio.frame_slots,
         special_symbols=radio.special_symbols,
+        normal_cp=spec.cyclic_prefix == 'normal',
     )
 
     spg_spec = _resource_grid_spectrogram_spec(spec)
@@ -1552,11 +1488,9 @@ def validated_resource_grid_sizing(
         )
 
     return ResourceGridSizing(
-        frame_slots=tdd_config.frame_slots,
+        tdd_config=tdd_config,
         spectrogram=spg_spec,
         time_bin_averaging=time_bin_averaging,
-        noise_bandwidth=sizing.noise_bandwidth,
-        resolution_bandwidth=sizing.resolution_bandwidth,
     )
 
 
@@ -1619,15 +1553,11 @@ def cellular_resource_power_histogram(
     masked_spgs = apply_mask(
         spg,
         freqs,
-        subcarrier_spacing=spec.subcarrier_spacing,
         link_direction=link_direction,
         channel_bandwidth=capture.analysis_bandwidth,
-        frame_slots=sizing.frame_slots,
-        special_symbols=radio.special_symbols,
+        tdd_config=sizing.tdd_config,
         guard_left=radio.guard_bandwidth_lower,
         guard_right=radio.guard_bandwidth_upper,
-        normal_cp=spec.cyclic_prefix == 'normal',
-        xp=xp,
     )
 
     # masking precedes the slot average. A slot that mixes link directions then

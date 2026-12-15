@@ -292,6 +292,41 @@ def as_radio_context(radio: specs.RadioContext | None, context_type: type[TR]) -
     )
 
 
+def _call_with_context(
+    func: Callable[..., R],
+    context_type: type[specs.RadioContext] | None,
+    radio: specs.RadioContext | None,
+    *args: Any,
+    **kwargs: Any,
+) -> R:
+    """call `func` with `radio` after `args` when `context_type` is not None.
+
+    Args:
+        context_type: the `radio_context` of the registration of `func`; with None,
+            the call is ``func(*args, **kwargs)``
+        radio: an instance of `context_type`
+    """
+    if context_type is None:
+        return func(*args, **kwargs)
+    return func(*args, radio, **kwargs)
+
+
+def _call_validator(
+    info: AnalysisInfo,
+    capture: specs.Capture,
+    spec: specs.Analysis,
+    radio: specs.RadioContext | None,
+) -> None:
+    """call the `validate` function of `info`, when one is registered.
+
+    Args:
+        capture: the `specs.Capture` projection of the capture
+        radio: an instance of `info.radio_context`
+    """
+    if info.validate is not None:
+        _call_with_context(info.validate, info.radio_context, radio, capture, spec)
+
+
 def call_coord_factory(
     func: AnyCoordFunc,
     capture: specs.Capture,
@@ -309,11 +344,10 @@ def call_coord_factory(
         TypeError: when `radio` is not None and not an instance of the
             `radio_context` type of the factory
     """
-    factory: Any = func
     context_type = registry.coordinates[func].radio_context
-    if context_type is None:
-        return factory(capture, spec)
-    return factory(capture, spec, as_radio_context(radio, context_type))
+    if context_type is not None:
+        radio = as_radio_context(radio, context_type)
+    return _call_with_context(func, context_type, radio, capture, spec)
 
 
 @dataclasses.dataclass(frozen=True, eq=False)
@@ -743,19 +777,21 @@ def measurement(
 
             spec = spec_type.from_dict(kwargs)
 
+            info = registry.measurements[spec_type]
             if validate is not None:
                 projected = specs.helpers.convert_spec_cached(specs.Capture, capture)
-                with specs.helpers.validation_path(f'.{info_kws["name"]}'):
-                    if radio_context is not None:
-                        validate(projected, spec, context)
-                    else:
-                        validate(projected, spec)
+                with specs.helpers.validation_path(f'.{info.name}'):
+                    _call_validator(info, projected, spec, context)
 
-            body: Any = func
-            if radio_context is not None:
-                ret = body(hooks.input(iq), capture, context, *args, **spec.to_dict())
-            else:
-                ret = body(hooks.input(iq), capture, *args, **spec.to_dict())
+            ret = _call_with_context(
+                func,
+                radio_context,
+                context,
+                hooks.input(iq),
+                capture,
+                *args,
+                **spec.to_dict(),
+            )
 
             data, more_attrs = normalize_factory_return(ret, name=func.__name__)
             data, more_attrs = hooks.output(iq, spec, data, more_attrs)
@@ -768,7 +804,7 @@ def measurement(
                 capture=capture,
                 spec=spec,
                 attrs=more_attrs,
-                info=registry.measurements[spec_type],
+                info=info,
                 power_units=getattr(iq, 'power_units', 'a.u.'),
                 radio=context,
             )
@@ -802,9 +838,7 @@ def measurement(
             func.__doc__,
             args=_make_measurement_docstring(spec_type),
             dtype=_dtype_name(dtype),
-            dims=_dims_docstring(
-                ('port',) + measurement_dims(registry.measurements[spec_type])
-            ),
+            dims=_dims_docstring(('port',) + registry.measurements[spec_type].dims),
             coords=_coords_docstring(info_kws['coord_factories']),
             attrs=_attrs_docstring(registry.measurements[spec_type]),
         )
@@ -875,13 +909,10 @@ def _validate_analysis_group(
             continue
         info = registry.measurements[type(getattr(analysis, name))]
         with specs.helpers.validation_path('.analysis', f'.{name}'):
-            if info.radio_context is None:
-                if info.validate is not None:
-                    info.validate(capture, getattr(analysis, name))
-                continue
-            context = as_radio_context(radio, info.radio_context)
-            if info.validate is not None:
-                info.validate(capture, getattr(analysis, name), context)
+            context = radio
+            if info.radio_context is not None:
+                context = as_radio_context(radio, info.radio_context)
+            _call_validator(info, capture, getattr(analysis, name), context)
 
 
 @specs.helpers.lru_cache_on_converted(specs.Capture, maxsize=1024)
@@ -1220,16 +1251,6 @@ def _check_factory_contexts(
                 f'registered with a radio_context of {info.radio_context.__name__} '
                 f'or a subclass, not {given}'
             )
-
-
-def measurement_dims(info: AnalysisInfo) -> tuple[str, ...]:
-    """return the dimension names of the measurement `info` after the port axis.
-
-    Returns:
-        the dimensions declared by the `coord_factories` argument of the
-        registration, each at the first entry that declares it
-    """
-    return info.dims
 
 
 def _fill_measurement_docstring(doc: str | None, **fields: str) -> str:

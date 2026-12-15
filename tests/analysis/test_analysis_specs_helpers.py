@@ -520,12 +520,9 @@ def test_infer_coord_info_custom_types():
     import pandas as pd
 
     assert infer_coord_info(mi.type_info(pd.Timestamp))[1] == pd.Timestamp(0)
-    # every custom type is presumed to be a timestamp when timestamps are allowed
+    # every custom type is presumed to be a timestamp
     fraction = mi.type_info(fractions.Fraction)
     assert infer_coord_info(fraction)[1] == pd.Timestamp(0)
-    assert infer_coord_info(fraction, allow_timestamps=False)[1] == fractions.Fraction(
-        0
-    )
 
 
 def test_infer_coord_info_rejects_ambiguous_union():

@@ -511,14 +511,11 @@ def test_apply_mask_nulls_the_guard_band_and_keeps_downlink_symbols():
     out = cellular.apply_mask(
         spg,
         freqs,
-        subcarrier_spacing=RESOURCE_GRID_SCS,
         link_direction=('downlink', 'uplink'),
         channel_bandwidth=150e3,
-        frame_slots='dddddddddd',
-        special_symbols=None,
+        tdd_config=cellular.tdd_config_from_str(RESOURCE_GRID_SCS, 'dddddddddd'),
         guard_left=RESOURCE_GRID_SCS,
         guard_right=RESOURCE_GRID_SCS,
-        xp=np,
     )
 
     assert np.isnan(out[..., 0]).all(), 'the low guard band is nulled in the output'

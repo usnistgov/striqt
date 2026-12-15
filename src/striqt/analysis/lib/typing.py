@@ -12,9 +12,10 @@ from typing import (
 
 from typing_extensions import TypeVar
 
+from ..specs.types import AsXArray
+
 # %% dataarrays.py
-AnalysisReturnFlag = Literal[True, False, 'delayed']
-TAR = TypeVar('TAR', bound=AnalysisReturnFlag)
+TAR = TypeVar('TAR', bound=AsXArray)
 
 if TYPE_CHECKING:
     from typing import Callable

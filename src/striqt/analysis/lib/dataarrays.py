@@ -220,7 +220,7 @@ def measurement_dims(info: register.AnalysisInfo) -> tuple[str, ...]:
         the dimensions declared by the `coord_factories` argument of the
         registration, each at the first entry that declares it
     """
-    return register.measurement_dims(info)
+    return info.dims
 
 
 def measurement_dim_sizes(
@@ -299,8 +299,9 @@ def measurement_coords(
         spec: the measurement parameters that set the coordinate values
         power_units: the power unit into which a power-form `units` attr is
             resolved; with None, a power-form `units` attr is not resolved
-        radio: the radio context passed through `register.as_radio_context` to
-            each factory registered with a `radio_context` type
+        radio: the radio context of the capture, an instance of
+            `info.radio_context`; None selects that type with each field at the
+            default
 
     Returns:
         a dict of ``(values, attrs)`` tuples of a numpy array and a dict, keyed by
@@ -308,17 +309,34 @@ def measurement_coords(
 
     Raises:
         TypeError: when a factory returns a tuple that is not ``(values, attrs)``,
-            or when `radio` is not None and not an instance of the `radio_context`
-            type of a factory
+            or when `radio` is not None and not an instance of `info.radio_context`
         ValueError: when the values of a factory cannot be cast to the registered
             coordinate dtype
+    """
+    if info.radio_context is not None:
+        radio = register.as_radio_context(radio, info.radio_context)
+    return _measurement_coords(info, capture, spec, power_units, radio)
+
+
+def _measurement_coords(
+    info: register.AnalysisInfo,
+    capture: specs.Capture,
+    spec: specs.Analysis,
+    power_units: sw.units.PowerUnits | None,
+    radio: specs.RadioContext | None,
+) -> dict[str, tuple[np.ndarray, dict[str, typing.Any]]]:
+    """return the coordinates of `measurement_coords` for a `radio` that is an
+    instance of `info.radio_context`.
     """
     coords: dict[str, tuple[np.ndarray, dict[str, typing.Any]]] = {}
     for factory in info.coord_factories:
         coord_info = register.registry.coordinates[factory]
         qualname = f'{info.name}.{coord_info.name}'
         ret, attrs = register.normalize_factory_return(
-            register.call_coord_factory(factory, capture, spec, radio), qualname
+            register._call_with_context(
+                factory, coord_info.radio_context, radio, capture, spec
+            ),
+            qualname,
         )
 
         try:
@@ -346,8 +364,9 @@ def measurement_shape(
         info: the registration of the measurement
         capture: the acquisition parameters that set the coordinate values
         spec: the measurement parameters that set the coordinate values
-        radio: the radio context passed through `register.as_radio_context` to
-            each factory registered with a `radio_context` type
+        radio: the radio context of the capture, an instance of
+            `info.radio_context`; None selects that type with each field at the
+            default
 
     Returns:
         one length per dimension of `measurement_dims(info)`, taken from the shape
@@ -356,8 +375,7 @@ def measurement_shape(
 
     Raises:
         TypeError: when a factory returns a tuple that is not ``(values, attrs)``,
-            or when `radio` is not None and not an instance of the `radio_context`
-            type of a factory
+            or when `radio` is not None and not an instance of `info.radio_context`
         ValueError: when the values of a factory cannot be cast to the registered
             coordinate dtype
     """
@@ -431,7 +449,7 @@ def build_dataarray(
     if exc is not None:
         raise exc
 
-    coords = measurement_coords(
+    coords = _measurement_coords(
         delayed.info, delayed.capture, delayed.spec, delayed.power_units, delayed.radio
     )
 

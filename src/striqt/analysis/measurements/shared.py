@@ -92,7 +92,7 @@ def check_frequency_band(
     bandwidth: float,
     *,
     offset: float = 0.0,
-    offset_field: str = 'frequency_offset',
+    offset_field: str = 'offset',
 ) -> int:
     """return the number of bins in the band selected by `field`.
 
