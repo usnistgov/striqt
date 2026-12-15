@@ -288,9 +288,6 @@ class SoapySource(Source):
     def _validate_soapy_source(self) -> Self:
         from striqt.analysis.lib.register import registry
 
-        if self.transport_dtype not in ('int16', 'float32'):
-            raise ValueError("transport_dtype must be 'int16' or 'float32'")
-
         trigger = self.signal_trigger
         if trigger is None:
             pass
