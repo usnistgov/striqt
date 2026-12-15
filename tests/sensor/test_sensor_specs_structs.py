@@ -693,6 +693,119 @@ class TestSpecChain:
         )
 
 
+# %% CapturePlan.site_captures
+
+SOURCE_ID = '48b02d17a587'
+SOURCE_NAME = 'radio-03'
+AT_ID = ('.site_captures', f'[{SOURCE_ID!r}]')
+BOTH_MSG = re.escape('$.captures: Expected no `captures`')
+
+
+class TestSiteCaptures:
+    def test_an_entry_is_converted_as_a_capture_list_and_round_trips(self):
+        deployed = {SOURCE_ID: (make_capture(),), SOURCE_NAME: (make_capture(port=1),)}
+        kws = make_sweep_kws(site_captures=deployed)
+        direct, decoded = construct_both(SweepCls, **kws)
+
+        assert direct.site_captures == deployed
+        assert direct.captures == ()
+        assert decoded == direct
+        assert hash(decoded) == hash(direct)
+        assert SweepCls.from_dict(direct.to_dict(True)) == direct
+        assert direct.to_dict(True)['site_captures'][SOURCE_NAME][0]['port'] == 1
+
+    @pytest.mark.parametrize('cls', [PlanCls, SweepCls], ids=['plan', 'sweep'])
+    def test_captures_with_site_captures_are_rejected(self, cls):
+        kws = make_sweep_kws(
+            captures=(make_capture(),),
+            site_captures={SOURCE_ID: (make_capture(),)},
+        )
+        raises_on_both_paths(cls, sa.specs.ValidationError, BOTH_MSG, **kws)
+
+    def test_a_field_failure_in_an_entry_is_located_by_key_and_index(self):
+        entry = [
+            make_capture().to_dict(),
+            {**make_capture().to_dict(), 'duration': 'x'},
+        ]
+        kws = make_sweep_kws(site_captures={SOURCE_NAME: (), SOURCE_ID: entry})
+
+        with pytest.raises(sa.specs.ValidationError) as info:
+            SweepCls.from_dict(sa.specs.helpers.to_builtins(kws))
+
+        assert info.value.path == (*AT_ID, '[1]', '.duration')
+        assert str(info.value).startswith(
+            f'$.site_captures[{SOURCE_ID!r}][1].duration: '
+        )
+        assert sa.specs.helpers.pointers_of(info.value) == (
+            f'/site_captures/{SOURCE_ID}/1/duration',
+            [],
+        )
+
+    def test_a_loop_collision_in_an_entry_is_located_at_the_entry(self):
+        deployed = {
+            SOURCE_NAME: (make_capture(frequency_offset=-1e6),),
+            SOURCE_ID: (
+                make_capture(frequency_offset=-1e6),
+                make_capture(frequency_offset=1e6),
+            ),
+        }
+        kws = make_sweep_kws(
+            site_captures=deployed,
+            loops=(List(field='frequency_offset', values=(0.0,)),),
+        )
+        for cls in (PlanCls, SweepCls):
+            with pytest.raises(sa.specs.ValidationError, match=COLLISION_MSG) as info:
+                cls(**kws)
+            assert info.value.path == ('.loops', '[0]')
+            assert info.value.locations == (
+                f'.site_captures[{SOURCE_ID!r}][0]',
+                f'.site_captures[{SOURCE_ID!r}][1]',
+            )
+            assert sa.specs.helpers.pointers_of(info.value)[1] == [
+                f'/site_captures/{SOURCE_ID}/0',
+                f'/site_captures/{SOURCE_ID}/1',
+            ]
+
+    def test_a_sweep_check_of_an_entry_is_located_at_the_entry(self):
+        # a 5 MHz analysis bandwidth exceeds the 1 MS/s sample rate of the capture
+        entry = (make_capture(), make_capture(analysis_bandwidth=5e6))
+        kws = make_sweep_kws(site_captures={SOURCE_ID: entry})
+
+        with pytest.raises(sa.specs.ValidationError) as info:
+            SweepCls(**kws)
+
+        assert info.value.path == (*AT_ID, '[1]', '.analysis_bandwidth')
+        assert info.value.locations == (f'.site_captures[{SOURCE_ID!r}][1]',)
+
+    def test_a_failure_outside_the_captures_keeps_its_path(self):
+        capture = make_cellular_capture(ss.specs.CellCapture, port=(0, 1), duration=0.1)
+        raises_on_both_paths(
+            ss.bindings.air7101b_cellular.sensor.sweep_spec_cls,
+            sa.specs.ValidationError,
+            r'\$\.subcarrier_spacing',
+            source=ss.bindings.air7101b.schema.source(),
+            site_captures={SOURCE_ID: (capture,)},
+            subcarrier_spacing=15e3,
+        )
+
+    def test_the_calibration_rules_apply_to_each_entry(self):
+        kws = make_calibration_sweep_kws(captures=())
+        accepted = CalSweepCls(
+            **kws, site_captures={SOURCE_ID: (make_calibration_capture(),)}
+        )
+        assert accepted.captures == ()
+
+        entry = (make_calibration_capture(), make_calibration_capture(gain=-10))
+        with pytest.raises(sa.specs.ValidationError, match='implied_loops') as info:
+            CalSweepCls(**kws, site_captures={SOURCE_ID: entry})
+        assert info.value.path == AT_ID
+
+        entry = (make_calibration_capture(burst=2),)
+        with pytest.raises(sa.specs.ValidationError) as info:
+            CalSweepCls(**kws, site_captures={SOURCE_ID: entry})
+        assert info.value.path == (*AT_ID, '[0]', '.burst')
+
+
 # %% Sweep
 
 

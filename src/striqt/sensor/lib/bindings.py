@@ -11,6 +11,7 @@ import dataclasses
 import functools
 import sys
 from typing import (
+    Annotated,
     Any,
     Generic,
     Literal,
@@ -329,8 +330,11 @@ def _bind_spec_class(
     }
     if 'captures' in sa.specs.helpers.field_names(base):
         fields['captures'] = (tuple[schema.capture, ...], ())
-        fields['deployed_captures'] = (
-            sa.specs.helpers.frozendict[str, tuple[schema.capture, ...]],
+        fields['site_captures'] = (
+            Annotated[
+                sa.specs.helpers.frozendict[str, tuple[schema.capture, ...]],
+                specs.structs.SITE_CAPTURES_META,
+            ],
             Field(default_factory=sa.specs.helpers.frozendict),
         )
     # only `Sweep.analysis` is the analysis group. The calibration and cellular specs

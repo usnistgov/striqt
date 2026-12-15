@@ -786,6 +786,18 @@ def test_derive_sweep_requires_a_bound_spec_class():
         core.derive_sweep(_UnboundAction())
 
 
+def test_derive_sweep_rejects_a_spec_with_unresolved_site_captures():
+    resolved = make_calibration_sweep()
+    spec = resolved.replace(captures=(), site_captures={'beef': resolved.captures})
+
+    with pytest.raises(ss.specs.ValidationError) as info:
+        core.derive_sweep(spec)
+
+    assert info.value.path == ('.site_captures',)
+    by_id = ss.specs.action.resolve_site_captures(spec, 'beef', None)
+    assert core.derive_sweep(by_id).captures == resolved.captures
+
+
 # %% open_capture_sink
 
 

@@ -118,11 +118,18 @@ def derive_sweep(
 
     Raises:
         TypeError: if the class of `spec` is not bound to a sensor
-        SpecValidationError: if the `sweep_cls` rejects the derived sweep
+        SpecValidationError: if the `sweep_cls` rejects the derived sweep, or if
+            `spec.site_captures` is not empty
     """
     sweep_cls = type(spec).sweep_cls
     if sweep_cls is None:
         raise TypeError(f'{type(spec).__name__} is not bound to a sensor')
+    if getattr(spec, 'site_captures', None):
+        raise specs.ValidationError(
+            'Expected `captures`, since `site_captures` is resolved for a source by '
+            '`resolve_site_captures` before the sweep is derived',
+            ('.site_captures',),
+        )
 
     shared = set(sa.specs.helpers.field_names(type(spec))) & set(
         sa.specs.helpers.field_names(sweep_cls)

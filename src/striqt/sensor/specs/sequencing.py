@@ -266,13 +266,13 @@ def _expand_plan(
 
     Raises:
         SpecValidationError: if `plan` has neither captures nor a sensor binding, or
-            if `plan.deployed_captures` is not empty
+            if `plan.site_captures` is not empty
     """
-    if plan.deployed_captures:
+    if plan.site_captures:
         raise SpecValidationError(
-            'Expected `captures`, since `deployed_captures` is resolved for a source by '
-            '`resolve_deployed_captures` before the captures are expanded',
-            ('.deployed_captures',),
+            'Expected `captures`, since `site_captures` is resolved for a source by '
+            '`resolve_site_captures` before the captures are expanded',
+            ('.site_captures',),
         )
     if len(plan.captures) == 0 and plan.sensor is None:
         raise SpecValidationError(

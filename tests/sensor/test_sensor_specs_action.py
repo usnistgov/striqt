@@ -381,14 +381,137 @@ def test_file_sources_skip_the_resampler_design_but_not_the_filter():
 
 @pytest.mark.parametrize('path', IN_TREE_SWEEPS, ids=lambda p: p.name)
 def test_in_tree_sweeps_still_load(path):
-    sweep = ss.read_yaml_spec(path)
-    assert len(ss.specs.sequencing.loop_captures(as_sweep(sweep))) > 0
+    spec = ss.read_yaml_spec(path)
+    for key in getattr(spec, 'site_captures', None) or (None,):
+        sweep = as_sweep(ss.specs.action.resolve_site_captures(spec, key, None))
+        assert len(ss.specs.sequencing.loop_captures(sweep)) > 0
 
 
 @pytest.mark.skipif(not DOWNSTREAM_SWEEP.exists(), reason='not checked in')
 def test_downstream_sweep_still_loads():
     sweep = ss.read_yaml_spec(DOWNSTREAM_SWEEP)
     assert len(ss.specs.sequencing.loop_captures(as_sweep(sweep))) > 0
+
+
+# %% resolve_site_captures
+
+SOURCE_ID = '48b02d17a587'
+SOURCE_NAME = 'radio-03'
+BY_ID = (make_capture(port=0),)
+BY_NAME = (make_capture(port=1),)
+
+
+def deployed_sweep(**deployed):
+    return make_sweep(site_captures=deployed)
+
+
+@pytest.mark.parametrize(
+    ('keys', 'source_id', 'source_name', 'expected'),
+    [
+        ((SOURCE_ID, SOURCE_NAME), SOURCE_ID, SOURCE_NAME, BY_ID),
+        ((SOURCE_NAME, SOURCE_ID), SOURCE_ID, SOURCE_NAME, BY_ID),
+        ((SOURCE_ID, SOURCE_NAME), 'ffff', SOURCE_NAME, BY_NAME),
+        ((SOURCE_ID, SOURCE_NAME), None, SOURCE_NAME, BY_NAME),
+        ((SOURCE_ID, SOURCE_NAME), SOURCE_ID, None, BY_ID),
+        ((SOURCE_ID,), SOURCE_ID, SOURCE_NAME, BY_ID),
+        ((SOURCE_NAME,), SOURCE_ID, SOURCE_NAME, BY_NAME),
+    ],
+    ids=[
+        'id_before_name',
+        'id_before_name_in_either_key_order',
+        'name_when_the_id_misses',
+        'name_when_the_id_is_none',
+        'id_when_the_name_is_none',
+        'id_without_a_name_key',
+        'name_without_an_id_key',
+    ],
+)
+def test_the_entry_is_selected_by_the_id_and_then_by_the_name(
+    keys, source_id, source_name, expected
+):
+    entries = {SOURCE_ID: BY_ID, SOURCE_NAME: BY_NAME}
+    sweep = make_sweep(site_captures={key: entries[key] for key in keys})
+
+    resolved = ss.specs.action.resolve_site_captures(sweep, source_id, source_name)
+
+    assert resolved.captures == expected
+    assert resolved.site_captures == {}
+    assert ss.specs.sequencing.loop_captures(resolved) == expected
+    assert resolved == make_sweep(captures=expected)
+
+
+@pytest.mark.parametrize(
+    ('source_id', 'source_name'),
+    [('ffff', 'radio-04'), (None, 'radio-04'), ('ffff', None), (None, None)],
+)
+def test_a_source_without_an_entry_is_rejected_at_site_captures(source_id, source_name):
+    sweep = make_sweep(site_captures={SOURCE_ID: BY_ID, SOURCE_NAME: BY_NAME})
+
+    with pytest.raises(SpecValidationError) as info:
+        ss.specs.action.resolve_site_captures(sweep, source_id, source_name)
+
+    assert info.value.path == ('.site_captures',)
+    assert sa.specs.helpers.pointers_of(info.value) == ('/site_captures', [])
+
+
+def test_a_spec_without_site_captures_is_returned_unchanged():
+    sweep = make_sweep(captures=BY_ID)
+    assert ss.specs.action.resolve_site_captures(sweep, SOURCE_ID, None) is sweep
+
+    no_plan = ss.specs.ActionSpec(source=SOURCE)
+    assert ss.specs.action.resolve_site_captures(no_plan, SOURCE_ID, None) is no_plan
+
+
+def test_the_loops_of_the_spec_expand_over_the_selected_entry():
+    sweep = make_sweep(
+        site_captures={SOURCE_ID: BY_ID, SOURCE_NAME: BY_NAME},
+        loops=(ss.specs.List(field='frequency_offset', values=(-1e5, 1e5)),),
+    )
+
+    resolved = ss.specs.action.resolve_site_captures(sweep, None, SOURCE_NAME)
+
+    expanded = ss.specs.sequencing.loop_captures(resolved)
+    assert [(c.port, c.frequency_offset) for c in expanded] == [(1, -1e5), (1, 1e5)]
+
+
+@pytest.mark.parametrize(
+    ('error', 'path', 'locations'),
+    [
+        (
+            SpecValidationError('m', ('.captures', '[2]', '.gain'), ('.captures[2]',)),
+            ('.site_captures', "['radio-03']", '[2]', '.gain'),
+            (".site_captures['radio-03'][2]",),
+        ),
+        (
+            SpecValidationError(
+                'm', ('.loops', '[0]'), (".loops: {'port': 0}", '.captures[0]')
+            ),
+            ('.loops', '[0]'),
+            (".loops: {'port': 0}", ".site_captures['radio-03'][0]"),
+        ),
+        (
+            SpecValidationError('m', ('.captures',)),
+            ('.site_captures', "['radio-03']"),
+            (),
+        ),
+        (
+            SpecValidationError('m', ('.captures_extra',), ('.captures_extra[0]',)),
+            ('.captures_extra',),
+            ('.captures_extra[0]',),
+        ),
+        (SpecValidationError('m'), (), ()),
+    ],
+    ids=['path_and_location', 'location_only', 'whole_list', 'longer_name', 'bare'],
+)
+def test_a_failure_under_captures_is_relocated_to_the_deployment_key(
+    error, path, locations
+):
+    wrapped = SpecValidationError('first', (), (), (error,))
+    relocated = ss.specs.action._at_site_captures(wrapped, 'radio-03')
+
+    assert (relocated.message, relocated.path) == ('first', ())
+    (other,) = relocated.others
+    assert (other.message, other.path, other.locations) == ('m', path, locations)
 
 
 # %% null_sink
