@@ -105,8 +105,6 @@ def registry_probe() -> str:
         'def probe(iq: np.ndarray, cap: sa.specs.Capture) -> None:',
     ]
     for spec_type, info in analysis_registry.measurements.items():
-        # <module>.<name> rather than sa.measurements.<name> because
-        # cellular_5g_sss_sync is registered but not exported
         func = f'{info.func.__module__}.{info.name}'
         fields = sa.specs.helpers.spec_fields(spec_type)
         required = [f.name for f in fields if f.required]

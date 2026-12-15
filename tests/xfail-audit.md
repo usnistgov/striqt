@@ -153,8 +153,7 @@ and
   the count of labels, not a coordinate name.
 - **Impact.** A sweep with `cellular_5g_sss_correlation` in `analysis:` fails at
   the first capture. No in-tree sweep enables the measurement, and the
-  registry contract test omits the correlators. `cellular_5g_sss_sync` is
-  registered without coordinate factories and is not affected.
+  registry contract test omits the correlators.
 - **Fix.** Decide the coordinate of the template axis: one physical cell ID
   coordinate of 1008 values, or the `cellular_cell_id2` dimension with a second
   dimension for the 336 cell ID groups, which reshapes the output. Design
@@ -373,6 +372,14 @@ and `[tuple_key]`
   detection. Moderate.
 
 ## Observations without an xfail
+
+- **`cyclic_sample_lag` does not read `generation`.** The coordinate factory
+  (`analysis/measurements/cellular.py`) builds its frame model with the `'4G'`
+  default, while the validator and the body pass `spec.generation`. The lag
+  count is the FFT size plus the normal cyclic prefix, which is `9 * nfft / 128`
+  under both generations wherever the `'5G'` model is defined. The coordinate
+  agreed with the data in 267 runs through `as_xarray=True` over 7 sample rates,
+  both generations, and 11 `subcarrier_spacings` values. Nothing pinned.
 
 - **`read_iq`'s silent `break` is unreachable today.** `controller.py:501-504`
   drops the tail of the buffer if `received + request > buffer_count`. With the

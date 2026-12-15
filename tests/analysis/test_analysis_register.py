@@ -818,9 +818,7 @@ def test_measurement_attrs(spec):
             value = sw.units.resolve_power_units(value, 'mW')
         assert da.attrs[name] == value
 
-    # the wrapper decodes the keywords into a spec before calling, so the attrs are
-    # the validated field values rather than the ones passed in
-    for name, value in spec.validate().to_dict().items():
+    for name, value in spec.to_dict().items():
         assert da.attrs[name] == value
 
 
@@ -879,7 +877,6 @@ def test_measurement_geometry_matches_the_measured_dataarray(spec):
     from ``(capture, spec)`` before any acquisition equal those of the measured
     DataArray."""
     info, da = measure(spec, as_xarray=True)
-    spec = spec.validate()
 
     assert dataarrays.measurement_dims(info) == da.dims[1:]
     assert dataarrays.measurement_shape(info, CONTRACT_CAPTURE, spec) == da.shape[1:]

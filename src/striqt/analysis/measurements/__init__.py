@@ -8,7 +8,6 @@ from .cellular import (
     cellular_5g_pss_sync,
     cellular_5g_ssb_spectrogram,
     cellular_5g_sss_correlation,
-    cellular_5g_sss_sync,
     cellular_cyclic_autocorrelation,
     cellular_resource_power_histogram,
 )

@@ -28,7 +28,10 @@ class SpecBase(pydantic.BaseModel):
     """
 
     model_config = pydantic.ConfigDict(
-        frozen=True, extra='forbid', arbitrary_types_allowed=True
+        frozen=True,
+        extra='forbid',
+        arbitrary_types_allowed=True,
+        validate_default=True,
     )
 
     __tag_field__: typing.ClassVar[Optional[str]] = None
@@ -128,15 +131,6 @@ class SpecBase(pydantic.BaseModel):
     @classmethod
     def from_spec(cls, other: SpecBase) -> Self:
         return helpers.convert_spec(other, type=cls)
-
-    def validate(self) -> Self:  # ty: ignore[incompatible-method-override]
-        """return an equal instance built from the validated field values of `self`.
-
-        Raises:
-            SpecValidationError: when a field value does not satisfy the annotated
-                type or constraints
-        """
-        return self.__class__(**self.__dict__)
 
 
 class Capture(SpecBase):
@@ -454,20 +448,6 @@ class Cellular5GNPSSSync(_Cellular5GNRSSBSync):
     that spans `window_fill` of one OFDM symbol period.
     """
 
-    # same as SSS, but the registry requires unique spec types
-
-
-class Cellular5GNSSSSync(_Cellular5GNRSSBSync):
-    """the keyword block of the `cellular_5g_sss_sync` measurement and signal trigger.
-
-    The correlator fields are those of `Cellular5GNRSSSCorrelator` without
-    `max_block_count`, so the correlation includes every block in the capture. The
-    peak search averages the correlation power over the first `max_beams` candidate
-    blocks of the burst set, or every candidate block when None, and over the ports
-    when `per_port` is False, then weights the lags of each OFDM symbol by a taper
-    that spans `window_fill` of one OFDM symbol period.
-    """
-
 
 # %% Cellular resource grid
 def _validate_range(
@@ -619,7 +599,6 @@ class BuiltinAnalyses(AnalysisGroup):
     spectrogram_ratio_histogram: Optional[SpectrogramHistogramRatio] = None
     cellular_5g_pss_sync: Optional[Cellular5GNPSSSync] = None
     cellular_5g_pss_correlation: Optional[Cellular5GNRPSSCorrelator] = None
-    cellular_5g_sss_sync: Optional[Cellular5GNSSSSync] = None
     cellular_5g_sss_correlation: Optional[Cellular5GNRSSSCorrelator] = None
     cellular_5g_ssb_spectrogram: Optional[Cellular5GNRSSBSpectrogram] = None
     cellular_cyclic_autocorrelation: Optional[CellularCyclicAutocorrelator] = None
@@ -636,7 +615,6 @@ class BuiltinTriggers(AnalysisGroup):
     """
 
     cellular_5g_pss_sync: Optional[Cellular5GNPSSSync] = None
-    cellular_5g_sss_sync: Optional[Cellular5GNSSSSync] = None
 
 
 # %% Cellular sweeps

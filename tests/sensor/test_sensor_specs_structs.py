@@ -14,7 +14,6 @@ from sweep_strategies import (
     CELL_CHANNEL_FIELDS,
     RESOLUTION_MSG,
     SPG,
-    YFACTOR_ENR_DB,
     CalSourceCls,
     CalSweepCls,
     PlanCls,
@@ -42,7 +41,7 @@ Repeat = ss.specs.Repeat
 
 BASE = {'center_frequency': 1e9, 'duration': 1e-3, 'sample_rate': 1e6}
 MCR = {'master_clock_rate': 1e6}
-TRIGGERS = ('cellular_5g_pss_sync', 'cellular_5g_sss_sync')
+TRIGGERS = ('cellular_5g_pss_sync',)
 
 SCALAR_GAIN_MSG = 'gain must be a single value'
 GAIN_COUNT_MSG = 'must match port count'
@@ -270,19 +269,8 @@ class TestSignalTrigger:
         source = construct(SoapySource, signal_trigger=bundle, **MCR)
         assert source.signal_trigger == bundle
 
-    @pytest.mark.parametrize('count', [0, 2], ids=['none_enabled', 'two_enabled'])
-    def test_trigger_bundle_must_enable_exactly_one(self, count):
-        kws = {}
-        if count == 2:
-            kws = {
-                'cellular_5g_pss_sync': sa.specs.Cellular5GNPSSSync(
-                    subcarrier_spacing=30e3
-                ),
-                'cellular_5g_sss_sync': sa.specs.Cellular5GNSSSSync(
-                    subcarrier_spacing=30e3
-                ),
-            }
-        bundle = sa.specs.BuiltinTriggers(**kws)
+    def test_trigger_bundle_must_enable_a_trigger(self):
+        bundle = sa.specs.BuiltinTriggers()
         raises_on_both_paths(
             SoapySource, ValueError, 'exactly one trigger', signal_trigger=bundle, **MCR
         )
@@ -600,7 +588,6 @@ def test_sweep_sink_is_a_zarr_sink():
     assert direct.sink == ZarrSink(path='x')
     cls = type(direct)
     revalidated = (
-        direct.validate(),
         direct.replace(loops=()),
         cls.from_dict(direct.to_dict(unfreeze=True)),
     )
@@ -816,20 +803,6 @@ class TestManualYFactorCalibration:
             CalSweepCls, sa.specs.ValidationError, SOURCE_CAL_MSG, **kws
         )
 
-    def test_legacy_analysis_block_is_ignored_with_a_warning(self):
-        """a calibration file with an `analysis` block decodes with a
-        `DeprecationWarning`, and the block is discarded. The runner generates the
-        analysis."""
-        tree = make_calibration_sweep().to_dict(unfreeze=True)
-        tree['analysis'] = {
-            'channel_power_time_series': {'detector_period': 0.01},
-        }
-        with pytest.warns(DeprecationWarning, match='analysis'):
-            sweep = CalSweepCls.from_dict(tree)
-        assert sweep.analysis is None, 'discarded, so the spec stays hashable'
-        assert hash(sweep) == hash(CalSweepCls.from_dict(sweep.to_dict(unfreeze=True)))
-        assert sweep.calibration.enr == pytest.approx(YFACTOR_ENR_DB)
-
 
 # %% Cellular5GNRSweep
 
@@ -844,18 +817,3 @@ def test_cellular_sweep_accepts_only_30_khz_spacing():
         captures=(capture,),
         subcarrier_spacing=15e3,
     )
-
-
-# %% ZarrSink
-
-
-def test_zarr_sink_batched_write_count_is_deprecated():
-    """a non-default count warns; the default is silent and the value is kept"""
-    import warnings
-
-    with warnings.catch_warnings():
-        warnings.simplefilter('error')
-        ss.specs.ZarrSink(path='x.zarr')
-    with pytest.warns(DeprecationWarning, match='batched_write_count'):
-        sink = ss.specs.ZarrSink(path='x.zarr', batched_write_count=24)
-    assert sink.batched_write_count == 24

@@ -49,8 +49,7 @@ Action specs form a data-only chain in `specs/structs.py`:
 - `Sweep`, a subclass of `CapturePlan`: adds `plot_hint`, `analysis`, and `options`,
   and narrows `sink` to `ZarrSink`, which adds the zarr store fields. `validate_sweep`
   checks a `Sweep`.
-- `ManualYFactorCalibration`, a subclass of `CapturePlan`: adds `calibration`. The
-  `analysis` field is deprecated and ignored.
+- `ManualYFactorCalibration`, a subclass of `CapturePlan`: adds `calibration`.
 
 `specs/sequencing.py` expands the `loops` of a `CapturePlan` over its `captures`
 through 3 public functions and the private `_expand_plan`:
@@ -199,12 +198,7 @@ are in `lib/compute/cal_lookups.py`. There is no calibration peripheral, derived
 class, or toggle loop.
 
 `bind_sensor(name, ctrl_cls.sensor, dataclasses.replace(ctrl_cls.schema, action=ManualYFactorCalibration))`
-binds the sensor of `ctrl_cls` for a Y-factor calibration.
-`bind_manual_yfactor_calibration` calls `bind_sensor` with the schema of `ctrl_cls`,
-with `action` replaced by `LegacyManualYFactorCalibration`, and emits a
-`DeprecationWarning`.
-`lib/bindings.py` defines `bind_manual_yfactor_calibration`, and
-`striqt.sensor.calibration` re-exports `bind_manual_yfactor_calibration`. In
+binds the sensor of `ctrl_cls` for a Y-factor calibration. In
 `sensor/bindings.py`, the schema of the binding under each built-in `*_calibration` key
 has `action` set to `LegacyManualYFactorCalibration`.
 
@@ -260,10 +254,11 @@ The action does 2 things:
    - `check_frame_slots` requires a `frame_slots` of 1 character or of one character
      per slot of the 10 ms radio frame at `subcarrier_spacing`, and `special_symbols`
      where `frame_slots` has an `s` slot.
-   - `check_ssb_cases` passes the `ssb_case` and `center_frequency` of each expanded
-     capture to `striqt.waveform.comms_5gnr.select_ssb_case`, with the
-     `subcarrier_spacing` and `shared_spectrum` of each PSS or SSS correlation or
-     sync measurement that the analysis or a struct `source.signal_trigger` enables
+   - `check_ssb_cases` passes the `ssb_case` of each expanded capture and the
+     `center_frequency` of the radio context of that capture to
+     `striqt.waveform.comms_5gnr.select_ssb_case`, with the `subcarrier_spacing` and
+     `shared_spectrum` of each PSS or SSS correlation measurement or PSS sync
+     measurement that the analysis or a struct `source.signal_trigger` enables
      (`ssb_case_specs(spec)`). The measurements call the same function, so a capture
      that passes the check has candidate SSBs. A case letter is rejected at a
      spacing other than its own (`b` or `c` at 30 kHz). `'auto'` at 30 kHz selects
@@ -328,7 +323,8 @@ block of a legacy sweep. The context is selected by 3 rules:
 - `SoapySource.radio_context`: the base context with the `center_frequency` of a
   `SoapyCapture`.
 - `ZarrIQSource.radio_context`: the base context with the `center_frequency` field
-  of the source.
+  of the source. The zarr source raises `ValueError` at open when the field differs
+  from the `center_frequency` coordinate of the selected capture.
 
 A source spec for another capture type overrides the method. The context is a
 function of the 2 specs, because sweep validation and the sink allocation run before
@@ -529,7 +525,7 @@ between 2 captures or from the value written at open. Store metadata is staged i
 at `close` for a `.zarr.zip`, which is written in place, so no store key is written
 twice. `close` writes the partial chunks, trims the arrays to the rows written, and
 consolidates the metadata. A row group written for a re-acquired burst segment stays in
-the store (see `on_gap` above). `ZarrSink.batched_write_count` is deprecated and ignored.
+the store (see `on_gap` above).
 `Zipper` remains for the `zip-zarr` CLI.
 
 ### Timestamps and the trigger strobe

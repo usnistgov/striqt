@@ -6,7 +6,6 @@ pydantic resolves the field annotations when each class is created.
 from __future__ import annotations as __
 
 import math
-import warnings
 from typing import (
     TYPE_CHECKING,
     Annotated,
@@ -287,9 +286,6 @@ class SoapySource(Source):
     @model_validator(mode='after')
     def _validate_soapy_source(self) -> Self:
         from striqt.analysis.lib.register import registry
-
-        if self.transport_dtype not in ('int16', 'float32'):
-            raise ValueError("transport_dtype must be 'int16' or 'float32'")
 
         trigger = self.signal_trigger
         if trigger is None:
@@ -751,19 +747,7 @@ class ZarrSink(Sink):
 
     store: types.StoreFormat = 'directory'
     max_threads: types.CompressionThreads = None
-    batched_write_count: types.BatchedWriteCount = 1
     max_chunk_bytes: types.ChunkBytes = 10_000_000
-
-    @model_validator(mode='after')
-    def _validate_zarr_sink(self) -> Self:
-        if self.batched_write_count != 1:
-            warnings.warn(
-                'ZarrSink.batched_write_count is ignored and will be removed: the sink '
-                'writes each capture as the chunks of the store fill',
-                DeprecationWarning,
-                stacklevel=2,
-            )
-        return self
 
 
 def _widen_sink(value: Any) -> Any:
@@ -940,29 +924,17 @@ class Sweep(CapturePlan[SS, SP, SC, SA]):
 class ManualYFactorCalibration(CapturePlan[SS, SP, SC, SA]):
     """the spec of a Y-factor calibration with a hand-switched noise diode.
 
-    An `analysis` block is accepted, discarded, and reported with a
-    `DeprecationWarning`. More than one capture is accepted only when
-    `calibration.implied_loops` names the fields in which the captures differ.
-    `source.calibration` must be None, and every capture must have `burst` equal to
-    1. A bound spec is rejected when the runner cannot derive the calibration sweep.
+    More than one capture is accepted only when `calibration.implied_loops` is not
+    empty. A spec is rejected when `source.calibration` is not None or a capture has
+    `burst` other than 1. A bound spec is rejected when the runner cannot derive the
+    calibration sweep.
     """
 
     calibration: ManualYFactorSpec
-    analysis: Any = None
 
     @model_validator(mode='after')
     def _validate_manual_y_factor_calibration(self) -> Self:
         from . import action
-
-        if self.analysis is not None:
-            warnings.warn(
-                'the `analysis` block of a calibration is ignored: the calibration '
-                'generates its own analysis. The block is accepted until the next '
-                'release.',
-                DeprecationWarning,
-                stacklevel=2,
-            )
-            self.__dict__['analysis'] = None
 
         if len(self.captures) > 1 and not self.calibration.implied_loops:
             raise SpecValidationError(
