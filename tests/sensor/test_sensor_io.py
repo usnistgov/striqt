@@ -161,11 +161,23 @@ def test_second_directory_with_the_same_import_name_is_imported(
 
 
 def test_site_sweep_decodes(site_sweep):
-    # adjust_analysis is untyped until it is applied to a measurement
     (c,) = site_sweep.captures
-    assert dict(c.adjust_analysis) == {
-        'time_statistic': ('mean', 'max'),
+    expected = {
+        'port': (0, 1),
+        'center_frequency': 3750e6,
+        'gain': -10,
+        'duration': 2e-3,
+        'sample_rate': 53.76e6,
+        'analysis_bandwidth': 40e6,
+        'frequency_offset': -3e6,
+        'snr': 80,
+        'host_resample': True,
+        'backend_sample_rate': None,
+        'antenna_polarization': ('V', 'H'),
     }
+    assert {k: getattr(c, k) for k in expected} == expected
+    # each field that fragments/captures/tone.yaml leaves out is at the default
+    assert c == type(c)(**expected)
 
     a = site_sweep.analysis
     assert a.power_spectral_density.fractional_overlap == Fraction(13, 28)
@@ -176,8 +188,14 @@ def test_site_sweep_decodes(site_sweep):
 
 def test_per_port_fragment_decodes():
     (tree,) = sa.lib.io.decode_from_yaml_file(FRAGMENTS / 'captures' / 'per_port.yaml')
-    c = SiteCaptureCls.from_dict(tree)
+    c = EXT.site_cellular.schema.capture.from_dict(tree)
     assert (c.port, c.channel_name) == ((0, 1), ('7350 MHz', '7350 MHz'))
+    assert (c.ssb_frequency_offset, c.ssb_case) == (-40.08e6, 'auto')
+    assert (c.guard_bandwidth_lower, c.guard_bandwidth_upper) == (875e3, 575e3)
+    assert (c.frame_slots, c.special_symbols) == (
+        'dddsuudddddddsuudddd',
+        'ddddddfffffffu',
+    )
 
 
 def test_calibration_sweeps_decode(calibration_sweep, site_calibration_sweep):
@@ -220,9 +238,9 @@ def test_cellular_sweeps_decode(name):
     assert issubclass(cls.sweep_cls, ss.specs.Sweep)
     assert cls.sweep_cls.schema.capture is cls.schema.capture
     assert all(isinstance(c, cls.schema.capture) for c in spec.captures)
-    assert {c.center_frequency for c in spec.captures} == {
-        ch.center_frequency for ch in spec.cell_channels.values()
-    }
+    assert spec.subcarrier_spacing == 30e3
+    assert [c.ssb_frequency_offset for c in spec.captures] == [-40.08e6, -10.08e6]
+    assert [c.analysis_bandwidth for c in spec.captures] == [100e6, 40e6]
 
 
 def _write_cellular_variant(tmp_path, **replace) -> Path:
@@ -243,6 +261,15 @@ def test_cellular_hardware_loop_passes_through(tmp_path):
     path = _write_cellular_variant(tmp_path, loops=[loop])
     spec = ss.read_yaml_spec(path)
     assert [(lp.field, lp.values) for lp in spec.loops] == [('gain', (0, -10))]
+
+
+def test_cellular_capture_with_an_unknown_ssb_case_is_rejected_on_decode(tmp_path):
+    tree = sa.lib.io.decode_from_yaml_file(FAKE_SOAPY_CELLULAR_SPEC)
+    captures = [dict(c) for c in tree['captures']]
+    captures[1]['ssb_case'] = 'd'
+    path = _write_cellular_variant(tmp_path, captures=captures)
+    with pytest.raises(msgspec.ValidationError, match=r"'d'.*captures\[1\]\.ssb_case"):
+        ss.read_yaml_spec(path)
 
 
 # %% output_path and store_backend overrides

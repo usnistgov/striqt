@@ -143,7 +143,12 @@ air7101b_calibration = bind_sensor(
 air7101b_cellular = bind_sensor(
     'air7101b_cellular',
     air7101b.sensor,
-    dataclasses.replace(air7101b.schema, action=specs.Cellular5GNRSweep),
+    dataclasses.replace(
+        air7101b.schema,
+        capture=specs.CellCapture,
+        arm_like=specs.CellCapture,
+        action=specs.Cellular5GNRSweep,
+    ),
 )
 
 air7201b = bind_sensor(
@@ -167,7 +172,12 @@ air7201b_calibration = bind_sensor(
 air7201b_cellular = bind_sensor(
     'air7201b_cellular',
     air7201b.sensor,
-    dataclasses.replace(air7201b.schema, action=specs.Cellular5GNRSweep),
+    dataclasses.replace(
+        air7201b.schema,
+        capture=specs.CellCapture,
+        arm_like=specs.CellCapture,
+        action=specs.Cellular5GNRSweep,
+    ),
 )
 
 air8201b = bind_sensor(
@@ -191,5 +201,10 @@ air8201b_calibration = bind_sensor(
 air8201b_cellular = bind_sensor(
     'air8201b_cellular',
     air8201b.sensor,
-    dataclasses.replace(air8201b.schema, action=specs.Cellular5GNRSweep),
+    dataclasses.replace(
+        air8201b.schema,
+        capture=specs.CellCapture,
+        arm_like=specs.CellCapture,
+        action=specs.Cellular5GNRSweep,
+    ),
 )

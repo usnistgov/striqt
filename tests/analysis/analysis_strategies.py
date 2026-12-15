@@ -177,6 +177,16 @@ def _split_capture(params: dict) -> tuple[sa.specs.Capture, dict]:
     return capture, params
 
 
+def _split_radio(params: dict) -> tuple[sa.specs.CellularContext, dict]:
+    """split a drawn parameter set into a `CellularContext` and the remaining fields."""
+    params = dict(params)
+    fields = sa.specs.CellularContext.__struct_fields__
+    radio = sa.specs.CellularContext(**{
+        k: params.pop(k) for k in fields if k in params
+    })
+    return radio, params
+
+
 def _statistic_tuples(values, max_size=3):
     return st.lists(st.sampled_from(values), min_size=1, max_size=max_size).map(tuple)
 
@@ -266,22 +276,19 @@ def detector_pairs(draw, spec_type=sa.specs.ChannelPowerTimeSeries, **extra):
 
 @st.composite
 def ssb_correlator_pairs(draw, spec_type=sa.specs.Cellular5GNRPSSCorrelator, **extra):
-    """draw a (capture, spec) pair for the PSS/SSS correlators and synchronizers.
-
-    Each `extra` entry maps a spec field name to ``(valid, bad)`` strategies, as in
-    `stft_pairs`.
-    """
+    """draw a (capture, spec, radio) triple for the SSB correlators and
+    synchronizers."""
     samples = draw(st.integers(min_value=1, max_value=2)) * CELL_FRAME
     step = CELL_FS / samples
     scs = draw(st.sampled_from((15e3, 30e3)))
     if round(scs) == 15_000:
-        symbol_indexes = st.sampled_from(('auto', 'a'))
+        ssb_case = st.sampled_from(('auto', 'a'))
         # the correlator rate must be a multiple of 128 subcarrier spacings
         sample_rate_out = draw(st.sampled_from((CELL_FS, CELL_FS / 2)))
         bad_rates = (5e6,)
     else:
         # 'auto' has no case at 30 kHz outside shared spectrum
-        symbol_indexes = st.sampled_from(('c', (2, 8)))
+        ssb_case = st.just('c')
         sample_rate_out = CELL_FS
         bad_rates = (CELL_FS / 2, 5e6)
     # `resample` shifts only while downsampling
@@ -292,9 +299,9 @@ def ssb_correlator_pairs(draw, spec_type=sa.specs.Cellular5GNRPSSCorrelator, **e
         'subcarrier_spacing': scs,
         'sample_rate_out': sample_rate_out,
         'discovery_periodicity': draw(st.sampled_from((10e-3, 20e-3))),
-        'frequency_offset': draw(st.sampled_from(offsets)),
+        'ssb_frequency_offset': draw(st.sampled_from(offsets)),
         'shared_spectrum': False,
-        'symbol_indexes': draw(symbol_indexes),
+        'ssb_case': draw(ssb_case),
         'max_lag_symbols': draw(st.sampled_from((None, 1, 4, 6))),
     }
     perturbations = {
@@ -302,22 +309,23 @@ def ssb_correlator_pairs(draw, spec_type=sa.specs.Cellular5GNRPSSCorrelator, **e
         'sample_rate': st.just(1.92e6),
         'sample_rate_out': st.sampled_from(bad_rates),
         'discovery_periodicity': st.just(15e-3),
-        'frequency_offset': st.sampled_from((
+        'ssb_frequency_offset': st.sampled_from((
             100.5 * step,
             CELL_FS / 4,
             -CELL_FS / 4,
             CELL_FS / 2,
         )),
         'shared_spectrum': st.just(True),
-        'symbol_indexes': st.sampled_from(('auto', 'b')),
+        'ssb_case': st.sampled_from(('auto', 'b')),
     }
     for name, (strategy, bad) in extra.items():
         valid[name] = draw(strategy)
         if bad is not None:
             perturbations[name] = bad
     capture, kwargs = _split_capture(_perturbed(draw, valid, perturbations))
+    radio, kwargs = _split_radio(kwargs)
     kwargs['sample_rate'] = kwargs.pop('sample_rate_out')
-    return capture, spec_type(**kwargs)
+    return capture, spec_type(**kwargs), radio
 
 
 @st.composite
@@ -338,7 +346,7 @@ def ssb_spectrogram_pairs(draw):
         'subcarrier_spacing': scs,
         'sample_rate_out': draw(st.sampled_from((fs / 2, 4 * scs))),
         'discovery_periodicity': period,
-        'frequency_offset': draw(st.sampled_from((0.0, scs, -2 * scs))),
+        'ssb_frequency_offset': draw(st.sampled_from((0.0, scs, -2 * scs))),
         'max_block_count': draw(st.sampled_from((None, 1))),
         'window': draw(st.sampled_from(('boxcar', 'blackmanharris'))),
         'lo_bandstop': draw(st.sampled_from((None, scs))),
@@ -350,12 +358,13 @@ def ssb_spectrogram_pairs(draw):
         )),
         'sample_rate': st.just(300e3),
         'sample_rate_out': st.just(2 * fs),
-        'frequency_offset': st.sampled_from((scs / 2, fs)),
+        'ssb_frequency_offset': st.sampled_from((scs / 2, fs)),
         'lo_bandstop': st.just(2 * fs),
     }
     capture, kwargs = _split_capture(_perturbed(draw, valid, perturbations))
+    radio, kwargs = _split_radio(kwargs)
     kwargs['sample_rate'] = kwargs.pop('sample_rate_out')
-    return capture, sa.specs.Cellular5GNRSSBSpectrogram(**kwargs)
+    return capture, sa.specs.Cellular5GNRSSBSpectrogram(**kwargs), radio
 
 
 @st.composite
@@ -391,7 +400,8 @@ def autocorrelation_pairs(draw):
         'symbol_range': st.sampled_from(((0, 15), (14, 15), (-15, 0), (0, 0))),
     }
     capture, kwargs = _split_capture(_perturbed(draw, valid, perturbations))
-    return capture, sa.specs.CellularCyclicAutocorrelator(**kwargs)
+    radio, kwargs = _split_radio(kwargs)
+    return capture, sa.specs.CellularCyclicAutocorrelator(**kwargs), radio
 
 
 @st.composite
@@ -399,6 +409,7 @@ def resource_grid_pairs(draw):
     fs = draw(st.sampled_from((420e3, 840e3)))
     scs = draw(st.sampled_from((15e3, 30e3)))
     tdd = TDD_20_SLOTS if round(scs) == 30_000 else TDD_10_SLOTS
+    guard = draw(st.sampled_from((0, 15e3)))
     valid = {
         'samples': round(draw(st.sampled_from((1e-3, 2e-3, 5e-3))) * fs),
         'sample_rate': fs,
@@ -407,7 +418,8 @@ def resource_grid_pairs(draw):
         'subcarrier_spacing': scs,
         'average_rbs': draw(st.sampled_from((False, True, 'half'))),
         'average_slots': draw(st.booleans()),
-        'guard_bandwidths': draw(st.sampled_from(((0, 0), (15e3, 15e3)))),
+        'guard_bandwidth_lower': guard,
+        'guard_bandwidth_upper': guard,
         'frame_slots': draw(st.sampled_from((None, 'd', tdd))),
         'special_symbols': 'ddddddfffffffu',
         'cyclic_prefix': 'normal',
@@ -423,7 +435,8 @@ def resource_grid_pairs(draw):
         'lo_bandstop': st.just(2 * fs),
     }
     capture, kwargs = _split_capture(_perturbed(draw, valid, perturbations))
-    return capture, sa.specs.CellularResourcePowerHistogram(**kwargs)
+    radio, kwargs = _split_radio(kwargs)
+    return capture, sa.specs.CellularResourcePowerHistogram(**kwargs), radio
 
 
 _FIXED_BINS = {k: (st.just(v), None) for k, v in POWER_BINS.items()}

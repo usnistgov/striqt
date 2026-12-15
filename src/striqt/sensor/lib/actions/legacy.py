@@ -361,9 +361,6 @@ def _convert_label_lookup_keys(
             elif not isinstance(v.key, tuple):
                 if v.key not in lookup_types:
                     continue
-                    raise msgspec.ValidationError(
-                        f'no metadata capture lookup with key {v.key!r} in source {source_id!r}'
-                    )
                 key_type = lookup_types[v.key]
             elif len(v.key) == 1:
                 key_type = lookup_types[v.key[0]]
@@ -371,10 +368,6 @@ def _convert_label_lookup_keys(
                 key_type = tuple[tuple(lookup_types[kc] for kc in v.key)]
             else:
                 continue
-                invalid = set(v.key) - set(lookup_types) - set(field_types)
-                raise msgspec.ValidationError(
-                    f'no such capture fields {invalid!r} for metadata field {field!r}'
-                )
             lookup = {}
             try:
                 for k, value in v.lookup.items():

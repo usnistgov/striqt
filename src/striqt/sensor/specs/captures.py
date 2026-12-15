@@ -3,8 +3,7 @@
 from __future__ import annotations as __
 
 import numbers
-from collections import Counter
-from typing import TYPE_CHECKING, cast, get_args
+from typing import TYPE_CHECKING, get_args
 
 import msgspec
 
@@ -18,15 +17,38 @@ if TYPE_CHECKING:
     _T = TypeVar('_T')
 
 
-@sa.util.lru_cache()
 def get_capture_type(
-    sweep_cls: type[structs.CapturePlan],
+    plan: structs.CapturePlan | type[structs.CapturePlan],
 ) -> type[structs.SensorCapture]:
-    if sweep_cls.sensor is not None:
-        return sweep_cls.schema.capture
-    else:
-        fields = {f.name: f for f in msgspec.structs.fields(sweep_cls)}
-        return get_args(fields['captures'].type)[0]
+    """return the capture class of a capture plan or of a capture plan class.
+
+    The class is selected by the first of 3 rules that applies:
+
+    - an instance with `captures`: the class of ``captures[0]``
+    - a class bound to a sensor, or an instance of that class: `schema.capture` of
+      the binding
+    - any other class or instance: the element type in the hint of the `captures`
+      field
+
+    Returns:
+        the capture class, or the type variable of the capture parameter for an
+        unbound class that leaves the parameter free
+    """
+    if not isinstance(plan, structs.CapturePlan):
+        return _declared_capture_type(plan)
+    if len(plan.captures) > 0:
+        return type(plan.captures[0])
+    return _declared_capture_type(type(plan))
+
+
+@sa.util.lru_cache()
+def _declared_capture_type(
+    plan_cls: type[structs.CapturePlan],
+) -> type[structs.SensorCapture]:
+    if plan_cls.sensor is not None:
+        return plan_cls.schema.capture
+    fields = {f.name: f for f in msgspec.structs.fields(plan_cls)}
+    return get_args(fields['captures'].type)[0]
 
 
 @sa.util.lru_cache()
@@ -109,21 +131,6 @@ def split_capture_ports(capture: SC) -> list[SC]:
     return [capture.replace(**remap) for remap in remaps]
 
 
-@sa.util.lru_cache()
-def pairwise_by_port(c1: SC, c2: SC | None, is_new: bool) -> list[tuple[SC, SC | None]]:
-    c1_split = split_capture_ports(c1)
-
-    if c2 is None or is_new:
-        c2_split = len(c1_split) * [None]
-    else:
-        c2_split = split_capture_ports(c2)
-        if len(c2_split) != len(c1_split):
-            raise ValueError(f'captures span {len(c1_split)} and {len(c2_split)} ports')
-
-    pairwise = zip(*(c1_split, c2_split))
-    return list(pairwise)
-
-
 def ensure_tuple(obj: _T | tuple[_T, ...], size: int | None = None) -> tuple[_T, ...]:
     if isinstance(obj, tuple):
         if size is not None and len(obj) == 1:
@@ -134,69 +141,3 @@ def ensure_tuple(obj: _T | tuple[_T, ...], size: int | None = None) -> tuple[_T,
         return (obj,)
     else:
         return (obj,) * size
-
-
-@sa.util.lru_cache()
-def get_unique_ports(
-    captures: tuple[SC, ...],
-    loops: tuple[structs.LoopSpec, ...] | None = None,
-) -> tuple[int, ...]:
-    ports = set()
-
-    if loops is not None:
-        for l in loops:
-            if l.field != 'port':
-                continue
-            looped_ports = cast(list[structs.types.Port], l.get_points())
-            for p in looped_ports:
-                ports |= set(ensure_tuple(p))
-
-    for c in captures:
-        ports |= set(ensure_tuple(c.port))
-
-    return tuple(sorted(ports))
-
-
-def concat_group_sizes(
-    captures: tuple[structs.SensorCapture, ...], *, min_size: int = 1
-) -> list[int]:
-    """return the sizes of capture groups that each include every distinct capture.
-
-    The groups are consecutive runs of `captures`, which compare by the
-    `SensorCapture` fields alone. A group ends once the group holds at least
-    `min_size` captures and both the group and the remaining captures include every
-    distinct capture. The last group holds the remainder.
-
-    Returns:
-        the group sizes in order, summing to ``len(captures)``
-    """
-
-    class C(structs.SensorCapture, frozen=True, forbid_unknown_fields=False):
-        """the base capture fields, with subclass fields ignored on conversion"""
-
-    remaining = sa.specs.helpers.convert_spec(captures, type=list[C])
-    whole_set = set(remaining)
-    counts = Counter(remaining)
-
-    pending = []
-    sizes = []
-    count = 0
-
-    while len(remaining) > 0:
-        if count >= min_size and set(pending) == set(counts) == whole_set:
-            sizes.append(count)
-            count = 0
-            pending = []
-
-        count += 1
-        new = remaining.pop(0)
-        pending.append(new)
-
-        counts[new] -= 1
-        if counts[new] == 0:
-            del counts[new]
-
-    if count > 0:
-        sizes.append(count)
-
-    return sizes

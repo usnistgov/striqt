@@ -63,7 +63,9 @@ def evaluate(raw: ss.specs.AcquiredIQ, setup: Setup) -> dict[str, Any]:
     iq = ss.lib.compute.attach_corrections(
         raw, signal_trigger=setup.trigger, overwrite_x=True
     )
-    options = sa.EvaluationOptions(as_xarray='delayed', block_each=True)
+    options = sa.EvaluationOptions(
+        as_xarray='delayed', block_each=True, radio=setup.radio
+    )
     with register.cache_context(setup.capture, None), sa.util.stage('analysis'):
         results = sa.analyze_by_spec(iq, setup.analysis, setup.capture, options)
     device_synchronize()

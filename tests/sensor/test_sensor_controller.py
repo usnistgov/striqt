@@ -393,9 +393,10 @@ def test_acquire_metadata_defaults(isolated_lookup, subtests):
         with subtests.test('info'):
             assert iq.info.source_id == ctrl.source_id
             assert iq.info.capture_index == 0
-            assert iq.info.signal_trigger is None
         with subtests.test('no conditioning is attached'):
             assert iq.signal_trigger is None and not iq.overwrite_x
+        with subtests.test('radio context'):
+            assert iq.radio == SOURCE.radio_context(capture)
         with subtests.test('capture and source specs are attached'):
             assert iq.capture == capture and iq.source_spec == SOURCE
 
@@ -435,9 +436,8 @@ def test_acquire_on_cupy_returns_device_arrays(xp, isolated_lookup):
 # %% acquire: reuse_iq
 
 REUSABLE = preset_capture('single_tone', **SCALE_ONLY)
-REUSABLE_VARIANT = REUSABLE.replace(
-    adjust_analysis={'power_spectral_density': {'window': 'hann'}}
-)
+# the backend rate written out is the rate that None selects for `SCALE_ONLY`
+REUSABLE_VARIANT = REUSABLE.replace(backend_sample_rate=REUSABLE.sample_rate)
 FILTERED_VARIANT = REUSABLE.replace(analysis_bandwidth=5e6)
 NOT_REUSABLE = REUSABLE.replace(frequency_offset=1e5)
 
@@ -494,16 +494,30 @@ def test_reuse_iq_clears_the_soapy_start_time(fake_controller):
     with fake_controller(reuse_iq=True) as ctrl:
         ctrl._arm_spec(capture)
         first = ctrl.acquire()
-        ctrl._arm_spec(
-            capture.replace(
-                adjust_analysis={'power_spectral_density': {'window': 'hann'}}
-            )
-        )
+        ctrl._arm_spec(capture.replace(backend_sample_rate=capture.sample_rate))
         second = ctrl.acquire()
 
     assert first.info.start_time is not None
     assert second.info.start_time is None
     assert second.x is first.x
+
+
+def test_reuse_iq_serves_a_cell_capture_with_other_channel_fields(fake_controller):
+    capture = ss.specs.CellCapture(**soapy_capture(port=(0, 1), gain=(0, 0)).to_dict())
+    channel = capture.replace(ssb_frequency_offset=30e3, ssb_case='c')
+    with fake_controller(reuse_iq=True) as ctrl:
+        ctrl._arm_spec(capture)
+        first = ctrl.acquire()
+        ctrl._arm_spec(channel)
+        second = ctrl.acquire()
+        ctrl._arm_spec(channel.replace(center_frequency=2e9))
+        third = ctrl.acquire()
+
+    assert second.x is first.x
+    assert second.capture == channel
+    assert second.radio == ctrl.source_spec.radio_context(channel)
+    assert second.radio != first.radio
+    assert not np.shares_memory(third.x, first.x)
 
 
 # %% bursts (fake SoapySDR device)

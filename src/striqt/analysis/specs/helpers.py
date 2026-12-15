@@ -208,6 +208,7 @@ class _PerPortMarker:
 
 PER_PORT = _PerPortMarker()
 
+
 _NoneType = type(None)
 
 
@@ -524,19 +525,6 @@ def convert_spec_cached(spec_cls: type[_T], spec: Any) -> _T:
             a field value does not convert to the annotated type
     """
     return convert_spec(spec, type=spec_cls)
-
-
-def to_analysis_capture(capture: structs.Capture) -> structs.AnalysisCapture:
-    """project a capture onto the fields of `AnalysisCapture`.
-
-    Returns:
-        an `AnalysisCapture` with the matching fields of `capture`, from the cache
-        of `convert_spec_cached`, or `capture` itself when ``type(capture)`` is
-        `AnalysisCapture`
-    """
-    from . import structs
-
-    return convert_spec_cached(structs.AnalysisCapture, capture)
 
 
 @overload
@@ -866,9 +854,7 @@ def inspect_freeze_depths(spec_cls: type[msgspec.Struct]) -> dict[str, int]:
 
 
 # %% msgspec field type introspection
-def infer_coord_info(
-    type_: msgspec.inspect.Type, allow_timestamps=True
-) -> tuple[dict, Any]:
+def infer_coord_info(type_: msgspec.inspect.Type) -> tuple[dict, Any]:
     """return the `Meta` attrs and a default coordinate value for a msgspec field type.
 
     The attrs are the ``extra`` dict of the outermost `Meta` wrapper of the type,
@@ -877,30 +863,19 @@ def infer_coord_info(
 
     - a float, bool, int, str, or dict type: 0.0, False, 0, ``''``, or ``{}``
     - a `Literal` type: the Python type of the first value of the `Literal`
-    - a custom type: the value selected by `allow_timestamps`
+    - a custom type: ``pandas.Timestamp(0)``
 
     Args:
         type_: the field type, as an annotation or as the `msgspec.inspect.Type` of
             the annotation
-        allow_timestamps: True selects ``pandas.Timestamp(0)`` as the value for a
-            custom type; False selects an instance of the custom type, constructed
-            without arguments
 
     Returns:
         an ``(attrs, value)`` tuple of the attrs dict and the default value
 
     Raises:
         TypeError: if the type is a union with a member count other than 1 after None
-            and variable-length tuples are removed, if `allow_timestamps` is False
-            and the custom type cannot be constructed without arguments, or if the
-            type is not a float, bool, int, str, dict, `Literal`, or custom type
+            and variable-length tuples are removed, or if the type is not a float, bool, int, str, dict, `Literal`, or custom type
     """
-    if allow_timestamps or TYPE_CHECKING:
-        # don't force pandas imports, for lazy import support
-        from pandas import Timestamp
-    else:
-        Timestamp = None
-
     BUILTINS: dict[type[mi.Type], Any] = {
         mi.FloatType: 0.0,
         mi.BoolType: False,
@@ -918,20 +893,17 @@ def infer_coord_info(
         # a subclass of a builtin type would match its base here
         return {}, BUILTINS[type(type_key)]
     elif isinstance(type_key, mi.CustomType):
-        if Timestamp is not None:
-            return {}, Timestamp(0)
-        else:
-            try:
-                return {}, type_key.cls()
-            except Exception as ex:
-                name = type_key.cls.__qualname__
-                raise TypeError(f'failed to make default for type {name!r}') from ex
+        # pandas is imported here because `test_lazy_import` requires that
+        # `import striqt.analysis` does not load pandas
+        from pandas import Timestamp
+
+        return {}, Timestamp(0)
     elif isinstance(type_key, mi.LiteralType):
         return {}, type(type_key.values[0])
     elif isinstance(type_key, (mi.Metadata, mi.UnionType)):
         attrs, types = _unwrap_type_info(type_key)
         if len(types) == 1:
-            return attrs, infer_coord_info(types[0], allow_timestamps)[1]
+            return attrs, infer_coord_info(types[0])[1]
         else:
             names = tuple(type(t).__qualname__ for t in types)
             raise TypeError(

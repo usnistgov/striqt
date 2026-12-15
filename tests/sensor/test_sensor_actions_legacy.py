@@ -28,7 +28,6 @@ from site_strategies import (
     make_site_sweep,
 )
 from sweep_strategies import (
-    RESOLUTION_MSG,
     SPG,
     CalSweepCls,
     PlanCls,
@@ -539,9 +538,11 @@ def test_remaps_see_loop_values_as_the_field_type(site_sweep, values):
     assert [c.channel_name for c in captures] == ['3750 MHz', '3900 MHz']
 
 
-BAD_RESOLUTION = Remap(
-    key='frequency_offset',
-    lookup={0.0: {'frequency_resolution': 1e4}, 1e5: {'frequency_resolution': 3e4}},
+# a capture returned by `make_capture` has an infinite `analysis_bandwidth`, so an
+# `lo_shift` of 'left' is rejected
+BAD_LO_SHIFT = Remap(key='frequency_offset', lookup={0.0: 'none', 1e5: 'left'})
+LO_SHIFT_MSG = (
+    'frequency shifting may only be applied when an analysis bandwidth is specified'
 )
 
 
@@ -549,7 +550,7 @@ def test_validate_sweep_reports_a_per_source_override():
     sweep = make_sweep(
         captures=(make_capture(),),
         loops=(ss.specs.List(field='frequency_offset', values=(0.0, 1e5)),),
-        adjust_captures={'ab12': {'adjust_analysis': BAD_RESOLUTION}},
+        adjust_captures={'ab12': {'lo_shift': BAD_LO_SHIFT}},
         analysis=SPG,
     )
 
@@ -558,9 +559,10 @@ def test_validate_sweep_reports_a_per_source_override():
     with pytest.raises(msgspec.ValidationError) as excinfo:
         ss.specs.action.validate_sweep(sweep, 'ab12')
 
-    message = str(excinfo.value)
-    assert RESOLUTION_MSG in message
-    assert "$.loops: {'frequency_offset': 100000.0} on $.captures[0]" in message
+    assert str(excinfo.value) == (
+        f'$.captures[0].lo_shift: {LO_SHIFT_MSG} - '
+        "at $.loops: {'frequency_offset': 100000.0} on $.captures[0]"
+    )
 
 
 def test_path_fields_include_fixed_adjustments_only():

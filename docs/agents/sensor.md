@@ -45,16 +45,30 @@ Action specs form a data-only chain in `specs/structs.py`:
   `sink` is a `Sink` with `path`, `log_path`, and `log_level`.
 - `CapturePlan` subclasses `ActionSpec` and adds `captures` and `loops`. Construction
   rejects a `Repeat` loop that is not the outermost loop, 2 loops over the same field,
-  and a capture loop over a field that the `captures` entries set to different values.
+  and a loop over a field that the `captures` entries set to different values.
 - `Sweep`, a subclass of `CapturePlan`: adds `plot_hint`, `analysis`, and `options`,
   and narrows `sink` to `ZarrSink`, which adds the zarr store fields. `validate_sweep`
   checks a `Sweep`.
 - `ManualYFactorCalibration`, a subclass of `CapturePlan`: adds `calibration`. The
   `analysis` field is deprecated and ignored.
 
-`specs.sequencing._expansion_args` takes `loop_only_nyquist` explicitly, so a
-`CapturePlan` expands without `options`. `specs/paths.py:PathFormatter` reads the action
-spec. The class name of the action spec is the `{sensor_binding}` field.
+`specs/sequencing.py` expands the `loops` of a `CapturePlan` over its `captures`
+through 3 public functions and the private `_expand_plan`:
+
+- `loop_captures(sweep, source_id)` returns the expanded captures.
+- `loop_capture_origins(sweep, source_id)` maps each distinct expanded capture to its
+  `CaptureOrigin`, which has one field, `spec_index`: the index of the `captures`
+  entry, or None for a plan without captures.
+- `located_captures(plan, source_id)` yields each expanded capture with a `locate()`
+  function that returns the locations of the capture in the spec
+  (`describe_capture_origin`), for the error of a per-capture check.
+
+`_expand_plan` resolves the capture type with `captures.get_capture_type(plan)` (the
+class of `captures[0]`, otherwise `schema.capture` of the binding) and applies
+`options.loop_only_nyquist` only to a plan with an `options` field. `plan_choices` and
+`select_plan` read the value of a loop from the looped field of each expanded
+capture. `specs/paths.py:PathFormatter` reads the action spec. The class name of the
+action spec is the `{sensor_binding}` field.
 
 `SensorCapture.burst` is the number of back-to-back acquisitions that one capture
 produces with the stream left enabled, 1 by default. `Source.bursts` is a `BurstOptions`
@@ -65,7 +79,7 @@ often the signal trigger runs within a burst. `validate_sweep` rejects `options.
 with a `burst` above 1, and a `burst` above 1 with a `duration` that is not a whole number
 of `trigger_strobe` periods, `ManualYFactorCalibration` rejects a `burst` above 1, and the
 warmup sweep forces `burst=1`. `specs.sequencing.count_acquisitions` is the number of
-acquisitions of one pass; `expand_bursts` repeats each capture `burst` times.
+acquisitions of one run, the sum of `burst` over the captures of `repeat_captures`.
 
 The properties of a radio that are fixed for a source class are in `Source.tweaks`, a
 class-level `specs.SourceTweaks` struct: `transient_holdoff_time`, `dynamic_range`,
@@ -215,55 +229,57 @@ loop point. `specs.paths.get_path_fields` calls `path_fields` on the same
 `Cellular5GNRSweep` (`specs/structs.py`) and `Cellular5GNRSweepRunner`
 (`actions/cellular.py`) are the third action.
 
-The `captures` of a `Cellular5GNRSweep` are the capture type of the binding and name a
-channel by `center_frequency`. `check_schema` requires the capture type to have that
-field. The root `cell_channels` table maps a label to a `CellChannel`:
-`channel_bandwidth`, `subcarrier_spacing` (30 kHz only), `ssb_frequency_offset`, the
-guard bands, the TDD pattern, and `min_sample_rate`. The `analysis` is a
+The `captures` of a `Cellular5GNRSweep` are a `CellCapture` (`specs/structs.py`), a
+`SoapyCapture` with 6 channel fields: `ssb_frequency_offset`, `ssb_case`,
+`guard_bandwidth_lower`, `guard_bandwidth_upper`, `frame_slots`, and
+`special_symbols`. `check_schema` requires a `CellCapture` subclass. The channel
+bandwidth is the `analysis_bandwidth` of the capture, and `sample_rate` is written in
+the spec. Each channel field is stored as a capture coordinate.
+The action spec has `subcarrier_spacing` (30 kHz only). The `analysis` is a
 `Cellular5GNRAnalysis` (`analysis/specs/structs.py`) with one optional field per
-measurement. The value of a field is the settings part of the measurement spec with
-the same name, so the value has only the parameters that the channel does not set
-(see "Composed measurement specs" in `architecture.md`).
+measurement. The value of a field is the settings class of the measurement spec with
+the same name (see "Composed measurement specs" in `architecture.md`).
 
-The action is 3 conversions:
+The action does 2 things:
 
-1. **Settings and channel to analysis group.** `sa.specs.cellular.cellular_analyses`
-   (`analysis/specs/cellular.py`) constructs the base part of each enabled measurement
-   from the subcarrier spacing and the channel parameters, and merges the base part
-   with the settings part through `to_dict` and `from_dict`: SCS/2 resolution with the
-   13/28 and 15/28 OFDM grid, 1 resource block and 1 subcarrier integration bandwidths,
-   a 10 ms cyclic period, and a 1 symbol detector period. `channel_analysis`
-   (`actions/cellular.py`) passes the `CellChannel` fields as keyword arguments, and
-   converts the result to the analysis group of the binding with `from_spec`. That
-   call is the only place where a `CellChannel` field name maps to a measurement
-   field name.
-2. **Group pair to capture adjustments.** The analysis of the derived `Sweep` is the
-   `channel_analysis` at the channel of the first capture. For each capture,
-   `sequencing.analysis_adjustments` returns the `adjust_analysis` mapping that
-   changes the analysis of the sweep into the `channel_analysis` at the channel of
-   that capture, and raises when a mapping keyed by field name cannot. A capture at
-   the channel of the first capture has an empty mapping. A key that the spec sets in
-   the `adjust_analysis` of a capture is set to the value in the spec.
-3. **Spec to `Sweep`.** `resolve_capture` sets `sample_rate` from
-   `striqt.waveform.comms_5gnr.nr_sample_rate` (the smallest multiple of 896·SCS at or
-   above the channel bandwidth plus the FIR transition band; the 3GPP TS 38.104 table
-   in `phy_3gpp.py` validates the bandwidth) and `analysis_bandwidth` to the channel
-   bandwidth. `core.derive_sweep` copies the remaining fields, including the loops.
+1. **Settings to analysis group.** `cellular_analysis` (`actions/cellular.py`) calls
+   `sa.specs.cellular.cellular_analyses(spec.analysis, spec.subcarrier_spacing)`
+   (`analysis/specs/cellular.py`), which merges the settings of each enabled
+   measurement with the fields computed from the subcarrier spacing: SCS/2
+   resolution with the 13/28 and 15/28 OFDM grid, 1 resource block and 1 subcarrier
+   integration bandwidths, a 10 ms cyclic period, and a 1 symbol detector period.
+   The result is converted to the analysis group of the binding, and is the
+   analysis of every capture.
+2. **Checks.** `build_cellular_sweep` runs 4 checks in order, and each error of a
+   capture is located at the capture field:
+   - `check_signal_trigger` requires the analysis to enable the measurement of a
+     string `signal_trigger`.
+   - `check_sample_rates` requires the `sample_rate` of each expanded capture to be
+     at least `striqt.waveform.comms_5gnr.nr_sample_rate` for the
+     `analysis_bandwidth` of that capture, and the error names that rate.
+   - `check_frame_slots` requires a `frame_slots` of 1 character or of one character
+     per slot of the 10 ms radio frame at `subcarrier_spacing`, and `special_symbols`
+     where `frame_slots` has an `s` slot.
+   - `check_ssb_cases` requires the `ssb_case` of each expanded capture to be a case
+     at `subcarrier_spacing` (`b` or `c` at 30 kHz), and rejects `'auto'` at a
+     spacing with 2 cases. The check runs only when `reads_ssb_case(spec)` is true:
+     the analysis enables a PSS or SSS correlation or sync measurement, or
+     `source.signal_trigger` selects one.
 
 `build_cellular_sweep` is cached and runs when the runner's `sweep` is read at spec
-construction. A loop over `center_frequency` is rejected by
-`Cellular5GNRSweep.__post_init__`, because the channels are listed as captures.
-`check_signal_trigger` requires the analysis to enable the measurement of a string
-`signal_trigger`.
+construction. The channel fields reach the measurements, and the signal trigger,
+through the `sa.specs.CellularContext` of each capture (see "Sweep execution" for the
+source side, and "Registry features in a measurement module" in `architecture.md` for
+the measurements that take the context). Under `options.reuse_iq`,
+`sources/buffers.py:is_reusable` ignores the 6 channel fields when both captures are
+a `CellCapture`, so captures that differ only in channel fields share one
+acquisition. The action does not take an `adjust_captures` block.
 
-Known gap: a struct-form `signal_trigger` holds its own measurement spec, which
-`adjust_analysis` does not reach, so the trigger spec receives no channel parameters.
-The spec must state `frequency_offset` and `symbol_indexes` in the struct, and one
-struct applies to every channel of the sweep.
-
-Bind the action with `bind_sensor` and `action=Cellular5GNRSweep`. The built-in keys
-are `air7101b_cellular`, `air7201b_cellular`, and `air8201b_cellular` in
-`sensor/bindings.py`.
+Bind the action with `bind_sensor`, `action=Cellular5GNRSweep`, and a `CellCapture`
+as `capture` and `arm_like`. The built-in keys are `air7101b_cellular`,
+`air7201b_cellular`, and `air8201b_cellular` in `sensor/bindings.py`, the only
+built-in bindings with a `CellCapture`. The `air7101b`, `air7201b`, and `air8201b`
+bindings and the `*_calibration` binding of each have a `SoapyCapture`.
 
 ## Extensions and the downstream project
 
@@ -296,6 +312,37 @@ source, peripherals, and sink for `runner.sweep`. The yielded `Resources` dict h
 keys `action_spec` (the spec passed in), `sweep_spec` (the built sweep), `runner`, and
 `callbacks`.
 
+The analysis of a sweep is `sweep.analysis` for every capture, and every loop sets a
+capture field. The radio context of one capture is `source.radio_context(capture)`,
+where the capture is an expanded capture, after the loops and the `adjust_captures`
+block of a legacy sweep. The context is selected by 3 rules:
+
+- `Source.radio_context`, for every source class: the `sa.specs.CellularContext`
+  that `specs.structs.cellular_context` builds from the `center_frequency` and the 6
+  channel fields of a `CellCapture`, and otherwise a `sa.specs.RadioContext` with a
+  `center_frequency` of None. Both have the `trigger_strobe` of the source.
+- `SoapySource.radio_context`: the base context with the `center_frequency` of a
+  `SoapyCapture`.
+- `ZarrIQSource.radio_context`: the base context with the `center_frequency` field
+  of the source.
+
+A source spec for another capture type overrides the method. The context is a
+function of the 2 specs, because sweep validation and the sink allocation run before
+the source is open: the center frequency that `TDMSSource` and `MATSource` read from
+the file at acquisition is not in the context. A measurement registered with
+`CellularContext` rejects the `RadioContext` of a capture that is not a
+`CellCapture`, so the construction of a `Sweep` that enables such a measurement on
+another capture type raises `SpecValidationError` at `$.analysis.<name>`.
+
+The context is carried on the acquisition and computed from the specs elsewhere:
+
+- `Controller.acquire` sets `AcquiredIQ.radio` from the armed capture, including on
+  the `reuse_iq` copy of an earlier acquisition.
+- `compute.analyze` passes `iq.radio` as `EvaluationOptions.radio`, and the trigger
+  call and its largest lag in `compute/corrections.py` read `iq.radio`.
+- `get_correction_overlaps`, sweep validation (`_validate_sweep_analysis`), and
+  `compute/datasets.py:measurement_grids` call `source.radio_context(capture)`.
+
 A front end registers hooks for one run through `ConnectionManager.set_callbacks`
 before entry, as a `SweepCallbacks` bundle or as keywords (`**SweepCallbacksKws`), each
 one callable or None: `on_source_opened(sweep, source_id)` runs from a worker thread after
@@ -305,13 +352,14 @@ the analysis thread, after `compute.analyze` and before the dataset is submitted
 analysis thread each time a measurement fills a `KwArgCache` (the pipeline forwards the
 cache's own callback arguments and prepends `resources`, since the SNR line needs the
 calibration, `format_path`, and `source_id`); `select_analysis(capture, analysis)` runs
-in the analysis thread before each analysis with the group adjusted by
-`capture.adjust_analysis`, and returns the group to evaluate; `prompt(text)` returns
+in the analysis thread before each analysis with `sweep.analysis`, and returns the
+group to evaluate; `prompt(text)` returns
 the operator's answer to an operator prompt of the Y-factor runner, in place of a stdin
-read through `sa.util.blocking_input`. `compute.analyze` resolves
-the signal trigger from the adjusted group before the hook runs, so a measurement that
+read through `sa.util.blocking_input`. `compute.analyze` takes
+the signal trigger from `iq.signal_trigger`, or from `sweep.analysis` when that field
+is None, before the hook runs, so a measurement that
 prefers aligned input aligns whether or not the trigger measurement survives the
-selection, and `adjust_analysis` warns about no parameter of a dropped measurement.
+selection.
 `sa.specs.helpers.narrow_analysis_group(group, names)` builds the narrowed group.
 `ZarrCaptureSink` allocates one array per measurement of the full group at open and
 raises `ValueError` on a dataset that lacks one, so the hook pairs with a `NoSink` or a
@@ -420,7 +468,9 @@ no data. The row count is `compute/datasets.py:sweep_row_count`; `burst` and
 `burst_index` are `capture`-dim coordinates, and `get_looped_coords` appends
 `burst_index` to the index fields of a dataset with a `burst` above 1.
 `compute/datasets.py:sweep_template` builds that zero-row dataset without IQ: the axis
-lengths and fixed coordinates come from the coordinate factories of the registry, the
+lengths and fixed coordinates come from the coordinate factories of the registry
+(`measurement_grids` validates the spec of each measurement once, and calls the
+factories once per distinct capture with the radio context of that capture), the
 per-capture coordinates from the capture type and the `acquisition_info_cls` of the
 source backend (`sources/base.py`), and captures with different grids are unioned per
 dimension as `xr.concat(join='outer')` would. A dimension registered with
@@ -435,8 +485,8 @@ replaces that rule for a measurement with a rounded output (a measurement for wh
 `resolution_margin` that is not None, from a source for which
 `specs.structs.has_dynamic_range` is True): `sweep_template` returns the Blosc zstd
 bit-shuffle encoding of `io.bitshuffle_encoding` for the variable, so the cleared
-mantissa bits are not stored. The encoding is decided from `sweep.analysis`, without the
-analysis adjustments of a capture, and is the same for every capture of the sweep.
+mantissa bits are not stored. The encoding is selected from `sweep.analysis` and
+`sweep.source`, so the encoding is the same for every capture of the sweep.
 `sa.dump` writes a dataset after the acquisition, so the encoding builders in
 `analysis/lib/io.py` select the same bit-shuffle encoding for a variable with a
 `mantissa_bits` attr.
@@ -467,8 +517,10 @@ the first rule when the source has a calibration file.
 
 Each `append` writes the arrays of the
 `DelayedDataset` into the chunks it completes (`ZarrSink.max_chunk_bytes` bounds a
-chunk), queues the rest, and adds the attrs that measurement bodies return, dropping a
-key that differs between captures. Store metadata is staged in memory by
+chunk), and queues the rest. `ZarrCaptureSink._update_attrs` merges only the attrs
+that the measurement body returns (`_body_attrs`, with a power-form `units`
+resolved) into the attrs written at open, and removes a key with a value that differs
+between 2 captures or from the value written at open. Store metadata is staged in memory by
 `analysis/lib/stores.py` and flushed after every acquisition for a directory store and once
 at `close` for a `.zarr.zip`, which is written in place, so no store key is written
 twice. `close` writes the partial chunks, trims the arrays to the rows written, and
@@ -552,8 +604,20 @@ stages, in order:
    trigger with the hooks registered on the trigger. A trigger registered with hooks
    that have `prefer_aligned=True` is rejected at import.
 
-`compute/analyze.py:analyze` installs the trigger and `overwrite_x` with
-`attach_corrections`, evaluates the measurements, and packs a `DelayedDataset`.
+The signal trigger is resolved once per controller. `Controller.from_sweep_spec` and
+`from_source_spec(..., analysis=...)` set `ControllerConfig.signal_trigger` to the
+return value of `_resolve_trigger` (`lib/controller.py`), which is
+`compute.get_trigger_from_spec(source, analysis)`, or None without an analysis.
+`Controller.acquire` copies that trigger to `AcquiredIQ.signal_trigger`, the only
+field with the trigger: `AcquisitionInfo` has no trigger field. The acquisition
+overlaps of `get_correction_overlaps` are computed at the first `acquire` of an armed
+capture and kept until `_arm_spec` arms another capture.
+
+`compute/analyze.py:analyze` takes `iq.signal_trigger`, or
+`get_trigger_from_spec(iq.source_spec, options.sweep_spec.analysis)` when that field
+is None, before `select_analysis` runs. `analyze` installs the trigger and
+`overwrite_x` with `attach_corrections`, evaluates the measurements, and packs a
+`DelayedDataset`.
 
 `voltage_scale` puts the squared magnitude of the corrected IQ in mW when
 `source.calibration` is set and in full scale (|x| = 1 at 0 dBFS) otherwise.
@@ -635,9 +699,11 @@ a sum over the pinned array takes 398 ms, compared to 42 ms over a pageable arra
 `prepare_compute(sweep)` runs `actions/warmup.py:warmup_sweep_for`. The result is `None`
 under `options.skip_warmup` or when `compute/gpu.py:sweep_touches_gpu` is false.
 Otherwise the result is a one-capture `NoSource` `Sweep` derived by
-`actions/warmup.py:derive_warmup_sweep`. The warmup sweep is bound per origin through
-`warmup_binding`, so that the captures of the warmup sweep keep the capture type of the
-origin. `open_warmup_resources` opens the `NoSource`, `NoPeripherals`, and `NoSink`
+`actions/warmup.py:derive_warmup_sweep`. The binding of the warmup sweep is
+`warmup_binding(type(sweep_spec).controller)`, resolved from the type of the sweep, so
+a `Sweep` derived from a `Cellular5GNRSweep` has a warmup sweep. The binding has the
+capture, peripherals, and analysis types of that controller, so the captures of the
+warmup sweep keep the capture type of the sweep. `open_warmup_resources` opens the `NoSource`, `NoPeripherals`, and `NoSink`
 resources, and a `SweepRunner` runs the warmup sweep, paying the kernel compilation
 and import costs before the real captures.
 

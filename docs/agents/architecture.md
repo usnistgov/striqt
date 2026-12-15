@@ -77,17 +77,20 @@ as before.
 ### Composed measurement specs
 
 msgspec rejects a struct with 2 bases that both declare fields, so a set of fields
-shared by several measurement specs cannot be a second base class. A measurement spec
-in `analysis/specs/structs.py` is instead built from 2 kinds of part:
+shared by several measurement specs cannot be a second base class. The STFT family in
+`analysis/specs/structs.py` is the only family built from 2 parts:
 
-- a base part (`STFTBase`, `SSBBase`, `DetectorBase`), which subclasses `Analysis`
+- a base part (`STFTBase`, `FrequencyAnalysisSpecBase`), which subclasses `Analysis`
   and is the base class at run time;
-- a settings part (`SpectrogramSettings`, `CyclicChannelPowerSettings`), which
-  subclasses `SpecBase` and has the remaining fields.
+- a settings part (`STFTSettings`, `SpectrogramSettings`,
+  `PowerSpectralDensitySettings`), which subclasses `SpecBase` and has the remaining
+  fields.
 
 `helpers.compose(base, *mixins)` returns a subclass of the base part with the fields
 of the settings part copied, and the measurement spec is a class statement on that
-struct:
+struct. `compose` builds 3 structs: `FrequencyAnalysisSpecBase` from `STFTBase` and
+`STFTSettings`, and `Spectrogram` and `PowerSpectralDensity` from
+`FrequencyAnalysisSpecBase` and the settings part of each:
 
 ```python
 if TYPE_CHECKING:
@@ -103,17 +106,28 @@ class Spectrogram(_SpectrogramFields, kw_only=True, frozen=True):
 ```
 
 The class statement under `TYPE_CHECKING` gives ty the fields of both parts. A
-measurement spec is not an instance of its settings part at run time, although ty
+composed spec is not an instance of its settings part at run time, although ty
 accepts `isinstance(spec, SpectrogramSettings)`, so code converts between the two
 through `to_dict` and does not narrow on a settings part. Each field is declared in
-one part. `compose` copies fields only, so a `__post_init__` is written on the class
-statement and not on a settings part. `Cellular5GNRAnalysis` uses the settings parts
-as the types of its fields.
+one part. `compose` copies fields only and raises `TypeError` for a settings part
+with a `__post_init__`, so a `__post_init__` is written on the class statement.
+
+Every other measurement spec with a settings class subclasses that class, which
+subclasses `Analysis`, and declares the remaining fields in the class body:
+`CyclicChannelPower(CyclicChannelPowerSettings)` declares `detector_period` and
+`cyclic_period`, and `CellularResourcePowerHistogram` declares `subcarrier_spacing`.
+The remaining fields include every field that a cellular sweep computes from the
+subcarrier spacing. `Cellular5GNRAnalysis` has one optional field per measurement, with the
+settings class as the type. `specs.cellular.cellular_analyses(settings,
+subcarrier_spacing)` (`analysis/specs/cellular.py`) returns a `BuiltinAnalyses`: for
+each enabled entry, `_build` merges the `to_dict` of the settings with the fields
+computed from the subcarrier spacing and constructs the measurement spec with
+`from_dict`.
 
 ## The measurement registry
 
 `analysis/lib/register.py` defines the state of the registry and the functions that
-read and write that state. `Registry` is a dataclass with 7 containers and no methods,
+read and write that state. `Registry` is a dataclass with 6 containers and no methods,
 and `registry` is the only instance. `measurements` is keyed by spec type,
 `coordinates` by coordinate factory, and `signal_trigger` by both the measurement
 wrapper and the measurement name. The functions modify the containers of `registry` in
@@ -141,7 +155,7 @@ wraps the function so that the wrapper accepts the fields of the spec as keyword
 arguments, validates the fields, and returns a `DelayedDataArray`
 (`analysis/lib/dataarrays.py`). The `@register.hint_keywords(spec_type)` stacked above the
 registration is an identity at runtime that gives the type checker the fields of the
-spec as keyword parameters. The docstring of the measurement carries three
+spec as keyword parameters. The docstring of the measurement carries 5
 placeholders that the decorator fills at registration: `{args}` with the `Meta`
 field metadata of the spec, `{dtype}` with the registered dtype, `{dims}` with the dimension names of the returned
 `DataArray` (`port` first), `{coords}` with one bullet per coordinate factory
@@ -153,7 +167,7 @@ template and the rules are under **Measurement docstrings** and **Coordinate fac
 docstrings** in `AGENTS.md`.
 
 The dimensions of an output after `port` are the dimensions declared by the entries
-of `coord_factories`, in list order (`register.measurement_dims`). An entry is a
+of `coord_factories`, in list order (`dataarrays.measurement_dims`). An entry is a
 function registered with `register.coordinates` or with `register.dimension`, and
 the registration raises `TypeError` for any other entry. A function decorated with
 `@register.dimension` declares a dimension with the name of the function and without
@@ -219,7 +233,7 @@ field set. The spec in that field then wins over the sweep analysis.
 
 ### Registry features in a measurement module
 
-Four registry features matter when reading a measurement module.
+5 registry features matter when reading a measurement module.
 
 - **`caches=`.** `KwArgCache` is a memo of up to `maxsize` (4) results of one
   function per capture, keyed on the capture plus the listed kwargs, the oldest
@@ -229,8 +243,12 @@ Four registry features matter when reading a measurement module.
   field order of the analysis group does not decide whether a shared intermediate
   survives.
   Every spectrogram-derived measurement reuses `spectrogram_cache` and
-  `_cached_spectrogram` in `measurements/spectrum.py`, and the PSS and SSS
-  measurements share `ssb_iq_cache`. Caches are scoped by
+  `_cached_spectrogram` in `measurements/spectrum.py`. The PSS and SSS measurements
+  (`measurements/cellular.py`) share 3 caches, each keyed on the spec, the `kind`
+  (`'pss'` or `'sss'`), and the radio context: `ssb_iq_cache` on
+  `get_5g_ssb_spans`, `_ssb_correlator_cache` on `correlate_5g_sync(kind=)`, and
+  `_ssb_sync_cache` on `choose_sync_offsets(kind=)`. The 2 correlations register the
+  first 2 caches and the 2 sync detectors register all 3. Caches are scoped by
   `cache_context(capture)` (`analysis/lib/register.py`), which the sensor wraps
   around each capture.
 - **`hooks=` (`MeasurementHooks`).** `register.measurement` records one
@@ -281,7 +299,61 @@ Four registry features matter when reading a measurement module.
   `resolution_margin` is not None, which the sink reads to select the encoding of the
   variable before the first capture.
 - **`register.signal_trigger`.** The decorator registers
-  a measurement as a start-of-waveform detector. `Trigger` runs the measurement
+  a measurement as a start-of-waveform detector, with the coordinate factory of the
+  lags as `lag_coord_func`. `Trigger` runs the measurement
   with `as_xarray=False`. The sensor uses the returned lags to align captures when a
   source spec sets `signal_trigger:` (`cellular_5g_pss_sync`,
   `cellular_5g_sss_sync`).
+- **Radio context (`specs.RadioContext`, `radio_context=`).** `RadioContext` is a
+  struct with 2 optional fields, `center_frequency` and `trigger_strobe`, where None
+  states that the setting is not known. `specs.CellularContext` subclasses
+  `RadioContext` and adds the 6 parameters of a 5G NR channel, which are not fields
+  of the measurement specs: `ssb_frequency_offset`, `ssb_case` (a
+  `Literal['auto', 'a', 'b', 'c']`), `guard_bandwidth_lower`,
+  `guard_bandwidth_upper`, `frame_slots`, and `special_symbols`. The `radio_context`
+  argument of a registration is a `RadioContext` subclass or None, and a registered
+  function takes the context only when the argument is a type:
+  - `register.coordinates(..., radio_context=<type>)`: the factory is called as
+    `func(capture, spec, radio)`.
+  - `register.measurement(..., radio_context=<type>)`: the function is called as
+    `func(x, capture, radio, **kwargs)` and `validate` as
+    `validate(capture, spec, radio)`.
+
+  `register.measurement` raises `TypeError` at registration
+  (`_check_factory_contexts`) unless its `radio_context` is a subclass of the type
+  declared by each entry of `coord_factories` that declares one.
+
+  `register.as_radio_context(radio, context_type)` returns the context that a
+  function receives, by 3 rules:
+  - None: an instance of `context_type` with every field at the default;
+  - an instance of `context_type`: `radio`, unchanged;
+  - any other context: `TypeError`.
+
+  The conversion runs in 4 places: the measurement wrapper (with `RadioContext` for
+  a registration without a type), `_validate_analysis_group`, `call_coord_factory`,
+  and `dataarrays.measurement_coords`. `_call_with_context` and `_call_validator`
+  pass the converted context as the last positional argument of a function
+  registered with a type, and omit the context otherwise. `validate_group` reports
+  the `TypeError` as a `SpecValidationError` at `$.analysis.<name>`.
+
+  Every measurement wrapper takes `radio=`. `EvaluationOptions.radio` defaults to
+  None and is the context that `analyze_by_spec` passes to each wrapper, and
+  `DelayedDataArray.radio` keeps the converted context for the coordinate factories
+  that run in the sink thread. `dataarrays.measurement_shape`,
+  `register.validate_group`, and the 2 methods of `Trigger` (`__call__` and
+  `max_lag`) take the context as an argument. The sensor builds the context from the
+  source spec and the capture (see "Sweep execution" in `sensor.md`).
+
+  7 measurements and 4 coordinate factories in `measurements/cellular.py` register
+  with `radio_context=specs.CellularContext`:
+  - the measurements `cellular_5g_pss_sync`, `cellular_5g_pss_correlation`,
+    `cellular_5g_sss_sync`, `cellular_5g_sss_correlation`,
+    `cellular_5g_ssb_spectrogram`, `cellular_cyclic_autocorrelation`, and
+    `cellular_resource_power_histogram`;
+  - the coordinate factories `cellular_ssb_beam_index`, `cellular_ssb_start_time`,
+    `cellular_ssb_lag`, and `cellular_ssb_baseband_frequency`.
+
+  A function cached with `lru_cache_on_converted` takes the context as a positional
+  argument, which the cache hashes. Every function of `(capture, spec)` receives the
+  `specs.Capture` projection of the capture, which has the fields `duration`,
+  `sample_rate`, and `analysis_bandwidth`.

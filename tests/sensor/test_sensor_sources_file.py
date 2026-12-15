@@ -11,6 +11,7 @@ from __future__ import annotations
 import math
 from types import SimpleNamespace
 
+import msgspec
 import numpy as np
 import pytest
 from numeric_checks import FIR_LEAKAGE, assert_close, interior, to_numpy
@@ -278,6 +279,21 @@ def test_zarr_round_trip_filtered(zarr_iq_file):
         interior(expected, FILTER_SIZE // 2),
         sigma=FIR_LEAKAGE,
     )
+
+
+def test_zarr_sweep_rejects_a_cellular_measurement(zarr_iq_file):
+    analysis = ss.specs.BuiltinAnalyses.from_dict({
+        'cellular_5g_pss_sync': {'subcarrier_spacing': 30e3}
+    })
+    capture = file_capture(sample_rate=30.72e6, duration=10e-3)
+    with pytest.raises(msgspec.ValidationError) as info:
+        ss.bindings.zarr_iq.sensor.sweep_spec_cls(
+            source=zarr_spec(zarr_iq_file), captures=(capture,), analysis=analysis
+        )
+    message = str(info.value)
+    assert message.startswith('$.analysis.cellular_5g_pss_sync: ')
+    assert 'must be a CellularContext, not a RadioContext' in message
+    assert message.endswith('at $.captures[0]')
 
 
 def test_zarr_power_units_of_a_synthetic_store(zarr_iq_file):

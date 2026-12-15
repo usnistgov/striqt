@@ -17,6 +17,7 @@ from sweep_strategies import (
     QuickAnalyses,
     SweepCls,
     make_capture,
+    make_cellular_sweep,
     make_sweep,
     make_sweep_kws,
     quick_binding,
@@ -79,6 +80,16 @@ def test_yaml_spec_decodes_into_the_tagged_class_of_its_binding(subtests):
         assert ss.lib.bindings.get_controller(spec) is ctrl_cls
         assert cls.controller is ctrl_cls
         assert cls.sensor is ctrl_cls.sensor
+
+
+# %% get_controller
+
+
+def test_get_controller_resolves_the_sweep_derived_by_an_action():
+    spec = make_cellular_sweep()
+    sweep = ss.lib.actions.registry.lookup(spec)(spec).sweep
+    assert type(sweep) is not type(spec)
+    assert ss.lib.bindings.get_controller(sweep) is type(spec).controller
 
 
 # %% bind_sensor: action selection and module
@@ -151,7 +162,6 @@ class TestBindSensor:
             )
 
     def test_unregistered_binding_stays_out_of_the_union(self, isolated_bindings):
-        """`get_controller` finds registered bindings only"""
         union_before = isolated_bindings.get_tagged_sweep_type()
         ss.bindings.bind_sensor(
             'unregistered_test', tone_sensor(), tone_schema(), register=False
@@ -219,24 +229,32 @@ class TestCellularBinding:
         cellular = getattr(ss.bindings, f'{name}_cellular')
         assert cellular.sensor.source_cls is origin.sensor.source_cls
         assert cellular.schema == dataclasses.replace(
-            origin.schema, action=ss.specs.Cellular5GNRSweep
+            origin.schema,
+            capture=ss.specs.CellCapture,
+            arm_like=ss.specs.CellCapture,
+            action=ss.specs.Cellular5GNRSweep,
         )
+
+    @pytest.mark.parametrize('name', ['air7101b', 'air7201b', 'air8201b'])
+    @pytest.mark.parametrize('suffix', ['', '_calibration'])
+    def test_only_the_cellular_binding_has_a_cell_capture(self, name, suffix):
+        schema = getattr(ss.bindings, name + suffix).schema
+        assert schema.capture is ss.specs.SoapyCapture
+        assert schema.arm_like is ss.specs.SoapyCapture
 
 
 class TestCheckSchema:
-    def test_cellular_action_needs_a_center_frequency_field(self, isolated_bindings):
-        """`cell_channels` is matched against `center_frequency`, and
-        `SingleToneCapture` has no such field"""
-        assert 'center_frequency' not in TONE.schema.capture.__struct_fields__
-        with pytest.raises(TypeError, match='center_frequency'):
-            ss.bindings.bind_sensor(
-                'probe',
-                tone_sensor(),
-                tone_schema(action=ss.specs.Cellular5GNRSweep),
-                register=False,
-            )
+    @pytest.mark.parametrize(
+        'capture_cls', [ss.specs.SingleToneCapture, ss.specs.SoapyCapture]
+    )
+    def test_cellular_action_needs_a_cell_capture(self, isolated_bindings, capture_cls):
+        schema = dataclasses.replace(
+            tone_schema(action=ss.specs.Cellular5GNRSweep), capture=capture_cls
+        )
+        with pytest.raises(TypeError, match='CellCapture'):
+            ss.bindings.bind_sensor('probe', tone_sensor(), schema, register=False)
 
-    def test_cellular_action_accepts_a_capture_with_center_frequency(self):
+    def test_cellular_action_accepts_a_cell_capture(self):
         assert ss.specs.Cellular5GNRSweep.check_schema(CELLULAR.schema) is None
 
     def test_calibration_action_needs_channel_power_time_series(self):

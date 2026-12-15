@@ -132,7 +132,7 @@ def test_websocket_serves_the_state_the_plot_and_a_selection(analyzed, monkeypat
     assert updated['type'] == 'state'
     assert updated['capture_selection'] == {'capture': 1, 'loops': [0]}
     assert updated['running'] is True
-    assert state.selected_loops == {('capture', 'snr'): SNR_LOOP.values[0]}
+    assert state.selected_loops == {'snr': SNR_LOOP.values[0]}
     assert paused['type'] == 'state'
     assert paused['running'] is False
     assert state.preview_enabled is False

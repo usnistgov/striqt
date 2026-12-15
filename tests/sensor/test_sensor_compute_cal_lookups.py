@@ -294,7 +294,7 @@ def _capture_dataset(runner, capture, index, start, diode_on):
     pvt_dims = ('capture', 'power_detector', 'time_elapsed')
     coords = {'power_detector': ['rms', 'peak'], 'time_elapsed': np.arange(4) * 1e-3}
     ds = xr.Dataset({'channel_power_time_series': (pvt_dims, values)}, coords=coords)
-    ds = ds.assign_coords(build_capture_coords(capture, info, runner.sweep.loops))
+    ds = ds.assign_coords(build_capture_coords(capture, info))
     runner_data = {
         yfactor.DIODE_FIELD: xr.DataArray(diode_on, dims=[]).expand_dims({'capture': 1})
     }

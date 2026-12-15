@@ -64,16 +64,17 @@ Every xfail reason was found to be accurate.
 
 Priority is the joint ranking of the planned items: A before B before C before
 D, and within a tier High confidence before Medium, then by severity of the
-consequence. No Tier A item is open. A not-planned item has no priority.
+consequence. Item 95 is the open Tier A item. A not-planned item has no priority.
 
 ## Summary table
 
 | # | Defect | Confidence | Impact | Fix |
 | --- | --- | --- | --- | --- |
+| 95 | `cellular_5g_ssb_spectrogram` labels each subcarrier a quarter subcarrier low and cuts the band one subcarrier high | Medium | A | design decision |
+| 94 | `cellular_5g_sss_correlation` labels 1008 SSS templates with the 3-value PSS coordinate | High | B | design decision |
 | 6 | `Phy3GPP` cyclic-prefix layout is wrong at 15 kHz and 60 kHz | High | B (spec default) | moderate |
 | 65 | `stft(noverlap=0)` is scaled by `1/nfft` relative to the overlapped path | High | B | design |
 | 82 | `ZarrIQSource.get_resampler` lets the design pick a rate the file cannot supply | High | C | design |
-| 88 | An analysis loop over an un-inferable field breaks `from_delayed` | High | C | moderate |
 | 23 | A second extensions directory with the same module name is never imported | High | C | design |
 | 92 | `design_oafilter` gives a rect window a hop of 0 samples | High | C | design decision |
 | 93 | `design_cola_resampler` rounds the LO offset for the window argument but returns `'hann'` | High | C | small |
@@ -87,7 +88,79 @@ Not planned (see "Not planned: retired with `adjust_captures`"):
 | 16 | Remaps keyed on a fixed numeric alias reject numeric keys | `sensor/lib/actions/legacy.py` |
 | 10 | Chained remaps resolve only in declaration order | `sensor/lib/actions/legacy.py` |
 
+## Tier A: wrong output for an in-tree site sweep
+
+### 95. `cellular_5g_ssb_spectrogram` labels each subcarrier a quarter subcarrier low and cuts the band one subcarrier high
+
+`tests/analysis/test_analysis_measurements_cellular.py::TestCellular5GSSBSpectrogram::test_tone_at_a_subcarrier_center_peaks_at_its_frequency`
+and
+`tests/analysis/test_analysis_measurements_cellular.py::TestCellular5GSSBSpectrogram::test_band_holds_the_subcarriers_about_the_ssb_frequency_offset`
+
+- **Mechanism.** The STFT has one DFT bin per half subcarrier, so a subcarrier
+  center is on every second bin. `binned_mean(count=2, fft=True)`
+  (`waveform/lib/arrays.py:243`) places the bin at 0 Hz at offset 1 in its block,
+  so each block sums the bin at a subcarrier center `k * subcarrier_spacing` with
+  the bin half a subcarrier below it (`measurements/spectrum.py:260`). The block
+  spans `k * subcarrier_spacing - 3/4 * subcarrier_spacing` to
+  `k * subcarrier_spacing + 1/4 * subcarrier_spacing`. The coordinate
+  (`measurements/cellular.py:590`) is the mean frequency of the same 2 bins,
+  `k * subcarrier_spacing - subcarrier_spacing / 4`, which is the center of the
+  summed band and 7.5 kHz below the subcarrier center at 30 kHz spacing. Further,
+  the validator requires the STFT size to be a multiple of 28, so the count `M` of
+  subcarriers across the capture is even, and `binned_mean` then drops the DFT
+  bins at both ends and returns `M - 1` blocks. `truncate_freqs` slices the data
+  (`measurements/cellular.py:810`) and the coordinate (`:591`) with the indexes of
+  an `M`-bin grid, so both are one subcarrier above the requested band: a band of
+  4 subcarriers holds the subcarriers -1 through 2 about `ssb_frequency_offset`,
+  where `slice_freqs` selects -2 through 1. Reproduced: a tone at 30 kHz peaks at
+  the coordinate 22.5 kHz, and a tone at 15 kHz peaks in the same pixel.
+- **Why the test is right.** The coordinate docstring states "baseband frequency
+  of each subcarrier", and the measurement docstring states that the band is
+  centered at `radio.ssb_frequency_offset`. The body requests the `slice_freqs`
+  band of the `M`-bin grid, which for an even count holds one more subcarrier
+  below the center than above. Medium confidence: which 2 half-subcarrier bins a
+  subcarrier is summed from is a convention, and the code documents none.
+- **Impact.** `tests/sensor/sweeps/site/site-cellular-ssb.yaml` and
+  `air7101b-cellular.yaml` enable the measurement. Every frequency label is a
+  quarter subcarrier low, the power summed for a subcarrier excludes the half
+  subcarrier above its center, and a band sized to the 240 subcarriers of an SSB
+  (3GPP TS 38.211 §7.4.3.1) is one subcarrier above the requested band. The plain spectrogram has the same arithmetic for
+  an even count of bins per `integration_bandwidth`
+  (`measurements/spectrum.py:292`), where the coordinate is the center of the
+  summed band and the docstring names no subcarrier grid.
+- **Fix.** Decide the bins summed for a subcarrier: the 2 bins from the
+  subcarrier center up, with the block edges on the `M`-bin grid, or a 3-bin sum
+  centered on the subcarrier with half weight on the outer bins. Then label each
+  block with its subcarrier center, and slice a binned axis of `M` blocks. Design
+  decision.
+
 ## Tier B: reachable from plausible YAML or a spec default
+
+### 94. `cellular_5g_sss_correlation` labels 1008 SSS templates with the 3-value PSS coordinate
+
+`tests/analysis/test_analysis_measurements_cellular.py::test_sss_correlation_labels_each_of_the_1008_templates`
+
+- **Mechanism.** `cellular_5g_sss_correlation` is registered with
+  `_SSB_CORRELATION_COORDS` (`measurements/cellular.py:147`, `:520`), the list of
+  the PSS correlator, in which the first factory is `cellular_cell_id2` with the
+  values 0, 1, and 2 (`:83`). `sss_5g_nr` (`waveform/lib/comms/sync_5gnr.py:265`)
+  returns 1008 templates, so the body returns an array of shape
+  `(port, 1008, block, beam, lag)` and `build_dataarray` raises `ValueError` for
+  the 3-value coordinate. The call with `as_xarray=False` returns. Reproduced.
+- **Why the test is right.** The SSS has one sequence for each of the 1008
+  physical cell IDs, 336 cell ID groups for each of 3 sectors (3GPP TS 38.211
+  §7.4.2.3), and the body correlates against all of them. The test asserts only
+  the count of labels, not a coordinate name.
+- **Impact.** A sweep with `cellular_5g_sss_correlation` in `analysis:` fails at
+  the first capture. No in-tree sweep enables the measurement, and the
+  registry contract test omits the correlators. `cellular_5g_sss_sync` is
+  registered without coordinate factories and is not affected.
+- **Fix.** Decide the coordinate of the template axis: one physical cell ID
+  coordinate of 1008 values, or the `cellular_cell_id2` dimension with a second
+  dimension for the 336 cell ID groups, which reshapes the output. Design
+  decision; the plotter `figures/data_vars.py` reads `cellular_cell_id2` from the
+  PSS output only.
+
 
 ### 6. `Phy3GPP` cyclic-prefix layout is wrong at 15 kHz and 60 kHz
 
@@ -165,22 +238,6 @@ layout table draws the marks from the module's `scs_cp_layout` builder
   `backend_sample_rate`, yet the overlap machinery has no access to the backend.
   Design decision; the xfail is kept whole so that it records that file
   resampling is broken end to end, not only the design.
-
-### 88. An analysis loop over an un-inferable field breaks `from_delayed`
-
-`tests/sensor/test_sensor_compute_datasets.py::test_build_capture_coords_adds_a_window_loop_coordinate`
-
-- **Mechanism.** `analysis/lib/register.py:401` stores
-  `parameter_fields[name] = None` when `infer_coord_info` rejects the field
-  type (`window`, `time_statistic`, `power_detectors`, ...); `datasets.py:327`
-  `_coords_template` then calls `make_var(None)` for an analysis loop over that
-  field and raises `AttributeError`.
-- **Why the test is right.** An analysis loop over `window` is a valid spec
-  (`sweep_strategies.loop_sets` builds them), yet the first `from_delayed` of
-  such a sweep dies.
-- **Impact.** C, B if the downstream project loops over one of these fields.
-- **Fix.** Give the registry an object-dtype fallback for un-inferable fields.
-  Moderate; analysis package.
 
 ### 23. A second extensions directory with the same module name is never imported
 

@@ -146,10 +146,22 @@ class Capture(SpecBase, kw_only=True, frozen=True):
             )
 
 
-class AnalysisCapture(Capture, kw_only=True, frozen=True):
-    """the acquisition parameters and the RF center frequency of one IQ capture"""
+class RadioContext(SpecBase, kw_only=True, frozen=True):
+    """the radio settings of an acquisition, each None when not known."""
 
     center_frequency: Union[types.CenterFrequency, None] = None
+    trigger_strobe: Union[types.TriggerStrobe, None] = None
+
+
+class CellularContext(RadioContext, kw_only=True, frozen=True):
+    """the radio settings and the cellular channel parameters of an acquisition."""
+
+    ssb_frequency_offset: types.CellSSBFrequencyOffset = 0
+    ssb_case: types.CellSSBCase = 'auto'
+    guard_bandwidth_lower: types.CellGuardBandwidthLower = 0
+    guard_bandwidth_upper: types.CellGuardBandwidthUpper = 0
+    frame_slots: types.CellularFrame = None
+    special_symbols: types.CellularSpecialSymbols = None
 
 
 class AnalysisFilter(SpecBase, kw_only=True, frozen=True):
@@ -361,16 +373,10 @@ class SpectrogramHistogramRatio(
 
 
 # %% Cellular 5G NR synchronization
-class SSBBase(Analysis, kw_only=True, frozen=True):
-    """the numerology and the band of a 5G NR synchronization signal block."""
-
-    subcarrier_spacing: types.CellularSubcarrierSpacing
-    sample_rate: float = 15.36e6 / 2
-    frequency_offset: float = 0
-
-
-class Cellular5GNRSSBSpectrogramSettings(SpecBase, kw_only=True, frozen=True):
-    """the fields of `Cellular5GNRSSBSpectrogram` other than those of `SSBBase`."""
+class Cellular5GNRSSBSpectrogramSettings(Analysis, kw_only=True, frozen=True):
+    """the fields of `Cellular5GNRSSBSpectrogram` other than `subcarrier_spacing` and
+    `sample_rate`.
+    """
 
     discovery_periodicity: float = 20e-3
     max_block_count: typing.Optional[int] = None
@@ -378,40 +384,22 @@ class Cellular5GNRSSBSpectrogramSettings(SpecBase, kw_only=True, frozen=True):
     lo_bandstop: Union[types.LOBandstop, None] = None
 
 
-if TYPE_CHECKING:
-
-    class _Cellular5GNRSSBSpectrogramFields(
-        SSBBase, Cellular5GNRSSBSpectrogramSettings, kw_only=True, frozen=True
-    ): ...
-
-else:
-    _Cellular5GNRSSBSpectrogramFields = helpers.compose(
-        SSBBase, Cellular5GNRSSBSpectrogramSettings
-    )
-
-
 class Cellular5GNRSSBSpectrogram(
-    _Cellular5GNRSSBSpectrogramFields, kw_only=True, frozen=True
+    Cellular5GNRSSBSpectrogramSettings, kw_only=True, frozen=True
 ):
     """the keyword block of `cellular_5g_ssb_spectrogram`.
 
     The spectrogram is evaluated for one burst set per `discovery_periodicity` (in
-    s) in the capture, across the band of width `sample_rate` (in Hz) centered at
-    `frequency_offset` (in Hz from the capture center). `frequency_offset` must be a
-    multiple of `subcarrier_spacing`.
+    s) in the capture, across a band of width `sample_rate` (in Hz).
     """
 
-
-class SSBCorrelatorBase(SSBBase, kw_only=True, frozen=True):
-    """the numerology, the band, and the lag span of a 5G NR SSB correlation."""
-
-    symbol_indexes: types.CellSSBSymbolIndexes = 'auto'
-    max_lag_symbols: Union[types.MaxLagSymbols, None] = None
+    subcarrier_spacing: types.CellularSubcarrierSpacing
+    sample_rate: float = 15.36e6 / 2
 
 
-class SSBCorrelationSettings(SpecBase, kw_only=True, frozen=True):
+class SSBCorrelationSettings(Analysis, kw_only=True, frozen=True):
     """the fields shared by the 5G NR PSS and SSS correlation and sync keyword blocks,
-    other than those of `SSBCorrelatorBase`.
+    other than `subcarrier_spacing`, `sample_rate`, and `max_lag_symbols`.
     """
 
     discovery_periodicity: float = 20e-3
@@ -419,73 +407,41 @@ class SSBCorrelationSettings(SpecBase, kw_only=True, frozen=True):
     delay: float = 0
 
 
-if TYPE_CHECKING:
-
-    class _Cellular5GNRSSBCorrelatorFields(
-        SSBCorrelatorBase, SSBCorrelationSettings, kw_only=True, frozen=True
-    ): ...
-
-else:
-    _Cellular5GNRSSBCorrelatorFields = helpers.compose(
-        SSBCorrelatorBase, SSBCorrelationSettings
-    )
-
-
-class _Cellular5GNRSSBCorrelator(
-    _Cellular5GNRSSBCorrelatorFields, kw_only=True, frozen=True
-):
-    """the fields shared by the 5G NR PSS and SSS correlation and sync keyword blocks.
-
-    The band at `frequency_offset` (in Hz from the capture center) is shifted to
-    baseband and resampled to `sample_rate` (in S/s). The correlation covers one
-    block per `discovery_periodicity` (in s) of the capture, and the lags of each
-    block start at `delay` (in s), a whole number of samples at `sample_rate`. With
-    `symbol_indexes` set to ``'auto'``, `shared_spectrum` True selects the
-    shared-spectrum candidate blocks of SSB case A or C (3GPP TS 38.213 §4.1).
-    """
-
-    def __post_init__(self) -> None:
-        super().__post_init__()
-        if not sw.arrays.isroundmod(self.delay * self.sample_rate, 1):
-            raise msgspec.ValidationError('delay * sample_rate must be an integer')
+def _check_whole_sample_delay(delay: float, sample_rate: float) -> None:
+    if not sw.arrays.isroundmod(delay * sample_rate, 1):
+        raise msgspec.ValidationError('delay * sample_rate must be an integer')
 
 
 class Cellular5GNRSSBCorrelatorSettings(
     SSBCorrelationSettings, kw_only=True, frozen=True
 ):
-    """the fields of the PSS and SSS correlators other than those of `SSBCorrelatorBase`."""
+    """the fields of the PSS and SSS correlators other than `subcarrier_spacing`,
+    `sample_rate`, and `max_lag_symbols`.
+    """
 
     max_block_count: typing.Optional[int] = 1
 
 
-if TYPE_CHECKING:
+class _Cellular5GNRSSBBlockCorrelator(
+    Cellular5GNRSSBCorrelatorSettings, kw_only=True, frozen=True
+):
+    subcarrier_spacing: types.CellularSubcarrierSpacing
+    sample_rate: float = 15.36e6 / 2
+    max_lag_symbols: Union[types.MaxLagSymbols, None] = None
 
-    class _Cellular5GNRSSBBlockCorrelatorFields(
-        _Cellular5GNRSSBCorrelator,
-        Cellular5GNRSSBCorrelatorSettings,
-        kw_only=True,
-        frozen=True,
-    ): ...
-
-else:
-    _Cellular5GNRSSBBlockCorrelatorFields = helpers.compose(
-        _Cellular5GNRSSBCorrelator, Cellular5GNRSSBCorrelatorSettings
-    )
+    def __post_init__(self) -> None:
+        super().__post_init__()
+        _check_whole_sample_delay(self.delay, self.sample_rate)
 
 
 class Cellular5GNRPSSCorrelator(
-    _Cellular5GNRSSBBlockCorrelatorFields, kw_only=True, frozen=True
+    _Cellular5GNRSSBBlockCorrelator, kw_only=True, frozen=True
 ):
     """the keyword block of `cellular_5g_pss_correlation`.
 
-    The band at `frequency_offset` is shifted to baseband and resampled to
-    `sample_rate`, and ``delay * sample_rate`` must be a whole number. With
-    `symbol_indexes` set to ``'auto'``, the SSB case (3GPP TS 38.213 §4.1) is
-    determined by `subcarrier_spacing`, `shared_spectrum`, and the capture center
-    frequency, and a `max_lag_symbols` of None selects a lag span of 4 symbols, or 5
-    when the candidate blocks of the case are 5 or more symbols apart. The output
-    holds one block per `discovery_periodicity` in the capture up to
-    `max_block_count`, or every block when that count is None.
+    ``delay * sample_rate`` must be a whole number. The output holds one block per
+    `discovery_periodicity` in the capture up to `max_block_count`, or every block
+    when that count is None.
     """
 
     # `Cellular5GNRSSSCorrelator` has the same fields, but the registry requires a
@@ -493,45 +449,34 @@ class Cellular5GNRPSSCorrelator(
 
 
 class Cellular5GNRSSSCorrelator(
-    _Cellular5GNRSSBBlockCorrelatorFields, kw_only=True, frozen=True
+    _Cellular5GNRSSBBlockCorrelator, kw_only=True, frozen=True
 ):
     """the keyword block of `cellular_5g_sss_correlation`.
 
-    The band at `frequency_offset` is shifted to baseband and resampled to
-    `sample_rate`, and ``delay * sample_rate`` must be a whole number. With
-    `symbol_indexes` set to ``'auto'``, the SSS symbol of each block in the SSB case
-    (3GPP TS 38.213 §4.1) is determined by `subcarrier_spacing`, `shared_spectrum`,
-    and the capture center frequency, and a `max_lag_symbols` of None selects a lag
-    span of 4 symbols, or 5 when the candidate blocks of the case are 5 or more
-    symbols apart. The output holds one block per `discovery_periodicity` in the
-    capture up to `max_block_count`, or every block when that count is None.
+    ``delay * sample_rate`` must be a whole number. The output holds one block per
+    `discovery_periodicity` in the capture up to `max_block_count`, or every block
+    when that count is None.
     """
 
 
 class Cellular5GNRSSBSyncSettings(SSBCorrelationSettings, kw_only=True, frozen=True):
-    """the fields of the PSS and SSS sync other than those of `SSBCorrelatorBase` and `window_fill`."""
+    """the fields of the PSS and SSS sync other than `subcarrier_spacing`, `sample_rate`,
+    `max_lag_symbols`, and `window_fill`.
+    """
 
     per_port: types.PerPortSync = False
     max_beams: Union[types.MaxBeams, None] = None
 
 
-if TYPE_CHECKING:
-
-    class _Cellular5GNRSSBSyncFields(
-        _Cellular5GNRSSBCorrelator,
-        Cellular5GNRSSBSyncSettings,
-        kw_only=True,
-        frozen=True,
-    ): ...
-
-else:
-    _Cellular5GNRSSBSyncFields = helpers.compose(
-        _Cellular5GNRSSBCorrelator, Cellular5GNRSSBSyncSettings
-    )
-
-
-class _Cellular5GNRSSBSync(_Cellular5GNRSSBSyncFields, frozen=True, kw_only=True):
+class _Cellular5GNRSSBSync(Cellular5GNRSSBSyncSettings, frozen=True, kw_only=True):
+    subcarrier_spacing: types.CellularSubcarrierSpacing
+    sample_rate: float = 15.36e6 / 2
+    max_lag_symbols: Union[types.MaxLagSymbols, None] = None
     window_fill: types.WindowFill = 1
+
+    def __post_init__(self) -> None:
+        super().__post_init__()
+        _check_whole_sample_delay(self.delay, self.sample_rate)
 
 
 class Cellular5GNPSSSync(_Cellular5GNRSSBSync, kw_only=True, frozen=True):
@@ -580,50 +525,22 @@ def _validate_range(
         )
 
 
-class CellularCyclicAutocorrelatorBase(Analysis, kw_only=True, frozen=True):
-    """the fields of `CellularCyclicAutocorrelator` other than those of
-    `CellularCyclicAutocorrelatorSettings`.
+class CellularCyclicAutocorrelatorSettings(Analysis, kw_only=True, frozen=True):
+    """the fields of `CellularCyclicAutocorrelator` other than `subcarrier_spacings` and
+    `generation`.
     """
-
-    subcarrier_spacings: types.CellularSubcarrierSpacingTuple = (15e3, 30e3, 60e3)
-    frame_slots: types.CellularFrame = None
-    generation: typing.Literal['4G', '5G'] = '5G'
-
-
-class CellularCyclicAutocorrelatorSettings(SpecBase, kw_only=True, frozen=True):
-    """the fields of `CellularCyclicAutocorrelator` other than those of `CellularCyclicAutocorrelatorBase`."""
 
     frame_range: Union[int, tuple[int, int]] = (0, 1)
     symbol_range: Union[int, tuple[int, Union[int, None]]] = (0, None)
 
 
-if TYPE_CHECKING:
-
-    class _CellularCyclicAutocorrelatorFields(
-        CellularCyclicAutocorrelatorBase,
-        CellularCyclicAutocorrelatorSettings,
-        kw_only=True,
-        frozen=True,
-    ): ...
-
-else:
-    _CellularCyclicAutocorrelatorFields = helpers.compose(
-        CellularCyclicAutocorrelatorBase, CellularCyclicAutocorrelatorSettings
-    )
-
-
 class CellularCyclicAutocorrelator(
-    _CellularCyclicAutocorrelatorFields, kw_only=True, frozen=True
+    CellularCyclicAutocorrelatorSettings, kw_only=True, frozen=True
 ):
-    """the keyword block of `cellular_cyclic_autocorrelation`.
+    """the keyword block of `cellular_cyclic_autocorrelation`."""
 
-    `frame_range` and `symbol_range` are a count of indexes from 0 or a
-    ``(start, stop)`` pair as for the Python builtin `range`, and must select at least
-    one 10 ms frame inside the capture and at least one symbol in ``[-14, 13]``.
-    `generation` and `subcarrier_spacings` select the OFDM numerologies correlated,
-    one symbol lag per spacing, and `frame_slots` must hold a downlink slot at each
-    spacing, where None fills the frame with downlink.
-    """
+    subcarrier_spacings: types.CellularSubcarrierSpacingTuple = (15e3, 30e3, 60e3)
+    generation: typing.Literal['4G', '5G'] = '5G'
 
     def __post_init__(self) -> None:
         super().__post_init__()
@@ -631,21 +548,8 @@ class CellularCyclicAutocorrelator(
         _validate_range('symbol_range', self.symbol_range)
 
 
-class CellularResourcePowerHistogramBase(
-    Analysis, kw_only=True, frozen=True, dict=True
-):
-    """the fields of `CellularResourcePowerHistogram` other than those of
-    `CellularResourcePowerHistogramSettings`.
-    """
-
-    subcarrier_spacing: types.CellularSubcarrierSpacing
-    guard_bandwidths: types.GuardBandwidths = (0, 0)
-    frame_slots: types.CellularFrame = None
-    special_symbols: types.CellularSpecialSymbols = None
-
-
-class CellularResourcePowerHistogramSettings(SpecBase, kw_only=True, frozen=True):
-    """the fields of `CellularResourcePowerHistogram` other than those of `CellularResourcePowerHistogramBase`."""
+class CellularResourcePowerHistogramSettings(Analysis, kw_only=True, frozen=True):
+    """the fields of `CellularResourcePowerHistogram` other than `subcarrier_spacing`."""
 
     window: types.WindowType
     power_low: types.PowerBinMin
@@ -657,92 +561,38 @@ class CellularResourcePowerHistogramSettings(SpecBase, kw_only=True, frozen=True
     lo_bandstop: Union[types.LOBandstop, None] = None
 
 
-if TYPE_CHECKING:
-
-    class _CellularResourcePowerHistogramFields(
-        CellularResourcePowerHistogramBase,
-        CellularResourcePowerHistogramSettings,
-        kw_only=True,
-        frozen=True,
-    ): ...
-
-else:
-    _CellularResourcePowerHistogramFields = helpers.compose(
-        CellularResourcePowerHistogramBase, CellularResourcePowerHistogramSettings
-    )
-
-
 class CellularResourcePowerHistogram(
-    _CellularResourcePowerHistogramFields, kw_only=True, frozen=True
+    CellularResourcePowerHistogramSettings, kw_only=True, frozen=True, dict=True
 ):
-    """the keyword block of `cellular_resource_power_histogram`.
+    """the keyword block of `cellular_resource_power_histogram`."""
 
-    `subcarrier_spacing` and `cyclic_prefix` set the resource grid of the STFT: one
-    bin per subcarrier, or per 6 or 12 subcarriers when `average_rbs` is ``'half'``
-    or True, and one hop of `window` per OFDM symbol. The symbols are split into
-    downlink and uplink by `frame_slots`, where None fills the frame with downlink
-    and an ``'s'`` slot requires `special_symbols`. With `average_slots`, the power
-    is averaged over each slot, which must span a whole number of hops, and
-    `power_low`, `power_high`, and `power_resolution` set the bin edges of the
-    histogram of the grid elements outside the `guard_bandwidths`.
-    """
+    subcarrier_spacing: types.CellularSubcarrierSpacing
 
 
 # %% Channel power
-class DetectorBase(Analysis, kw_only=True, frozen=True):
-    """the base of the channel power measurement specs."""
-
-    detector_period: types.DetectorPeriod
-
-
-class ChannelPowerTimeSeriesSettings(SpecBase, kw_only=True, frozen=True):
-    """the fields of `ChannelPowerTimeSeries` other than those of `DetectorBase`."""
+class ChannelPowerTimeSeriesSettings(Analysis, kw_only=True, frozen=True):
+    """the fields of `ChannelPowerTimeSeries` other than `detector_period`."""
 
     power_detectors: types.PowerDetectors = ('rms', 'peak')
 
 
-if TYPE_CHECKING:
-
-    class _ChannelPowerTimeSeriesFields(
-        DetectorBase, ChannelPowerTimeSeriesSettings, kw_only=True, frozen=True
-    ): ...
-
-else:
-    _ChannelPowerTimeSeriesFields = helpers.compose(
-        DetectorBase, ChannelPowerTimeSeriesSettings
-    )
-
-
-class ChannelPowerTimeSeries(_ChannelPowerTimeSeriesFields, kw_only=True, frozen=True):
+class ChannelPowerTimeSeries(ChannelPowerTimeSeriesSettings, kw_only=True, frozen=True):
     """the keyword block of `channel_power_time_series`"""
+
+    detector_period: types.DetectorPeriod
 
 
 class ChannelPowerHistogramSettings(
     ChannelPowerTimeSeriesSettings, kw_only=True, frozen=True
 ):
-    """the fields of `ChannelPowerHistogram` other than those of `DetectorBase`."""
+    """the fields of `ChannelPowerHistogram` other than `detector_period`."""
 
     power_low: types.PowerBinMin
     power_high: types.PowerBinMax
     power_resolution: types.PowerBinStep
 
 
-if TYPE_CHECKING:
-
-    class _ChannelPowerHistogramFields(
-        ChannelPowerTimeSeries,
-        ChannelPowerHistogramSettings,
-        kw_only=True,
-        frozen=True,
-    ): ...
-
-else:
-    _ChannelPowerHistogramFields = helpers.compose(
-        ChannelPowerTimeSeries, ChannelPowerHistogramSettings
-    )
-
-
-class ChannelPowerHistogram(_ChannelPowerHistogramFields, kw_only=True, frozen=True):
+class ChannelPowerHistogram(ChannelPowerHistogramSettings, kw_only=True, frozen=True):
     """the keyword block of `channel_power_histogram`.
 
     `detector_period` and `power_detectors` are those of `channel_power_time_series`,
@@ -751,33 +601,19 @@ class ChannelPowerHistogram(_ChannelPowerHistogramFields, kw_only=True, frozen=T
     outside that range.
     """
 
-
-class CyclicChannelPowerBase(DetectorBase, kw_only=True, frozen=True):
-    """the fields of `CyclicChannelPower` other than those of `CyclicChannelPowerSettings`."""
-
-    cyclic_period: types.CyclicPeriod
+    detector_period: types.DetectorPeriod
 
 
-class CyclicChannelPowerSettings(SpecBase, kw_only=True, frozen=True):
-    """the fields of `CyclicChannelPower` other than those of `CyclicChannelPowerBase`."""
+class CyclicChannelPowerSettings(Analysis, kw_only=True, frozen=True):
+    """the fields of `CyclicChannelPower` other than `detector_period` and
+    `cyclic_period`.
+    """
 
     power_detectors: types.PowerDetectors = ('rms', 'peak')
     cyclic_statistics: types.CyclicStatistics = ('min', 'mean', 'max')
 
 
-if TYPE_CHECKING:
-
-    class _CyclicChannelPowerFields(
-        CyclicChannelPowerBase, CyclicChannelPowerSettings, kw_only=True, frozen=True
-    ): ...
-
-else:
-    _CyclicChannelPowerFields = helpers.compose(
-        CyclicChannelPowerBase, CyclicChannelPowerSettings
-    )
-
-
-class CyclicChannelPower(_CyclicChannelPowerFields, kw_only=True, frozen=True):
+class CyclicChannelPower(CyclicChannelPowerSettings, kw_only=True, frozen=True):
     """the keyword block of `cyclic_channel_power`.
 
     `detector_period` must be a whole number of samples at the capture `sample_rate`,
@@ -787,6 +623,9 @@ class CyclicChannelPower(_CyclicChannelPowerFields, kw_only=True, frozen=True):
     `power_detectors` and an entry of `cyclic_statistics`, so the trace length does
     not depend on the capture `duration`.
     """
+
+    detector_period: types.DetectorPeriod
+    cyclic_period: types.CyclicPeriod
 
 
 # %% Waveforms

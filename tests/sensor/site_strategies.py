@@ -25,7 +25,6 @@ SiteCaptureCls = EXT.SiteCapture
 SurveyCaptureCls = EXT.SiteSurveyCapture
 SiteSweepCls = EXT.site_single_tone.sensor.sweep_spec_cls
 SurveySweepCls = EXT.site_survey.sensor.sweep_spec_cls
-SiteCalCaptureCls = EXT.site_single_tone_calibration.schema.capture
 
 Remap = legacy.CaptureRemap
 

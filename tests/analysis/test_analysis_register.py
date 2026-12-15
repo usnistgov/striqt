@@ -206,8 +206,8 @@ def test_validate_receives_the_projected_capture_and_the_decoded_spec():
     toy(np.zeros((1, 100), dtype='complex64'), CAPTURE, as_xarray=False, nfft=16)
 
     ((capture, spec),) = seen
-    assert type(capture) is sa.specs.AnalysisCapture
-    assert capture == sa.specs.helpers.to_analysis_capture(CAPTURE)
+    assert type(capture) is sa.specs.Capture
+    assert capture == sa.specs.helpers.convert_spec_cached(sa.specs.Capture, CAPTURE)
     assert spec == ToySpec(nfft=16)
 
 
@@ -272,6 +272,227 @@ def test_validate_defaults_to_none_and_the_measurement_still_runs():
     assert data.shape == (1, 2)
 
 
+# %% radio_context= on registration
+
+RADIO = sa.specs.RadioContext(center_frequency=3.5e9, trigger_strobe=20e-3)
+
+
+def build_radio_registry(
+    seen, radio_context=sa.specs.RadioContext, coord_context=sa.specs.RadioContext
+):
+    """register a `ToySpec` measurement, a validator, and a coordinate that take the
+    radio context, and return the wrapped measurement.
+
+    Each of the 3 functions appends a label and the radio context to `seen`.
+    """
+
+    @register.coordinates('float32', standard_name='Toy', radio_context=coord_context)
+    def toy_coord(capture, spec, radio):
+        seen.append(('coord', radio))
+        return np.arange(2, dtype='float32')
+
+    def validate(capture, spec, radio):
+        seen.append(('validate', radio))
+
+    @register.measurement(
+        ToySpec,
+        dtype='float32',
+        standard_name='Toy',
+        long_name='Toy',
+        coord_factories=[toy_coord],
+        validate=validate,
+        radio_context=radio_context,
+    )
+    def toy(x, capture, radio, **kwargs):
+        seen.append(('body', radio))
+        return np.zeros((1, 2), dtype='float32')
+
+    return toy
+
+
+@pytest.mark.usefixtures('isolated_analysis_registry')
+def test_radio_context_reaches_the_validator_the_body_and_the_coordinate():
+    seen = []
+    toy = build_radio_registry(seen)
+
+    toy(np.zeros((1, 100), dtype='complex64'), CAPTURE, radio=RADIO)
+
+    assert seen == [('validate', RADIO), ('body', RADIO), ('coord', RADIO)]
+
+
+@pytest.mark.usefixtures('isolated_analysis_registry')
+def test_radio_context_defaults_to_unknown_settings():
+    seen = []
+    toy = build_radio_registry(seen)
+
+    toy(np.zeros((1, 100), dtype='complex64'), CAPTURE)
+
+    assert {radio for _, radio in seen} == {sa.specs.RadioContext()}
+
+
+@pytest.mark.usefixtures('isolated_analysis_registry')
+def test_delayed_result_evaluates_its_coordinates_with_the_radio_context():
+    seen = []
+    toy = build_radio_registry(seen)
+
+    delayed = toy(
+        np.zeros((1, 100), dtype='complex64'), CAPTURE, as_xarray='delayed', radio=RADIO
+    )
+    assert delayed.compute().radio == RADIO
+    assert [name for name, _ in seen] == ['validate', 'body']
+
+    delayed.to_xarray(expand_dims=('port',))
+    assert seen[-1] == ('coord', RADIO)
+
+
+@pytest.mark.usefixtures('isolated_analysis_registry')
+def test_validate_group_passes_the_radio_context():
+    seen = []
+    build_radio_registry(seen)
+
+    register.validate_group(CAPTURE, ToyGroup(toy=ToySpec()), RADIO)
+
+    assert seen == [('validate', RADIO)]
+
+
+@pytest.mark.usefixtures('isolated_analysis_registry')
+def test_analyze_by_spec_passes_the_radio_context_of_the_options():
+    seen = []
+    build_radio_registry(seen)
+    options = sa.EvaluationOptions(as_xarray=False, radio=RADIO)
+
+    sa.analyze_by_spec(
+        np.zeros((1, 100), dtype='complex64'), ToyGroup(toy=ToySpec()), CAPTURE, options
+    )
+
+    assert seen == [('validate', RADIO), ('body', RADIO)]
+
+
+CELL_RADIO = sa.specs.CellularContext(ssb_frequency_offset=30e3, ssb_case='c')
+
+
+@pytest.mark.parametrize(
+    ('radio', 'context_type', 'expected'),
+    [
+        (None, sa.specs.RadioContext, sa.specs.RadioContext()),
+        (None, sa.specs.CellularContext, sa.specs.CellularContext()),
+        (RADIO, sa.specs.RadioContext, RADIO),
+        (CELL_RADIO, sa.specs.CellularContext, CELL_RADIO),
+        (CELL_RADIO, sa.specs.RadioContext, CELL_RADIO),
+    ],
+    ids=[
+        'none_as_base',
+        'none_as_subclass',
+        'base_as_base',
+        'subclass_as_subclass',
+        'subclass_as_base',
+    ],
+)
+def test_as_radio_context_returns_an_instance_of_the_context_type(
+    radio, context_type, expected
+):
+    context = register.as_radio_context(radio, context_type)
+
+    assert context == expected
+    assert isinstance(context, context_type)
+    if radio is not None:
+        assert context is radio
+
+
+def test_as_radio_context_rejects_an_instance_of_another_type():
+    with pytest.raises(TypeError, match=r'CellularContext.*\bRadioContext'):
+        register.as_radio_context(RADIO, sa.specs.CellularContext)
+
+
+@pytest.mark.usefixtures('isolated_analysis_registry')
+def test_a_registered_context_type_reaches_every_function_and_the_delayed_result():
+    seen = []
+    toy = build_radio_registry(
+        seen,
+        radio_context=sa.specs.CellularContext,
+        coord_context=sa.specs.CellularContext,
+    )
+    iq = np.zeros((1, 100), dtype='complex64')
+
+    delayed = toy(iq, CAPTURE, as_xarray='delayed', radio=CELL_RADIO)
+    assert delayed.radio is CELL_RADIO
+    delayed.to_xarray(expand_dims=('port',))
+    register.validate_group(CAPTURE, ToyGroup(toy=ToySpec()), CELL_RADIO)
+    info = register.registry.measurements[ToySpec]
+    dataarrays.measurement_shape(info, CAPTURE, ToySpec(), radio=CELL_RADIO)
+
+    assert seen == [
+        ('validate', CELL_RADIO),
+        ('body', CELL_RADIO),
+        ('coord', CELL_RADIO),
+        ('validate', CELL_RADIO),
+        ('coord', CELL_RADIO),
+    ]
+    assert info.radio_context is sa.specs.CellularContext
+    (coord,) = info.coord_factories
+    assert (
+        register.registry.coordinates[coord].radio_context is sa.specs.CellularContext
+    )
+
+
+@pytest.mark.usefixtures('isolated_analysis_registry')
+def test_a_context_of_another_type_is_rejected_before_the_measurement_runs():
+    seen = []
+    toy = build_radio_registry(
+        seen,
+        radio_context=sa.specs.CellularContext,
+        coord_context=sa.specs.CellularContext,
+    )
+    info = register.registry.measurements[ToySpec]
+
+    with pytest.raises(TypeError, match='CellularContext'):
+        toy(np.zeros((1, 100), dtype='complex64'), CAPTURE, radio=RADIO)
+    with pytest.raises(TypeError, match='CellularContext'):
+        dataarrays.measurement_coords(info, CAPTURE, ToySpec(), radio=RADIO)
+
+    assert seen == []
+
+
+@pytest.mark.usefixtures('isolated_analysis_registry')
+def test_validate_group_locates_a_context_of_another_type_at_the_measurement():
+    seen = []
+    build_radio_registry(seen, radio_context=sa.specs.CellularContext)
+
+    with pytest.raises(SpecValidationError, match='CellularContext') as excinfo:
+        register.validate_group(CAPTURE, ToyGroup(toy=ToySpec()), RADIO)
+
+    assert excinfo.value.path == ('.analysis', '.toy')
+    assert seen == []
+
+
+@pytest.mark.parametrize(
+    'radio_context', [None, sa.specs.RadioContext], ids=['none', 'base_type']
+)
+@pytest.mark.usefixtures('isolated_analysis_registry')
+def test_measurement_requires_the_context_type_of_each_coordinate_factory(
+    radio_context,
+):
+    with pytest.raises(TypeError, match=r'toy_coord.*CellularContext'):
+        build_radio_registry(
+            [], radio_context=radio_context, coord_context=sa.specs.CellularContext
+        )
+
+    assert ToySpec not in register.registry.measurements
+
+
+@pytest.mark.usefixtures('isolated_analysis_registry')
+def test_a_measurement_without_radio_context_keeps_its_call_forms():
+    calls = []
+    _, toy = build_registry(lambda capture, spec: calls.append('validate'), calls=calls)
+
+    toy(np.zeros((1, 100), dtype='complex64'), CAPTURE, as_xarray=False, radio=RADIO)
+
+    assert [call if isinstance(call, str) else call[0] for call in calls] == [
+        'validate',
+        'body',
+    ]
+
+
 # %% validate_group
 
 
@@ -331,7 +552,9 @@ def test_registry_validate_runs_the_validators_of_the_group_on_the_projected_cap
     )
 
     register.validate_group(CAPTURE, group)
-    assert seen == [('other_toy', sa.specs.helpers.to_analysis_capture(CAPTURE))]
+    assert seen == [
+        ('other_toy', sa.specs.helpers.convert_spec_cached(sa.specs.Capture, CAPTURE))
+    ]
 
 
 @pytest.mark.usefixtures('isolated_analysis_registry')
@@ -409,7 +632,7 @@ def test_registry_tolerances_pass_the_projected_capture_spec_and_keywords():
     register.group_tolerances(CAPTURE, group)
     register.group_tolerances(CAPTURE, group, array_backend='cupy', input_error=1e-4)
 
-    projected = sa.specs.helpers.to_analysis_capture(CAPTURE)
+    projected = sa.specs.helpers.convert_spec_cached(sa.specs.Capture, CAPTURE)
     assert [(capture, spec) for capture, spec, _ in seen] == [
         (projected, ToySpec(nfft=4))
     ] * 2
@@ -439,18 +662,20 @@ def test_every_validated_measurement_has_a_strategy():
 
 
 def check_accepted_pair_runs(info, data):
-    """draw a (capture, spec) pair for `info` and fail the test when the validator
-    accepts the pair but the measurement raises on white noise.
+    """draw a (capture, spec) pair for `info`, with a radio context for a cellular
+    measurement, and fail the test when the validator accepts the draw but the
+    measurement raises on white noise.
 
     `Sweep.__post_init__` runs the validators on every capture before acquisition, so
     the measurement must not raise `ValueError`, `IndexError`, or `TypeError` for an
     accepted pair. The function returns without a check when the validator rejects
     the pair.
     """
-    capture, spec = data.draw(VALIDATOR_DOMAINS[info.name], label=info.name)
+    capture, spec, *context = data.draw(VALIDATOR_DOMAINS[info.name], label=info.name)
+    radio = context[0] if context else None
     group = sa.specs.BuiltinAnalyses(**{info.name: spec})
     try:
-        register.validate_group(capture, group)
+        register.validate_group(capture, group, radio)
     except SpecValidationError:
         return
 
@@ -459,9 +684,12 @@ def check_accepted_pair_runs(info, data):
         capture.duration, capture.sample_rate, power=1.0, ports=ports
     )
     try:
-        info.func(iq, capture, as_xarray=False, **spec.to_dict())
+        info.func(iq, capture, as_xarray=False, radio=radio, **spec.to_dict())
     except (ValueError, IndexError, TypeError) as ex:
-        pytest.fail(f'{info.name} accepted {capture!r} with {spec!r} but raised {ex!r}')
+        pytest.fail(
+            f'{info.name} accepted {capture!r} with {spec!r} and {radio!r} but '
+            f'raised {ex!r}'
+        )
 
 
 @pytest.mark.parametrize('info', OTHERS, ids=[i.name for i in OTHERS])
@@ -957,46 +1185,6 @@ def test_registered_attrs_are_the_names_and_units():
     }
     assert registry.measurements[ToySpec].name == 'toy'
     assert registry.measurements[OtherToySpec].name == 'other_toy'
-
-
-class IntScaleSpec(sa.specs.Analysis, frozen=True, kw_only=True):
-    scale: int = 1
-
-
-class StrScaleSpec(sa.specs.Analysis, frozen=True, kw_only=True):
-    scale: str = 'a'
-
-
-@pytest.mark.usefixtures('isolated_analysis_registry')
-def test_a_repeated_parameter_name_of_another_type_is_rejected():
-    """a registration raises `TypeError` when a field of the spec type has the name of
-    a registered parameter and another type. The sweep coordinate of an analysis loop
-    is built from the `parameter_fields` entry of the loop field, and
-    `parameter_fields` has one entry per field name."""
-
-    dimension = toy_dimension()
-
-    @register.measurement(
-        IntScaleSpec,
-        dtype='float32',
-        standard_name='Toy',
-        long_name='Toy',
-        coord_factories=[dimension],
-    )
-    def int_scale(iq, capture, **kwargs):
-        return np.zeros((1, 2), dtype='float32')
-
-    with pytest.raises(TypeError, match='different type'):
-
-        @register.measurement(
-            StrScaleSpec,
-            dtype='float32',
-            standard_name='Toy',
-            long_name='Toy',
-            coord_factories=[dimension],
-        )
-        def str_scale(iq, capture, **kwargs):
-            return np.zeros((1, 2), dtype='float32')
 
 
 @pytest.mark.usefixtures('isolated_analysis_registry')

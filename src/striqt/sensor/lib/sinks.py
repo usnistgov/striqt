@@ -14,6 +14,7 @@ from pathlib import Path
 from typing import TYPE_CHECKING, Any, Generic, cast
 
 import striqt.analysis as sa
+import striqt.waveform as sw
 from striqt.analysis.lib.util import np, xr
 
 from .. import specs as specs
@@ -353,6 +354,15 @@ def _json_value(value: Any) -> Any:
     return value
 
 
+def _body_attrs(delayed: sa.dataarrays.DelayedDataArray) -> dict[str, Any]:
+    """return the attrs from the measurement body, with power-form `units` resolved."""
+    attrs = dict(delayed.attrs)
+    units = attrs.get('units')
+    if isinstance(units, str) and sw.units.has_power_form(units):
+        attrs['units'] = sw.units.resolve_power_units(units, delayed.power_units)
+    return attrs
+
+
 class ZarrCaptureSink(ZarrSinkBase):
     """write the dataset of each acquisition into a zarr store allocated for the whole sweep.
 
@@ -514,11 +524,11 @@ class ZarrCaptureSink(ZarrSinkBase):
                 )
             self._next_row[name] += n
 
-    def _update_attrs(self, name: str, incoming: dict[str, Any]):
-        """merge the attrs of one capture into the attrs of the array `name`.
+    def _update_attrs(self, name: str, incoming: dict[str, Any]) -> None:
+        """merge the attrs returned by a measurement body into the attrs of the array `name`.
 
-        A key with a value that differs between captures is removed and not added
-        again.
+        A key is removed and not added again when the value differs between 2
+        captures or from the value written at open.
         """
         array = self._arrays[name]
         dropped = self._dropped_attrs.setdefault(name, set())
@@ -615,19 +625,14 @@ class ZarrCaptureSink(ZarrSinkBase):
             delayed = dd.delayed[name]
             result = np.asarray(delayed.result)
             if grid.mixed:
-                index = compute.datasets.row_index(grid, dd.capture, delayed.spec)
+                index = compute.datasets.row_index(
+                    grid, dd.capture, delayed.spec, delayed.radio
+                )
                 result = compute.datasets.scatter_rows(grid, result, index)
             self._push(name, result)
-            self._update_attrs(
-                name,
-                sa.dataarrays.measurement_attrs(
-                    delayed.info, delayed.spec, delayed.attrs, delayed.power_units
-                ),
-            )
+            self._update_attrs(name, _body_attrs(delayed))
 
-        coords = compute.datasets.build_capture_coords(
-            dd.capture, dd.extra_coords, self._sweep.loops
-        )
+        coords = compute.datasets.build_capture_coords(dd.capture, dd.extra_coords)
         if coords is not None:
             for name in self._coord_names:
                 self._push(name, self._encoders[name](coords[name].values))

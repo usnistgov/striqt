@@ -57,7 +57,9 @@ def evaluate(
     iq = ss.lib.compute.attach_corrections(
         raw, signal_trigger=setup.trigger, overwrite_x=True
     )
-    options = sa.EvaluationOptions(as_xarray='delayed', block_each=True)
+    options = sa.EvaluationOptions(
+        as_xarray='delayed', block_each=True, radio=setup.radio
+    )
     with register.cache_context(setup.capture, None):
         results = sa.analyze_by_spec(iq, analysis, setup.capture, options)
     device_synchronize()
@@ -74,6 +76,6 @@ def test_measurement(profiled_benchmark, setup, name):
     specs, raw = setup
     kws = specs.analysis.to_dict()[name]
     if not kws:
-        pytest.skip(f'{name} is disabled by adjust_analysis')
+        pytest.skip(f'{name} is disabled in the analysis')
     analysis = type(specs.analysis).from_dict({name: kws})
     profiled_benchmark(lambda: evaluate(raw, specs, analysis))

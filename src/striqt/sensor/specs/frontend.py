@@ -35,7 +35,7 @@ Kind = Literal[
     'opaque',
 ]
 SectionKind = Literal[
-    'struct', 'struct_list', 'tagged_list', 'optional_struct_dict', 'dict', 'opaque'
+    'struct', 'struct_list', 'tagged_list', 'optional_struct_dict', 'opaque'
 ]
 
 # the generic parameters of `ActionSpec` and `CapturePlan`, which an unbound action
@@ -114,13 +114,7 @@ class StructSchema:
 
 @dataclasses.dataclass(frozen=True)
 class SectionSchema:
-    """one top-level field of an action spec as an editor section.
-
-    `schema` describes the element for ``'struct_list'`` (a `StructSchema`),
-    ``'tagged_list'`` (a `FieldSchema` with `tag` and `variants`), and ``'dict'`` (a
-    `FieldSchema`); the struct for ``'struct'`` and ``'optional_struct_dict'`` (a
-    `StructSchema`); and the field itself for ``'opaque'`` (a `FieldSchema`).
-    """
+    """one top-level field of an action spec as an editor section."""
 
     name: str
     """field name on the action spec"""
@@ -412,7 +406,6 @@ def _section(spec_cls: type, name: str, hint: Any, field: FieldSchema) -> Sectio
     - a list of a tagged union: ``'tagged_list'``
     - a list of one struct: ``'struct_list'``, with the capture type of `spec_cls`
       for ``captures``
-    - a dict: ``'dict'``
     - any other field: ``'opaque'``
     """
     opaque = SectionSchema(name, 'opaque', field, field, True)
@@ -439,9 +432,6 @@ def _section(spec_cls: type, name: str, hint: Any, field: FieldSchema) -> Sectio
         if cls is None:
             return opaque
         return SectionSchema(name, 'struct_list', field, struct_schema(cls), False)
-
-    if field.kind == 'dict' and field.item is not None:
-        return SectionSchema(name, 'dict', field, field.item, False)
 
     return opaque
 

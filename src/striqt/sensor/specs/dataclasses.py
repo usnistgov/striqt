@@ -74,6 +74,8 @@ class AcquiredIQ(sa.AcquiredIQ):
     extra_data: dict[str, Any]
     source_spec: structs.Source
     resampler: sw.ResamplerDesign
+    radio: sa.specs.RadioContext
+    """the radio context returned by `source_spec.radio_context` for `capture`"""
     format_path: paths.PathFormatter | None = None
     voltage_scale: sw.typing.Array | float = 1
 
@@ -81,7 +83,7 @@ class AcquiredIQ(sa.AcquiredIQ):
     """one flag per port, True to conjugate the IQ of that port, or the scalar False
     for no conjugation"""
     signal_trigger: sa.Trigger | None = None
-    """the trigger run for alignment, or None to select `info.signal_trigger`"""
+    """the trigger run for alignment, or None for no alignment"""
     overwrite_x: bool = False
     """True permits the resampling stage to consume `x`, leaving a `ConsumedBuffer` in
     `x` when the stage returns another array"""

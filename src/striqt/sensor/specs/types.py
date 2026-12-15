@@ -1,20 +1,11 @@
 from __future__ import annotations as __
 
-from collections.abc import Mapping
 from typing import Annotated, Any, Literal, Optional, Union
 
 import striqt.waveform as sw
 from striqt.analysis.lib.util import pd
 from striqt.analysis.specs.types import *
 
-AliasCandidateMatches = Annotated[
-    tuple[Mapping[str, Any], ...],
-    Meta('one or more dictionaries of valid match sets to "or"'),
-]
-AliasMatch = Annotated[
-    Mapping[str, AliasCandidateMatches],
-    Meta('key: alias field value, value: a list of match conditions for that value'),
-]
 AmbientTemperature = Annotated[
     float,
     Meta(
@@ -24,36 +15,11 @@ AmbientTemperature = Annotated[
         gt=0,
     ),
 ]
-AnalysisAdjustments = Annotated[
-    dict[str, Any],
-    Meta('changes to apply across each analysis for any matching parameter'),
-]
-AnalysisBandwidth = Annotated[
-    float, Meta('Bandwidth of the analysis filter (or inf to disable)', 'Hz', gt=0)
-]
 ArrayBackend = Annotated[
     Literal['numpy', 'cupy'],
     Meta('array module to use to set compute device: numpy = cpu, cupy = gpu'),
 ]
 BackendSampleRate = Annotated[float, Meta('Source sample rate', 'S/s', gt=0)]
-ChannelBandwidth = Annotated[
-    float, Meta('nominal 5G NR channel bandwidth (3GPP TS 38.104 §5.3)', 'Hz', gt=0)
-]
-ChannelGuardBandwidths = Annotated[
-    tuple[float, float],
-    Meta('guard bandwidths excluded at the (low, high) edges of the channel', 'Hz'),
-]
-SSBFrequencyOffset = Annotated[
-    float, Meta('offset of the SSB center from the channel center frequency', 'Hz')
-]
-MinSampleRate = Annotated[
-    float,
-    Meta(
-        'lower bound on the sample rate derived for the channel, or None for no bound',
-        'S/s',
-        gt=0,
-    ),
-]
 MasterClockRate = Annotated[
     float, Meta('Base sample rate used inside the source', 'Hz', gt=0)
 ]
@@ -61,11 +27,6 @@ ClockSource = Annotated[
     Literal['internal', 'external', 'gps'],
     Meta('Hardware source for the frequency reference'),
 ]
-ContinuousTrigger = Annotated[
-    bool,
-    Meta('Whether to trigger immediately after each call to acquire() when armed'),
-]
-StartDelay = Annotated[float, Meta('Delay in acquisition start time', 's', gt=0)]
 ENR = Annotated[
     float,
     Meta(
@@ -101,15 +62,7 @@ Format = Annotated[
 FrequencyOffset = Annotated[float, Meta('Baseband frequency offset', 'Hz')]
 GainScalar = Annotated[float, Meta('Gain setting', 'dB')]
 Gain = Annotated[PerPort[GainScalar], Meta('Gain setting for each channel', 'dB')]
-ImpliedLoops = Annotated[
-    tuple[str, ...],
-    Meta(standard_name='List of looped fields embedded in the capture list'),
-]
 
-IsIn = Annotated[
-    Literal['capture', 'analysis'],
-    Meta('selects whether to loop a capture or analysis parameters'),
-]
 LOFrequencyScalar = Annotated[
     Union[float, None],
     Meta('LO frequency of external frequency converter'),
@@ -118,10 +71,6 @@ LOFrequency = Annotated[
     PerPort[LOFrequencyScalar], Meta('LO frequency of external frequency converter')
 ]
 LOShift = Annotated[Literal['left', 'right', 'none'], Meta('LO shift direction')]
-MockSource = Annotated[
-    Optional[str],
-    Meta('replace the bound sensor with one from this binding name'),
-]
 ModuleName = Annotated[
     Union[str, None],
     Meta('name of the extension module that calls bind_sensor'),
@@ -151,9 +100,7 @@ SNR = Annotated[
     ),
 ]
 SourceID = Annotated[str, Meta('Source UUID string')]
-StartTime = Annotated[
-    'pd.Timestamp', Meta('Acquisition start time of the first capture')
-]
+StartTime = Annotated['pd.Timestamp', Meta('Capture acquisition start time')]
 StoreFormat = Annotated[
     Literal['zip', 'directory'], Meta('serialization output format of the sink')
 ]
@@ -194,10 +141,8 @@ TriggerOn = Annotated[
         "and applies that lag to the rest; 'all' runs the trigger on every segment"
     ),
 ]
-SweepStartTime = Annotated['pd.Timestamp', Meta('Capture acquisition start time')]
-SyncSource = Annotated[
-    str,
-    Meta('name of a registered waveform alignment function'),
+SweepStartTime = Annotated[
+    'pd.Timestamp', Meta('Acquisition start time of the first capture')
 ]
 TimeOffset = Annotated[float, Meta('start time offset', 's')]
 TimeSource = Annotated[

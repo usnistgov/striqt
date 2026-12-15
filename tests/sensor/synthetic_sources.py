@@ -235,6 +235,7 @@ def build_acquired_iq(x, capture, source=SOURCE, *, info=None, power_units='mW')
         extra_data={},
         source_spec=source,
         resampler=ss.lib.compute.design_resampler(capture, source.master_clock_rate),
+        radio=source.radio_context(capture),
     )
 
 
@@ -280,8 +281,7 @@ def acquire_corrected(
         binding = BINDINGS[binding]
     if array_backend is not None:
         source = source.replace(array_backend=array_backend)
-    with binding.from_source_spec(source, reuse_iq=False) as ctrl:
-        ctrl.target_analysis(analysis)
+    with binding.from_source_spec(source, reuse_iq=False, analysis=analysis) as ctrl:
         ctrl._arm_spec(capture)
         raw = ctrl.acquire()
         overlaps = ss.lib.compute.get_correction_overlaps(capture, source, analysis)
@@ -377,13 +377,16 @@ class FakeTrigger:
         self.lags = lags
         self._max_lag = max_lag
 
-    def max_lag(self, capture) -> float:
+    def max_lag(self, capture, radio=None) -> float:
         if self._max_lag is not None:
             return self._max_lag
         return float(np.max(np.abs(self.lags)))
 
     def __call__(
-        self, iq: sw.typing.Array | sa.AcquiredIQ, capture: sa.specs.Capture
+        self,
+        iq: sw.typing.Array | sa.AcquiredIQ,
+        capture: sa.specs.Capture,
+        radio: sa.specs.RadioContext | None = None,
     ) -> sw.typing.Array:
         if isinstance(iq, sa.AcquiredIQ):
             x = iq.preprocess(prefer_aligned=False)

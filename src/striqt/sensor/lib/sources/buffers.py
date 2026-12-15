@@ -376,6 +376,17 @@ def get_dtype_scale(transport_dtype: specs.types.TransportDType) -> float:
         return 1.0
 
 
+# the IQ acquired for a `CellCapture` does not depend on the 6 channel fields
+_CELL_CHANNEL_DEFAULTS: dict[str, typing.Any] = {
+    'ssb_frequency_offset': 0,
+    'ssb_case': 'auto',
+    'guard_bandwidth_lower': 0,
+    'guard_bandwidth_upper': 0,
+    'frame_slots': None,
+    'special_symbols': None,
+}
+
+
 def is_reusable(
     c1: specs.SensorCapture | None, c2: specs.SensorCapture | None, mcr: float
 ) -> bool:
@@ -384,7 +395,8 @@ def is_reusable(
     Reuse requires the same radio sample rate and LO offset from `design_resampler`
     at `mcr`, an `analysis_bandwidth` that is finite for both or infinite for both,
     and equality on every other field except `sample_rate`, `host_resample`,
-    `backend_sample_rate`, and `adjust_analysis`. A None capture is never reusable.
+    `backend_sample_rate`, and the 6 channel fields of a `CellCapture`. A None capture
+    is never reusable.
     """
 
     if c1 is None or c2 is None:
@@ -401,11 +413,12 @@ def is_reusable(
     if isfinite(c1.analysis_bandwidth) != isfinite(c2.analysis_bandwidth):
         return False
 
-    downstream_kws = {
+    downstream_kws: dict[str, typing.Any] = {
         'host_resample': False,
         'backend_sample_rate': None,
-        'adjust_analysis': specs.frozendict(),
     }
+    if isinstance(c1, specs.CellCapture) and isinstance(c2, specs.CellCapture):
+        downstream_kws.update(_CELL_CHANNEL_DEFAULTS)
 
     c1_compare = c1.replace(**downstream_kws)
     c2_compare = c2.replace(

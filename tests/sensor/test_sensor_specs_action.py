@@ -23,9 +23,12 @@ from sweep_strategies import (
     air_sweep,
     as_sweep,
     make_capture,
+    make_cellular_capture,
+    make_cellular_sweep,
     make_sweep,
 )
 
+import striqt.analysis as sa
 import striqt.sensor as ss
 from striqt.analysis.lib import register as sa_register
 from striqt.analysis.specs.helpers import SpecValidationError
@@ -34,7 +37,7 @@ from striqt.analysis.specs.helpers import SpecValidationError
 
 IN_TREE_SWEEPS = sorted([
     SWEEP_DIR / 'synthetic.yaml',
-    SWEEP_DIR / 'air7101b.yaml',
+    *SWEEP_DIR.glob('air7101b*.yaml'),
     *SWEEP_DIR.glob('fake_soapy-*.yaml'),
     *SWEEP_DIR.glob('site/*.yaml'),
 ])
@@ -47,8 +50,8 @@ DOWNSTREAM_SWEEP = (
 
 
 def test_validate_sweep_ignores_loops_over_sensor_only_fields(monkeypatch):
-    """`AnalysisCapture` has no `snr` field, so the 2 looped captures convert to the
-    same `AnalysisCapture`, and `validate_sweep` calls `validate_group` once."""
+    """`sa.specs.Capture` has no `snr` field, so the 2 looped captures convert to the
+    same `sa.specs.Capture`, and `validate_sweep` calls `validate_group` once."""
     # the sweep is built before the patch because `Sweep.__post_init__` also calls
     # `validate_group`, and the patch would count that call
     sweep = make_sweep(
@@ -60,7 +63,9 @@ def test_validate_sweep_ignores_loops_over_sensor_only_fields(monkeypatch):
 
     seen = []
     monkeypatch.setattr(
-        sa_register, 'validate_group', lambda capture, analysis: seen.append(capture)
+        sa_register,
+        'validate_group',
+        lambda capture, analysis, radio=None: seen.append(capture),
     )
 
     ss.specs.action.validate_sweep(sweep)
@@ -73,7 +78,9 @@ def test_validate_sweep_skips_an_empty_analysis(monkeypatch):
 
     seen = []
     monkeypatch.setattr(
-        sa_register, 'validate_group', lambda capture, analysis: seen.append(capture)
+        sa_register,
+        'validate_group',
+        lambda capture, analysis, radio=None: seen.append(capture),
     )
 
     ss.specs.action.validate_sweep(sweep)
@@ -81,11 +88,63 @@ def test_validate_sweep_skips_an_empty_analysis(monkeypatch):
     assert seen == []
 
 
+def test_validate_sweep_passes_the_radio_context_of_each_capture(monkeypatch):
+    # the 2 captures convert to the same `sa.specs.Capture`
+    captures = (
+        make_cellular_capture(),
+        make_cellular_capture(ssb_frequency_offset=-10.08e6),
+    )
+    analysis = sa.specs.Cellular5GNRAnalysis(iq_waveform=sa.specs.IQWaveform())
+    sweep = as_sweep(make_cellular_sweep(captures=captures, analysis=analysis))
+
+    seen = []
+    monkeypatch.setattr(
+        sa_register,
+        'validate_group',
+        lambda capture, analysis, radio=None: seen.append((capture, radio)),
+    )
+
+    ss.specs.action.validate_sweep(sweep)
+
+    assert seen == [(c, sweep.source.radio_context(c)) for c in captures]
+    offsets = [radio.ssb_frequency_offset for _, radio in seen]
+    assert offsets == [-40.08e6, -10.08e6]
+
+
 def test_fir_band_errors_name_the_analysis_bandwidth():
     capture = make_capture(sample_rate=1e6, analysis_bandwidth=0.9e6)
     match = re.escape('$.captures[0].analysis_bandwidth: analysis_bandwidth')
     with pytest.raises(SpecValidationError, match=match):
         make_sweep(captures=(capture,))
+
+
+WINDOW = ('kaiser', 11.884)
+CELLULAR_MEASUREMENTS = {
+    'cellular_5g_pss_sync': {'subcarrier_spacing': 30e3},
+    'cellular_5g_pss_correlation': {'subcarrier_spacing': 30e3},
+    'cellular_5g_ssb_spectrogram': {'subcarrier_spacing': 30e3, 'window': WINDOW},
+    'cellular_cyclic_autocorrelation': {'subcarrier_spacings': (30e3,)},
+    'cellular_resource_power_histogram': {
+        'subcarrier_spacing': 30e3,
+        'window': WINDOW,
+        'power_low': -150,
+        'power_high': 0,
+        'power_resolution': 0.1,
+    },
+}
+
+
+@pytest.mark.parametrize('name', list(CELLULAR_MEASUREMENTS))
+def test_a_cellular_measurement_is_rejected_for_a_capture_that_is_no_cell_capture(name):
+    analysis = ss.specs.BundledAnalysis.from_dict({name: CELLULAR_MEASUREMENTS[name]})
+    capture = make_capture(sample_rate=30.72e6, duration=20e-3)
+    assert not isinstance(capture, ss.specs.CellCapture)
+    with pytest.raises(SpecValidationError) as info:
+        make_sweep(captures=(capture,), analysis=analysis)
+    message = str(info.value)
+    assert message.startswith(f'$.analysis.{name}: ')
+    assert 'CellularContext' in message or 'CellCapture' in message
+    assert message.endswith('at $.captures[0]')
 
 
 def function_sweep_above_the_clock_rate():
@@ -109,6 +168,13 @@ def test_design_resampler_errors_name_the_sample_rate(build):
     match = re.escape('$.captures[0].sample_rate: upsampling requires host_resample')
     with pytest.raises(SpecValidationError, match=match):
         build()
+
+
+def test_design_resampler_errors_from_an_lo_shift_name_the_lo_shift():
+    capture = make_capture(analysis_bandwidth=math.inf, lo_shift='left')
+    match = re.escape('$.captures[0].lo_shift: frequency shifting may only be applied')
+    with pytest.raises(SpecValidationError, match=match):
+        make_sweep(captures=(capture,))
 
 
 def test_a_looped_capture_is_located_by_its_loop_point():

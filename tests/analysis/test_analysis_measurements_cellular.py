@@ -42,7 +42,9 @@ from striqt.analysis.measurements import cellular
 
 DURATION = 2 * CELL_FRAME / CELL_FS
 SCS = 30e3
-SSB = {'subcarrier_spacing': SCS, 'sample_rate': CELL_FS, 'symbol_indexes': 'c'}
+SSB = {'subcarrier_spacing': SCS, 'sample_rate': CELL_FS}
+SSB_RADIO = {'ssb_case': 'c'}
+Context = sa.specs.CellularContext
 
 
 def capture(
@@ -51,54 +53,63 @@ def capture(
     return capture_of(samples, sample_rate)
 
 
-def measure(spec, cap: sa.specs.Capture):
+def measure(spec, cap: sa.specs.Capture, radio: sa.specs.CellularContext):
     """return the ``(data, attrs)`` that the measurement registered for `type(spec)`
     returns for unit-power white noise over `cap`, with ``as_xarray=False``."""
     info = analysis_registry.measurements[type(spec)]
     iq = testing.circular_awgn(cap.duration, cap.sample_rate, power=1.0)
-    return info.func(iq, cap, as_xarray=False, **spec.to_dict())
+    return info.func(iq, cap, as_xarray=False, radio=radio, **spec.to_dict())
 
 
 # %% the 5G NR SSB correlators and synchronizers
 
-# the PSS and SSS correlators and synchronizers share one validator, so every case
-# runs on the PSS correlator only
+# the PSS and SSS correlators and synchronizers share the same validator, so every
+# case runs on the PSS correlator only. A row is (capture, spec fields, context fields,
+# message)
 SSB_REJECTED = {
     'odd_sample_count': (
         capture(2 * CELL_FRAME + 1),
+        {},
         {},
         'the capture cannot be resampled to the synchronization block: the input length must be even',
     ),
     'frequency_offset_off_the_resampler_grid': (
         capture(),
         # the resampler's frequency step is sample_rate/duration = 50 Hz
-        {'frequency_offset': 125.0},
-        'frequency_offset must be a counting-number multiple of sample_rate/duration',
+        {},
+        {'ssb_frequency_offset': 125.0},
+        'ssb_frequency_offset must be a counting-number multiple of sample_rate/duration',
     ),
     'frequency_offset_shifts_past_the_band': (
         capture(),
-        {
-            'subcarrier_spacing': 15e3,
-            'sample_rate': CELL_FS / 2,
-            'frequency_offset': CELL_FS / 2,
-        },
+        {'subcarrier_spacing': 15e3, 'sample_rate': CELL_FS / 2},
+        {'ssb_frequency_offset': CELL_FS / 2},
         'the capture cannot be resampled to the synchronization block: shift is too large',
     ),
     'frequency_offset_without_downsampling': (
         capture(),
         # `resample` shifts only while downsampling
-        {'frequency_offset': 50.0},
+        {},
+        {'ssb_frequency_offset': 50.0},
         'the capture cannot be resampled to the synchronization block',
     ),
     'partial_frame': (
         capture(2 * CELL_FRAME + CELL_FRAME // 2),
+        {},
         {},
         'duration must hold whole 10 ms frames for the correlator',
     ),
     'block_shorter_than_a_frame': (
         capture(CELL_FRAME, sample_rate=2 * CELL_FS),
         {'sample_rate': CELL_FS / 2, 'subcarrier_spacing': 15e3},
+        {},
         'duration must hold whole 10 ms frames for the correlator',
+    ),
+    'auto_case_at_30_kHz': (
+        capture(),
+        {},
+        {'ssb_case': 'auto'},
+        "ssb_case 'auto' selects no candidate SSBs at subcarrier_spacing 30000.0",
     ),
 }
 
@@ -108,44 +119,106 @@ def test_ssb_layout_the_resampler_cannot_produce_is_rejected(case):
     """`fourier.resample` and `correlate_sync_sequence` raise on these layouts once
     given IQ. The validator rejects each layout at the measurement path and names the
     field."""
-    cap, kwargs, message = SSB_REJECTED[case]
+    cap, kwargs, radio_kwargs, message = SSB_REJECTED[case]
     spec = sa.specs.Cellular5GNRPSSCorrelator(**{**SSB, **kwargs})
+    radio = Context(**{**SSB_RADIO, **radio_kwargs})
 
     with pytest.raises(msgspec.ValidationError, match=re.escape(message)) as ex:
-        measure(spec, cap)
+        measure(spec, cap, radio)
 
     assert str(ex.value).startswith('$.cellular_5g_pss_correlation: ')
 
 
+@pytest.mark.parametrize(
+    ('center_frequency', 'count'),
+    [(None, 8), (1e9, 4), (3.5e9, 8), ((1e9, 3.5e9), 8)],
+    ids=['unknown', 'below_1.88_GHz', 'above_1.88_GHz', 'per_port'],
+)
+def test_ssb_beam_index_count_follows_the_center_frequency_of_the_radio(
+    center_frequency, count
+):
+    """SSB case C has 4 candidate blocks at or below 1.88 GHz and 8 above (3GPP TS
+    38.213 §4.1)."""
+    spec = sa.specs.Cellular5GNPSSSync(subcarrier_spacing=30e3)
+    radio = Context(center_frequency=center_frequency, ssb_case='c')
+    beams = cellular.cellular_ssb_beam_index(capture(), spec, radio)
+    assert list(beams) == list(range(count))
+
+
+@pytest.mark.parametrize(
+    ('max_block_count', 'count'), [(None, 4), (3, 3), (1, 1)], ids=['all', '3', '1']
+)
+def test_ssb_start_time_has_one_entry_per_block_of_the_correlation(
+    max_block_count, count
+):
+    cap = capture(4 * CELL_FRAME)
+    spec = sa.specs.Cellular5GNRPSSCorrelator(
+        **SSB, discovery_periodicity=10e-3, max_block_count=max_block_count
+    )
+    radio = Context(**SSB_RADIO)
+
+    R, _ = measure(spec, cap, radio)
+    start_time = cellular.cellular_ssb_start_time(cap, spec, radio)
+
+    assert R.shape[2] == count
+    assert_close(start_time, 10e-3 * np.arange(count), rtol=RTOL)
+
+
+@pytest.mark.xfail(
+    strict=True,
+    reason='cellular_5g_sss_correlation is registered with the 3-value '
+    'cellular_cell_id2 coordinate of the PSS (measurements/cellular.py, '
+    '_SSB_CORRELATION_COORDS), but its template axis has the 1008 SSS sequences, '
+    'so the DataArray cannot be built',
+)
+def test_sss_correlation_labels_each_of_the_1008_templates():
+    cap = capture()
+    iq = testing.circular_awgn(cap.duration, cap.sample_rate)
+    da = sa.measurements.cellular_5g_sss_correlation(
+        iq, cap, as_xarray=True, radio=Context(**SSB_RADIO), **SSB
+    )
+
+    assert da.shape[1] == 1008
+    assert da.coords[da.dims[1]].size == 1008
+
+
 # %% cellular_cyclic_autocorrelation
 
+# a row is (spec fields, `frame_slots` of the context, message)
 AUTOCORRELATION_REJECTED = {
     'symbol_range_past_the_slot': (
         {'symbol_range': (14, 15)},
+        None,
         'symbol_range must index the 14 symbols of a slot, within [-14, 13]',
     ),
     'symbol_range_below_the_slot': (
         {'symbol_range': (-15, 0)},
+        None,
         'symbol_range must index the 14 symbols of a slot, within [-14, 13]',
     ),
     'empty_symbol_range': (
         {'symbol_range': (0, 0)},
+        None,
         'symbol_range must select at least one symbol',
     ),
     'no_downlink_slot': (
-        {'frame_slots': 'u'},
+        {},
+        'u',
         "frame_slots must include at least one downlink slot 'd'",
     ),
     'frame_range_past_the_capture': (
         {'frame_range': (1, 3)},
+        None,
         'frame_range must index whole 10 ms frames inside the capture',
     ),
     'negative_frame': (
         {'frame_range': (-1, 1)},
+        None,
         'frame_range must index whole 10 ms frames inside the capture',
     ),
     'empty_frame_range': (
         {'frame_range': (0, 0)},
+        None,
         'frame_range must select at least one frame',
     ),
 }
@@ -159,11 +232,11 @@ def test_autocorrelation_index_out_of_the_capture_is_rejected(case):
     The correlation kernel reads frame indices past the capture as zeros. An
     all-uplink frame leaves the downlink correlation with no indices. The validator
     rejects each case at the measurement path and names the field."""
-    kwargs, message = AUTOCORRELATION_REJECTED[case]
+    kwargs, frame_slots, message = AUTOCORRELATION_REJECTED[case]
     spec = sa.specs.CellularCyclicAutocorrelator(subcarrier_spacings=SCS, **kwargs)
 
     with pytest.raises(msgspec.ValidationError, match=re.escape(message)) as ex:
-        measure(spec, capture())
+        measure(spec, capture(), Context(frame_slots=frame_slots))
 
     assert str(ex.value).startswith('$.cellular_cyclic_autocorrelation: ')
 
@@ -179,7 +252,23 @@ def test_autocorrelation_guards_a_waveform_shorter_than_its_capture():
     short_iq = testing.circular_awgn(DURATION / 2, CELL_FS, power=1.0)
 
     with pytest.raises(ValueError, match=r'lies past the .* samples of the waveform'):
-        body(short_iq, capture(), **spec.to_dict())
+        body(short_iq, capture(), Context(), **spec.to_dict())
+
+
+# %% tdd_config_from_str
+
+
+@pytest.mark.parametrize('frame_slots', ['u', 'U', 'DDDSUUDDDD', 'dddsuudddd'])
+def test_tdd_frame_slots_are_read_in_either_case(frame_slots):
+    config = cellular.tdd_config_from_str(15e3, frame_slots, 'ddddddfffffffu')
+    expected = frame_slots.lower() * (10 // len(frame_slots))
+    assert config.frame_slots == expected
+
+
+@pytest.mark.parametrize('frame_slots', ['x', 'X', 'dddsuuddxd'])
+def test_tdd_frame_slots_reject_an_unknown_character(frame_slots):
+    with pytest.raises(ValueError, match='frame_slots string may only contain'):
+        cellular.tdd_config_from_str(15e3, frame_slots)
 
 
 # %% cellular_stft_window_fractions
@@ -208,7 +297,7 @@ def test_window_fractions_hop_one_symbol_per_window(cyclic_prefix, symbols_per_s
 SSB_SYMBOLS = round(28 * SSB_SPECTROGRAM_SCS / 15e3)
 
 
-def ssb_of(duration, frequency=None, **kwargs):
+def ssb_of(duration, frequency=None, ssb_frequency_offset=0.0, **kwargs):
     if frequency is None:
         iq = testing.circular_awgn(duration, SSB_SPECTROGRAM_FS, power=1.0)
     else:
@@ -217,6 +306,7 @@ def ssb_of(duration, frequency=None, **kwargs):
         iq,
         ssb_spectrogram_capture(duration),
         as_xarray=True,
+        radio=Context(ssb_frequency_offset=ssb_frequency_offset),
         **(SSB_SPECTROGRAM_SPEC.to_dict() | kwargs),
     )
 
@@ -246,7 +336,7 @@ class TestCellular5GSSBSpectrogram:
         assert list(da.cellular_ssb_symbol_index.values) == list(range(SSB_SYMBOLS))
 
         # the frequency axis is binned to one bin per subcarrier spacing and then
-        # truncated to the SSB sample rate around frequency_offset
+        # truncated to the SSB sample rate around ssb_frequency_offset
         freqs = da.cellular_ssb_baseband_frequency.values
         assert freqs.size == round(SSB_SPECTROGRAM_SAMPLE_RATE / SSB_SPECTROGRAM_SCS)
         assert_close(np.diff(freqs), SSB_SPECTROGRAM_SCS, rtol=RTOL_FLOAT64)
@@ -264,6 +354,59 @@ class TestCellular5GSSBSpectrogram:
         # a stationary tone has the same level in every symbol of every block
         peak = spg[..., expected]
         assert peak.max() == peak.min()
+
+    @pytest.mark.xfail(
+        strict=True,
+        reason='sw.binned_mean(count=2, fft=True) pairs the half-subcarrier bin at '
+        'each subcarrier center with the bin below it (measurements/cellular.py, '
+        'cellular_ssb_baseband_frequency, and measurements/spectrum.py, '
+        '_cached_spectrogram), so the coordinate of each subcarrier is '
+        'subcarrier_spacing/4 below the subcarrier center',
+    )
+    def test_tone_at_a_subcarrier_center_peaks_at_its_frequency(self):
+        tone_frequency = SSB_SPECTROGRAM_SCS
+        da = ssb_of(SSB_SPECTROGRAM_PERIODICITY, frequency=tone_frequency)
+
+        freqs = da.cellular_ssb_baseband_frequency.values
+        peak = np.argmax(levels(da), axis=-1)
+        assert_array_equal(freqs[peak], tone_frequency)
+
+    @pytest.mark.xfail(
+        strict=True,
+        reason='the binned frequency axis has one bin fewer than the subcarrier '
+        'grid that sw.fourier.truncate_freqs slices (measurements/cellular.py, '
+        'cellular_5g_ssb_spectrogram and cellular_ssb_baseband_frequency), so the '
+        'band is one subcarrier above the band centered at ssb_frequency_offset',
+    )
+    def test_band_holds_the_subcarriers_about_the_ssb_frequency_offset(self):
+        da = ssb_of(SSB_SPECTROGRAM_PERIODICITY)
+
+        freqs = da.cellular_ssb_baseband_frequency.values
+        count = round(SSB_SPECTROGRAM_SAMPLE_RATE / SSB_SPECTROGRAM_SCS)
+        subcarriers = np.round(freqs / SSB_SPECTROGRAM_SCS)
+        assert_array_equal(subcarriers, np.arange(count) - count // 2)
+
+    def test_frequency_axis_is_relative_to_the_ssb_frequency_offset_of_the_radio(
+        self,
+    ):
+        offset = 2 * SSB_SPECTROGRAM_SCS
+        tone_frequency = 3 * SSB_SPECTROGRAM_SCS
+        da = ssb_of(
+            SSB_SPECTROGRAM_PERIODICITY,
+            frequency=tone_frequency,
+            ssb_frequency_offset=offset,
+        )
+        centered = ssb_of(
+            SSB_SPECTROGRAM_PERIODICITY, frequency=tone_frequency - offset
+        )
+
+        freqs = da.cellular_ssb_baseband_frequency.values
+        assert_array_equal(freqs, centered.cellular_ssb_baseband_frequency.values)
+        # without the offset the tone is above the upper edge of the 120 kHz band
+        assert tone_frequency > freqs.max() + SSB_SPECTROGRAM_SCS / 2
+        expected = int(np.argmin(np.abs(freqs - (tone_frequency - offset))))
+        assert np.all(np.argmax(levels(da), axis=-1) == expected)
+        assert_array_equal(levels(da), levels(centered))
 
     def test_tone_level_sums_the_tone_bin_with_its_leaking_neighbor(self):
         duration = 2 * SSB_SPECTROGRAM_PERIODICITY
@@ -286,8 +429,8 @@ class TestCellular5GSSBSpectrogram:
         [
             (
                 SSB_SPECTROGRAM_PERIODICITY,
-                {'frequency_offset': SSB_SPECTROGRAM_SCS / 2},
-                'sample_rate must select a band of whole bins centered at frequency_offset',
+                {'ssb_frequency_offset': SSB_SPECTROGRAM_SCS / 2},
+                'sample_rate must select a band of whole bins centered at ssb_frequency_offset',
             ),
             (
                 SSB_SPECTROGRAM_PERIODICITY,
@@ -338,7 +481,7 @@ def test_pss_correlation_noise_bandwidth_is_one_subcarrier():
     equals `subcarrier_spacing`."""
     cap = capture()
     spec = sa.specs.Cellular5GNRPSSCorrelator(**SSB)
-    R, metadata = measure(spec, cap)
+    R, metadata = measure(spec, cap, Context(**SSB_RADIO))
 
     assert metadata['units'] == sa.units.AMPLITUDE
     assert metadata['noise_bandwidth'] == SCS
@@ -403,7 +546,7 @@ RESOURCE_GRID_KWS = {
 }
 
 
-def resource_histogram(*, frame_slots, **kwargs):
+def resource_histogram(*, frame_slots, guard_bandwidths=(0, 0), **kwargs):
     x = sa.testing.tone(RESOURCE_GRID_DURATION, RESOURCE_GRID_FS)
     iq = sa.AcquiredIQ(
         x, RESOURCE_GRID_CAPTURE, power_units='mW', dynamic_range_dB=None
@@ -411,7 +554,11 @@ def resource_histogram(*, frame_slots, **kwargs):
     return sa.measurements.cellular_resource_power_histogram(
         iq,
         RESOURCE_GRID_CAPTURE,
-        frame_slots=frame_slots,
+        radio=Context(
+            frame_slots=frame_slots,
+            guard_bandwidth_lower=guard_bandwidths[0],
+            guard_bandwidth_upper=guard_bandwidths[1],
+        ),
         as_xarray=True,
         **RESOURCE_GRID_KWS,
         **kwargs,
@@ -426,14 +573,11 @@ def test_apply_mask_nulls_the_guard_band_and_keeps_downlink_symbols():
     out = cellular.apply_mask(
         spg,
         freqs,
-        subcarrier_spacing=RESOURCE_GRID_SCS,
         link_direction=('downlink', 'uplink'),
         channel_bandwidth=150e3,
-        frame_slots='dddddddddd',
-        special_symbols=None,
+        tdd_config=cellular.tdd_config_from_str(RESOURCE_GRID_SCS, 'dddddddddd'),
         guard_left=RESOURCE_GRID_SCS,
         guard_right=RESOURCE_GRID_SCS,
-        xp=np,
     )
 
     assert np.isnan(out[..., 0]).all(), 'the low guard band is nulled in the output'
@@ -444,12 +588,13 @@ def test_cellular_resource_power_histogram_leaves_the_cached_spectrogram_intact(
     """a `spectrogram` measurement with the spectrogram spec of the sizing reads the
     same cache entry after the histogram, so that entry stays free of guard-band NaN."""
     x = sa.testing.tone(RESOURCE_GRID_DURATION, RESOURCE_GRID_FS)
-    spec = sa.specs.CellularResourcePowerHistogram(
+    spec = sa.specs.CellularResourcePowerHistogram(**RESOURCE_GRID_KWS)
+    radio = Context(
         frame_slots='dddddddddd',
-        guard_bandwidths=(RESOURCE_GRID_SCS, RESOURCE_GRID_SCS),
-        **RESOURCE_GRID_KWS,
+        guard_bandwidth_lower=RESOURCE_GRID_SCS,
+        guard_bandwidth_upper=RESOURCE_GRID_SCS,
     )
-    sizing = cellular.validated_resource_grid_sizing(RESOURCE_GRID_CAPTURE, spec)
+    sizing = cellular.validated_resource_grid_sizing(RESOURCE_GRID_CAPTURE, spec, radio)
 
     with cellular.spectrum.spectrogram_cache:
         cached, _ = cellular.spectrum.evaluate_spectrogram(
@@ -457,7 +602,7 @@ def test_cellular_resource_power_histogram_leaves_the_cached_spectrogram_intact(
         )
         before = cached.copy()
         sa.measurements.cellular_resource_power_histogram(
-            x, RESOURCE_GRID_CAPTURE, **spec.to_dict()
+            x, RESOURCE_GRID_CAPTURE, radio=radio, **spec.to_dict()
         )
         after, _ = cellular.spectrum.evaluate_spectrogram(
             x, RESOURCE_GRID_CAPTURE, sizing.spectrogram, dtype='float32', dB=False
@@ -513,6 +658,23 @@ def test_cellular_resource_power_histogram_splits_the_fraction_by_link_direction
 
     assert tuple(da.link_direction.values) == ('downlink', 'uplink')
     assert_close(da.values[0].sum(axis=-1), expected, rtol=RTOL)
+
+
+def test_cellular_resource_power_histogram_extended_prefix_slot_has_12_symbols():
+    # an extended-prefix slot has 12 OFDM symbols (3GPP TS 38.211 Table 4.3.2-2)
+    fs = 120e3
+    cap = sa.specs.Capture(
+        duration=RESOURCE_GRID_DURATION, sample_rate=fs, analysis_bandwidth=90e3
+    )
+
+    da = sa.measurements.cellular_resource_power_histogram(
+        sa.testing.tone(RESOURCE_GRID_DURATION, fs),
+        cap,
+        radio=Context(frame_slots='d' + 'u' * (RESOURCE_GRID_SLOTS - 1)),
+        **(RESOURCE_GRID_KWS | {'cyclic_prefix': 'extended'}),
+    )
+
+    assert_close(da.values[0].sum(axis=-1), (12 / 23, 11 / 23), rtol=RTOL)
 
 
 # the 150 kHz analysis band spans 10 subcarriers, and `binned_mean` keeps the odd
@@ -583,7 +745,7 @@ def test_cellular_resource_power_histogram_rejects_undersized_grids(
         sa.measurements.cellular_resource_power_histogram(
             iq,
             capture,
-            frame_slots='d' * RESOURCE_GRID_SLOTS,
+            radio=Context(frame_slots='d' * RESOURCE_GRID_SLOTS),
             **RESOURCE_GRID_KWS,
             **kwargs,
         )

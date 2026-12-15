@@ -8,7 +8,7 @@ from __future__ import annotations
 import dataclasses
 import gc
 from collections.abc import Callable
-from math import inf, isfinite
+from math import ceil, inf, isfinite
 from typing import TypeVar
 
 import numpy as np
@@ -46,6 +46,7 @@ from synthetic_sources import (
 )
 
 import striqt.analysis as sa
+import striqt.sensor as ss
 import striqt.waveform as sw
 from striqt.sensor.lib.compute import (
     attach_corrections,
@@ -108,7 +109,8 @@ def _build_iq(binding, capture, overlaps, xp=np):
 
 def _build_iq_for_trigger(binding, capture, trigger, xp):
     """return `_build_iq` with the tail overlap sized for `trigger`"""
-    lag_pad = corrections._get_max_trigger_lag(FUNCTION_SOURCE, capture, trigger)
+    radio = FUNCTION_SOURCE.radio_context(capture)
+    lag_pad = corrections._get_max_trigger_lag(FUNCTION_SOURCE, capture, radio, trigger)
     overlaps = corrections._get_resampler_overlaps(
         capture, FUNCTION_SOURCE, min_overlap=lag_pad
     )
@@ -439,11 +441,14 @@ class _AlignedInputTrigger(FakeTrigger):
     """a trigger that selects the aligned waveform while computing the alignment"""
 
     def __call__(
-        self, iq: sw.typing.Array | sa.AcquiredIQ, capture: sa.specs.Capture
+        self,
+        iq: sw.typing.Array | sa.AcquiredIQ,
+        capture: sa.specs.Capture,
+        radio: sa.specs.RadioContext | None = None,
     ) -> sw.typing.Array:
         assert isinstance(iq, sa.AcquiredIQ)
         iq.preprocess(prefer_aligned=True)
-        return super().__call__(iq, capture)
+        return super().__call__(iq, capture, radio)
 
 
 def test_a_trigger_that_selects_aligned_input_is_rejected(xp):
@@ -456,11 +461,11 @@ def test_a_trigger_that_selects_aligned_input_is_rejected(xp):
         aligned(iq)
 
 
-def test_attach_corrections_falls_back_to_the_trigger_in_info(xp):
+def test_attach_corrections_keeps_the_trigger_of_the_acquisition(xp):
     capture = preset_capture('dirac_delta', **SCALE_ONLY, time=IMPULSE_TIME)
     trigger = FakeTrigger(TRIGGER_LAGS)
     raw = _build_iq_for_trigger('dirac_delta', capture, trigger, xp)
-    raw.info = raw.info.replace(signal_trigger=trigger)
+    raw.signal_trigger = trigger
 
     implicit = aligned(attach_corrections(raw))
     explicit = aligned(attach_corrections(raw, signal_trigger=trigger))
@@ -827,7 +832,8 @@ def test_overlaps_cover_the_filter_and_trigger_pads(
 ):
     capture = _drawn_capture(sample_rate, count, bandwidth_fraction)
     trigger = FakeTrigger(0.0, max_lag=max_lag)
-    lag_pad = corrections._get_max_trigger_lag(FUNCTION_SOURCE, capture, trigger)
+    radio = FUNCTION_SOURCE.radio_context(capture)
+    lag_pad = corrections._get_max_trigger_lag(FUNCTION_SOURCE, capture, radio, trigger)
     lead, tail = corrections._get_resampler_overlaps(
         capture, FUNCTION_SOURCE, min_overlap=lag_pad
     )
@@ -917,6 +923,37 @@ def test_preset_overlaps_are_acquirable(name, resample_path):
     capture = preset_capture('single_tone', **PRESETS[name])
     overlaps = corrections.get_correction_overlaps(capture, FUNCTION_SOURCE)
     assert overlaps == DOCUMENTED_OVERLAPS[resample_path][name]
+
+
+PSS_LAG_SYMBOLS = {'b': 4, 'c': 5}
+
+
+@pytest.mark.parametrize('ssb_case', list(PSS_LAG_SYMBOLS))
+def test_overlaps_include_the_trigger_lag_of_a_cell_capture(ssb_case):
+    source = ss.specs.SoapySource(
+        master_clock_rate=125e6,
+        signal_trigger='cellular_5g_pss_sync',
+        trigger_strobe=20e-3,
+    )
+    analysis = ss.specs.BuiltinAnalyses.from_dict({
+        'cellular_5g_pss_sync': {'subcarrier_spacing': 30e3}
+    })
+    capture = ss.specs.CellCapture(
+        port=0,
+        center_frequency=3.5e9,
+        gain=0.0,
+        duration=20e-3,
+        sample_rate=15.36e6,
+        ssb_case=ssb_case,
+    )
+    max_lag = PSS_LAG_SYMBOLS[ssb_case] * 274 / 7.68e6
+    lag_pad = ceil(source.master_clock_rate * max_lag)
+
+    overlaps = corrections.get_correction_overlaps(capture, source, analysis)
+
+    assert overlaps == corrections._get_resampler_overlaps(
+        capture, source, min_overlap=lag_pad
+    )
 
 
 # %% acquisitions with odd or non-integral source-rate pads

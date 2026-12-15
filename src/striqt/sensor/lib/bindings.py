@@ -292,8 +292,22 @@ def mock_binding(
 def get_controller(
     key: str | specs.ActionSpec, mock_source: str | None = None
 ) -> type[Controller]:
+    """return the controller class bound to `key`.
+
+    Args:
+        key: a registry key, or an instance of a spec class bound by `bind_sensor`
+        mock_source: the registry key of the binding with the source backend of the
+            returned class; None selects the source backend of `key`
+
+    Raises:
+        KeyError: if `key` is a string that is not registered, or an instance of a
+            spec class that `bind_sensor` did not bind
+        TypeError: if `key` is neither a string nor an `ActionSpec`
+    """
     if isinstance(key, specs.ActionSpec):
-        ctrl_cls = registry[type(key).__name__]
+        ctrl_cls = type(key).controller
+        if ctrl_cls is None:
+            raise KeyError(type(key).__name__)
     elif isinstance(key, str):
         ctrl_cls = registry[key]
     else:

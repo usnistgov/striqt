@@ -293,6 +293,32 @@ class TestSyncParams:
         assert explicit.symbol_indexes == [4, 10]
 
     @pytest.mark.parametrize(
+        ('symbol_indexes', 'scs', 'shared_spectrum', 'offsets', 'period', 'n'),
+        [
+            ('a', 15e3, False, (2, 8), 14, range(4)),
+            ('auto', 15e3, False, (2, 8), 14, range(4)),
+            ('b', 30e3, False, (4, 8, 16, 20), 28, range(2)),
+            ('c', 30e3, False, (2, 8), 14, range(4)),
+            ('C', 30e3, False, (2, 8), 14, range(4)),
+            ('auto', 30e3, True, (2, 8), 14, range(10)),
+        ],
+        ids=['a', 'auto_15k', 'b', 'c', 'c_uppercase', 'auto_30k_shared'],
+    )
+    def test_sss_is_symbol_2_of_each_candidate_block(
+        self, symbol_indexes, scs, shared_spectrum, offsets, period, n
+    ):
+        block_starts = [offset + period * i for i in n for offset in offsets]
+
+        sss = sync_5gnr.sss_params(
+            sample_rate=FS,
+            subcarrier_spacing=scs,
+            shared_spectrum=shared_spectrum,
+            symbol_indexes=symbol_indexes,
+        )
+
+        assert sss.symbol_indexes == [start + 2 for start in block_starts]
+
+    @pytest.mark.parametrize(
         'kws, match',
         [
             ({'scs': 20e3}, 'subcarrier_spacing'),

@@ -72,8 +72,7 @@ def capture_options(choices: ss.specs.sequencing.PlanChoices | None) -> dict[str
     return {
         'captures': list(choices.captures),
         'loops': [
-            {'field': loop.field, 'isin': loop.isin, 'labels': list(loop.labels)}
-            for loop in choices.loops
+            {'field': loop.field, 'labels': list(loop.labels)} for loop in choices.loops
         ],
     }
 
@@ -82,7 +81,7 @@ def capture_selection(session: StudioSession) -> dict[str, Any]:
     """return the selections of `session` as indexes into `capture_options`."""
     loops: list[int | None] = []
     for loop in () if session.open is None else session.open.choices.loops:
-        key = (loop.isin, loop.field)
+        key = loop.field
         if key in session.selected_loops:
             loops.append(loop.values.index(session.selected_loops[key]))
         else:

@@ -7,10 +7,9 @@ from __future__ import annotations as __
 import contextlib
 import dataclasses
 import functools
-import numbers
 import typing
 from fractions import Fraction
-from typing import TYPE_CHECKING, Any, Callable, Literal, cast
+from typing import TYPE_CHECKING, Any, Callable, Literal, cast, overload
 
 import msgspec
 
@@ -28,16 +27,18 @@ if TYPE_CHECKING:
         RM,
         TC,
         TM,
+        TR,
         AnalysisFunc,
         AnalysisFuncWrapper,
+        AnyCoordFunc,
         Array,
-        CoordFunc,
         CoordFuncWrapper,
         DimFunc,
         Iterable,
         Measurement,
         P,
         R,
+        RadioCoordFuncWrapper,
         Self,
         WrappedAnalysis,
     )
@@ -161,11 +162,15 @@ class KwArgCache:
 @dataclasses.dataclass(frozen=True, eq=False)
 class CoordInfo:
     name: str
-    func: CoordFunc
+    func: AnyCoordFunc
     dtype: DTypeLike
     dims: tuple[str, ...] = ()
     attrs: dict = dataclasses.field(default_factory=dict)
     """keyed ``'standard_name'``, and ``'units'`` when registered with units"""
+    radio_context: type[specs.RadioContext] | None = None
+    """the type of the `radio` argument of a factory called as
+    ``func(capture, spec, radio)``; None for a factory called as
+    ``func(capture, spec)``"""
 
 
 def _registered_attrs(standard_name: str, units: str | None) -> dict[str, str]:
@@ -176,20 +181,42 @@ def _registered_attrs(standard_name: str, units: str | None) -> dict[str, str]:
     return attrs
 
 
+@overload
 def coordinates(
     dtype: DTypeLike,
     *,
     standard_name: str,
     units: str | None = None,
     dims: tuple[str, ...] | str | None = None,
-) -> CoordFuncWrapper[TC, TM, R]:
+    radio_context: None = None,
+) -> CoordFuncWrapper[TC, TM, R]: ...
+
+
+@overload
+def coordinates(
+    dtype: DTypeLike,
+    *,
+    standard_name: str,
+    units: str | None = None,
+    dims: tuple[str, ...] | str | None = None,
+    radio_context: type[TR],
+) -> RadioCoordFuncWrapper[TC, TM, TR, R]: ...
+
+
+def coordinates(
+    dtype: DTypeLike,
+    *,
+    standard_name: str,
+    units: str | None = None,
+    dims: tuple[str, ...] | str | None = None,
+    radio_context: type[specs.RadioContext] | None = None,
+) -> Any:
     """register the decorated function as a coordinate factory.
 
-    The coordinate is named to match the factory. The factory is
-    called as ``func(capture, spec)`` and returns the coordinate values along
-    `dims`, or a ``(values, attrs)`` tuple. The attrs in the tuple are added to
-    the registered attrs. Where the tuple and the registered attrs have the same
-    key, the value from the tuple is kept.
+    The coordinate is named to match the factory. The factory returns the
+    coordinate values along `dims`, or a ``(values, attrs)`` tuple. The attrs in
+    the tuple are added to the registered attrs. Where the tuple and the
+    registered attrs have the same key, the value from the tuple is kept.
 
     Args:
         dtype: numpy dtype of the coordinate values
@@ -199,6 +226,9 @@ def coordinates(
             `striqt.waveform.units` power form; None leaves the `units` attr unset
         dims: the dimension names of the coordinate, or a single name; None
             selects one dimension with the name of the coordinate
+        radio_context: the `specs.RadioContext` type of the `radio` argument of a
+            factory called as ``func(capture, spec, radio)``; None selects a
+            factory called as ``func(capture, spec)``
 
     Returns:
         a decorator that registers the factory and returns it unchanged
@@ -210,7 +240,8 @@ def coordinates(
     """
     attrs = _registered_attrs(standard_name, units)
 
-    def wrapper(func: CoordFunc[TC, TM, R]) -> CoordFunc[TC, TM, R]:
+    # the overloads state which of the 2 factory types `radio_context` selects
+    def wrapper(func: Any) -> Any:
         try:
             name = func.__name__
         except AttributeError as ex:
@@ -228,12 +259,91 @@ def coordinates(
             coord_dims = dims
 
         registry.coordinates[func] = CoordInfo(
-            name=name, func=func, dims=coord_dims, dtype=dtype, attrs=attrs
+            name=name,
+            func=func,
+            dims=coord_dims,
+            dtype=dtype,
+            attrs=attrs,
+            radio_context=radio_context,
         )
 
         return func
 
     return wrapper
+
+
+def as_radio_context(radio: specs.RadioContext | None, context_type: type[TR]) -> TR:
+    """return `radio` as an instance of `context_type`.
+
+    Args:
+        radio: None selects a `context_type` with each field at the default
+        context_type: `specs.RadioContext` or a subclass
+
+    Raises:
+        TypeError: when `radio` is not None and not an instance of `context_type`
+    """
+    if radio is None:
+        return context_type()
+    if isinstance(radio, context_type):
+        return radio
+    raise TypeError(
+        f'the radio context must be a {context_type.__name__}, '
+        f'not a {type(radio).__name__}'
+    )
+
+
+def _call_with_context(
+    func: Callable[..., R],
+    context_type: type[specs.RadioContext] | None,
+    radio: specs.RadioContext | None,
+    *args: Any,
+    **kwargs: Any,
+) -> R:
+    """call `func` with `radio` after `args` when `context_type` is not None.
+
+    Args:
+        context_type: the `radio_context` of the registration of `func`; with None,
+            the call is ``func(*args, **kwargs)``
+        radio: an instance of `context_type`
+    """
+    if context_type is None:
+        return func(*args, **kwargs)
+    return func(*args, radio, **kwargs)
+
+
+def _call_validator(
+    info: AnalysisInfo,
+    capture: specs.Capture,
+    spec: specs.Analysis,
+    radio: specs.RadioContext | None,
+) -> None:
+    """call the `validate` function of `info`, when one is registered."""
+    if info.validate is not None:
+        _call_with_context(info.validate, info.radio_context, radio, capture, spec)
+
+
+def call_coord_factory(
+    func: AnyCoordFunc,
+    capture: specs.Capture,
+    spec: specs.Analysis,
+    radio: specs.RadioContext | None = None,
+) -> Any:
+    """return the value of the coordinate factory `func` for one capture.
+
+    Args:
+        func: a function registered with `coordinates`
+        radio: the radio context of the capture for a factory registered with a
+            `radio_context` type, an instance of that type; None selects that type
+            with each field at the default
+
+    Raises:
+        TypeError: when `radio` is not None and not an instance of the
+            `radio_context` type of the factory
+    """
+    context_type = registry.coordinates[func].radio_context
+    if context_type is not None:
+        radio = as_radio_context(radio, context_type)
+    return _call_with_context(func, context_type, radio, capture, spec)
 
 
 @dataclasses.dataclass(frozen=True, eq=False)
@@ -278,14 +388,14 @@ def dimension(func: DimFunc[TC, TM]) -> DimFunc[TC, TM]:
 class SyncInfo:
     name: str
     func: WrappedAnalysis
-    lag_coord_func: CoordFunc
+    lag_coord_func: AnyCoordFunc
     meas_spec_type: type[specs.Analysis]
 
 
 def signal_trigger(
     meas_spec_type: type[specs.Analysis],
     *,
-    lag_coord_func: CoordFunc,
+    lag_coord_func: AnyCoordFunc,
 ) -> Callable[[WrappedAnalysis[P, RM]], WrappedAnalysis[P, RM]]:
     """register the decorated measurement as a signal trigger.
 
@@ -357,12 +467,12 @@ def hint_keywords(
     return lambda f: f
 
 
-AnalysisValidator = Callable[['specs.AnalysisCapture', Any], Any]
+# func(capture: Capture, spec) or, for a measurement registered with a
+# `radio_context` type, func(capture: Capture, spec, radio: RadioContext)
+AnalysisValidator = Callable[..., Any]
 
-# func(capture: AnalysisCapture, spec, *, array_backend: ArrayBackend = 'numpy',
+# func(capture: Capture, spec, *, array_backend: ArrayBackend = 'numpy',
 #      input_error: float = 0.0) -> Tolerance
-# `input_error` is the relative rms amplitude error already present in the IQ, as a
-# ratio
 AnalysisTolerance = Callable[..., 'specs.Tolerance']
 
 
@@ -455,7 +565,7 @@ class AnalysisInfo:
     """the `__name__` of the decorated function"""
     func: AnalysisFunc
     """the wrapper returned by the `measurement` decorator"""
-    coord_factories: tuple[CoordFunc, ...]
+    coord_factories: tuple[AnyCoordFunc, ...]
     """the entries of the `coord_factories` argument of `measurement` that are
     registered with `coordinates`"""
     dimension_funcs: tuple[DimFunc, ...]
@@ -473,6 +583,9 @@ class AnalysisInfo:
     """the `hooks` argument of `measurement`"""
     validate: AnalysisValidator | None = None
     tolerance: AnalysisTolerance | None = None
+    radio_context: type[specs.RadioContext] | None = None
+    """the type of the third positional argument of the measurement function and of
+    `validate`; None when neither takes a radio context"""
 
 
 @dataclasses.dataclass
@@ -492,44 +605,15 @@ class Registry:
         default_factory=dict
     )
     """the ``caches=`` argument of each measurement, keyed by the measurement wrapper"""
-    coordinates: dict[CoordFunc, CoordInfo] = dataclasses.field(default_factory=dict)
+    coordinates: dict[AnyCoordFunc, CoordInfo] = dataclasses.field(default_factory=dict)
     dimensions: dict[DimFunc, DimInfo] = dataclasses.field(default_factory=dict)
     signal_trigger: dict[str | Callable, SyncInfo] = dataclasses.field(
         default_factory=dict
     )
     """one `SyncInfo` per trigger under 2 keys: the measurement wrapper and `wrapper.__name__`"""
-    parameter_defaults: dict[str, Any] = dataclasses.field(default_factory=dict)
-    """the coordinate default for each spec field, keyed by field name; None for a
-    field type without a coordinate form"""
-    parameter_fields: dict[str, msgspec.structs.FieldInfo | None] = dataclasses.field(
-        default_factory=dict
-    )
-    """the `msgspec` field info of each spec field, keyed by field name; None for a
-    field type without a coordinate form"""
 
 
 registry = Registry()
-
-
-def _same_coordinate_kind(a: Any, b: Any) -> bool:
-    """return whether 2 default coordinate values have the same coordinate kind.
-
-    Args:
-        a: a default value from `specs.helpers.infer_coord_info`, or None for a field
-            type without a coordinate value
-        b: the default value to compare with `a`
-
-    Returns:
-        True for 2 real numbers other than bool, and otherwise True only for 2 values
-        of the same type
-    """
-    kinds = [
-        numbers.Real
-        if isinstance(v, numbers.Real) and not isinstance(v, bool)
-        else type(v)
-        for v in (a, b)
-    ]
-    return kinds[0] is kinds[1]
 
 
 def measurement(
@@ -539,12 +623,13 @@ def measurement(
     standard_name: str,
     long_name: str,
     units: str | None = None,
-    coord_factories: Iterable[CoordFunc] | CoordFunc | None = None,
+    coord_factories: Iterable[AnyCoordFunc] | AnyCoordFunc | None = None,
     depends: Iterable[Callable] | Callable = (),
     caches: Iterable[KwArgCache] | KwArgCache | None = None,
     hooks: MeasurementHooks = DEFAULT_HOOKS,
     validate: AnalysisValidator | None = None,
     tolerance: AnalysisTolerance | None = None,
+    radio_context: type[specs.RadioContext] | None = None,
 ) -> AnalysisFuncWrapper[P]:
     """register the decorated function as the measurement configured by `spec_type`.
 
@@ -554,9 +639,12 @@ def measurement(
     `coord_factories`, or an ``(array, attrs)`` tuple.
 
     The returned wrapper is called as
-    ``wrapper(iq, capture, as_xarray=True, **kwargs)`` with the fields of
+    ``wrapper(iq, capture, as_xarray=True, radio=None, **kwargs)`` with the fields of
     `spec_type` as keywords. The function receives the return value of
-    ``hooks.input(iq)`` as `x`. The wrapper raises
+    ``hooks.input(iq)`` as `x`. With a `radio_context` type, the function and
+    `validate` receive the return value of `as_radio_context` for `radio` as the
+    third positional argument, so the wrapper raises `TypeError` for a `radio` of
+    another type. The wrapper raises
     `specs.helpers.SpecValidationError` when `validate` rejects the combination
     of capture and spec. The wrapper returns, by `as_xarray`:
 
@@ -573,8 +661,8 @@ def measurement(
     The docstring of the wrapper is the docstring of the decorated function with
     5 placeholders filled at registration:
 
-    - ``{args}``: one entry for each of `iq`, `capture`, and `as_xarray`, and one
-      for each field of `spec_type`
+    - ``{args}``: one entry for each of `iq`, `capture`, `as_xarray`, and `radio`,
+      and one for each field of `spec_type`
     - ``{dtype}``: the name of `dtype`
     - ``{dims}``: the dimension names of the output, ``port`` first
     - ``{coords}``: one bullet per coordinate factory in `coord_factories`, or
@@ -607,10 +695,14 @@ def measurement(
             stored output
         validate: a function of ``(capture, spec)`` that raises `ValueError` or
             `TypeError` on a rejected combination, called with the
-            `specs.AnalysisCapture` projection of the capture before `iq` is read
+            `specs.Capture` projection of the capture before `iq` is read
         tolerance: a function of ``(capture, spec, *, array_backend,
             input_error)`` that returns the `specs.Tolerance` of the output
             without reading IQ
+        radio_context: the `specs.RadioContext` type of `radio` for a function
+            called as ``func(x, capture, radio, **kwargs)`` and a `validate` called
+            as ``validate(capture, spec, radio)``; None selects the call forms
+            without `radio`
 
     Returns:
         a decorator that registers the decorated function and returns the wrapper
@@ -619,11 +711,10 @@ def measurement(
         ValueError: when `spec_type` is already registered, or when a `dimension`
             entry of `coord_factories` names a dimension declared by another entry
         TypeError: when a `coord_factories` entry is not registered with
-            `coordinates` or `dimension`; from the
-            returned decorator, when the function name is already registered,
-            when a field of `spec_type` is registered by another measurement with
-            another coordinate type, or when `caches` is not a `KwArgCache` or a
-            list or tuple of `KwArgCache`
+            `coordinates` or `dimension`, or is registered with a `radio_context`
+            type of which `radio_context` is not a subclass; from the
+            returned decorator, when the function name is already registered, or
+            when `caches` is not a `KwArgCache` or a list or tuple of `KwArgCache`
     """
 
     info_kws: dict[str, Any] = {
@@ -637,6 +728,7 @@ def measurement(
         'hooks': hooks,
         'validate': validate,
         'tolerance': tolerance,
+        'radio_context': radio_context,
     }
 
     entries: tuple[Any, ...]
@@ -647,6 +739,7 @@ def measurement(
     else:
         entries = tuple(coord_factories)
     info_kws.update(_split_factories(entries))
+    _check_factory_contexts(info_kws['coord_factories'], radio_context)
 
     if callable(depends):
         info_kws['depends'] = (depends,)
@@ -665,10 +758,13 @@ def measurement(
             iq: Array | AcquiredIQ,
             capture: specs.Capture,
             as_xarray: bool | Literal['delayed'] = True,
+            radio: specs.RadioContext | None = None,
             *args: P.args,
             **kwargs: P.kwargs,
         ) -> Measurement:
             from .dataarrays import DelayedDataArray
+
+            context = as_radio_context(radio, radio_context or specs.RadioContext)
 
             if as_xarray not in ('delayed', True, False):
                 raise ValueError(
@@ -677,11 +773,21 @@ def measurement(
 
             spec = spec_type.from_dict(kwargs)
 
+            info = registry.measurements[spec_type]
             if validate is not None:
-                with specs.helpers.validation_path(f'.{info_kws["name"]}'):
-                    validate(specs.helpers.to_analysis_capture(capture), spec)
+                projected = specs.helpers.convert_spec_cached(specs.Capture, capture)
+                with specs.helpers.validation_path(f'.{info.name}'):
+                    _call_validator(info, projected, spec, context)
 
-            ret = func(hooks.input(iq), capture, *args, **spec.to_dict())
+            ret = _call_with_context(
+                func,
+                radio_context,
+                context,
+                hooks.input(iq),
+                capture,
+                *args,
+                **spec.to_dict(),
+            )
 
             data, more_attrs = normalize_factory_return(ret, name=func.__name__)
             data, more_attrs = hooks.output(iq, spec, data, more_attrs)
@@ -694,8 +800,9 @@ def measurement(
                 capture=capture,
                 spec=spec,
                 attrs=more_attrs,
-                info=registry.measurements[spec_type],
+                info=info,
                 power_units=getattr(iq, 'power_units', 'a.u.'),
+                radio=context,
             )
 
             if as_xarray == 'delayed':
@@ -707,29 +814,6 @@ def measurement(
         if name in registry.names:
             raise TypeError(f'a measurement named {name!r} was already registered')
         registry.names.add(name)
-
-        for field in msgspec.structs.fields(spec_type):
-            field_name = field.name
-            if field_name is None:
-                continue
-            try:
-                _, coord_default = specs.helpers.infer_coord_info(
-                    field.type, allow_timestamps=False
-                )
-            except TypeError:
-                loop_field, coord_default = None, None
-            else:
-                loop_field = field
-
-            if field_name not in registry.parameter_defaults:
-                registry.parameter_fields[field_name] = loop_field
-                registry.parameter_defaults[field_name] = coord_default
-            elif not _same_coordinate_kind(
-                coord_default, registry.parameter_defaults[field_name]
-            ):
-                raise TypeError(
-                    f'another measurement already has parameter {field_name} with a different type'
-                )
 
         if caches is None:
             pass
@@ -750,9 +834,7 @@ def measurement(
             func.__doc__,
             args=_make_measurement_docstring(spec_type),
             dtype=_dtype_name(dtype),
-            dims=_dims_docstring(
-                ('port',) + measurement_dims(registry.measurements[spec_type])
-            ),
+            dims=_dims_docstring(('port',) + registry.measurements[spec_type].dims),
             coords=_coords_docstring(info_kws['coord_factories']),
             attrs=_attrs_docstring(registry.measurements[spec_type]),
         )
@@ -764,18 +846,25 @@ def measurement(
     return wrapper
 
 
-def validate_group(capture: specs.Capture, analysis: specs.AnalysisGroup) -> None:
+def validate_group(
+    capture: specs.Capture,
+    analysis: specs.AnalysisGroup,
+    radio: specs.RadioContext | None = None,
+) -> None:
     """check each measurement in `analysis` against `capture` without IQ.
 
     Measurements left unset in `analysis`, those with a spec type that has no
     fields, and those registered without a `validate=` function are skipped.
-    Results are cached on the `specs.AnalysisCapture` projection of `capture`.
+
+    Args:
+        radio: the radio context passed through `as_radio_context` to the
+            `validate` of each measurement registered with a `radio_context`
 
     Raises:
         specs.helpers.SpecValidationError: on the first invalid combination,
             with a field path rooted at ``$.analysis``
     """
-    _validate_analysis_group(capture, analysis)
+    _validate_analysis_group(capture, analysis, radio)
 
 
 def group_tolerances(
@@ -787,7 +876,7 @@ def group_tolerances(
 ) -> dict[str, specs.Tolerance]:
     """return the roundoff error budget of each measurement in `analysis`.
 
-    Results are cached on the `specs.AnalysisCapture` projection of `capture`.
+    Results are cached on the `specs.Capture` projection of `capture`.
 
     Args:
         array_backend: the array namespace of the measurement evaluation, which
@@ -803,10 +892,11 @@ def group_tolerances(
     return _analysis_group_tolerances(capture, analysis, array_backend, input_error)
 
 
-@specs.helpers.lru_cache_on_converted(specs.AnalysisCapture, maxsize=1024)
+@specs.helpers.lru_cache_on_converted(specs.Capture, maxsize=1024)
 def _validate_analysis_group(
-    capture: specs.AnalysisCapture,
+    capture: specs.Capture,
     analysis: specs.AnalysisGroup,
+    radio: specs.RadioContext | None,
 ) -> None:
     for name, kwargs in analysis.to_dict().items():
         if not kwargs:
@@ -814,15 +904,16 @@ def _validate_analysis_group(
             # parameters set
             continue
         info = registry.measurements[type(getattr(analysis, name))]
-        if info.validate is None:
-            continue
         with specs.helpers.validation_path('.analysis', f'.{name}'):
-            info.validate(capture, getattr(analysis, name))
+            context = radio
+            if info.radio_context is not None:
+                context = as_radio_context(radio, info.radio_context)
+            _call_validator(info, capture, getattr(analysis, name), context)
 
 
-@specs.helpers.lru_cache_on_converted(specs.AnalysisCapture, maxsize=1024)
+@specs.helpers.lru_cache_on_converted(specs.Capture, maxsize=1024)
 def _analysis_group_tolerances(
-    capture: specs.AnalysisCapture,
+    capture: specs.Capture,
     analysis: specs.AnalysisGroup,
     array_backend: ArrayBackend,
     input_error: float,
@@ -995,13 +1086,22 @@ class Trigger:
 
         return cls(name, meas_spec)
 
-    def __call__(self, iq: Array | AcquiredIQ, capture: specs.Capture) -> Array:
+    def __call__(
+        self,
+        iq: Array | AcquiredIQ,
+        capture: specs.Capture,
+        radio: specs.RadioContext | None = None,
+    ) -> Array:
         meas_kws = self.meas_spec.to_dict()
-        ret = self.info.func(iq, capture, as_xarray=False, **meas_kws)
+        ret = self.info.func(iq, capture, as_xarray=False, radio=radio, **meas_kws)
         return ret[0]
 
-    def max_lag(self, capture: specs.Capture) -> int:
-        lags = self.info.lag_coord_func(capture, self.meas_spec)
+    def max_lag(
+        self, capture: specs.Capture, radio: specs.RadioContext | None = None
+    ) -> int:
+        lags = call_coord_factory(
+            self.info.lag_coord_func, capture, self.meas_spec, radio
+        )
         step = lags[1] - lags[0]
         return step * len(lags)
 
@@ -1042,7 +1142,7 @@ def _make_measurement_signature(spec_cls: type[specs.Analysis]) -> inspect.Signa
     """return the signature of a measurement wrapper from the fields of `spec_cls`.
 
     The parameters are `iq`, `capture`, one keyword-only parameter per field of
-    `spec_cls`, and `as_xarray`.
+    `spec_cls`, `as_xarray`, and `radio`.
     """
     kw_parameters = inspect.signature(spec_cls).parameters
 
@@ -1068,10 +1168,17 @@ def _make_measurement_signature(spec_cls: type[specs.Analysis]) -> inspect.Signa
         annotation="bool | Literal['delayed']",
     )
 
-    return inspect.Signature(parameters + field_parameters + [as_xarray])
+    radio = inspect.Parameter(
+        'radio',
+        inspect.Parameter.KEYWORD_ONLY,
+        default=None,
+        annotation='specs.RadioContext | None',
+    )
+
+    return inspect.Signature(parameters + field_parameters + [as_xarray, radio])
 
 
-def coordinate_dims(coord_factories: Iterable[CoordFunc]) -> tuple[str, ...]:
+def coordinate_dims(coord_factories: Iterable[AnyCoordFunc]) -> tuple[str, ...]:
     """return the dimension names that `coord_factories` declare, in order.
 
     A dimension declared by several factories is listed once, at the position of the
@@ -1119,14 +1226,27 @@ def _split_factories(entries: tuple[Any, ...]) -> dict[str, tuple[Any, ...]]:
     }
 
 
-def measurement_dims(info: AnalysisInfo) -> tuple[str, ...]:
-    """return the dimension names of the measurement `info` after the port axis.
+def _check_factory_contexts(
+    coord_factories: tuple[AnyCoordFunc, ...],
+    radio_context: type[specs.RadioContext] | None,
+) -> None:
+    """raise unless `radio_context` is a subclass of the context type of each factory.
 
-    Returns:
-        the dimensions declared by the `coord_factories` argument of the
-        registration, each at the first entry that declares it
+    Raises:
+        TypeError: when an entry of `coord_factories` is registered with a
+            `radio_context` type and `radio_context` is None or not a subclass
     """
-    return info.dims
+    for func in coord_factories:
+        info = registry.coordinates[func]
+        if info.radio_context is None:
+            continue
+        if radio_context is None or not issubclass(radio_context, info.radio_context):
+            given = 'None' if radio_context is None else radio_context.__name__
+            raise TypeError(
+                f'the coordinate factory {info.name!r} requires a measurement '
+                f'registered with a radio_context of {info.radio_context.__name__} '
+                f'or a subclass, not {given}'
+            )
 
 
 def _fill_measurement_docstring(doc: str | None, **fields: str) -> str:
@@ -1183,7 +1303,7 @@ def _units_docstring(units: str | None) -> str | None:
     return units
 
 
-def _coord_description(func: CoordFunc, info: CoordInfo) -> str:
+def _coord_description(func: AnyCoordFunc, info: CoordInfo) -> str:
     """return the first docstring paragraph of `func`, or the `standard_name` of `info`.
 
     The paragraph is returned with whitespace collapsed and without a trailing period.
@@ -1206,7 +1326,7 @@ def _nested_list_docstring(entries: list[str]) -> str:
     return '\n\n' + '\n'.join(f'  * {entry}' for entry in entries)
 
 
-def _coords_docstring(coord_factories: tuple[CoordFunc, ...]) -> str:
+def _coords_docstring(coord_factories: tuple[AnyCoordFunc, ...]) -> str:
     """return a nested list with one item per coordinate factory.
 
     An item is ``* `name` (dtype, units): description``, followed by the dims of a
@@ -1257,11 +1377,13 @@ def _make_measurement_docstring(spec_cls):
         'iq': 'the IQ waveform with shape (port, sample), or an `AcquiredIQ` from which the conditioned waveform is selected',
         'capture': 'the acquisition parameters of `iq`',
         'as_xarray': "True for an `xarray.DataArray`, False for an ``(array, attrs)`` tuple, or ``'delayed'`` for a `DelayedDataArray`",
+        'radio': 'the radio settings of the acquisition; None selects each setting at the default',
     }
     extra_types = {
         'iq': 'Array or AcquiredIQ',
         'capture': 'striqt.analysis.specs.Capture',
         'as_xarray': "(bool or 'delayed')",
+        'radio': 'striqt.analysis.specs.RadioContext or None',
     }
     return specs.doc.struct_args_docstring(
         spec_cls, extra_prepend=extra_prepend, extra_types=extra_types

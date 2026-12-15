@@ -21,7 +21,6 @@ from sweep_strategies import (
 from synthetic_sources import (
     ANALYSIS,
     SCALE_ONLY,
-    FakeTrigger,
     preset_capture,
     preset_sweep,
 )
@@ -186,10 +185,9 @@ def test_capture_fields_groups_follow_the_declaring_classes():
     assert [f.name for f in groups[2].fields] == ['center_frequency', 'gain']
 
 
-def test_capture_fields_omit_the_fields_that_are_not_coordinates():
+def test_capture_fields_omit_the_acquisition_info_fields():
     names = set(field_by_name(summary.capture_fields(delayed({}))))
-    assert 'adjust_analysis' in ss.specs.SoapyCapture.__struct_fields__
-    assert names.isdisjoint({'adjust_analysis', 'signal_trigger', 'capture_index'})
+    assert names.isdisjoint({'sweep_index', 'capture_index'})
 
 
 @pytest.mark.parametrize(
@@ -272,18 +270,14 @@ def test_varying_fields_follow_the_adjustments_of_the_source_id():
 
 
 def test_varying_fields_of_the_synthetic_sweep(synthetic_sweep):
-    """the 2 ``captures:`` entries of synthetic.yaml differ in
-    `external_lo_frequency` (unset, then one value per port) and in
-    `adjust_analysis` (empty, then `time_statistic`); the loops visit 2 values of
-    `host_resample` and of `snr`, and the `defaults` remap sets `frequency_offset`
-    from `snr`. `port`, `duration`, `sample_rate`, and `analysis_bandwidth` are equal
-    in both entries and in no loop."""
+    # The 2 `captures:` entries of synthetic.yaml differ only in
+    # `external_lo_frequency`. The loops visit 2 values of `host_resample` and 2
+    # values of `snr`. The `defaults` remap sets `frequency_offset` from `snr`.
     assert summary.varying_fields(synthetic_sweep, None) == {
         'snr',
         'host_resample',
         'frequency_offset',
         'external_lo_frequency',
-        'adjust_analysis',
     }
 
 
@@ -299,7 +293,6 @@ INFO = ss.specs.SoapyAcquisitionInfo(
     capture_index=3,
     start_time=None,
     backend_sample_rate=15.36e6,
-    signal_trigger=FakeTrigger(0.0),
 )
 
 
@@ -318,12 +311,11 @@ def test_acquisition_fields_groups_follow_the_declaring_classes():
     assert [f.name for f in groups[1].fields] == ['backend_sample_rate']
 
 
-def test_acquisition_fields_skip_the_trigger_and_none_values():
+def test_acquisition_fields_skip_none_values():
     names = set(
         field_by_name(summary.acquisition_fields(delayed({}, extra_coords=INFO)))
     )
-    assert INFO.signal_trigger is not None
-    assert names.isdisjoint({'signal_trigger', 'start_time', 'sweep_start_time'})
+    assert names.isdisjoint({'start_time', 'sweep_start_time'})
 
 
 def test_acquisition_fields_have_one_value_each():

@@ -543,18 +543,13 @@ def sss_params(
     symbol_indexes: CellSSBIndexes = 'auto',
     center_frequency: tuple[float, ...] | float | None = None,
 ) -> SyncParams:
-    # Match PSS except that the symbol indexes are incremented by 2
-
-    if symbol_indexes == 'auto':
-        template = pss_params(
-            sample_rate=sample_rate,
-            subcarrier_spacing=subcarrier_spacing,
-            discovery_periodicity=discovery_periodicity,
-            shared_spectrum=shared_spectrum,
-            max_lag_symbols=max_lag_symbols,
-            center_frequency=center_frequency,
+    if isinstance(symbol_indexes, str):
+        # the SSS is 2 OFDM symbols after the PSS in an SS/PBCH block (3GPP TS 38.211
+        # Table 7.4.3.1-1)
+        block_starts = index_pss_symbols(
+            subcarrier_spacing, shared_spectrum, symbol_indexes, center_frequency
         )
-        symbol_indexes = tuple(i + 2 for i in template.symbol_indexes)
+        symbol_indexes = tuple(i + 2 for i in block_starts)
 
     return pss_params(
         sample_rate=sample_rate,

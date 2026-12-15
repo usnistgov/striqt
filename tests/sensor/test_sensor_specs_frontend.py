@@ -67,9 +67,6 @@ def test_soapy_capture_field_kinds():
     assert fields['external_lo_frequency'].optional
     assert fields['external_lo_frequency'].kind == 'number'
 
-    assert fields['adjust_analysis'].kind == 'opaque'
-    assert fields['adjust_analysis'].read_only
-
     assert fields['port'].kind == 'integer'
     assert fields['port'].ge == 0
     assert fields['host_resample'].kind == 'boolean'
@@ -102,7 +99,11 @@ def test_struct_schema_of_a_tagged_loop():
     s = schema.struct_schema(ss.specs.Range)
     assert s.cls == qualname(ss.specs.Range)
     assert s.tag_value == 'range'
-    assert [f.name for f in s.fields] == ['field', 'isin', 'start', 'stop', 'step']
+    assert [f.name for f in s.fields] == ['field', 'start', 'stop', 'step']
+
+
+class _GuardBands(ss.specs.SpecBase, frozen=True, kw_only=True):
+    guard_bandwidths: tuple[float, float] = (0.0, 0.0)
 
 
 def test_struct_schema_of_a_fraction_and_fixed_tuple():
@@ -113,8 +114,7 @@ def test_struct_schema_of_a_fraction_and_fixed_tuple():
     assert cal['implied_loops'].item.kind == 'string'
     assert cal['implied_loops'].length is None
 
-    cell = by_name(schema.struct_schema(ss.specs.CellChannel).fields)
-    guard = cell['channel_guard_bandwidths']
+    guard = by_name(schema.struct_schema(_GuardBands).fields)['guard_bandwidths']
     assert guard.kind == 'list'
     assert guard.length == 2
     assert guard.item.kind == 'number'
@@ -219,10 +219,11 @@ def test_bound_calibration_sections():
 def test_bound_cellular_sections():
     spec_cls = ss.bindings.air7101b_cellular.sensor.sweep_spec_cls
     secs = sections(spec_cls)
-    channels = secs['cell_channels']
-    assert channels.kind == 'dict'
-    assert channels.schema.kind == 'struct'
-    assert by_name(channels.schema.fields)['subcarrier_spacing'].units == 'Hz'
+    assert secs['captures'].schema.cls == qualname(ss.specs.CellCapture)
+    capture = by_name(secs['captures'].schema.fields)
+    assert capture['ssb_frequency_offset'].units == 'Hz'
+    assert capture['ssb_frequency_offset'].owner == qualname(ss.specs.CellCapture)
+    assert 'subcarrier_spacing' in secs
     assert secs['analysis'].kind == 'optional_struct_dict'
     assert secs['analysis'].schema.cls == qualname(sa.specs.Cellular5GNRAnalysis)
 

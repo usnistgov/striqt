@@ -917,6 +917,7 @@ class TestSoapySourceAcquire:
             extra_data={},
             source_spec=source.spec,
             resampler=source.get_resampler(capture),
+            radio=source.spec.radio_context(capture),
         )
 
         iq = source.package_iq(iq, samples, time_ns if keep_timestamp else None)

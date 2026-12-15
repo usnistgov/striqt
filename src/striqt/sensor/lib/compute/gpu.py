@@ -19,8 +19,8 @@ def sweep_touches_gpu(sweep: specs.Sweep) -> bool:
     - `iq_waveform` is the 1 key in ``sweep.analysis.to_dict()``;
     - `host_resample` is false and `analysis_bandwidth` is not finite in every
       entry of `sweep.captures`;
-    - the points of every loop with `isin` other than ``'analysis'`` include neither
-      True for `host_resample` nor a finite value for `analysis_bandwidth`.
+    - the points of every loop include neither True for `host_resample` nor a
+      finite value for `analysis_bandwidth`.
     """
 
     if sweep.source.array_backend == 'numpy':
@@ -41,8 +41,6 @@ def sweep_touches_gpu(sweep: specs.Sweep) -> bool:
 
     # check any values specified in outer loops
     for loop in sweep.loops:
-        if loop.isin == 'analysis':
-            continue
         if loop.field == 'host_resample' and True in loop.get_points():
             return True
         elif loop.field == 'analysis_bandwidth':
