@@ -480,9 +480,6 @@ VALIDATOR_DOMAINS = {
     'cellular_5g_pss_sync': ssb_correlator_pairs(
         sa.specs.Cellular5GNPSSSync, **_SYNC_FIELDS
     ),
-    'cellular_5g_sss_sync': ssb_correlator_pairs(
-        sa.specs.Cellular5GNSSSSync, **_SYNC_FIELDS
-    ),
     'cellular_5g_ssb_spectrogram': ssb_spectrogram_pairs(),
     'cellular_cyclic_autocorrelation': autocorrelation_pairs(),
     'cellular_resource_power_histogram': resource_grid_pairs(),

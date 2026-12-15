@@ -219,7 +219,13 @@ class MATSource(base.VirtualSource[specs.MATSource, specs.FileCapture]):
 
 
 class ZarrIQSource(base.VirtualSource[specs.ZarrIQSource, specs.FileCapture]):
-    """a source of IQ samples from the `iq_waveform` variable of a zarr store"""
+    """a source of IQ samples from the `iq_waveform` variable of a zarr store.
+
+    Raises:
+        ValueError: if the selection of `spec` leaves a number of dimensions other
+            than 2, or if the `center_frequency` coordinate of the selection
+            differs from `spec.center_frequency`
+    """
 
     acquisition_info_cls: ClassVar[type[specs.AcquisitionInfo]] = (
         specs.FileAcquisitionInfo
@@ -228,7 +234,7 @@ class ZarrIQSource(base.VirtualSource[specs.ZarrIQSource, specs.FileCapture]):
     _capture_info: specs.FileAcquisitionInfo
 
     def __init__(self, spec):
-        """set the waveform from an xarray.DataArray containing a single capture of IQ samples"""
+        """store `spec`, and load the `iq_waveform` variable from `spec.path`."""
         super().__init__(spec)
 
         waveform = sa.io.load(spec.path).iq_waveform
@@ -239,6 +245,14 @@ class ZarrIQSource(base.VirtualSource[specs.ZarrIQSource, specs.FileCapture]):
 
         if waveform.ndim != 2:
             raise ValueError('expected 2 dimensions (capture, iq_sample)')
+
+        stored = np.atleast_1d(waveform['center_frequency'])
+        if not np.allclose(stored, spec.center_frequency, rtol=1e-9, atol=0):
+            raise ValueError(
+                f'the center_frequency of the source ({spec.center_frequency!r} Hz) '
+                'must equal the center_frequency coordinate of the selected '
+                f'capture ({stored.tolist()!r} Hz)'
+            )
 
         self._waveform = waveform
 

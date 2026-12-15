@@ -224,9 +224,17 @@ def test_zarr_acquisition_info(zarr_iq_file):
     source = zarr_spec(zarr_iq_file, capture_index=1)
     raw = acquire_corrected(ss.bindings.zarr_iq, file_capture(), source=source).raw
     assert raw.info.center_frequency == CENTER_FREQUENCY
+    assert raw.radio.center_frequency == CENTER_FREQUENCY
     assert raw.info.backend_sample_rate == FS
     assert raw.info.port == (0, 1)
     assert raw.info.gain == (0.0, 0.0)
+
+
+def test_zarr_source_rejects_a_center_frequency_other_than_the_store(zarr_iq_file):
+    spec = zarr_spec(zarr_iq_file, capture_index=1)
+    spec = spec.replace(center_frequency=2 * CENTER_FREQUENCY)
+    with pytest.raises(ValueError, match='center_frequency'):
+        acquire_corrected(ss.bindings.zarr_iq, file_capture(), source=spec)
 
 
 def test_zarr_acquire_layout(zarr_iq_file):
