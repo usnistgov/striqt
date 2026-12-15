@@ -302,8 +302,7 @@ field set. The spec in that field then wins over the sweep analysis.
   a measurement as a start-of-waveform detector, with the coordinate factory of the
   lags as `lag_coord_func`. `Trigger` runs the measurement
   with `as_xarray=False`. The sensor uses the returned lags to align captures when a
-  source spec sets `signal_trigger:` (`cellular_5g_pss_sync`,
-  `cellular_5g_sss_sync`).
+  source spec sets `signal_trigger:` (`cellular_5g_pss_sync`).
 - **Radio context (`specs.RadioContext`, `radio_context=`).** `RadioContext` is a
   struct with 2 optional fields, `center_frequency` and `trigger_strobe`, where None
   states that the setting is not known. `specs.CellularContext` subclasses
@@ -344,10 +343,10 @@ field set. The spec in that field then wins over the sweep analysis.
   `max_lag`) take the context as an argument. The sensor builds the context from the
   source spec and the capture (see "Sweep execution" in `sensor.md`).
 
-  7 measurements and 4 coordinate factories in `measurements/cellular.py` register
+  6 measurements and 4 coordinate factories in `measurements/cellular.py` register
   with `radio_context=specs.CellularContext`:
   - the measurements `cellular_5g_pss_sync`, `cellular_5g_pss_correlation`,
-    `cellular_5g_sss_sync`, `cellular_5g_sss_correlation`,
+    `cellular_5g_sss_correlation`,
     `cellular_5g_ssb_spectrogram`, `cellular_cyclic_autocorrelation`, and
     `cellular_resource_power_histogram`;
   - the coordinate factories `cellular_ssb_beam_index`, `cellular_ssb_start_time`,

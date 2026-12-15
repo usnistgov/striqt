@@ -262,8 +262,8 @@ The action does 2 things:
      where `frame_slots` has an `s` slot.
    - `check_ssb_cases` passes the `ssb_case` and `center_frequency` of each expanded
      capture to `striqt.waveform.comms_5gnr.select_ssb_case`, with the
-     `subcarrier_spacing` and `shared_spectrum` of each PSS or SSS correlation or
-     sync measurement that the analysis or a struct `source.signal_trigger` enables
+     `subcarrier_spacing` and `shared_spectrum` of each PSS or SSS correlation
+     measurement or PSS sync measurement that the analysis or a struct `source.signal_trigger` enables
      (`ssb_case_specs(spec)`). The measurements call the same function, so a capture
      that passes the check has candidate SSBs. A case letter is rejected at a
      spacing other than its own (`b` or `c` at 30 kHz). `'auto'` at 30 kHz selects

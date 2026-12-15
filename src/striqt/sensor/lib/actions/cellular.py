@@ -72,7 +72,6 @@ SSB_CASE_MEASUREMENTS = (
     'cellular_5g_pss_correlation',
     'cellular_5g_pss_sync',
     'cellular_5g_sss_correlation',
-    'cellular_5g_sss_sync',
 )
 
 
