@@ -10,7 +10,6 @@ import contextlib
 import json
 import shutil
 import sys
-import warnings
 from pathlib import Path
 from typing import TYPE_CHECKING, Annotated, Any, Optional, overload
 
@@ -238,10 +237,9 @@ def read_zarr_spec(
 ) -> specs.ActionSpec:
     """decode the sweep spec saved in the attrs of the zarr store at `path`.
 
-    The `extensions` block of the attrs is imported before decoding. Only the attrs
-    that name fields of the sweep class, the ``sensor_binding`` tag, and
-    ``mock_source`` are read. An ``extensions.sink`` attr is dropped with a
-    `DeprecationWarning`.
+    The `extensions` block of the attrs is imported before decoding. The spec is
+    decoded from the ``sensor_binding`` attr, the ``mock_source`` attr, and the attrs
+    that name fields of the sweep class.
 
     Args:
         path: the zarr store, a ``.zarr`` directory or ``.zarr.zip`` archive
@@ -271,7 +269,6 @@ def read_zarr_spec(
     if extension_root is None:
         extension_root = Path(path).resolve().parent
 
-    attrs = _drop_removed_extension_sink(attrs)
     sweep_cls = _resolve_sweep_cls(attrs, extension_root, type=type)
 
     # without a registered binding, the `Sweep` fields select the attrs and the
@@ -284,24 +281,6 @@ def read_zarr_spec(
     return _decode_sweep(
         tree, sweep_cls, output_path=output_path, store_backend=store_backend
     )
-
-
-def _drop_removed_extension_sink(attrs: dict[str, Any]) -> dict[str, Any]:
-    """return `attrs` without the ``extensions.sink`` key.
-
-    A `DeprecationWarning` is emitted when the key is present. The sink class that
-    the key names is not applied.
-    """
-    extensions = attrs.get('extensions')
-    if not isinstance(extensions, dict) or 'sink' not in extensions:
-        return attrs
-    warnings.warn(
-        'ignoring the removed extensions.sink attr of this data store',
-        DeprecationWarning,
-        stacklevel=3,
-    )
-    extensions = {k: v for k, v in extensions.items() if k != 'sink'}
-    return {**attrs, 'extensions': extensions}
 
 
 def _decode_spec_tree(

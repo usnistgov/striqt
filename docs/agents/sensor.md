@@ -49,8 +49,7 @@ Action specs form a data-only chain in `specs/structs.py`:
 - `Sweep`, a subclass of `CapturePlan`: adds `plot_hint`, `analysis`, and `options`,
   and narrows `sink` to `ZarrSink`, which adds the zarr store fields. `validate_sweep`
   checks a `Sweep`.
-- `ManualYFactorCalibration`, a subclass of `CapturePlan`: adds `calibration`. The
-  `analysis` field is deprecated and ignored.
+- `ManualYFactorCalibration`, a subclass of `CapturePlan`: adds `calibration`.
 
 `specs/sequencing.py` expands the `loops` of a `CapturePlan` over its `captures`
 through 3 public functions and the private `_expand_plan`:
@@ -199,12 +198,7 @@ are in `lib/compute/cal_lookups.py`. There is no calibration peripheral, derived
 class, or toggle loop.
 
 `bind_sensor(name, ctrl_cls.sensor, dataclasses.replace(ctrl_cls.schema, action=ManualYFactorCalibration))`
-binds the sensor of `ctrl_cls` for a Y-factor calibration.
-`bind_manual_yfactor_calibration` calls `bind_sensor` with the schema of `ctrl_cls`,
-with `action` replaced by `LegacyManualYFactorCalibration`, and emits a
-`DeprecationWarning`.
-`lib/bindings.py` defines `bind_manual_yfactor_calibration`, and
-`striqt.sensor.calibration` re-exports `bind_manual_yfactor_calibration`. In
+binds the sensor of `ctrl_cls` for a Y-factor calibration. In
 `sensor/bindings.py`, the schema of the binding under each built-in `*_calibration` key
 has `action` set to `LegacyManualYFactorCalibration`.
 
@@ -529,7 +523,7 @@ between 2 captures or from the value written at open. Store metadata is staged i
 at `close` for a `.zarr.zip`, which is written in place, so no store key is written
 twice. `close` writes the partial chunks, trims the arrays to the rows written, and
 consolidates the metadata. A row group written for a re-acquired burst segment stays in
-the store (see `on_gap` above). `ZarrSink.batched_write_count` is deprecated and ignored.
+the store (see `on_gap` above).
 `Zipper` remains for the `zip-zarr` CLI.
 
 ### Timestamps and the trigger strobe

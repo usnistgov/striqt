@@ -14,7 +14,6 @@ from sweep_strategies import (
     CELL_CHANNEL_FIELDS,
     RESOLUTION_MSG,
     SPG,
-    YFACTOR_ENR_DB,
     CalSourceCls,
     CalSweepCls,
     PlanCls,
@@ -816,20 +815,6 @@ class TestManualYFactorCalibration:
             CalSweepCls, sa.specs.ValidationError, SOURCE_CAL_MSG, **kws
         )
 
-    def test_legacy_analysis_block_is_ignored_with_a_warning(self):
-        """a calibration file with an `analysis` block decodes with a
-        `DeprecationWarning`, and the block is discarded. The runner generates the
-        analysis."""
-        tree = make_calibration_sweep().to_dict(unfreeze=True)
-        tree['analysis'] = {
-            'channel_power_time_series': {'detector_period': 0.01},
-        }
-        with pytest.warns(DeprecationWarning, match='analysis'):
-            sweep = CalSweepCls.from_dict(tree)
-        assert sweep.analysis is None, 'discarded, so the spec stays hashable'
-        assert hash(sweep) == hash(CalSweepCls.from_dict(sweep.to_dict(unfreeze=True)))
-        assert sweep.calibration.enr == pytest.approx(YFACTOR_ENR_DB)
-
 
 # %% Cellular5GNRSweep
 
@@ -844,18 +829,3 @@ def test_cellular_sweep_accepts_only_30_khz_spacing():
         captures=(capture,),
         subcarrier_spacing=15e3,
     )
-
-
-# %% ZarrSink
-
-
-def test_zarr_sink_batched_write_count_is_deprecated():
-    """a non-default count warns; the default is silent and the value is kept"""
-    import warnings
-
-    with warnings.catch_warnings():
-        warnings.simplefilter('error')
-        ss.specs.ZarrSink(path='x.zarr')
-    with pytest.warns(DeprecationWarning, match='batched_write_count'):
-        sink = ss.specs.ZarrSink(path='x.zarr', batched_write_count=24)
-    assert sink.batched_write_count == 24

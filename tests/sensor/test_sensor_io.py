@@ -360,21 +360,6 @@ def test_unknown_store_attrs_are_ignored(tmp_path):
     assert ss.read_zarr_spec(path) == spec
 
 
-def test_read_zarr_spec_drops_the_removed_extensions_sink_attr(tmp_path):
-    """a store with an ``extensions.sink`` key in the attrs decodes with a
-    `DeprecationWarning`, and the key is discarded"""
-    spec = ROUND_TRIP_SWEEPS['single_port']
-    extensions = {
-        **_json_round_trip(spec)['extensions'],
-        'sink': 'striqt.sensor.sinks.NoSink',
-    }
-    path = _write_spec_attrs(tmp_path, spec, extensions=extensions)
-
-    with pytest.warns(DeprecationWarning, match='extensions.sink'):
-        rebuilt = ss.read_zarr_spec(path)
-    assert rebuilt == spec
-
-
 def test_read_zarr_spec_keeps_the_fields_a_bound_sweep_adds(tmp_path):
     sweep = make_calibration_sweep(
         calibration=ss.specs.ManualYFactorSpec(enr=20.87, ambient_temperature=296.0)

@@ -10,7 +10,7 @@ import json
 import math
 import re
 from types import ModuleType
-from typing import Any, Callable
+from typing import Any
 
 import pytest
 from conftest import raises_on_both_paths
@@ -233,23 +233,10 @@ def test_an_explicit_sweep_action_binds_a_class_without_the_field(
     assert 'adjust_captures' not in sa.specs.helpers.field_names(sweep_cls)
 
 
-def deprecated_helper_calibration() -> type:
-    with pytest.warns(DeprecationWarning):
-        ctrl_cls = ss.lib.bindings.bind_manual_yfactor_calibration(
-            'helper_cal_test', ss.bindings.air7101b
-        )
-    return ctrl_cls.sensor.sweep_spec_cls
-
-
-@pytest.mark.parametrize(
-    'get_cls',
-    [deprecated_helper_calibration, lambda: CalSweepCls],
-    ids=['bind_manual_yfactor_calibration', 'air7101b_calibration'],
-)
-def test_calibration_binding_decodes_adjust_captures_for_the_sweep_of_its_runner(
-    isolated_bindings: ModuleType, get_cls: Callable[[], type]
-) -> None:
-    cls = get_cls()
+def test_calibration_binding_decodes_adjust_captures_for_the_sweep_of_its_runner() -> (
+    None
+):
+    cls = CalSweepCls
     tree = cls(**make_calibration_sweep_kws()).to_dict()
     remap = {'key': 'center_frequency', 'lookup': {'1e9': -10}}
     tree['adjust_captures'] = {'defaults': {'gain': remap}}
