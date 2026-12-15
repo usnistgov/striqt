@@ -5,15 +5,13 @@ deferral when the reviewer accepts the prose of the deferred commits. The hook r
 only the lint on a commit to a branch with an open deferral. The hook denies a
 ``git push``, ``git merge``, ``git rebase``, or ``gh pr create`` of that branch.
 
-The script accepts 8 options in place of the hook input:
+The script accepts 7 options in place of the hook input:
 
 - ``--check [<path> ...]``: review the prose changed on disk since ``HEAD``
 - ``--defer [<revision>]``: open a deferral on the current branch
-- ``--finish``: review the prose and the commit messages of the deferred commits,
-  then fold the fixup commits and close the deferral
+- ``--finish``: review the prose of the deferred commits, then fold the fixup
+  commits and close the deferral
 - ``--fixup <path> ...``: commit each path as a fixup of a deferred commit
-- ``--reword <commit> <message>``: commit a replacement for the message of a
-  deferred commit
 - ``--status``: list the open deferrals
 - ``--pre-push``: reject a push of a branch with an open deferral, as a git
   ``pre-push`` hook
@@ -448,29 +446,14 @@ def decide(command: str, cwd: str) -> str | None:
     import prose_lint
 
     items = prose_lint.changed_items(cwd=str(root))
-    if commit['message'] is not None:
-        items.append(
-            prose_lint.Item(
-                '<commit message>', 'message', 'message', 1, 1, commit['message']
-            )
-        )
     if not items:
         return None
-    staged = [
-        f'{item.kind} `{item.qualname}` in {item.path}'
-        for item in items
-        if item.kind != 'message'
-    ]
-    context = 'the commit stages:\n' + git('diff', '--cached', '--stat')
-    if staged:
-        context += '\nwith changed lines in:\n' + '\n'.join(staged)
     deferred = read_deferral(common, current_branch(commit['cwd']))
     return evaluate(
         items,
         root,
         common,
-        context,
-        lambda path: git('show', ':' + path),
+        source_of=lambda path: git('show', ':' + path),
         with_reviewer=deferred is None,
     )
 
@@ -515,9 +498,7 @@ def evaluate(
             'prose gate: the prose breaks rules of AGENTS.md that need no judgement. '
             'Correct each:\n' + '\n'.join(errors)
         )
-    # a commit message is reviewed with the prose of the commit; a commit without
-    # staged prose has its message checked by the lint only
-    if not with_reviewer or all(item.kind == 'message' for item in items):
+    if not with_reviewer:
         return None
 
     agents_md = (
@@ -834,41 +815,6 @@ def defer(args: list[str]) -> int:
     return 0
 
 
-def deferred_messages(root: pathlib.Path, base: str) -> tuple[list[Item], list[Item]]:
-    """return one item for the message of each commit in ``base..HEAD``.
-
-    A merge commit, a ``fixup!`` commit, a ``squash!`` commit, and an ``amend!``
-    commit have no item. The item of a commit that is the target of an ``amend!``
-    commit has the message from the ``amend!`` commit.
-
-    Returns:
-        the items of the commits that change a docstring or a comment, then the
-        items of the other commits
-    """
-    import prose_lint
-
-    messages: dict[str, str] = {}
-    subjects: dict[str, str] = {}
-    hashes = run_git(root, 'rev-list', '--reverse', '--no-merges', f'{base}..HEAD')
-    for commit in hashes.split():
-        message = run_git(root, 'log', '-1', '--format=%B', commit)
-        subject, _, body = message.partition('\n')
-        if subject.startswith('amend! ') and subject[7:] in subjects:
-            messages[subjects[subject[7:]]] = body.strip()
-        elif not subject.startswith(SQUASH_PREFIXES):
-            messages[commit] = message
-            subjects[subject] = commit
-    with_prose: list[Item] = []
-    without: list[Item] = []
-    for commit, message in messages.items():
-        item = prose_lint.Item(
-            '<commit message>', f'of {commit[:9]}', 'message', 1, 1, message
-        )
-        changed = prose_lint.changed_items(commit + '^', str(root), head=commit)
-        (with_prose if changed else without).append(item)
-    return with_prose, without
-
-
 def fixup_target(root: pathlib.Path, base: str, path: str) -> str:
     """return the hash of the target commit for a fixup of `path`.
 
@@ -888,11 +834,10 @@ def fixup_target(root: pathlib.Path, base: str, path: str) -> str:
 def finish(args: list[str]) -> int:
     """review the deferred commits of the current branch, then close the deferral.
 
-    `finish` runs the lint and the reviewer on the prose changed in ``base..HEAD``
-    and on the message of each commit that changes a docstring or a comment.
-    `finish` runs only the lint on the message of another commit. When every item is accepted, `finish`
-    folds the ``fixup!``, ``squash!``, and ``amend!`` commits of the range with
-    ``git rebase --autosquash``, then removes the deferral. The range is not
+    `finish` runs the lint and the reviewer on the prose changed in ``base..HEAD``.
+    When every item is accepted, `finish` folds the ``fixup!``, ``squash!``, and
+    ``amend!`` commits of the range with ``git rebase --autosquash``, then removes
+    the deferral. The range is not
     rebased when a commit of the range is on a remote branch.
 
     Returns:
@@ -928,17 +873,11 @@ def finish(args: list[str]) -> int:
             + dirty
         )
         return 1
-    reviewed, linted = deferred_messages(root, base)
-    items += reviewed
-    context = 'the commits under review:\n' + run_git(
-        root, 'log', '--reverse', '--stat', '--format=commit %h %s', f'{base}..HEAD'
-    )
-    reason = evaluate(linted, root, common, with_reviewer=False) or evaluate(
+    reason = evaluate(
         items,
         root,
         common,
-        context[:6000],
-        lambda path: run_git(root, 'show', 'HEAD:' + path),
+        source_of=lambda path: run_git(root, 'show', 'HEAD:' + path),
     )
     if reason:
         targets = [
@@ -976,8 +915,7 @@ def finish(args: list[str]) -> int:
                 return 1
             print(f'prose gate: the fixup commits are folded; HEAD was {before[:9]}')
     deferral_path(common, branch).unlink()
-    count = len(items) + len(linted)
-    print(f'prose gate: {count} items pass; the deferral on {branch} is closed')
+    print(f'prose gate: {len(items)} items pass; the deferral on {branch} is closed')
     return 0
 
 
@@ -1034,51 +972,6 @@ def fixup(paths: list[str]) -> int:
         run_git(root, 'add', '--', *group)
         run_git(root, 'commit', '-q', '--no-verify', f'--fixup={target}')
         print(f'prose gate: fixup of {target[:9]}: {", ".join(group)}')
-    return 0
-
-
-def reword(args: list[str]) -> int:
-    """commit a replacement for the message of a deferred commit.
-
-    `reword` makes an empty ``amend!`` commit with the replacement as the body.
-
-    Args:
-        args: the revision of the target commit, then the replacement message
-
-    Returns:
-        0 when the ``amend!`` commit is made, otherwise 1
-    """
-    import subprocess
-
-    import prose_lint
-
-    root, common = locate()
-    marker = read_deferral(common, current_branch(root))
-    if marker is None or len(args) != 2:
-        print('prose gate: `--reword <commit> <message>` requires an open deferral')
-        return 1
-    if is_pushed(root, marker['base']):
-        print('prose gate: a commit of the deferral is on a remote branch')
-        return 1
-    if run_git(root, 'diff', '--cached', '--name-only'):
-        print('prose gate: the index has a staged change')
-        return 1
-    try:
-        target = run_git(root, 'rev-parse', '--verify', args[0] + '^{commit}')
-    except subprocess.CalledProcessError:
-        target = ''
-    if target not in run_git(root, 'rev-list', f'{marker["base"]}..HEAD').split():
-        print(f'prose gate: {args[0]} is not a commit of the deferral')
-        return 1
-    item = prose_lint.Item('<commit message>', 'message', 'message', 1, 1, args[1])
-    reason = evaluate([item], root, common, with_reviewer=False)
-    if reason:
-        print(reason)
-        return 1
-    subject = run_git(root, 'log', '-1', '--format=%s', target)
-    message = f'amend! {subject}\n\n{args[1]}'
-    run_git(root, 'commit', '-q', '--no-verify', '--allow-empty', '-m', message)
-    print(f'prose gate: reword of {target[:9]}')
     return 0
 
 
@@ -1525,7 +1418,6 @@ if __name__ == '__main__':
         '--defer': defer,
         '--finish': finish,
         '--fixup': fixup,
-        '--reword': reword,
         '--status': status,
         '--pre-push': pre_push,
         '--install-hooks': install_hooks,
