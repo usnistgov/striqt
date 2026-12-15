@@ -21,7 +21,6 @@ from sweep_strategies import (
 from synthetic_sources import (
     ANALYSIS,
     SCALE_ONLY,
-    FakeTrigger,
     preset_capture,
     preset_sweep,
 )
@@ -188,7 +187,7 @@ def test_capture_fields_groups_follow_the_declaring_classes():
 
 def test_capture_fields_omit_the_acquisition_info_fields():
     names = set(field_by_name(summary.capture_fields(delayed({}))))
-    assert names.isdisjoint({'signal_trigger', 'capture_index'})
+    assert names.isdisjoint({'sweep_index', 'capture_index'})
 
 
 @pytest.mark.parametrize(
@@ -291,7 +290,6 @@ INFO = ss.specs.SoapyAcquisitionInfo(
     capture_index=3,
     start_time=None,
     backend_sample_rate=15.36e6,
-    signal_trigger=FakeTrigger(0.0),
 )
 
 
@@ -310,12 +308,11 @@ def test_acquisition_fields_groups_follow_the_declaring_classes():
     assert [f.name for f in groups[1].fields] == ['backend_sample_rate']
 
 
-def test_acquisition_fields_skip_the_trigger_and_none_values():
+def test_acquisition_fields_skip_none_values():
     names = set(
         field_by_name(summary.acquisition_fields(delayed({}, extra_coords=INFO)))
     )
-    assert INFO.signal_trigger is not None
-    assert names.isdisjoint({'signal_trigger', 'start_time', 'sweep_start_time'})
+    assert names.isdisjoint({'start_time', 'sweep_start_time'})
 
 
 def test_acquisition_fields_have_one_value_each():

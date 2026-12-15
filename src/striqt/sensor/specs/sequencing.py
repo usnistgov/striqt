@@ -56,16 +56,10 @@ class CaptureAdjuster(Protocol):
 
 @dataclasses.dataclass(frozen=True)
 class CaptureOrigin:
-    """the `sweep.captures` entry and the loop point of one expanded capture."""
-
-    capture_index: int
-    """position in the expanded capture tuple"""
+    """the `sweep.captures` entry of one expanded capture."""
 
     spec_index: Optional[int]
     """index into `sweep.captures`, or None when the sweep lists no captures"""
-
-    loop_points: frozendict
-    """the loop value of each looped field, keyed by field name"""
 
 
 def loop_captures(
@@ -369,15 +363,8 @@ def _expand_capture_loops_with_origins(
             # set to the loop value
             new = ({**c, **adjust.updates(c, source_id), **loop_point} for c in new)
 
-        # a point of a container field (a per-port list) is unhashable until frozen
-        frozen_point = frozendict({
-            k: sa.specs.helpers.freeze(v) for k, v in loop_point.items()
-        })
-
         result += list(new)
-        origins += [
-            CaptureOrigin(0, spec_index, frozen_point) for spec_index in spec_indexes
-        ]
+        origins += [CaptureOrigin(spec_index) for spec_index in spec_indexes]
 
     if limit is not None:
         result = result[:limit]
@@ -391,7 +378,12 @@ def _expand_capture_loops_with_origins(
                 result, tuple[cls, ...], strict=False, dec_hook=_dec_hook
             )
         except msgspec.ValidationError as ex:
-            raise _expanded_capture_error(loops, result, origins, cls, ex) from ex
+            kept = tuple(
+                loop
+                for loop in loops
+                if loop.field is None or loop.field in loop_points
+            )
+            raise _expanded_capture_error(kept, result, origins, cls, ex) from ex
 
     if loop_only_nyquist:
         keep = [
@@ -403,12 +395,7 @@ def _expand_capture_loops_with_origins(
         expanded = tuple(c for c, _ in keep)
         origins = [o for _, o in keep]
 
-    # the position in the returned tuple is known only after the nyquist filter
-    numbered = tuple(
-        CaptureOrigin(i, o.spec_index, o.loop_points) for i, o in enumerate(origins)
-    )
-
-    return expanded, numbered
+    return expanded, tuple(origins)
 
 
 @sa.util.lru_cache()
@@ -602,8 +589,8 @@ def plan_choices(
 ) -> PlanChoices:
     """list the capture entries and loop values of `sweep` as labeled choices.
 
-    The loop values are read in expansion order from the origins returned by
-    `loop_capture_origins`. A loop that contributes no point to the expanded plan is
+    The values of a loop are the values of the looped field in the captures returned
+    by `loop_captures`. A loop that contributes no point to the expanded plan is
     listed with empty `values` and `labels`.
 
     Args:
@@ -616,17 +603,14 @@ def plan_choices(
     Raises:
         msgspec.ValidationError: as `loop_captures`
     """
-    origins = tuple(loop_capture_origins(sweep, source_id).values())
+    expanded = loop_captures(sweep, source_id)
     capture_cls = captures.get_capture_type(sweep)
 
     loops = []
     for loop in sweep.loops:
         if loop.field is None:
             continue
-        key = loop.field
-        values = tuple(
-            dict.fromkeys(o.loop_points[key] for o in origins if key in o.loop_points)
-        )
+        values = tuple(dict.fromkeys(getattr(c, loop.field) for c in expanded))
         m = sa.labels.measurand_from_field(capture_cls, loop.field)
         labels = tuple(sa.labels.describe_value(v, m) for v in values)
         loops.append(LoopChoices(loop.field, values, labels))
@@ -673,16 +657,13 @@ def select_plan(
 
     frozen = {k: sa.specs.helpers.freeze(v) for k, v in wanted.items()}
 
-    def matches(origin: CaptureOrigin) -> bool:
+    def matches(expanded: SC, origin: CaptureOrigin) -> bool:
         if capture is not None and origin.spec_index != capture:
             return False
-        return all(
-            k in origin.loop_points and _same(origin.loop_points[k], v)
-            for k, v in frozen.items()
-        )
+        return all(_same(getattr(expanded, k), v) for k, v in frozen.items())
 
     origins = loop_capture_origins(sweep, source_id)
-    return tuple(c for c, o in origins.items() if matches(o))
+    return tuple(c for c, o in origins.items() if matches(c, o))
 
 
 def describe_capture_origin(
@@ -699,12 +680,12 @@ def describe_capture_origin(
     - ``'.captures[i]'``, when `origin.spec_index` is the integer ``i``.
 
     When `loops` holds a `Repeat`, the loop point dict has 1 entry with the loop tag
-    as the key and 0 as the value. The dict has 1 entry per loop with a point in
-    `origin`, with the field name as the key and the value of the field in `capture`
-    as the value. The entries are in `loops` order.
+    as the key and 0 as the value. The dict has 1 entry per loop with a `field`, with
+    the field name as the key and the value of the field in `capture` as the value.
+    The entries are in `loops` order.
 
     Args:
-        loops: the `loops` of the sweep, in declaration order
+        loops: the loops expanded into `capture`, in declaration order
         capture: the expanded capture, or the mapping assembled by the expansion
             for a capture that failed to convert to the capture class
         origin: the `CaptureOrigin` at the position of `capture` in the expansion
@@ -718,9 +699,6 @@ def describe_capture_origin(
         if loop.field is None:
             # a Repeat is not expanded here, so only the first pass is validated
             points[type(loop).__struct_config__.tag] = 0
-        elif loop.field not in origin.loop_points:
-            # dropped by only_fields
-            continue
         else:
             # the capture value is the coerced value
             points[loop.field] = _read_capture_field(capture, loop.field)

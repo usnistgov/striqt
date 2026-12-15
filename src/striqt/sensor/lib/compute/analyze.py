@@ -86,15 +86,17 @@ def analyze(
 ) -> dict[str, sa.dataarrays.DelayedDataArray] | xr.Dataset | datasets.DelayedDataset:
     """run the analysis of ``options.sweep_spec`` on `iq`.
 
-    `analyze` passes the radio context
-    ``iq.source_spec.radio_context(iq.capture)`` to each measurement.
-    ``iq.source_spec.signal_trigger`` selects the signal trigger. A measurement name in `signal_trigger` selects the spec of that
-    measurement in ``options.sweep_spec.analysis``, and an analysis group in
-    `signal_trigger` selects the 1 measurement spec in that group. When set,
+    `analyze` passes the radio context `iq.radio` to each measurement. The signal
+    trigger is `iq.signal_trigger`. When `iq.signal_trigger` is None,
+    ``iq.source_spec.signal_trigger`` selects the signal trigger. A measurement name
+    in `signal_trigger` selects the spec of that measurement in
+    ``options.sweep_spec.analysis``, and an analysis group in `signal_trigger`
+    selects the 1 measurement spec in that group. When set,
     ``options.select_analysis`` receives the capture and
-    ``options.sweep_spec.analysis`` and returns the analysis to evaluate. The signal trigger aligns the input of each
-    measurement for which `MeasurementHooks.prefer_aligned` is True, whether or not
-    the returned analysis enables the trigger measurement.
+    ``options.sweep_spec.analysis`` and returns the analysis to evaluate. The signal
+    trigger aligns the input of each measurement for which
+    `MeasurementHooks.prefer_aligned` is True, whether or not the returned analysis
+    enables the trigger measurement.
 
     `iq.x` is overwritten during resampling unless
     ``options.sweep_spec.options.reuse_iq`` is set. cupy arrays in `iq.extra_data`
@@ -118,9 +120,10 @@ def analyze(
         TypeError: if `iq.capture` is not a `SensorCapture`, or if `select_analysis`
             returns an object that is not an instance of the type of
             ``options.sweep_spec.analysis``
-        ValueError: if ``iq.source_spec.signal_trigger`` names a measurement that is
-            not enabled in ``options.sweep_spec.analysis``, or is an analysis group that does
-            not hold exactly 1 measurement spec
+        ValueError: if `iq.signal_trigger` is None and
+            ``iq.source_spec.signal_trigger`` names a measurement that is not enabled
+            in ``options.sweep_spec.analysis``, or is an analysis group that does not
+            hold exactly 1 measurement spec
     """
 
     if isinstance(iq.capture, specs.SensorCapture):
@@ -130,7 +133,9 @@ def analyze(
 
     analysis = options.sweep_spec.analysis
 
-    trigger = get_trigger_from_spec(iq.source_spec, analysis)
+    trigger = iq.signal_trigger
+    if trigger is None:
+        trigger = get_trigger_from_spec(iq.source_spec, analysis)
     overwrite_x = not options.sweep_spec.options.reuse_iq
 
     if options.select_analysis is not None:
@@ -146,9 +151,7 @@ def analyze(
         iq = corrections.attach_corrections(
             iq, signal_trigger=trigger, overwrite_x=overwrite_x
         )
-        opts = msgspec.structs.replace(
-            options, as_xarray='delayed', radio=iq.source_spec.radio_context(capture)
-        )
+        opts = msgspec.structs.replace(options, as_xarray='delayed', radio=iq.radio)
         opts = cast(sa.EvaluationOptions[Literal['delayed']], opts)
         da_delayed = sa.analyze_by_spec(iq, analysis, capture, opts)
 

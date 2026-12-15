@@ -322,8 +322,8 @@ def varying_fields(
 def acquisition_fields(dd: datasets.DelayedDataset) -> tuple[FieldGroup, ...]:
     """return the text of the fields of `dd.extra_coords` that are set.
 
-    `signal_trigger` and fields equal to None are omitted. A finite number with units
-    is formatted with an SI prefix.
+    Fields equal to None are omitted. A finite number with units is formatted with an
+    SI prefix.
 
     Args:
         dd: the analyzed capture
@@ -337,8 +337,6 @@ def acquisition_fields(dd: datasets.DelayedDataset) -> tuple[FieldGroup, ...]:
 
     groups: dict[type, list[FieldValue]] = {}
     for name, owner in sa.specs.helpers.field_owners(type(info)).items():
-        if name == 'signal_trigger':
-            continue
         value = getattr(info, name)
         if value is None:
             continue

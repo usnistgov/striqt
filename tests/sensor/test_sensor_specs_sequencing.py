@@ -114,7 +114,7 @@ def test_max_by_frequency_is_the_maximum(gains, data):
 
 
 @given(sweep=sweeps(), limit=st.none() | st.integers(min_value=0, max_value=12))
-def test_limit_keeps_a_prefix_and_origins_index_the_expansion(sweep, limit):
+def test_limit_keeps_a_prefix_and_origins_follow_the_expansion(sweep, limit):
     full = S.loop_captures(sweep)
     assert isinstance(full, tuple)
     assert all(type(c) is CaptureCls for c in full)
@@ -124,8 +124,6 @@ def test_limit_keeps_a_prefix_and_origins_index_the_expansion(sweep, limit):
     origins = S.loop_capture_origins(sweep)
     assert isinstance(origins, frozendict)
     assert tuple(origins) == tuple(dict.fromkeys(full))
-    for capture, origin in origins.items():
-        assert origin.capture_index == full.index(capture)
 
 
 def test_repeat_is_not_expanded(synthetic_sweep):
@@ -422,7 +420,6 @@ def test_origin_spec_index_cycles_over_the_capture_entries():
     loops = (ss.specs.List(field='frequency_offset', values=(1e3, 2e3)),)
     origins = S.loop_capture_origins(make_sweep(captures=captures, loops=loops))
     assert [o.spec_index for o in origins.values()] == [0, 1, 0, 1]
-    assert [o.capture_index for o in origins.values()] == [0, 1, 2, 3]
 
 
 def test_without_a_capture_list_there_is_no_entry_to_index():
@@ -432,17 +429,7 @@ def test_without_a_capture_list_there_is_no_entry_to_index():
     assert S.plan_choices(sweep).captures == ()
 
 
-def test_origin_loop_points_are_coerced_to_the_field_type():
-    loops = (ss.specs.List(field='frequency_offset', values=('1e5',)),)
-    sweep = make_sweep(captures=(make_capture(),), loops=loops)
-    (origin,) = S.loop_capture_origins(sweep).values()
-    assert dict(origin.loop_points) == {'frequency_offset': 1e5}
-    assert type(origin.loop_points['frequency_offset']) is float
-
-
-def test_origins_are_renumbered_after_the_nyquist_filter():
-    """`capture_index` is a position in the returned tuple, and dropping the 2e6 point
-    leaves no gap"""
+def test_origins_and_choices_follow_the_nyquist_filter():
     captures = (make_capture(sample_rate=1e6, duration=1e-3),)
     loops = (
         ss.specs.List(field='analysis_bandwidth', values=(0.5e6, 0.7e6, 2e6, math.inf)),
@@ -452,9 +439,8 @@ def test_origins_are_renumbered_after_the_nyquist_filter():
 
     origins = S.loop_capture_origins(sweep)
     assert tuple(origins) == S.loop_captures(sweep)
-    assert [o.capture_index for o in origins.values()] == [0, 1, 2]
-    bandwidths = [o.loop_points['analysis_bandwidth'] for o in origins.values()]
-    assert bandwidths == [0.5e6, 0.7e6, math.inf]
+    (bandwidth,) = S.plan_choices(sweep).loops
+    assert bandwidth.values == (0.5e6, 0.7e6, math.inf)
 
 
 def test_a_repeated_loop_value_collapses_onto_the_first_origin():
@@ -463,7 +449,7 @@ def test_a_repeated_loop_value_collapses_onto_the_first_origin():
 
     assert len(S.loop_captures(sweep)) == 2
     (origin,) = S.loop_capture_origins(sweep).values()
-    assert origin.capture_index == 0
+    assert origin.spec_index == 0
 
 
 # %% describe_capture_origin
@@ -511,7 +497,12 @@ def test_describe_capture_origin_names_the_loop_point_and_the_entry(
         sweep.captures, sweep.loops, cls=CaptureCls, only_fields=only_fields
     )
     capture, origin = expanded[0], origins[0]
-    assert S.describe_capture_origin(sweep.loops, capture, origin) == expected
+    kept = tuple(
+        loop
+        for loop in sweep.loops
+        if only_fields is None or loop.field is None or loop.field in only_fields
+    )
+    assert S.describe_capture_origin(kept, capture, origin) == expected
 
 
 # %% plan_choices
@@ -555,6 +546,14 @@ def test_plan_choices_labels_loop_values_in_the_units_of_the_field():
     choices = S.plan_choices(choice_sweep())
     snr = next(c for c in choices.loops if c.field == 'snr')
     assert snr.labels == ('10 dB', '20 dB')
+
+
+def test_plan_choices_values_are_coerced_to_the_field_type():
+    loops = (ss.specs.List(field='frequency_offset', values=('1e5',)),)
+    sweep = make_sweep(captures=(make_capture(),), loops=loops)
+    (offset,) = S.plan_choices(sweep).loops
+    assert offset.values == (1e5,)
+    assert type(offset.values[0]) is float
 
 
 def test_plan_choices_lists_a_loop_without_points_with_empty_tuples():
@@ -621,9 +620,13 @@ def test_select_plan_by_every_loop_and_the_entry_keeps_one_capture():
     origins = S.loop_capture_origins(sweep)
     target, origin = list(origins.items())[-1]
 
-    selected = S.select_plan(
-        sweep, capture=origin.spec_index, loops=dict(origin.loop_points)
-    )
+    point = {
+        loop.field: getattr(target, loop.field)
+        for loop in sweep.loops
+        if loop.field is not None
+    }
+
+    selected = S.select_plan(sweep, capture=origin.spec_index, loops=point)
 
     assert selected == (target,)
 

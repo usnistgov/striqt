@@ -311,6 +311,15 @@ _C_DIVISOR = preset_capture(
     'single_tone', **{**SCALE_ONLY, 'sample_rate': 12.5e6, 'duration': 1e-3}
 )
 
+_CELL = ss.specs.CellCapture(
+    port=0,
+    center_frequency=3.5e9,
+    gain=0,
+    sample_rate=_C1.sample_rate,
+    duration=_C1.duration,
+    analysis_bandwidth=_C1.analysis_bandwidth,
+)
+
 REUSE_CASES = {
     'identical': (_C1, _C1, True),
     'analysis_bandwidth_finite': (_C1, _C1.replace(analysis_bandwidth=4e6), True),
@@ -344,6 +353,19 @@ REUSE_CASES = {
     'port': (_C1, _C1.replace(port=0), False),
     'frequency_offset': (_C1, _C1.replace(frequency_offset=1e5), False),
     'duration': (_C1, _C1.replace(duration=1e-3), False),
+    'cell_channel_fields': (
+        _CELL,
+        _CELL.replace(
+            ssb_frequency_offset=30e3,
+            ssb_case='c',
+            guard_bandwidth_lower=1e6,
+            guard_bandwidth_upper=2e6,
+            frame_slots='dddsuudddddddsuudddd',
+            special_symbols='ddddddfffffffu',
+        ),
+        True,
+    ),
+    'cell_center_frequency': (_CELL, _CELL.replace(center_frequency=3.6e9), False),
     'none_first': (None, _C1, False),
     'none_second': (_C1, None, False),
 }

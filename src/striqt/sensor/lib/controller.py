@@ -331,6 +331,15 @@ class ControllerConfig:
     format_path: specs.paths.PathFormatter | None
     analysis: specs.AnalysisGroup | None
     init_rx_ports: tuple[int, ...] | None
+    signal_trigger: sa.Trigger | None = None
+
+
+def _resolve_trigger(
+    source: specs.Source, analysis: specs.AnalysisGroup | None
+) -> sa.Trigger | None:
+    if analysis is None:
+        return None
+    return compute.get_trigger_from_spec(source, analysis)
 
 
 def bind_controller(
@@ -369,6 +378,7 @@ class Controller(Generic[SS, SP, SC, SA, PS, PC]):
     _timeout: float = 10
     _closed: bool = False
     _prev_iq: specs.AcquiredIQ | None = None
+    _overlaps: tuple[int, int] | None = None
     _config: ControllerConfig
     schema: ClassVar[specs.Schema[Any, Any, Any, Any, Any, Any]]
     sensor: ClassVar[bindings.SensorBinding[Any, Any, Any]]
@@ -505,6 +515,7 @@ class Controller(Generic[SS, SP, SC, SA, PS, PC]):
             reuse_iq=spec.options.reuse_iq,
             analysis=spec.analysis,
             format_path=format_path,
+            signal_trigger=_resolve_trigger(spec.source, spec.analysis),
         )
         return self._setup(spec.source, config)
 
@@ -515,13 +526,15 @@ class Controller(Generic[SS, SP, SC, SA, PS, PC]):
         reuse_iq: bool = False,
         rx_ports: tuple[int, ...] | None = None,
         format_path: specs.paths.PathFormatter | None = None,
+        analysis: specs.AnalysisGroup | None = None,
     ) -> Controller[SS, SP, SC, SA, PS, PC]:
         self = cast(Controller[SS, SP, SC, SA, PS, PC], object.__new__(cls))
         config = ControllerConfig(
             init_rx_ports=rx_ports,
             reuse_iq=reuse_iq,
-            analysis=None,
+            analysis=analysis,
             format_path=format_path,
+            signal_trigger=_resolve_trigger(spec, analysis),
         )
         return self._setup(spec, config)
 
@@ -558,6 +571,7 @@ class Controller(Generic[SS, SP, SC, SA, PS, PC]):
         if spec == self._capture and self._capture is not None:
             return
 
+        self._overlaps = None
         self._capture = self.backend.arm(spec) or spec
 
     def is_open(self, wait: bool = True) -> bool:
@@ -608,24 +622,6 @@ class Controller(Generic[SS, SP, SC, SA, PS, PC]):
 
     def __exit__(self, *exc_info):
         self.close()
-
-    def target_analysis(self, analysis: specs.AnalysisGroup | None):
-        """set the analysis group read by `acquire` in calls without `overlaps`.
-
-        Args:
-            analysis: the group with the measurement spec of the signal trigger
-                named by the source; None clears the group
-
-        Raises:
-            TypeError: if `analysis` is neither None nor an `AnalysisGroup`
-        """
-
-        if analysis is None:
-            pass
-        elif not isinstance(analysis, specs.AnalysisGroup):
-            raise TypeError('analysis argument must be None or an AnalysisGroup spec')
-
-        self._config.analysis = analysis
 
     def discard_iq(self) -> None:
         """drop the acquisition that `reuse_iq` would serve to the next matching capture.
@@ -881,8 +877,9 @@ class Controller(Generic[SS, SP, SC, SA, PS, PC]):
         during a later segment is raised.
 
         Args:
-            overlaps: the ``(lead, tail)`` overlap in source samples, or None to
-                derive the overlap from the capture and the analysis target
+            overlaps: the ``(lead, tail)`` overlap in source samples, or None for
+                the `get_correction_overlaps` of the armed capture, the source, and
+                the analysis of the sweep
             burst_index: the index of the segment within the burst, stamped on
                 ``info.burst_index``
             resume: if True, segment `burst_index` is read as the first segment after
@@ -900,8 +897,7 @@ class Controller(Generic[SS, SP, SC, SA, PS, PC]):
             OverflowError: on a stream overflow once the retries are exhausted
         """
 
-        self.capture_spec  # noqa: B018  raises AttributeError when no capture is armed
-        signal_trigger = None
+        radio = self.source_spec.radio_context(self.capture_spec)
         first = burst_index == 0 or resume
 
         if isinstance(overlaps, tuple):
@@ -909,18 +905,11 @@ class Controller(Generic[SS, SP, SC, SA, PS, PC]):
         elif overlaps is not None:
             raise ValueError('overlaps must be a tuple or None')
         else:
-            if self._config.analysis is None:
-                analysis = None
-                signal_trigger = None
-            else:
-                analysis = self._config.analysis
-                signal_trigger = compute.get_trigger_from_spec(
-                    self.source_spec, analysis
+            if self._overlaps is None:
+                self._overlaps = compute.get_correction_overlaps(
+                    self.capture_spec, self.source_spec, self._config.analysis
                 )
-
-            overlaps = compute.get_correction_overlaps(
-                self.capture_spec, self.source_spec, analysis
-            )
+            overlaps = self._overlaps
 
         if self._prev_iq is None:
             if first:
@@ -947,18 +936,19 @@ class Controller(Generic[SS, SP, SC, SA, PS, PC]):
                 extra_data={},
                 source_spec=self.source_spec,
                 resampler=self.get_resampler(),
+                radio=radio,
                 voltage_scale=buffers.get_dtype_scale(self.source_spec.transport_dtype),
+                signal_trigger=self._config.signal_trigger,
             )
 
             iq = self.backend.package_iq(iq, samples, time_ns)
-            iq.info = iq.info.replace(signal_trigger=signal_trigger)
 
         else:
             info = self._prev_iq.info
             if hasattr(info, 'start_time'):
                 info = info.replace(start_time=None)
             iq = dataclasses.replace(
-                self._prev_iq, capture=self.capture_spec, info=info
+                self._prev_iq, capture=self.capture_spec, info=info, radio=radio
             )
 
         if self._config.reuse_iq:
@@ -989,8 +979,9 @@ class Controller(Generic[SS, SP, SC, SA, PS, PC]):
         slot.
 
         Args:
-            overlaps: the ``(lead, tail)`` overlap in source samples, or None to
-                derive the overlap from the capture and the analysis target
+            overlaps: the ``(lead, tail)`` overlap in source samples, or None for
+                the `get_correction_overlaps` of the armed capture, the source, and
+                the analysis of the sweep
             queue: the queue that receives each segment, or None to return the
                 segments
             finalize: a function applied to each segment before the queue put

@@ -21,7 +21,6 @@ from typing import (
 import msgspec
 
 import striqt.analysis as sa
-from striqt.analysis import Trigger
 
 # pd must be bound here for msgspec to resolve the 'pd.Timestamp' types in `types`
 from striqt.analysis.lib.util import pd  # noqa: F401
@@ -1018,8 +1017,6 @@ class AcquisitionInfo(msgspec.Struct, kw_only=True, frozen=True):
     sweep_index: int = 0
     capture_index: int = 0
     burst_index: int = 0
-
-    signal_trigger: Union[Trigger, None] = None
 
     def replace(self, **attrs) -> _Self:
         """return a copy of `self` with the fields named in `attrs` replaced"""

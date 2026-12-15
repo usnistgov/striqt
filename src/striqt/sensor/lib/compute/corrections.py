@@ -57,7 +57,7 @@ def attach_corrections(
 
     Args:
         signal_trigger: the trigger run by `preprocess` for alignment, or None
-            for `iq.info.signal_trigger`
+            for `iq.signal_trigger`
         overwrite_x: True lets the resampling stage consume `iq.x` in place and
             replace `x` of the copy with a `ConsumedBuffer`
 
@@ -65,6 +65,8 @@ def attach_corrections(
         TypeError: if `iq.capture` is not a `SensorCapture`
     """
     _sensor_capture(iq)
+    if signal_trigger is None:
+        signal_trigger = iq.signal_trigger
     return dataclasses.replace(
         iq, signal_trigger=signal_trigger, overwrite_x=overwrite_x
     )
@@ -190,7 +192,7 @@ class Preprocessor(sa.Preprocessor):
         iq = self.iq
         capture = _sensor_capture(iq)
         filtered = prefer_filtered and needs_analysis_filter(iq)
-        aligned = prefer_aligned and _trigger_of(iq) is not None
+        aligned = prefer_aligned and iq.signal_trigger is not None
         key = (filtered, aligned)
 
         if key in self.outputs:
@@ -233,12 +235,6 @@ def _sensor_capture(iq: specs.AcquiredIQ) -> specs.SensorCapture:
     return iq.capture
 
 
-def _trigger_of(iq: specs.AcquiredIQ) -> sa.Trigger | None:
-    if iq.signal_trigger is not None:
-        return iq.signal_trigger
-    return iq.info.signal_trigger
-
-
 def _resampled_stage(pp: Preprocessor) -> tuple[Array, int | None]:
     """return the resampled `x` and the lead pad in output samples.
 
@@ -254,7 +250,7 @@ def _resampled_stage(pp: Preprocessor) -> tuple[Array, int | None]:
     iq = pp.iq
     x = iq.x
     capture = _sensor_capture(iq)
-    max_lag = _get_max_trigger_lag(iq.source_spec, capture, _trigger_of(iq))
+    max_lag = _get_max_trigger_lag(iq.source_spec, capture, iq.radio, iq.signal_trigger)
     resample_kws = {
         'overwrite_x': iq.overwrite_x,
         'min_overlap': max_lag,
@@ -338,7 +334,7 @@ def trigger_shifts(iq: specs.AcquiredIQ) -> Array:
     """
     if iq.trigger_shifts is not None:
         return iq.trigger_shifts
-    if _trigger_of(iq) is None:
+    if iq.signal_trigger is None:
         raise ValueError('the acquisition has no signal trigger')
     return _trigger_shifts(iq.preprocess)
 
@@ -357,12 +353,12 @@ def _trigger_shifts(pp: Preprocessor) -> Array:
         pp.shifts = iq.trigger_shifts
         return pp.shifts
     capture = _sensor_capture(iq)
-    trigger = _trigger_of(iq)
+    trigger = iq.signal_trigger
     assert trigger is not None
 
     pp.aligning = True
     try:
-        lags = trigger(iq, capture, iq.source_spec.radio_context(capture))
+        lags = trigger(iq, capture, iq.radio)
     finally:
         pp.aligning = False
 
@@ -406,7 +402,8 @@ def get_correction_overlaps(
     from .analyze import get_trigger_from_spec
 
     trigger = get_trigger_from_spec(setup, analysis)
-    max_trigger_lag = _get_max_trigger_lag(setup, capture, trigger)
+    radio = setup.radio_context(capture)
+    max_trigger_lag = _get_max_trigger_lag(setup, capture, radio, trigger)
     return _get_resampler_overlaps(capture, setup, min_overlap=max_trigger_lag)
 
 
@@ -806,12 +803,15 @@ def _get_filter_overlap(capture: specs.SensorCapture) -> int:
 
 
 def _get_max_trigger_lag(
-    setup: specs.Source, capture: specs.SensorCapture, trigger: sa.Trigger | None = None
+    setup: specs.Source,
+    capture: specs.SensorCapture,
+    radio: sa.specs.RadioContext,
+    trigger: sa.Trigger | None = None,
 ) -> int:
     if trigger is None:
         return 0
 
-    max_lag = trigger.max_lag(capture, setup.radio_context(capture))
+    max_lag = trigger.max_lag(capture, radio)
     lag_pad = ceil(setup.master_clock_rate * max_lag)
 
     return lag_pad

@@ -358,7 +358,7 @@ def _coords_template(
 
     for spec_cls in (capture_cls, info_cls):
         for field in msgspec.structs.fields(spec_cls):
-            if field.name.startswith('_') or field.name == 'signal_trigger':
+            if field.name.startswith('_'):
                 continue
             coord_vars[field.name] = make_var(field)
 

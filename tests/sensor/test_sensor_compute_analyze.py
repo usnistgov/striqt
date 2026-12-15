@@ -13,6 +13,7 @@ from typing import Any
 import numpy as np
 import pytest
 import xarray as xr
+from numeric_checks import to_numpy
 from sweep_strategies import (
     SOURCE,
     as_sweep,
@@ -22,6 +23,7 @@ from sweep_strategies import (
 from synthetic_sources import (
     ANALYSIS,
     IQ_ONLY,
+    FakeTrigger,
     acquire_corrected,
     filtered,
     preset_sweep,
@@ -191,7 +193,10 @@ def test_select_analysis_must_return_the_group_type_of_the_sweep(stages, returne
         compute.analyze(fresh_raw(stages), opts)
 
 
-def test_the_trigger_is_resolved_before_select_analysis_narrows(monkeypatch):
+@pytest.mark.parametrize('set_by_controller', [True, False])
+def test_the_trigger_is_resolved_before_select_analysis_narrows(
+    monkeypatch, set_by_controller
+):
     """a hook that drops the trigger measurement leaves the trigger of the source in
     place for the alignment stage"""
     sweep = PSS_SWEEP
@@ -199,6 +204,9 @@ def test_the_trigger_is_resolved_before_select_analysis_narrows(monkeypatch):
     raw = acquire_corrected(
         type(sweep).controller, capture, source=sweep.source, analysis=sweep.analysis
     ).raw
+    assert isinstance(raw.signal_trigger, sa.Trigger)
+    if not set_by_controller:
+        raw = dataclasses.replace(raw, signal_trigger=None)
     monkeypatch.setattr(sa.Trigger, '__call__', zero_lags)
 
     analyze_module = sys.modules['striqt.sensor.lib.compute.analyze']
@@ -220,6 +228,16 @@ def test_the_trigger_is_resolved_before_select_analysis_narrows(monkeypatch):
     assert isinstance(trigger, sa.Trigger)
     assert trigger.info.name == 'cellular_5g_pss_sync'
     assert trigger.meas_spec == sweep.analysis.cellular_5g_pss_sync
+
+
+def test_analyze_runs_the_trigger_of_the_acquisition(stages):
+    """the source of `SWEEP` names no trigger, so the shift comes from the acquisition"""
+    shift = 3
+    trigger = FakeTrigger(shift / CAPTURE.sample_rate, max_lag=0)
+    iq = dataclasses.replace(fresh_raw(stages), signal_trigger=trigger)
+    ds = compute.analyze(iq, options(as_xarray=True))
+    expected = to_numpy(filtered(stages.corrected))
+    assert np.array_equal(ds.iq_waveform.values[:, :-shift], expected[:, shift:])
 
 
 # %% get_trigger_from_spec

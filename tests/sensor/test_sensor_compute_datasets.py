@@ -167,19 +167,6 @@ def test_from_delayed_rejects_extra_data_of_the_wrong_length():
         compute.from_delayed(dd)
 
 
-def test_from_delayed_leaves_the_signal_trigger_out_of_the_coordinates():
-    """the `signal_trigger` field of the acquisition info is a `Trigger` object and not
-    a coordinate. The other info fields are coordinates."""
-    trigger = sa.Trigger(
-        'cellular_5g_pss_sync',
-        sa.specs.Cellular5GNPSSSync(subcarrier_spacing=30e3),
-    )
-    info = ss.specs.AcquisitionInfo(signal_trigger=trigger, sweep_index=3)
-    ds = compute.from_delayed(dataclasses.replace(two_port_run()[0], extra_coords=info))
-    assert 'signal_trigger' not in ds.coords
-    assert list(ds.sweep_index.values) == [3, 3]
-
-
 # %% build_capture_coords
 
 

@@ -398,6 +398,7 @@ def build_raw(setup: Setup, xp: ModuleType) -> ss.specs.AcquiredIQ:
         resampler=ss.lib.compute.design_resampler(
             setup.capture, setup.source.master_clock_rate
         ),
+        radio=setup.radio,
     )
 
 

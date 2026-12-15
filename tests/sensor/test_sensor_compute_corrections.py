@@ -109,7 +109,8 @@ def _build_iq(binding, capture, overlaps, xp=np):
 
 def _build_iq_for_trigger(binding, capture, trigger, xp):
     """return `_build_iq` with the tail overlap sized for `trigger`"""
-    lag_pad = corrections._get_max_trigger_lag(FUNCTION_SOURCE, capture, trigger)
+    radio = FUNCTION_SOURCE.radio_context(capture)
+    lag_pad = corrections._get_max_trigger_lag(FUNCTION_SOURCE, capture, radio, trigger)
     overlaps = corrections._get_resampler_overlaps(
         capture, FUNCTION_SOURCE, min_overlap=lag_pad
     )
@@ -460,11 +461,11 @@ def test_a_trigger_that_selects_aligned_input_is_rejected(xp):
         aligned(iq)
 
 
-def test_attach_corrections_falls_back_to_the_trigger_in_info(xp):
+def test_attach_corrections_keeps_the_trigger_of_the_acquisition(xp):
     capture = preset_capture('dirac_delta', **SCALE_ONLY, time=IMPULSE_TIME)
     trigger = FakeTrigger(TRIGGER_LAGS)
     raw = _build_iq_for_trigger('dirac_delta', capture, trigger, xp)
-    raw.info = raw.info.replace(signal_trigger=trigger)
+    raw.signal_trigger = trigger
 
     implicit = aligned(attach_corrections(raw))
     explicit = aligned(attach_corrections(raw, signal_trigger=trigger))
@@ -831,7 +832,8 @@ def test_overlaps_cover_the_filter_and_trigger_pads(
 ):
     capture = _drawn_capture(sample_rate, count, bandwidth_fraction)
     trigger = FakeTrigger(0.0, max_lag=max_lag)
-    lag_pad = corrections._get_max_trigger_lag(FUNCTION_SOURCE, capture, trigger)
+    radio = FUNCTION_SOURCE.radio_context(capture)
+    lag_pad = corrections._get_max_trigger_lag(FUNCTION_SOURCE, capture, radio, trigger)
     lead, tail = corrections._get_resampler_overlaps(
         capture, FUNCTION_SOURCE, min_overlap=lag_pad
     )

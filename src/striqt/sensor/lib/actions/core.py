@@ -529,7 +529,7 @@ class _BurstShifts:
             return
         if not isinstance(iq.capture, specs.SensorCapture) or iq.capture.burst == 1:
             return
-        if corrections._trigger_of(iq) is None:
+        if iq.signal_trigger is None:
             return
         key = (iq.info.sweep_index, iq.info.capture_index)
         if key != self.key or iq.info.burst_index == 0:
