@@ -5,8 +5,7 @@ from __future__ import annotations
 
 import functools
 
-import msgspec
-
+import striqt.analysis as sa
 import striqt.sensor as ss
 
 MCR = 125e6
@@ -23,7 +22,7 @@ CAPTURE_DEFAULTS = {
 
 # a `SoapyTweaks` field is set on a source class, so `source_spec` builds a subclass
 # of `SoapySource` for an override of a `SoapyTweaks` field
-_TWEAKS = ss.specs.SoapyTweaks.__struct_fields__
+_TWEAKS = sa.specs.helpers.field_names(ss.specs.SoapyTweaks)
 
 
 def soapy_capture(**kws) -> ss.specs.SoapyCapture:
@@ -34,13 +33,7 @@ def soapy_capture(**kws) -> ss.specs.SoapyCapture:
 
 @functools.cache
 def _source_preset_cls(tweaks: tuple):
-    cls = msgspec.defstruct(
-        'SoapySourcePreset',
-        [],
-        bases=(ss.specs.SoapySource,),
-        kw_only=True,
-        frozen=True,
-    )
+    cls = type('SoapySourcePreset', (ss.specs.SoapySource,), {})
     return ss.specs.tweak_soapy(**dict(tweaks))(cls)
 
 

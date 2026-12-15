@@ -92,7 +92,7 @@ class TestCapture:
     @pytest.mark.parametrize(
         ('sample_rate', 'from_dict', 'exc_type', 'match'),
         [
-            (math.nan, False, ValueError, PERIOD_MSG),
+            (math.nan, False, sa.specs.ValidationError, 'sample_rate'),
             (math.nan, True, sa.specs.ValidationError, 'sample_rate'),
             (math.inf, False, ValueError, PERIOD_MSG),
             (-1e6, True, sa.specs.ValidationError, 'sample_rate'),
@@ -102,8 +102,7 @@ class TestCapture:
     def test_nonfinite_or_negative_sample_rate_is_rejected(
         self, sample_rate, from_dict, exc_type, match
     ):
-        """the `Meta` bound ``> 0`` on `sample_rate` applies on the decode path, and
-        the sample count check rejects nan and inf on both paths."""
+        """`Capture` rejects a `sample_rate` that is nan, inf, or negative."""
         build = (lambda **kws: Capture.from_dict(kws)) if from_dict else Capture
         with pytest.raises(exc_type, match=match):
             build(duration=1e-3, sample_rate=sample_rate)

@@ -7,13 +7,14 @@ the class bound under the ``sensor_binding`` tag unless a `type` is given.
 from __future__ import annotations as __
 
 import contextlib
+import json
 import shutil
 import sys
 import warnings
 from pathlib import Path
-from typing import TYPE_CHECKING, Any, Optional, overload
+from typing import TYPE_CHECKING, Annotated, Any, Optional, overload
 
-import msgspec
+from pydantic import Field
 
 import striqt.analysis as sa
 from striqt.analysis.lib.util import np, xr
@@ -115,13 +116,14 @@ def read_yaml_spec(
 
     Args:
         path: the yaml file
-        type: the action spec type to decode into, or None to select the type
+        type: the action spec class of the returned spec; None selects the class
             bound under the ``sensor_binding`` tag
         output_path: replaces `sink.path` in the returned spec when given
         store_backend: replaces `sink.store` of a `Sweep` spec when given
 
     Returns:
-        an instance of `type`, or of the bound class when `type` is None
+        an instance of `type`, of the bound class when `type` is None, or of the
+        mock class of the binding when the file has a ``mock_source`` entry
 
     Raises:
         ValidationError: if the file does not validate as the spec class, or
@@ -156,13 +158,14 @@ def read_json_spec(
 
     Args:
         path: the json file
-        type: the action spec type to decode into, or None to select the type
+        type: the action spec class of the returned spec; None selects the class
             bound under the ``sensor_binding`` tag
         output_path: replaces `sink.path` in the returned spec when given
         store_backend: replaces `sink.store` of a `Sweep` spec when given
 
     Returns:
-        an instance of `type`, or of the bound class when `type` is None
+        an instance of `type`, of the bound class when `type` is None, or of the
+        mock class of the binding when the file has a ``mock_source`` entry
 
     Raises:
         ValidationError: if the file does not validate as the spec class, or
@@ -172,7 +175,7 @@ def read_json_spec(
         FileNotFoundError: if `extensions.import_path` does not exist
     """
     with open(path, 'rb') as buf:
-        tree = msgspec.json.decode(buf.read(), type=dict)
+        tree = json.loads(buf.read())
 
     return _decode_spec_tree(
         tree,
@@ -197,13 +200,14 @@ def read_spec(
 
     Args:
         path: the yaml or json file
-        type: the action spec type to decode into, or None to select the type
+        type: the action spec class of the returned spec; None selects the class
             bound under the ``sensor_binding`` tag
         output_path: replaces `sink.path` in the returned spec when given
         store_backend: replaces `sink.store` of a `Sweep` spec when given
 
     Returns:
-        an instance of `type`, or of the bound class when `type` is None
+        an instance of `type`, of the bound class when `type` is None, or of the
+        mock class of the binding when the file has a ``mock_source`` entry
 
     Raises:
         ValueError: if the suffix of `path` is none of ``.yaml``, ``.yml``, or
@@ -241,17 +245,18 @@ def read_zarr_spec(
 
     Args:
         path: the zarr store, a ``.zarr`` directory or ``.zarr.zip`` archive
-        type: the sweep class to decode against, or None to select the class bound
-            under the saved ``sensor_binding`` tag; a saved ``mock_source`` attr
-            selects the mock class of that binding instead
+        type: the sweep class of the returned spec; None selects the class bound
+            under the saved ``sensor_binding`` tag, and a saved ``mock_source``
+            attr selects the mock class of that binding
         output_path: replaces `sink.path` in the returned spec when given
         store_backend: replaces `sink.store` of a `Sweep` spec when given
         extension_root: the directory against which a relative
-            `extensions.import_path` is resolved, or None for the directory of the
-            store
+            `extensions.import_path` is resolved; None selects the directory that
+            contains the store
 
     Returns:
-        an instance of `type`, or of the bound sweep class when `type` is None
+        an instance of `type`, of the bound sweep class when `type` is None, or of
+        the mock class of the binding when the store has a ``mock_source`` attr
 
     Raises:
         ValidationError: if the attrs do not validate as the sweep class, or
@@ -349,8 +354,8 @@ def _resolve_sweep_cls(
         bound_cls = None
     elif mock_source is not None:
         bound_cls = get_controller(tag, mock_source).sensor.sweep_spec_cls
-        # msgspec decodes `tree` as `bound_cls` only when the tag field of `tree`
-        # equals the class name
+        # `tree` validates as `bound_cls` only when the tag field of `tree` equals
+        # the class name
         tree[specs.structs.SWEEP_TAG_FIELD] = bound_cls.__name__
         return bound_cls
     else:
@@ -382,7 +387,13 @@ def _decode_sweep(
 
         sweep_cls = get_tagged_sweep_type()
 
-    spec = sa.specs.helpers.convert_dict(tree, type=sweep_cls)
+    if isinstance(sweep_cls, type):
+        spec = sa.specs.helpers.convert_dict(tree, type=sweep_cls)
+    else:
+        tagged = Annotated[
+            sweep_cls, Field(discriminator=specs.structs.SWEEP_TAG_FIELD)
+        ]
+        spec = sa.specs.helpers.convert(tree, tagged)
 
     sink = spec.sink
     if store_backend is not None:

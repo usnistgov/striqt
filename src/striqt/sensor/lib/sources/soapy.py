@@ -29,7 +29,7 @@ SS = typing.TypeVar('SS', bound='specs.SoapySource')
 SC = typing.TypeVar('SC', bound='specs.SoapyCapture')
 
 
-class _SoapyRange(specs.SpecBase, frozen=True, cache_hash=True):
+class _SoapyRange(specs.SpecBase):
     """Represents a range with a minimum, maximum, and step."""
 
     minimum: float
@@ -45,7 +45,7 @@ class _SoapyRange(specs.SpecBase, frozen=True, cache_hash=True):
         return tuple([cls.from_soapy(r) for r in seq])
 
 
-class _SoapyArgInfo(specs.SpecBase, kw_only=True, frozen=True, cache_hash=True):
+class _SoapyArgInfo(specs.SpecBase):
     """Represents information about a configurable device argument."""
 
     name: str
@@ -73,7 +73,7 @@ class _SoapyArgInfo(specs.SpecBase, kw_only=True, frozen=True, cache_hash=True):
         return {arg.key: cls.from_soapy(arg) for arg in soapy_args}
 
 
-class _SoapySensorReading(specs.SpecBase, kw_only=True, frozen=True, cache_hash=True):
+class _SoapySensorReading(specs.SpecBase):
     """a device sensor and the reading taken when the device was probed"""
 
     name: str
@@ -87,7 +87,7 @@ class _SoapySensorReading(specs.SpecBase, kw_only=True, frozen=True, cache_hash=
 #     full_scale: float
 
 
-class _SoapyPortInfo(specs.SpecBase, kw_only=True, frozen=True, cache_hash=True):
+class _SoapyPortInfo(specs.SpecBase):
     """capability metadata of one RX or TX channel"""
 
     port_info: dict[str, str]
@@ -110,7 +110,7 @@ class _SoapyPortInfo(specs.SpecBase, kw_only=True, frozen=True, cache_hash=True)
     settings: dict[str, _SoapyArgInfo]
 
 
-class SoapyInfo(specs.SourceInfo, kw_only=True, frozen=True, cache_hash=True):
+class SoapyInfo(specs.SourceInfo):
     """Top-level container for all device capabilities metadata."""
 
     driver: str

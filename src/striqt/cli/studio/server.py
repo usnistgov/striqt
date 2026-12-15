@@ -10,7 +10,9 @@ from __future__ import annotations
 import asyncio
 import copy
 import dataclasses
+import json
 import logging
+import math
 import os
 import socket
 import threading
@@ -18,7 +20,6 @@ from contextlib import asynccontextmanager
 from pathlib import Path
 from typing import TYPE_CHECKING, Any, Optional, cast
 
-import msgspec
 from fastapi import FastAPI, WebSocket, WebSocketDisconnect
 from fastapi.responses import FileResponse, HTMLResponse
 from fastapi.staticfiles import StaticFiles
@@ -36,9 +37,6 @@ if TYPE_CHECKING:
     import striqt.sensor as ss
     from striqt.figures.backend import PlotlyBackend
 
-
-_json_encoder = msgspec.json.Encoder(enc_hook=sa.specs.helpers._enc_hook_no_tuple_keys)
-_json_decoder = msgspec.json.Decoder()
 
 _STATIC_DIR = Path(__file__).parent / 'static'
 
@@ -219,8 +217,6 @@ def json_tree(node: Any) -> Any:
 
     A sequence-valued YAML key (``[0, 1]: 0`` in an `adjust_captures` lookup) is a
     tuple in the merged tree and ``'(0, 1)'`` in the provenance pointers.
-    `_enc_hook_no_tuple_keys`, which encodes the spec defaults and the zarr attrs,
-    writes the same key as ``'[0, 1]'``.
     """
     if isinstance(node, dict):
         return {
@@ -237,9 +233,20 @@ def schema_message(session: StudioSession) -> dict[str, Any]:
     return {'type': 'schema', 'schema': session_.spec_schema_json(session)}
 
 
+def _finite(obj: Any) -> Any:
+    """return `obj` with None in place of each non-finite float."""
+    if isinstance(obj, float):
+        return obj if math.isfinite(obj) else None
+    if isinstance(obj, dict):
+        return {k: _finite(v) for k, v in obj.items()}
+    if isinstance(obj, (tuple, list)):
+        return [_finite(v) for v in obj]
+    return obj
+
+
 def _encode(message: dict[str, Any]) -> str:
-    # msgspec encodes to bytes. The page parses text frames with JSON.parse.
-    return _json_encoder.encode(message).decode()
+    builtins = sa.specs.helpers.to_builtins(message, tuple_keys=False)
+    return json.dumps(_finite(builtins), allow_nan=False)
 
 
 # %% FastAPI application
@@ -436,7 +443,7 @@ async def websocket_endpoint(websocket: WebSocket) -> None:
 
     try:
         while True:
-            msg = _json_decoder.decode(await websocket.receive_text())
+            msg = json.loads(await websocket.receive_text())
             await handle_message(websocket, msg)
     except WebSocketDisconnect:
         CLIENTS.websockets.discard(websocket)
@@ -553,9 +560,7 @@ def _serialize_plot_message(
     Numpy arrays in each figure are encoded as base64 typed arrays by
     `Figure.to_json`. ``selected_variable`` names the variable the figures show.
     """
-    serialized_plots = [
-        _json_decoder.decode(cast(str, fig.to_json())) for fig in plot_data
-    ]
+    serialized_plots = [json.loads(cast(str, fig.to_json())) for fig in plot_data]
 
     return _encode({
         'type': 'plot_data',

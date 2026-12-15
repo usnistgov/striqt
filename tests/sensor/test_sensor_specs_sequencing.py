@@ -345,7 +345,7 @@ def test_ssb_frequency_offset_loop_expands():
                 ss.specs.Range(field='azimuth', start=-45, stop=226, step=2.5),
                 ss.specs.Range(field='elevation', start=0, stop=5, step=5),
             ),
-            '<= 180',
+            'less than or equal to 180',
         ),
         (
             (ss.specs.Range(field='azimuth', start=-180, stop=180, step=90),),

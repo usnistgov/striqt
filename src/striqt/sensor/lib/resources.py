@@ -169,10 +169,7 @@ def _open_sink(
         return runner.open_sink(format_path)
 
 
-class ConnectionManager(
-    contextlib.ExitStack,
-    Generic[SS, SP, SC, SA, PS, PC],
-):
+class ConnectionManager(contextlib.ExitStack, Generic[SS, SP, SC, SA, PS, PC]):
     """the open contexts of one action spec, opened on entry and closed on exit.
 
     Construction stores the spec and its options; nothing opens until `__enter__`,
@@ -314,7 +311,7 @@ def resident_bytes_bound(
 
 def _prepare_sweep(spec: specs.Sweep, callbacks: SweepCallbacks) -> None:
     source_id = controller.lookup.id(spec.source)
-    # `Sweep.__post_init__` calls `validate_sweep` with no source id, so this call is
+    # the `Sweep` validator calls `validate_sweep` with no source id, so this call is
     # the first to validate the `adjust_captures` block of the open source. `info` is
     # None because `backend.setup` probes the device information in another thread.
     specs.action.validate_sweep(spec, source_id, info=None)

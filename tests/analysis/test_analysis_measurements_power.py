@@ -117,7 +117,7 @@ class TestChannelPowerTimeSeries:
         typed as a tuple of str, unlike `cyclic_statistics`. The spec rejects a float
         entry."""
         iq = testing.tone(DURATION, FS, frequency=1e5)
-        with pytest.raises(sa.specs.ValidationError, match='Expected `str`'):
+        with pytest.raises(sa.specs.ValidationError, match='power_detectors'):
             cpts(iq, power_detectors=('peak', 0.5))
 
     @pytest.mark.parametrize(

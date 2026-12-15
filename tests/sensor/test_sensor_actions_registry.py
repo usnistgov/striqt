@@ -22,7 +22,7 @@ class RunnerB:
     pass
 
 
-class UnboundSweep(ss.specs.Sweep, frozen=True, kw_only=True):
+class UnboundSweep(ss.specs.Sweep):
     """a `Sweep` subclass from which no binding is derived"""
 
 

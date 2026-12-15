@@ -3,9 +3,15 @@ from __future__ import annotations as __
 import functools
 import typing
 
-import msgspec
+from pydantic.fields import FieldInfo
 
-from .helpers import is_union_origin, spec_fields
+from .helpers import (
+    PER_PORT,
+    is_union_origin,
+    meta_constraints,
+    meta_extra,
+    spec_fields,
+)
 
 
 def format_type_hint(hint) -> str:
@@ -59,18 +65,18 @@ def clean_type_string(type_str):
 
 
 def parse_type_and_meta(hint):
-    """split a type hint into the un-annotated hint and its `msgspec.Meta` objects.
+    """split a type hint into the un-annotated hint and its `Meta` objects.
 
     The `Annotated` wrapper of the hint and of each type argument is removed,
     recursively, and the hint is rebuilt from the type arguments. A `Literal`
     hint is returned unchanged with an empty list. A type argument is kept unchanged
     when the argument is not a type hint, e.g., the parameter list of a
     `Callable`. A hint that cannot be rebuilt from the type arguments is returned
-    unchanged, with the `msgspec.Meta` objects of the type arguments in the list.
+    unchanged, with the `Meta` objects of the type arguments in the list.
 
     Returns:
         a ``(hint, metas)`` tuple that holds the hint after the removal and the
-        list of `msgspec.Meta` objects from the `Annotated` wrappers
+        list of `Meta` objects from the `Annotated` wrappers
     """
 
     origin = typing.get_origin(hint)
@@ -78,8 +84,8 @@ def parse_type_and_meta(hint):
 
     if origin is typing.Annotated:
         clean_base, metas = parse_type_and_meta(args[0])
-        msgspec_metas = [m for m in args[1:] if isinstance(m, msgspec.Meta)]
-        return clean_base, msgspec_metas + metas
+        own = [m for m in args[1:] if isinstance(m, FieldInfo) and m is not PER_PORT]
+        return clean_base, own + metas
 
     if origin is typing.Literal:
         return hint, []
@@ -110,69 +116,67 @@ def parse_type_and_meta(hint):
 
 
 @functools.cache
-def describe_msgspec_fields(obj: type[msgspec.Struct]):
+def describe_msgspec_fields(obj: type):
     """return the ``(descriptions, types)`` dicts of the fields of `obj`, keyed by name.
 
     A description is the first `Meta.description` of the field, followed by the
     constraints and units in parentheses. A type is the display string of the field
-    annotation. Both dicts are empty when the type hints of `obj` do not resolve.
+    annotation. Both dicts are empty when `obj` is not a spec class.
     Results are cached per struct type.
     """
     descriptions = {}
     types = {}
 
     try:
-        hints = typing.get_type_hints(obj, include_extras=True)
-        struct_fields = {f.name for f in spec_fields(obj)}
+        hints = {f.name: f.type for f in spec_fields(obj)}
     except Exception:
         return {}, {}
 
+    symbols = {
+        'gt': '> {}',
+        'ge': '>= {}',
+        'lt': '< {}',
+        'le': '<= {}',
+        'multiple_of': 'multiple of {}',
+        'min_length': 'min_length={}',
+        'max_length': 'max_length={}',
+        'pattern': "pattern='{}'",
+    }
+
     for field_name, field_type in hints.items():
-        if field_name in struct_fields:
-            clean_type, metas = parse_type_and_meta(field_type)
+        clean_type, metas = parse_type_and_meta(field_type)
 
-            description = ''
-            constraints = []
+        description = ''
+        constraints = []
 
-            for meta in metas:
-                if meta.description and not description:
-                    description = meta.description
+        for meta in metas:
+            if meta.description and not description:
+                description = meta.description
 
-                if getattr(meta, 'gt', None) is not None:
-                    constraints.append(f'> {meta.gt}')
-                if getattr(meta, 'ge', None) is not None:
-                    constraints.append(f'>= {meta.ge}')
-                if getattr(meta, 'lt', None) is not None:
-                    constraints.append(f'< {meta.lt}')
-                if getattr(meta, 'le', None) is not None:
-                    constraints.append(f'<= {meta.le}')
-                if getattr(meta, 'multiple_of', None) is not None:
-                    constraints.append(f'multiple of {meta.multiple_of}')
-                if getattr(meta, 'min_length', None) is not None:
-                    constraints.append(f'min_length={meta.min_length}')
-                if getattr(meta, 'max_length', None) is not None:
-                    constraints.append(f'max_length={meta.max_length}')
-                if getattr(meta, 'pattern', None) is not None:
-                    constraints.append(f"pattern='{meta.pattern}'")
+            found = meta_constraints(meta)
+            for key, text in symbols.items():
+                if key in found:
+                    constraints.append(text.format(found[key]))
 
-                if meta.extra and 'units' in meta.extra:
-                    constraints.append(f'units: {meta.extra["units"]}')
+            units = meta_extra(meta).get('units')
+            if units is not None:
+                constraints.append(f'units: {units}')
 
-            # a field alias nested in another `Annotated` repeats its `Meta`
-            constraints = list(dict.fromkeys(constraints))
+        # a field alias nested in another `Annotated` repeats its `Meta`
+        constraints = list(dict.fromkeys(constraints))
 
-            if constraints:
-                constraint_str = f' *(Constraints: {", ".join(constraints)})*'
-                if description:
-                    description += constraint_str
-                else:
-                    description = constraint_str.strip()
+        if constraints:
+            constraint_str = f' *(Constraints: {", ".join(constraints)})*'
+            if description:
+                description += constraint_str
+            else:
+                description = constraint_str.strip()
 
-            raw_type_str = format_type_hint(clean_type)
-            final_type_str = clean_type_string(raw_type_str)
+        raw_type_str = format_type_hint(clean_type)
+        final_type_str = clean_type_string(raw_type_str)
 
-            descriptions[field_name] = description
-            types[field_name] = final_type_str
+        descriptions[field_name] = description
+        types[field_name] = final_type_str
 
     return descriptions, types
 

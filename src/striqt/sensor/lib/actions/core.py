@@ -46,8 +46,7 @@ class ActionRunner(Protocol[TA, SS, SP, SC, SA, PS, PC]):
 
     @property
     def sweep(self) -> specs.Sweep[SS, SP, SC, SA]:
-        """the `Sweep` derived from `spec`, for which the source, peripherals, and sink
-        are opened.
+        """the `Sweep` derived from `spec`, with the source, peripherals, and sink to open.
 
         Raises:
             ValidationError: if a field of `spec` is rejected
@@ -119,8 +118,7 @@ def derive_sweep(
 
     Raises:
         TypeError: if the class of `spec` is not bound to a sensor
-        SpecValidationError: if the `__post_init__` of the `sweep_cls` rejects the
-            derived sweep
+        SpecValidationError: if the `sweep_cls` rejects the derived sweep
     """
     sweep_cls = type(spec).sweep_cls
     if sweep_cls is None:

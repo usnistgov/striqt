@@ -8,13 +8,14 @@ probe over the registered measurements is generated from `register.registry`.
 
 from __future__ import annotations
 
+import fractions
 import pathlib
 import subprocess
 import sys
 
-import msgspec
 import pytest
 
+import striqt.analysis as sa
 from striqt.analysis.lib.register import registry as analysis_registry
 
 REPO_ROOT = pathlib.Path(__file__).resolve().parents[1]
@@ -69,6 +70,15 @@ def _named(name: str, extra: tuple[str, ...]) -> bool:
     return any(e.startswith(f'{name}=') for e in extra)
 
 
+def _accepts_any(hint: object) -> bool:
+    """return True for a field that ty types as `Any` in the constructor of a spec.
+
+    ty types each constructor parameter of a pydantic model with the lax input type
+    of the field, but has no lax input type for `fractions.Fraction`.
+    """
+    return fractions.Fraction in sa.specs.helpers.resolve_hint(hint).members
+
+
 def registry_probe() -> str:
     """return the source of a probe calling every registered measurement.
 
@@ -98,7 +108,7 @@ def registry_probe() -> str:
         # <module>.<name> rather than sa.measurements.<name> because
         # cellular_5g_sss_sync is registered but not exported
         func = f'{info.func.__module__}.{info.name}'
-        fields = msgspec.structs.fields(spec_type)
+        fields = sa.specs.helpers.spec_fields(spec_type)
         required = [f.name for f in fields if f.required]
         acquired = (
             "sa.AcquiredIQ(x=iq, capture=cap, power_units='mW', dynamic_range_dB=None)"
@@ -123,6 +133,7 @@ def registry_probe() -> str:
                     '  # ty: ignore[invalid-argument-type]'
                 )
                 for f in fields
+                if not _accepts_any(f.type)
             ],
         ]
     return '\n'.join(lines) + '\n'

@@ -21,11 +21,11 @@ def sections(spec_cls: type) -> dict:
     return {s.name: s for s in schema.spec_schema(spec_cls).sections}
 
 
-class SiteCapture(ss.specs.SingleToneCapture, frozen=True, kw_only=True):
+class SiteCapture(ss.specs.SingleToneCapture):
     antenna_model: Optional[PerPort[str]] = None
 
 
-class FieldProbe(msgspec.Struct, frozen=True):
+class FieldProbe(sa.specs.SpecBase):
     average_rbs: sa.specs.types.CellularAverageRBs = False
     window: sa.specs.types.WindowType = 'hamming'
 
@@ -102,7 +102,7 @@ def test_struct_schema_of_a_tagged_loop():
     assert [f.name for f in s.fields] == ['field', 'start', 'stop', 'step']
 
 
-class _GuardBands(ss.specs.SpecBase, frozen=True, kw_only=True):
+class _GuardBands(ss.specs.SpecBase):
     guard_bandwidths: tuple[float, float] = (0.0, 0.0)
 
 
@@ -157,7 +157,7 @@ def test_struct_schema_of_a_window_union_is_opaque():
 
 def test_sweep_sections():
     secs = sections(ss.specs.Sweep)
-    assert list(secs) == list(ss.specs.Sweep.__struct_fields__)
+    assert list(secs) == list(sa.specs.helpers.field_names(ss.specs.Sweep))
 
     assert secs['captures'].kind == 'struct_list'
     assert secs['captures'].schema.cls == qualname(ss.specs.SensorCapture)
@@ -176,7 +176,7 @@ def test_sweep_sections():
     assert analysis.kind == 'optional_struct_dict'
     assert analysis.schema.cls == qualname(sa.specs.BuiltinAnalyses)
     names = [f.name for f in analysis.schema.fields]
-    assert names == list(sa.specs.BuiltinAnalyses.__struct_fields__)
+    assert names == list(sa.specs.helpers.field_names(sa.specs.BuiltinAnalyses))
     for f in analysis.schema.fields:
         assert f.kind == 'struct'
         assert f.optional
@@ -235,4 +235,6 @@ def test_schema_json_round_trips():
     j = schema.schema_json(ss.specs.Sweep)
     assert msgspec.json.decode(msgspec.json.encode(j)) == j
     assert j['action_cls'] == qualname(ss.specs.Sweep)
-    assert [s['name'] for s in j['sections']] == list(ss.specs.Sweep.__struct_fields__)
+    assert [s['name'] for s in j['sections']] == list(
+        sa.specs.helpers.field_names(ss.specs.Sweep)
+    )

@@ -1,8 +1,8 @@
 """bindings of sensor implementation classes to spec types.
 
-Each binding is a `Controller` subclass paired with a tagged action spec class that
-`msgspec.defstruct` builds. The registry of bindings and the tagged union of the
-bound spec classes are module-global. A key is registered once per process.
+Each binding pairs a `Controller` subclass with an action spec class built by
+`pydantic.create_model`. The registry of bindings and the tagged union of the bound
+spec classes are module-global.
 """
 
 from __future__ import annotations as __
@@ -14,12 +14,13 @@ import warnings
 from typing import (
     Any,
     Generic,
+    Literal,
     Optional,
     Union,
     cast,
 )
 
-import msgspec
+from pydantic import Field, create_model, model_validator
 
 import striqt.analysis as sa
 from striqt.analysis.lib.register import check_group_registered
@@ -321,7 +322,7 @@ def get_controller(
 
 
 def get_tagged_sweep_type() -> type[specs.ActionSpec]:
-    """return a tagged union type that msgspec can decode"""
+    """return the union of the tagged spec classes of the registered bindings"""
     if tagged_sweeps is None:
         raise TypeError('no bindings have been defined')
     return tagged_sweeps
@@ -341,48 +342,41 @@ def _bind_spec_class(
     constructor of the returned class raises `TypeError` when `mock_source` names
     no registered binding.
     """
-    fields: list[tuple[str, Any, Any]] = [
-        ('mock_source', Optional[str], None),
-        ('source', schema.source, msgspec.field(default_factory=schema.source)),
-        (
-            'peripherals',
+    fields: dict[str, Any] = {
+        'mock_source': (Optional[str], None),
+        'source': (schema.source, Field(default_factory=schema.source)),
+        'peripherals': (
             schema.peripherals,
-            msgspec.field(default_factory=schema.peripherals),
+            Field(default_factory=schema.peripherals),
         ),
-    ]
+    }
     if 'captures' in sa.specs.helpers.field_names(base):
-        fields.append(('captures', tuple[schema.capture, ...], ()))
+        fields['captures'] = (tuple[schema.capture, ...], ())
     # only `Sweep.analysis` is the analysis group. The calibration and cellular specs
     # each declare `analysis` with a different block type
     if issubclass(base, specs.Sweep):
-        fields.append((
-            'analysis',
-            schema.analysis,
-            msgspec.field(default_factory=schema.analysis),
-        ))
+        fields['analysis'] = (schema.analysis, Field(default_factory=schema.analysis))
+    if tag:
+        fields[specs.SWEEP_TAG_FIELD] = (Literal[name], name)
 
-    def __post_init__(self: Any) -> None:
+    def check_mock_source(self: Any) -> Any:
         if self.mock_source is not None and self.mock_source not in registry:
             raise TypeError(
                 f'mock_source {self.mock_source!r}: no sensor was bound with this name. '
                 f'valid binding names are {tuple(registry)!r}'
             )
-        # a function defined outside a class body has no __class__ cell for super()
-        super(cls, self).__post_init__()
+        return self
 
-    tag_kws: dict[str, Any] = {}
-    if tag:
-        tag_kws = {'tag': str, 'tag_field': specs.SWEEP_TAG_FIELD}
-
-    cls = msgspec.defstruct(
+    cls = cast(Any, create_model)(
         name,
-        fields,
-        bases=(base,),
-        namespace={'__post_init__': __post_init__},
-        frozen=True,
-        kw_only=True,
-        **tag_kws,
+        __base__=base,
+        __validators__={
+            '_check_mock_source': model_validator(mode='after')(check_mock_source)
+        },
+        **fields,
     )
+    if tag:
+        cls.__tag_field__ = specs.SWEEP_TAG_FIELD
     _set_class_attrs(cls, sensor=binding, schema=schema)
     return cast('type[specs.ActionSpec[Any, Any, Any]]', cls)
 

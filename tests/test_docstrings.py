@@ -10,6 +10,8 @@ import re
 
 import prose_lint
 
+import striqt.analysis as sa
+
 ROOT = pathlib.Path(__file__).parent.parent
 SRC = ROOT / 'src' / 'striqt'
 
@@ -54,12 +56,11 @@ def one_field_sentences(cls: type) -> list[str]:
     Only the prose above the first Google section is scanned. A sentence that names
     a second identifier states an interaction and is kept.
     """
-    import msgspec
 
     doc = cls.__doc__ or ''
     match = SECTION.search(doc)
     prose = ' '.join((doc[: match.start()] if match else doc).split())
-    fields = {f.name for f in msgspec.structs.fields(cls)}
+    fields = {f.name for f in sa.specs.helpers.spec_fields(cls)}
     hits = []
     for sentence in re.split(r'(?<=[.!?])\s+', prose):
         names = set(TICKED_NAME.findall(sentence))
@@ -73,8 +74,6 @@ def test_spec_class_docstrings_name_no_single_field(subtests) -> None:
     about one field belongs in that field's `Meta` description"""
     import sys
 
-    import msgspec
-
     import striqt.analysis  # noqa: F401
     import striqt.figures  # noqa: F401
     import striqt.sensor  # noqa: F401
@@ -85,7 +84,7 @@ def test_spec_class_docstrings_name_no_single_field(subtests) -> None:
         if name.startswith('striqt.')
         for obj in list(vars(mod).values())
         if isinstance(obj, type)
-        and issubclass(obj, msgspec.Struct)
+        and issubclass(obj, sa.specs.SpecBase)
         and obj.__module__ == name
         and vars(obj).get('__doc__')
     }

@@ -1,8 +1,6 @@
-"""support for the spec structs.
+"""validation, conversion, and type hint introspection of the spec classes.
 
-Conversions between dicts, structs, and other structs go through `msgspec.convert`
-with ``strict=False`` and a decode hook that reads a `fractions.Fraction` from a
-float or a string."""
+The spec classes are `pydantic.BaseModel` subclasses."""
 
 from __future__ import annotations as __
 
@@ -10,6 +8,7 @@ import contextlib
 import dataclasses
 import fractions
 import functools
+import json
 import re
 import types
 from collections.abc import (
@@ -33,16 +32,18 @@ from typing import (
     cast,
     get_args,
     get_origin,
+    get_type_hints,
     overload,
 )
 
-import msgspec
 import numpy as np
+import pydantic
+from pydantic.fields import FieldInfo
+from pydantic_core import PydanticUndefined
 
 from striqt.waveform.lib import util
 
 _T = TypeVar('_T')
-_S = TypeVar('_S', bound=msgspec.Struct)
 _G = TypeVar('_G', bound='structs.AnalysisGroup')
 _K = TypeVar('_K')
 _V = TypeVar('_V')
@@ -58,31 +59,6 @@ if TYPE_CHECKING:
 
     _P = typing_extensions.ParamSpec('_P')
     _R = TypeVar('_R', covariant=True)
-
-    class _MetaP(typing_extensions.Protocol[_P, _R]):
-        def __call__(
-            self,
-            standard_name: str,
-            units: str | None = None,
-            *args: _P.args,
-            **kws: _P.kwargs,
-        ) -> _R: ...
-
-    def _like_meta(
-        _: Callable[_P, _R], /
-    ) -> Callable[[_MetaP[_P, _R]], _MetaP[_P, _R]]:
-        def impl(x: _MetaP[_P, _R]) -> _MetaP[_P, _R]:
-            return x
-
-        return impl
-
-else:
-
-    def _like_meta(_):
-        def impl(x):
-            return x
-
-        return impl
 
 
 class frozendict(Mapping[_K, _V]):
@@ -172,42 +148,77 @@ class frozendict(Mapping[_K, _V]):
         raise TypeError(f"'{self.__class__.__name__}' object is frozen")
 
 
-@_like_meta(msgspec.Meta)
 def Meta(
     standard_name: str,
     units: str | None = None,
     *,
     description: str | None = None,
-    **kws,
-) -> msgspec.Meta:
+    **kws: Any,
+) -> Any:
     """return the field annotation that sets the `standard_name` and `units` attrs.
 
     Args:
         standard_name: the `standard_name` attr of the field in xarray output
-        units: the `units` attr; None writes no units attr
+        units: the `units` attr; None selects a field without a `units` attr
         description: the text rendered in the schema reference; None selects
             `standard_name`
-        **kws: constraints forwarded to `msgspec.Meta` (``gt``, ``ge``, ...)
+        **kws: keywords forwarded to `pydantic.Field`, e.g., the bounds ``gt`` and
+            ``ge``
     """
-    extra = {'standard_name': standard_name}
+    extra: dict[str, Any] = {'standard_name': standard_name}
     if units is not None:
         # xarray objects with units == None cannot be saved to netcdf;
         # in this case, omit
         extra['units'] = units
     if description is None:
         description = standard_name
-    return msgspec.Meta(description=description, extra=extra, **kws)
+    return pydantic.Field(description=description, json_schema_extra=extra, **kws)
+
+
+_CONSTRAINTS = (
+    'gt',
+    'ge',
+    'lt',
+    'le',
+    'multiple_of',
+    'min_length',
+    'max_length',
+    'pattern',
+)
+
+
+def meta_extra(meta: FieldInfo) -> dict[str, Any]:
+    """return the `standard_name` and `units` attrs set by `Meta` on `meta`."""
+    extra = meta.json_schema_extra
+    if not isinstance(extra, dict):
+        return {}
+    return {k: v for k, v in extra.items() if k != 'per_port'}
+
+
+def meta_constraints(meta: FieldInfo) -> dict[str, Any]:
+    """return the constraints of `meta` that are set, keyed by constraint name."""
+    found: dict[str, Any] = {}
+    for item in meta.metadata:
+        for key in _CONSTRAINTS:
+            value = getattr(item, key, None)
+            if value is not None:
+                found.setdefault(key, value)
+    return found
 
 
 # %% type hint introspection
-class _PerPortMarker:
-    """the `Annotated` metadata that marks a `PerPort` type"""
-
-    def __repr__(self) -> str:
-        return 'PER_PORT'
+# the `Annotated` metadata that marks a `PerPort` type
+PER_PORT: Any = pydantic.Field(json_schema_extra={'per_port': True})
 
 
-PER_PORT = _PerPortMarker()
+def _marks_per_port(meta: Any) -> bool:
+    if meta is PER_PORT:
+        return True
+    # pydantic merges the marker of a top-level field hint into the field info
+    extra = getattr(meta, 'json_schema_extra', None)
+    return (
+        isinstance(meta, FieldInfo) and isinstance(extra, dict) and 'per_port' in extra
+    )
 
 
 _NoneType = type(None)
@@ -219,8 +230,8 @@ class ResolvedHint:
 
     members: tuple[Any, ...]
     """the union members other than None, each without its `Annotated` wrapper"""
-    metas: tuple[msgspec.Meta, ...]
-    """the `msgspec.Meta` objects of the wrappers, outermost first"""
+    metas: tuple[FieldInfo, ...]
+    """the `Meta` objects of the wrappers, outermost first"""
     optional: bool
     """True when None is a member"""
     per_port: bool
@@ -251,20 +262,24 @@ def _typevar_bound(var: TypeVar, bounds: Mapping[str, Any] | None) -> Any:
 
 
 def _unwrap(
-    hint: Any, bounds: Mapping[str, Any] | None, metas: list[msgspec.Meta]
+    hint: Any, bounds: Mapping[str, Any] | None, metas: list[FieldInfo]
 ) -> tuple[list[Any], bool]:
     """return the union members of `hint` and whether a wrapper carries `PER_PORT`.
 
-    The `msgspec.Meta` objects of the wrappers are appended to `metas`, outermost
+    The `Meta` objects of the wrappers are appended to `metas`, outermost
     first. A `TypeVar` is replaced by `_typevar_bound`.
     """
     origin = get_origin(hint)
     if origin is Annotated:
         args = get_args(hint)
         # typing flattens nested Annotated hints, so the outermost metadata is last
-        metas.extend(m for m in reversed(args[1:]) if isinstance(m, msgspec.Meta))
+        metas.extend(
+            m
+            for m in reversed(args[1:])
+            if isinstance(m, FieldInfo) and m is not PER_PORT
+        )
         members, per_port = _unwrap(args[0], bounds, metas)
-        return members, per_port or any(m is PER_PORT for m in args[1:])
+        return members, per_port or any(_marks_per_port(m) for m in args[1:])
     if is_union_origin(origin):
         members: list[Any] = []
         per_port = False
@@ -282,19 +297,18 @@ def resolve_hint(hint: Any, *, bounds: Mapping[str, Any] | None = None) -> Resol
     """strip the `Annotated`, ``Optional``, and `PerPort` wrappers of a field type hint.
 
     Args:
-        hint: a type hint with its `Annotated` wrappers, as `msgspec.structs.fields`
-            resolves it
+        hint: a type hint with its `Annotated` wrappers, as `spec_fields` returns it
         bounds: the type that replaces each `TypeVar` in `hint`, keyed by the name
             of the variable; a variable absent from `bounds` resolves to its
             ``bound`` when that is a type, else to `Any`
 
     Returns:
         a `ResolvedHint` with the union members other than None in declaration
-        order, the `msgspec.Meta` objects outermost first, `optional` from a None
+        order, the `Meta` objects outermost first, `optional` from a None
         member, and `per_port` from the `PER_PORT` marker; a variadic tuple member
         (the tuple side of `PerPort`) is dropped when a scalar member remains
     """
-    metas: list[msgspec.Meta] = []
+    metas: list[FieldInfo] = []
     members, per_port = _unwrap(hint, bounds, metas)
     optional = _NoneType in members
     members = [m for m in members if m is not _NoneType]
@@ -311,7 +325,7 @@ def qualname(cls: type) -> str:
 
 @util.lru_cache()
 def field_owners(cls: type) -> dict[str, type]:
-    """return the struct class in the MRO of `cls` that first declares each field.
+    """return the spec class in the MRO of `cls` that first declares each field.
 
     The returned dict is cached and shared between calls. Callers must not mutate
     the dict.
@@ -321,8 +335,8 @@ def field_owners(cls: type) -> dict[str, type]:
     """
     owners: dict[str, type] = {}
     for klass in reversed(cls.__mro__):
-        fields = getattr(klass, '__struct_fields__', None)
-        if not isinstance(fields, tuple):
+        fields = getattr(klass, '__pydantic_fields__', None)
+        if not isinstance(fields, dict):
             continue
         for name in fields:
             owners.setdefault(name, klass)
@@ -330,17 +344,19 @@ def field_owners(cls: type) -> dict[str, type]:
 
 
 # %% field access
-ValidationError = msgspec.ValidationError
+NODEFAULT: Any = PydanticUndefined
 
-NODEFAULT: Any = msgspec.NODEFAULT
+# the names that the string type hints of a spec class may use beyond the globals of
+# the module that defines the class, e.g., the bound of a type variable
+TYPES_NAMESPACE: dict[str, Any] = {}
 
 
 @dataclasses.dataclass(frozen=True)
 class SpecField:
-    """one field of a spec class."""
+    """the name, the type hint, and the default of one field of a spec class."""
 
     name: str
-    """field name"""
+    """the key of the field in `to_dict`"""
     type: Any
     """the field type hint, with its `Annotated` wrappers"""
     default: Any
@@ -354,39 +370,80 @@ class SpecField:
         return self.default is NODEFAULT and self.default_factory is NODEFAULT
 
 
+def _declared_hints(cls: Any) -> dict[str, Any]:
+    """return the type hints of `cls` as written, or an empty dict when a name in
+    the hints does not resolve in the module of the class that declares the hint."""
+    try:
+        return get_type_hints(cls, include_extras=True)
+    except Exception:
+        return {}
+
+
+def _has_typevar(hint: Any) -> bool:
+    if isinstance(hint, TypeVar):
+        return True
+    return any(_has_typevar(arg) for arg in get_args(hint))
+
+
 @util.lru_cache()
 def spec_fields(cls: Any) -> tuple[SpecField, ...]:
     """return the fields of the spec class `cls`, in declaration order."""
-    return tuple(
-        SpecField(f.name, f.type, f.default, f.default_factory)
-        for f in msgspec.structs.fields(cls)
-    )
+    declared = _declared_hints(cls)
+    fields = []
+    for name, info in cls.model_fields.items():
+        hint = declared.get(name)
+        # a declared field hint of a parametrized generic class contains the type
+        # variable, so the hint with the type argument is read from pydantic
+        if hint is None or (_has_typevar(hint) and not _has_typevar(info.annotation)):
+            hint = info.annotation
+            if info.description is not None or info.json_schema_extra or info.metadata:
+                # pydantic moves the outermost `Annotated` metadata into the field info
+                hint = Annotated[hint, info]
+        factory = NODEFAULT if info.default_factory is None else info.default_factory
+        fields.append(SpecField(name, hint, info.default, factory))
+    return tuple(fields)
 
 
 def field_names(spec: Any) -> tuple[str, ...]:
     """return the field names of a spec class or instance, in declaration order."""
-    return spec.__struct_fields__
+    cls = spec if isinstance(spec, type) else type(spec)
+    return tuple(cls.model_fields)
+
+
+def tag_of(cls: Any) -> tuple[str, str] | None:
+    """return the name and the value of the tag field of `cls`, or None without a tag."""
+    name = getattr(cls, '__tag_field__', None)
+    if name is None or name not in cls.model_fields:
+        return None
+    value = cls.model_fields[name].default
+    return (name, value) if isinstance(value, str) else None
 
 
 # %% validation of (capture, analysis spec) combinations
-class SpecValidationError(ValidationError):
-    """a spec validation failure with a msgspec-style field path.
-
-    `path` is the chain of field accesses from the document root, rendered as
-    msgspec renders a path (``$.analysis.spectrogram``) ahead of `message`.
-    `locations` are further roots at which the same failure is located, rendered
-    as an ``at ... on ...`` trailer in the order given.
-    """
+class SpecValidationError(ValueError):
+    """a failed validation of a spec, located by a field path."""
 
     def __init__(
         self,
         message: str,
         path: tuple[str, ...] = (),
         locations: tuple[str, ...] = (),
+        others: tuple[SpecValidationError, ...] = (),
     ) -> None:
+        """store the message and the paths of one failure.
+
+        Args:
+            message: the text of the failure, without a path
+            path: the tokens of the field path from the root of the validated
+                object, rendered as ``$.analysis.spectrogram`` before `message`
+            locations: further paths at which the same failure is located,
+                rendered after `message` as ``at ... on ...`` in the order given
+            others: the further failures of the same validation
+        """
         self.message = message
         self.path = tuple(path)
         self.locations = tuple(locations)
+        self.others = tuple(others)
         super().__init__(str(self))
 
     def __str__(self) -> str:
@@ -398,22 +455,36 @@ class SpecValidationError(ValidationError):
         return text
 
     def prepend(self, *parts: str) -> SpecValidationError:
-        return type(self)(self.message, tuple(parts) + self.path, self.locations)
+        others = tuple(other.prepend(*parts) for other in self.others)
+        return type(self)(
+            self.message, tuple(parts) + self.path, self.locations, others
+        )
 
     def at(self, *locations: str) -> SpecValidationError:
         """return a copy with `locations` prepended to the ``at ... on ...`` trailer"""
-        return type(self)(self.message, self.path, tuple(locations) + self.locations)
+        return type(self)(
+            self.message, self.path, tuple(locations) + self.locations, self.others
+        )
 
+    @property
+    def errors(self) -> tuple[SpecValidationError, ...]:
+        """this failure followed by `others`"""
+        return (self, *self.others)
+
+
+ValidationError = SpecValidationError
 
 _PATH_TOKEN = re.compile(r'\.([A-Za-z_]\w*)|\[(\d+)\]')
 
 
 def json_pointer_of_path(path: str) -> str:
-    """return the JSON pointer of the msgspec path tokens that start `path`.
+    """convert the path tokens that start `path` to a JSON pointer.
 
-    `path` is a joined `SpecValidationError.path` or one of its `locations`, such as
-    ``'.captures[0].gain'``; the tokens end at the first character that is neither a
-    ``.name`` nor an ``[index]``, so a description after the tokens is not read.
+    Args:
+        path: a joined `SpecValidationError.path` or one entry of
+            `SpecValidationError.locations`, e.g.,
+            ``'.captures[0].gain'``; the text after the leading run of ``.name``
+            and ``[index]`` tokens is not read
     """
     pointer = []
     position = 0
@@ -434,6 +505,78 @@ def pointers_of(error: SpecValidationError) -> tuple[str, list[str]]:
     )
 
 
+def _path_of_loc(loc: tuple[Any, ...], data: Any) -> tuple[str, ...]:
+    """return the path tokens of the pydantic error location `loc` in the input `data`.
+
+    A part of `loc` is kept when the part is a key, a field, or an index in `data`
+    at the position of the part. The last part of `loc` is also kept when the part
+    names a missing field.
+    """
+    # pydantic writes the name of a union member and the tag of a discriminated union
+    # as parts of `loc`
+    path: list[str] = []
+    node = data
+    for position, part in enumerate(loc):
+        if isinstance(node, Mapping) and part in node:
+            node = node[part]
+            path.append(f'.{part}' if isinstance(part, str) else f'[{part!r}]')
+        elif isinstance(node, pydantic.BaseModel) and part in type(node).model_fields:
+            node = getattr(node, part)
+            path.append(f'.{part}')
+        elif (
+            isinstance(node, (list, tuple))
+            and isinstance(part, int)
+            and part < len(node)
+        ):
+            node = node[part]
+            path.append(f'[{part}]')
+        elif (
+            position == len(loc) - 1
+            and isinstance(part, str)
+            and isinstance(node, (Mapping, pydantic.BaseModel))
+        ):
+            path.append(f'.{part}')
+    return tuple(path)
+
+
+def from_pydantic(ex: pydantic.ValidationError, data: Any) -> SpecValidationError:
+    """convert the failures in `ex` to a `SpecValidationError`.
+
+    A `SpecValidationError` raised by a validator keeps its message and locations.
+
+    Args:
+        ex: the failures of one validation of `data`
+        data: the input of the validation; a part of a failure location is kept in
+            the path when the part is a key, a field, or an index in `data`
+
+    Returns:
+        the first failure in `ex`, with the remaining failures in `others`
+    """
+    converted: list[SpecValidationError] = []
+    for error in ex.errors(include_url=False):
+        path = _path_of_loc(error['loc'], data)
+        original = error.get('ctx', {}).get('error')
+        if isinstance(original, SpecValidationError):
+            converted.extend(e.prepend(*path) for e in original.errors)
+            continue
+        kind = error['type']
+        if kind == 'missing' and path:
+            message = f'Object missing required field `{path[-1][1:]}`'
+            path = path[:-1]
+        elif kind == 'extra_forbidden' and path:
+            message = f'Object contains unknown field `{path[-1][1:]}`'
+            path = path[:-1]
+        elif original is not None:
+            message = str(original)
+        else:
+            message = error['msg']
+        converted.append(SpecValidationError(message, path))
+    first = converted[0]
+    return SpecValidationError(
+        first.message, first.path, first.locations, tuple(converted[1:])
+    )
+
+
 @contextlib.contextmanager
 def validation_path(*parts: str) -> Generator[None, None, None]:
     """prepend `parts` to the field path of a validation failure raised in the block.
@@ -442,89 +585,17 @@ def validation_path(*parts: str) -> Generator[None, None, None]:
         None, once, for the body of the ``with`` block
 
     Raises:
-        SpecValidationError: in place of a `SpecValidationError`, `ValueError`,
-            `TypeError`, or `ValidationError` raised in the block, with
-            `parts` joined ahead of the field path of the original exception
+        SpecValidationError: in place of a `SpecValidationError`, `ValueError`, or
+            `TypeError` raised in the block, with `parts` joined ahead of the field
+            path of the original exception
     """
 
     try:
         yield
     except SpecValidationError as ex:
         raise ex.prepend(*parts) from ex.__cause__
-    except (ValueError, TypeError, ValidationError) as ex:
+    except (ValueError, TypeError) as ex:
         raise SpecValidationError(str(ex), parts) from ex
-
-
-# %% struct composition
-def compose(base: type[_S], *mixins: type[msgspec.Struct]) -> type[_S]:
-    """return a frozen, keyword-only subclass of `base` with the fields of `mixins`.
-
-    A field that `base` and a mix-in both declare with equal type and default is
-    declared once. Only fields are copied from a mix-in.
-
-    Args:
-        base: the single base class of the returned class
-        mixins: struct types with the fields to add, in the order of the added fields
-
-    Returns:
-        a struct type named for `base` and `mixins`, in the module of `base`
-
-    Raises:
-        TypeError: when a mix-in declares a field of `base`, or of an earlier mix-in,
-            with a different type or default, or when the class body of a mix-in
-            defines `__post_init__` or a non-field attribute with a name that does
-            not start with ``__``
-    """
-    declared = {f.name: f for f in msgspec.structs.fields(base)}
-    fields: list[tuple[str, Any, Any]] = []
-    for mixin in mixins:
-        extras = {
-            name
-            for name in vars(mixin)
-            if not name.startswith('__') and name not in mixin.__struct_fields__
-        }
-        if '__post_init__' in vars(mixin):
-            extras.add('__post_init__')
-        if extras:
-            raise TypeError(
-                f'{mixin.__name__} defines {sorted(extras)!r}, which a composed '
-                'struct does not inherit'
-            )
-        for field in msgspec.structs.fields(mixin):
-            ref = declared.setdefault(field.name, field)
-            if ref is not field:
-                if (ref.type, ref.default, ref.default_factory) != (
-                    field.type,
-                    field.default,
-                    field.default_factory,
-                ):
-                    raise TypeError(
-                        f'{mixin.__name__}.{field.name} differs in type or default '
-                        f'from the field already declared for {base.__name__}'
-                    )
-                continue
-            kws: dict[str, Any] = {}
-            if field.default is not msgspec.NODEFAULT:
-                kws['default'] = field.default
-            if field.default_factory is not msgspec.NODEFAULT:
-                kws['default_factory'] = field.default_factory
-            if field.encode_name != field.name:
-                kws['name'] = field.encode_name
-            fields.append((field.name, field.type, msgspec.field(**kws)))
-
-    name = '_'.join(
-        ['', base.__name__.lstrip('_'), 'with']
-        + [mixin.__name__.lstrip('_') for mixin in mixins]
-    )
-    cls = msgspec.defstruct(
-        name,
-        fields,
-        bases=(base,),
-        module=base.__module__,
-        kw_only=True,
-        frozen=True,
-    )
-    return cast('type[_S]', cls)
 
 
 def narrow_analysis_group(group: _G, names: Iterable[str]) -> _G:
@@ -553,7 +624,8 @@ def narrow_analysis_group(group: _G, names: Iterable[str]) -> _G:
 def convert_spec_cached(spec_cls: type[_T], spec: Any) -> _T:
     """project `spec` onto the fields declared by `spec_cls`.
 
-    Results are cached in a process-global `lru_cache` of 4096 entries.
+    The return value is cached in a process-global `lru_cache` of 4096 entries,
+    keyed by `spec_cls` and `spec`.
     `clear_caches` empties the cache.
 
     Returns:
@@ -561,15 +633,14 @@ def convert_spec_cached(spec_cls: type[_T], spec: Any) -> _T:
         itself when ``type(spec)`` is `spec_cls`
 
     Raises:
-        ValidationError: when `spec` lacks a required field of `spec_cls` or
-            a field value does not convert to the annotated type
+        ValidationError: when `spec_cls` rejects the field values read from `spec`
     """
     return convert_spec(spec, type=spec_cls)
 
 
 @overload
 def lru_cache_on_converted(
-    spec_type: type[msgspec.Struct], /, *, maxsize: int | None = 128
+    spec_type: type, /, *, maxsize: int | None = 128
 ) -> Callable[
     [Callable[Concatenate[Any, _P], _R]], LRUWrapped[Concatenate[Any, _P], _R]
 ]:
@@ -578,8 +649,8 @@ def lru_cache_on_converted(
 
 @overload
 def lru_cache_on_converted(
-    capture_type: type[msgspec.Struct],
-    spec_type: type[msgspec.Struct],
+    capture_type: type,
+    spec_type: type,
     /,
     *,
     maxsize: int | None = 128,
@@ -591,7 +662,7 @@ def lru_cache_on_converted(
 
 
 def lru_cache_on_converted(
-    *spec_types: type[msgspec.Struct], maxsize: int | None = 128
+    *spec_types: type, maxsize: int | None = 128
 ) -> Callable[[Callable[..., _R]], LRUWrapped[..., _R]]:
     """cache the decorated function after conversion of the leading arguments.
 
@@ -645,7 +716,7 @@ def lru_cache_on_converted(
 
 
 @util.lru_cache()
-def get_capture_type_attrs(capture_cls: type[msgspec.Struct]) -> dict[str, Any]:
+def get_capture_type_attrs(capture_cls: type) -> dict[str, Any]:
     """return the `Meta` attrs (`standard_name`, `units`) of each field in `capture_cls`.
 
     A key set by several `Meta` wrappers of one field takes the value of the
@@ -656,13 +727,13 @@ def get_capture_type_attrs(capture_cls: type[msgspec.Struct]) -> dict[str, Any]:
     for name, hint in get_capture_field_types(capture_cls).items():
         field_attrs: dict[str, Any] = {}
         for meta in reversed(resolve_hint(hint).metas):
-            field_attrs.update(meta.extra or {})
+            field_attrs.update(meta_extra(meta))
         attrs[name] = field_attrs
     return attrs
 
 
 @util.lru_cache()
-def get_capture_field_types(capture_cls: type[msgspec.Struct]) -> dict[str, Any]:
+def get_capture_field_types(capture_cls: type) -> dict[str, Any]:
     """return the annotated type of each field in `capture_cls`, keyed by field name.
 
     The returned dict is cached and shared between calls. Callers must not mutate
@@ -671,56 +742,60 @@ def get_capture_field_types(capture_cls: type[msgspec.Struct]) -> dict[str, Any]
     return {field.name: field.type for field in spec_fields(capture_cls)}
 
 
-@util.lru_cache()
-def _enc_hook(obj) -> Any:
-    if isinstance(obj, frozendict):
-        return obj._dict
-    elif isinstance(obj, fractions.Fraction):
+def to_builtins(obj: Any, *, tuple_keys: bool = True) -> Any:
+    """return `obj` with each spec as a dict and each `frozendict` as a dict.
+
+    A `fractions.Fraction` is returned as a string. Any other object that is not an
+    int or a bool is returned as a float when the object has a `__float__` method.
+    A tuple stays a tuple.
+
+    Args:
+        tuple_keys: True keeps each tuple dict key; False selects the JSON array
+            string of the tuple as the key
+    """
+    if obj is None or isinstance(obj, (str, bool, int, float)):
+        return obj
+    if isinstance(obj, pydantic.BaseModel):
+        to_dict = getattr(obj, 'to_dict', None)
+        if to_dict is not None:
+            return to_dict(allow_tuple_keys=tuple_keys)
+        return to_builtins(obj.__dict__, tuple_keys=tuple_keys)
+    if isinstance(obj, (dict, frozendict)):
+        out = {}
+        for key, value in obj.items():
+            if not tuple_keys and isinstance(key, tuple):
+                key = json.dumps(list(key), separators=(',', ':'))
+            out[key] = to_builtins(value, tuple_keys=tuple_keys)
+        return out
+    if isinstance(obj, (tuple, list)):
+        return tuple(to_builtins(v, tuple_keys=tuple_keys) for v in obj)
+    if isinstance(obj, fractions.Fraction):
         return str(obj)
-    elif hasattr(obj, '__float__'):
+    if hasattr(obj, '__float__'):
         return float(obj)
-    else:
-        return obj
+    return obj
 
 
-@util.lru_cache()
-def _enc_hook_no_tuple_keys(obj: Any) -> Any:
-    """encode `obj` like `_enc_hook`, with tuple dict keys rendered as JSON arrays"""
-
-    out = _enc_hook(obj)
-    if isinstance(out, dict) and any(isinstance(k, tuple) for k in out):
-        out = {
-            msgspec.json.encode(list(k)).decode() if isinstance(k, tuple) else k: v
-            for k, v in out.items()
-        }
-    return out
+def _decimal_fraction(value: Any) -> Any:
+    if isinstance(value, float):
+        # a YAML/JSON float is the author's decimal (.001), not its binary expansion
+        return fractions.Fraction(value).limit_denominator(10**10)
+    return value
 
 
-def _dec_hook(type_, obj):
-    schema_cls = get_origin(type_) or type_
-
-    if issubclass(schema_cls, (int, float)) and hasattr(obj, '__float__'):
-        return float(obj)
-    elif issubclass(schema_cls, fractions.Fraction):
-        if isinstance(obj, float):
-            # a YAML/JSON float is the author's decimal (.001), not its binary expansion
-            return fractions.Fraction(obj).limit_denominator(10**10)
-        return fractions.Fraction(obj)
-    else:
-        return obj
+# ty reads the validator classes of pydantic 2.14 as `object` under the python 3.9
+# rules, so a type with a validator is declared to ty as the validated type
+if TYPE_CHECKING:
+    Fraction = fractions.Fraction
+else:
+    Fraction = Annotated[
+        fractions.Fraction, pydantic.BeforeValidator(_decimal_fraction)
+    ]
 
 
-def _schema_hook(cls):
-    if issubclass(cls, fractions.Fraction):
-        return {'type': ['string', 'number']}
-    elif issubclass(cls, frozendict):
-        return {'type': 'object'}
-    else:
-        raise TypeError(f'no schema handler available for type {cls!r}')
-
-
-def json_schema(cls: type[msgspec.Struct]) -> dict:
-    return msgspec.json.schema(cls, schema_hook=_schema_hook)
+def json_schema(cls: Any) -> dict:
+    """return the JSON schema of the spec class `cls`."""
+    return cls.model_json_schema()
 
 
 @overload
@@ -813,58 +888,48 @@ def unfreeze(
         return cast('_V', obj)
 
 
+@util.lru_cache()
+def _adapter(type_: Any) -> pydantic.TypeAdapter[Any]:
+    return pydantic.TypeAdapter(type_)
+
+
+def convert(obj: Any, type_: Any) -> Any:
+    """return `obj` converted to the type hint `type_`.
+
+    Raises:
+        SpecValidationError: when `obj` does not convert to `type_`
+    """
+    try:
+        return _adapter(type_).validate_python(obj)
+    except pydantic.ValidationError as ex:
+        raise from_pydantic(ex, obj) from None
+
+
 def convert_dict(obj: Any, type: type[_T]) -> _T:
-    return msgspec.convert(obj, type=type, strict=False, dec_hook=_dec_hook)
+    """return `obj` converted to `type`, a spec class or any other type hint."""
+    if isinstance(obj, Mapping) and getattr(type, 'model_fields', None) is not None:
+        return cast(Any, type)(**obj)
+    return convert(obj, type)
 
 
 def convert_spec(other: Any, type: type[_T]) -> _T:
-    return msgspec.convert(
-        other, type=type, strict=False, from_attributes=True, dec_hook=_dec_hook
-    )
+    """return `other` converted to an instance of `type`.
 
+    The return value is selected by 3 cases:
 
-def _inspect_container_depth(type_: msgspec.inspect.Type) -> int:
-    """return the greatest depth of nested container types in `type_`.
-
-    Returns:
-        the count of nested dict, list, and tuple levels in `type_`, 0 for a type
-        with no such level
+    - ``type(other)`` is `type`: `other`
+    - `other` is a mapping: `type` constructed from the items of `other`
+    - any other object: `type` constructed from the attributes of `other` with the
+      names of the fields of `type`
     """
-    from msgspec import inspect as mi
-
-    if not isinstance(type_, mi.Type):
-        type_ = mi.type_info(type_)
-
-    if isinstance(type_, mi.DictType):
-        return 1 + _inspect_container_depth(type_.value_type)
-    elif isinstance(type_, mi.TupleType):
-        return 1 + max(_inspect_container_depth(t) for t in type_.item_types)
-    elif isinstance(type_, (mi.ListType, mi.VarTupleType)):
-        return 1 + _inspect_container_depth(type_.item_type)
-    elif isinstance(type_, mi.Metadata):
-        return _inspect_container_depth(type_.type)
-    elif isinstance(type_, mi.UnionType):
-        return max(_inspect_container_depth(t) for t in type_.types)
-    else:
-        return 0
-
-
-@functools.cache
-def inspect_freeze_depths(spec_cls: type[msgspec.Struct]) -> dict[str, int]:
-    """return the container nesting depth of each container field of `spec_cls`.
-
-    Returns:
-        the depth of nested dict, list, and tuple types in the field
-        annotation, keyed by field name; a field with depth 0 has no key
-    """
-
-    fields = msgspec.structs.fields(spec_cls)
-    depths = {}
-    for field in fields:
-        n = _inspect_container_depth(field.type)
-        if n > 0:
-            depths[field.name] = n
-    return depths
+    if other.__class__ is type:
+        return other
+    if isinstance(other, Mapping):
+        return convert_dict(other, type)
+    fields = cast(Any, type).model_fields
+    return cast(Any, type)(**{
+        k: getattr(other, k) for k in fields if hasattr(other, k)
+    })
 
 
 # %% field type introspection
@@ -874,8 +939,8 @@ _COORD_DEFAULTS: dict[Any, Any] = {float: 0.0, bool: False, int: 0, str: '', dic
 def infer_coord_info(hint: Any) -> tuple[dict[str, Any], Any]:
     """return the `Meta` attrs and a default coordinate value for a field type hint.
 
-    The attrs are the ``extra`` dict of the outermost `Meta` wrapper of the hint,
-    or an empty dict for a hint without a `Meta` wrapper. The value is
+    The attrs are those of the outermost `Meta` wrapper with attrs, or an empty
+    dict for a hint without a `Meta` wrapper. The value is
     determined by the type under the `Meta`, ``Optional``, and `PerPort` wrappers,
     in 3 cases:
 
@@ -892,7 +957,7 @@ def infer_coord_info(hint: Any) -> tuple[dict[str, Any], Any]:
             one of the types listed above
     """
     resolved = resolve_hint(hint)
-    attrs = dict(resolved.metas[0].extra or {}) if resolved.metas else {}
+    attrs = next((a for a in map(meta_extra, resolved.metas) if a), {})
 
     if len(resolved.members) != 1:
         raise TypeError(

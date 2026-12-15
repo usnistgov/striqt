@@ -80,7 +80,7 @@ def test_cellular_analyses_fills_the_spacing_fields_of_the_settings(name):
     settings = getattr(EVERY_SETTING, name)
 
     assert {k: getattr(spec, k) for k in FILLED[name]} == FILLED[name]
-    kept = set(settings.__struct_fields__) - set(FILLED[name])
+    kept = set(sa.specs.helpers.field_names(settings)) - set(FILLED[name])
     assert {k: getattr(spec, k) for k in kept} == {
         k: getattr(settings, k) for k in kept
     }
@@ -100,10 +100,10 @@ def test_cellular_analyses_is_a_valid_group():
 @pytest.mark.parametrize('name', list(FILLED))
 def test_cellular_analyses_leaves_the_channel_parameters_to_the_context(name):
     analyses = cellular.cellular_analyses(EVERY_SETTING, 30e3)
-    channel = set(S.CellularContext.__struct_fields__) - set(
-        S.RadioContext.__struct_fields__
+    channel = set(sa.specs.helpers.field_names(S.CellularContext)) - set(
+        sa.specs.helpers.field_names(S.RadioContext)
     )
 
-    assert not channel & set(getattr(analyses, name).__struct_fields__)
+    assert not channel & set(sa.specs.helpers.field_names(getattr(analyses, name)))
     with pytest.raises(TypeError):
         cellular.cellular_analyses(EVERY_SETTING, 30e3, **dict.fromkeys(channel))

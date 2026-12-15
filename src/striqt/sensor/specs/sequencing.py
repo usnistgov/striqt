@@ -9,12 +9,9 @@ import math
 from collections.abc import Iterable, Iterator, Mapping
 from typing import TYPE_CHECKING, Any, Callable, Optional, Protocol, cast
 
-import msgspec
-
 import striqt.analysis as sa
 from striqt.analysis.specs.helpers import (
     SpecValidationError,
-    _dec_hook,
     frozendict,
 )
 
@@ -120,7 +117,7 @@ def loop_captures(
             does not declare, if the sweep has neither captures nor a sensor
             binding, if a loop point does not convert to the type of the capture
             field, or if an expanded capture does not convert to the capture class
-            (a `Meta` bound, a `Capture.__post_init__` rule, or a required field
+            (a `Meta` bound, a rule of a `Capture` validator, or a required field
             left unset)
     """
 
@@ -308,8 +305,6 @@ def _expand_capture_loops_with_origins(
 ) -> tuple[tuple[SC, ...], tuple[CaptureOrigin, ...]]:
     """expand `loops` over `captures` into captures paired with the origin of each.
 
-    The precedence rules and the other arguments are those of `loop_captures`.
-
     Args:
         cls: the capture class to instantiate; required when `captures` is empty
 
@@ -318,7 +313,7 @@ def _expand_capture_loops_with_origins(
         `loop_only_nyquist` filter
 
     Raises:
-        ValidationError: as `loop_captures`
+        ValidationError: if an expanded capture does not convert to `cls`
     """
     if len(captures) == 0 and len(loops) == 0:
         return (), ()
@@ -372,9 +367,7 @@ def _expand_capture_loops_with_origins(
         return (), ()
     else:
         try:
-            expanded = msgspec.convert(
-                result, tuple[cls, ...], strict=False, dec_hook=_dec_hook
-            )
+            expanded = sa.specs.helpers.convert(result, tuple[cls, ...])
         except sa.specs.ValidationError as ex:
             kept = tuple(
                 loop
@@ -446,8 +439,8 @@ def _build_loop_points_dict(
 
     for name, points in loop_points.items():
         try:
-            loop_points[name] = msgspec.convert(
-                points, list[field_types[name]], strict=False, dec_hook=_dec_hook
+            loop_points[name] = sa.specs.helpers.convert(
+                points, list[field_types[name]]
             )
         except sa.specs.ValidationError as ex:
             raise _loop_point_error(
@@ -468,7 +461,7 @@ def _locate_conversion_failure(
     """
     for index, value in enumerate(values):
         try:
-            msgspec.convert(value, element_type, strict=False, dec_hook=_dec_hook)
+            sa.specs.helpers.convert(value, element_type)
         except sa.specs.ValidationError as element_ex:
             return index, element_ex
 
@@ -531,7 +524,7 @@ def _expanded_capture_error(
 
 
 def _to_builtins(obj: Any) -> Any:
-    return msgspec.to_builtins(obj, enc_hook=sa.specs.helpers._enc_hook)
+    return sa.specs.helpers.to_builtins(obj)
 
 
 # %% describing captures
@@ -686,7 +679,7 @@ def describe_capture_origin(
     for loop in loops:
         if loop.field is None:
             # a Repeat is not expanded here, so only the first pass is validated
-            points[type(loop).__struct_config__.tag] = 0
+            points[loop.kind] = 0
         else:
             # the capture value is the coerced value
             points[loop.field] = _read_capture_field(capture, loop.field)

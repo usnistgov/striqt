@@ -1,9 +1,9 @@
 """schema for the specification of calibration and sweeps"""
 
-# the loop below rewrites the __module__ of each struct to this package, and msgspec
-# then resolves the string annotations of the structs in this namespace. The modules
-# that the annotations name must therefore stay bound here. 'pd' also stands in for
-# the python 3.15 lazy import of pandas
+# the loop below rewrites the __module__ of each spec class to this package, and
+# `typing.get_type_hints` then resolves the string annotations of the classes in
+# this namespace. The modules that the annotations name must therefore stay bound
+# here
 
 from __future__ import annotations as __
 

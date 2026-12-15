@@ -41,6 +41,7 @@ from sweep_strategies import (
     quick_binding,
 )
 
+import striqt.analysis as sa
 import striqt.sensor as ss
 from striqt.analysis.specs.helpers import frozendict
 from striqt.sensor.lib.actions import legacy
@@ -131,9 +132,7 @@ class TestSweepAdjustCaptures:
             ),
             (
                 {'defaults': ['snr', 1.0]},
-                # msgspec writes the path after the message, and SpecValidationError
-                # writes the path before the message
-                r'(?s)Expected `object`.*adjust_captures\[|adjust_captures\[.*Expected `object`',
+                r'\$\.adjust_captures.*defaults',
             ),
         ],
         ids=[
@@ -176,7 +175,7 @@ FIXED_LO_SHIFT = {'defaults': {'lo_shift': 'left'}}
 
 
 def test_unbound_sweep_rejects_adjust_captures() -> None:
-    with pytest.raises(TypeError, match='adjust_captures'):
+    with pytest.raises(ss.specs.ValidationError, match='adjust_captures'):
         ss.specs.Sweep(**make_sweep_kws(adjust_captures=FIXED_LO_SHIFT))
 
 
@@ -231,7 +230,7 @@ def test_an_explicit_sweep_action_binds_a_class_without_the_field(
     )
     sweep_cls = ctrl_cls.sensor.sweep_spec_cls
     assert not issubclass(sweep_cls, legacy.LegacySweep)
-    assert 'adjust_captures' not in sweep_cls.__struct_fields__
+    assert 'adjust_captures' not in sa.specs.helpers.field_names(sweep_cls)
 
 
 def deprecated_helper_calibration() -> type:

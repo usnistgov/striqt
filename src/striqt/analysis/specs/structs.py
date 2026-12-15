@@ -2,87 +2,113 @@
 
 from __future__ import annotations as __
 
-import fractions
 import typing
 from math import inf
-from typing import TYPE_CHECKING, Optional, Union
+from typing import Optional, Union
 
-import msgspec
+import pydantic
+from pydantic import Field, model_validator
 from typing_extensions import Self
 
 import striqt.waveform as sw
 
 from . import helpers, types
 
-_TS = typing.TypeVar('_TS', bound='SpecBase')
-
-# msgspec.structs.replace only calls __post_init__ from 0.21, and 0.21
-# dropped Python 3.9
-_REPLACE_RUNS_POST_INIT = tuple(int(s) for s in msgspec.__version__.split('.')[:2]) >= (
-    0,
-    21,
-)
+_NoneType = type(None)
 
 
-class SpecBase(
-    msgspec.Struct,
-    kw_only=True,
-    frozen=True,
-    forbid_unknown_fields=True,
-    cache_hash=True,
-):
-    """the base of every spec struct.
+class SpecBase(pydantic.BaseModel):
+    """the base of every spec class.
 
-    An instance is a frozen, keyword-only `msgspec.Struct` that rejects unknown
-    fields. Construction converts list and dict field values to tuple and
-    `frozendict`. An instance round-trips through `to_dict` and `from_dict`
-    unchanged.
+    An instance is a frozen, keyword-only `pydantic.BaseModel` that rejects unknown
+    fields. Construction validates the field values, converts list and dict field
+    values to tuple and `frozendict`, and raises `SpecValidationError` for a value
+    that does not validate. An instance round-trips through `to_dict` and
+    `from_dict` unchanged.
     """
 
-    def replace(self, **attrs) -> Self:
+    model_config = pydantic.ConfigDict(
+        frozen=True, extra='forbid', arbitrary_types_allowed=True
+    )
+
+    __tag_field__: typing.ClassVar[Optional[str]] = None
+
+    _hash: Optional[int] = pydantic.PrivateAttr(None)
+
+    def __init__(self, **data: typing.Any) -> None:
+        try:
+            super().__init__(**data)
+        except pydantic.ValidationError as ex:
+            raise helpers.from_pydantic(ex, data) from None
+
+    @classmethod
+    def __pydantic_init_subclass__(cls, **kwargs: typing.Any) -> None:
+        super().__pydantic_init_subclass__(**kwargs)
+        if not cls.__pydantic_complete__:
+            # a type variable bound written as a string is evaluated in
+            # `helpers.TYPES_NAMESPACE`
+            cls.model_rebuild(
+                raise_errors=False, _types_namespace=helpers.TYPES_NAMESPACE
+            )
+
+    def model_post_init(self, context: typing.Any, /) -> None:
+        values = self.__dict__
+        for name, value in values.items():
+            if isinstance(value, (tuple, dict, list, helpers.frozendict)):
+                # `freeze` converts a container at every nesting depth, because a
+                # value annotated `Any` can hold a container at any nesting depth
+                values[name] = helpers.freeze(value)
+
+    def __eq__(self, other: object) -> bool:
+        return other.__class__ is self.__class__ and self.__dict__ == other.__dict__
+
+    def __hash__(self) -> int:
+        # `__pydantic_private__` is read directly, because attribute access to
+        # `_hash` goes through `BaseModel.__getattr__` and takes about 1 us per call
+        private = self.__pydantic_private__
+        if private is None:
+            return hash((self.__class__, tuple(self.__dict__.values())))
+        cached = private['_hash']
+        if cached is None:
+            cached = hash((self.__class__, tuple(self.__dict__.values())))
+            private['_hash'] = cached
+        return cached
+
+    def replace(self, **attrs: typing.Any) -> Self:
         """return a copy of `self` with the field values in `attrs`.
 
         Args:
             **attrs: field values, keyed by field name
 
         Returns:
-            `self` when `attrs` is empty; otherwise a copy rebuilt through `validate`
+            `self` when `attrs` is empty; otherwise a validated copy
 
         Raises:
-            ValidationError: when a value does not satisfy the annotated type
+            SpecValidationError: when a value does not satisfy the annotated type
                 or constraints of the field
         """
         if len(attrs) == 0:
             return self
-        new = msgspec.structs.replace(self, **attrs)
-        if not _REPLACE_RUNS_POST_INIT:
-            new.__post_init__()
-        return new.validate()
+        return self.__class__(**{**self.__dict__, **attrs})
 
     def to_dict(self, unfreeze: bool = False, allow_tuple_keys: bool = True) -> dict:
         """return the field values of `self` as a dict of builtin values.
 
         Args:
-            unfreeze: True converts nested tuple and `frozendict` values to list and
-                dict
+            unfreeze: True converts nested tuple values to list
             allow_tuple_keys: False renders tuple dict keys as JSON array strings
 
         Returns:
             a dict keyed by field name; `fractions.Fraction` values are strings and
             `frozendict` values are dicts
         """
-        if allow_tuple_keys:
-            enc_hook = helpers._enc_hook
-        else:
-            enc_hook = helpers._enc_hook_no_tuple_keys
-
-        map = msgspec.to_builtins(self, enc_hook=enc_hook)
-
+        values = self.__dict__
+        tag = self.__tag_field__
+        if tag is not None and tag in values:
+            values = {tag: values[tag], **values}
+        map = helpers.to_builtins(values, tuple_keys=allow_tuple_keys)
         if unfreeze:
-            depths = helpers.inspect_freeze_depths(type(self))
-            for name, depth in depths.items():
-                map[name] = helpers.unfreeze(map[name], depth)
-
+            map = helpers.unfreeze(map)
         return map
 
     @classmethod
@@ -94,40 +120,26 @@ class SpecBase(
                 converts to the fraction of its decimal representation
 
         Raises:
-            ValidationError: when a required field is missing, a key is not a
+            SpecValidationError: when a required field is missing, a key is not a
                 field, or a value does not convert to the annotated type
         """
-        return helpers.convert_dict(d, type=cls)
+        return cls(**d)
 
     @classmethod
     def from_spec(cls, other: SpecBase) -> Self:
         return helpers.convert_spec(other, type=cls)
 
-    def validate(self) -> Self:
-        """return an equal instance rebuilt through `to_dict` and `from_dict`.
+    def validate(self) -> Self:  # ty: ignore[incompatible-method-override]
+        """return an equal instance built from the validated field values of `self`.
 
         Raises:
-            ValidationError: when a field value does not satisfy the annotated
+            SpecValidationError: when a field value does not satisfy the annotated
                 type or constraints
         """
-        return _validate(self)
-
-    def __post_init__(self):
-        for name in helpers.inspect_freeze_depths(type(self)):
-            v = getattr(self, name)
-            if isinstance(v, (tuple, dict, list, helpers.frozendict)):
-                # freeze converts every level, because a value annotated `Any` can
-                # hold containers below the depth from inspect_freeze_depths
-                frozen = helpers.freeze(v)
-                msgspec.structs.force_setattr(self, name, frozen)
+        return self.__class__(**self.__dict__)
 
 
-@sw.util.lru_cache(1024)
-def _validate(spec: _TS) -> _TS:
-    return spec.from_dict(spec.to_dict())
-
-
-class Capture(SpecBase, kw_only=True, frozen=True):
+class Capture(SpecBase):
     """bare minimum information about an IQ acquisition"""
 
     # acquisition
@@ -135,25 +147,25 @@ class Capture(SpecBase, kw_only=True, frozen=True):
     sample_rate: types.SampleRate = 15.36e6
     analysis_bandwidth: types.AnalysisBandwidth = inf
 
-    def __post_init__(self):
+    @model_validator(mode='after')
+    def _check_whole_sample_count(self) -> Self:
         from ..lib import util
-
-        super().__post_init__()
 
         if not util.isroundmod(self.duration * self.sample_rate, 1):
             raise ValueError(
                 f'duration {self.duration!r} is not an integer multiple of sample period'
             )
+        return self
 
 
-class RadioContext(SpecBase, kw_only=True, frozen=True):
+class RadioContext(SpecBase):
     """the radio settings of an acquisition, each None when not known."""
 
     center_frequency: Union[types.CenterFrequency, None] = None
     trigger_strobe: Union[types.TriggerStrobe, None] = None
 
 
-class CellularContext(RadioContext, kw_only=True, frozen=True):
+class CellularContext(RadioContext):
     """the radio settings and the cellular channel parameters of an acquisition."""
 
     ssb_frequency_offset: types.CellSSBFrequencyOffset = 0
@@ -164,7 +176,7 @@ class CellularContext(RadioContext, kw_only=True, frozen=True):
     special_symbols: types.CellularSpecialSymbols = None
 
 
-class AnalysisFilter(SpecBase, kw_only=True, frozen=True):
+class AnalysisFilter(SpecBase):
     """the overlap-add filter and resampler design applied to the IQ of a capture.
 
     `nfft` is the block size (in samples) of the filter and `nfft_out` the block size
@@ -178,21 +190,21 @@ class AnalysisFilter(SpecBase, kw_only=True, frozen=True):
     nfft_out: int | None = None
 
 
-class FilteredCapture(Capture, kw_only=True, frozen=True):
+class FilteredCapture(Capture):
     """a `Capture` with the overlap-add filter and resampler design of its IQ."""
 
     # filtering and resampling
-    analysis_filter: AnalysisFilter = msgspec.field(default_factory=AnalysisFilter)
+    analysis_filter: AnalysisFilter = Field(default_factory=AnalysisFilter)
 
 
-class Analysis(SpecBase, kw_only=True, frozen=True):
+class Analysis(SpecBase):
     """the base of every measurement spec.
 
     The fields of a subclass are the keyword arguments of one measurement.
     """
 
 
-class ErrorBound(SpecBase, kw_only=True, frozen=True):
+class ErrorBound(SpecBase):
     """an error bound on the elements of one output.
 
     `rms` bounds the error over all elements and `peak` the error at any one
@@ -203,7 +215,7 @@ class ErrorBound(SpecBase, kw_only=True, frozen=True):
     peak: float
 
 
-class Tolerance(SpecBase, kw_only=True, frozen=True):
+class Tolerance(SpecBase):
     """the roundoff error budget of one measurement output.
 
     The budget depends on the capture and the spec alone, not on the output
@@ -236,21 +248,26 @@ class Tolerance(SpecBase, kw_only=True, frozen=True):
     ] = None
 
 
-class AnalysisGroup(SpecBase, kw_only=True, frozen=True):
+class AnalysisGroup(SpecBase):
     """base class for a defining set of Analysis specs"""
+
+    def to_dict(self, unfreeze: bool = False, allow_tuple_keys: bool = True) -> dict:
+        """return the specs of the enabled measurements as dicts, keyed by field name."""
+        map = super().to_dict(unfreeze, allow_tuple_keys)
+        return {name: spec for name, spec in map.items() if spec is not None}
 
 
 # %% Spectral analysis
-class STFTBase(Analysis, kw_only=True, frozen=True, dict=True):
+class STFTBase(Analysis):
     """the spec of the frequency grid and the hop period of an STFT."""
 
     frequency_resolution: float
-    fractional_overlap: fractions.Fraction = 0  # ty: ignore[invalid-assignment]
-    window_fill: fractions.Fraction = 1  # ty: ignore[invalid-assignment]
+    fractional_overlap: types.Fraction = 0  # ty: ignore[invalid-assignment]
+    window_fill: types.Fraction = 1  # ty: ignore[invalid-assignment]
     integration_bandwidth: typing.Optional[float] = None
 
 
-class STFTSettings(SpecBase, kw_only=True, frozen=True):
+class STFTSettings(SpecBase):
     """the spec of the taper and the frequency span of an STFT."""
 
     window: types.WindowType
@@ -258,19 +275,7 @@ class STFTSettings(SpecBase, kw_only=True, frozen=True):
     lo_bandstop: Union[types.LOBandstop, None] = None
 
 
-# msgspec rejects 2 bases that both declare fields, so each `_*Fields` class is
-# composed at run time, and the class statement is read only by the type checker
-if TYPE_CHECKING:
-
-    class _FrequencyAnalysisFields(
-        STFTBase, STFTSettings, kw_only=True, frozen=True
-    ): ...
-
-else:
-    _FrequencyAnalysisFields = helpers.compose(STFTBase, STFTSettings)
-
-
-class FrequencyAnalysisSpecBase(_FrequencyAnalysisFields, kw_only=True, frozen=True):
+class FrequencyAnalysisSpecBase(STFTSettings, STFTBase):
     """the STFT settings shared by the spectrum measurements.
 
     The FFT size is the capture `sample_rate` divided by `frequency_resolution`,
@@ -283,23 +288,13 @@ class FrequencyAnalysisSpecBase(_FrequencyAnalysisFields, kw_only=True, frozen=T
     """
 
 
-class SpectrogramSettings(STFTSettings, kw_only=True, frozen=True):
+class SpectrogramSettings(STFTSettings):
     """the fields of `Spectrogram` other than those of `STFTBase`."""
 
     time_aperture: typing.Optional[float] = None
 
 
-if TYPE_CHECKING:
-
-    class _SpectrogramFields(
-        FrequencyAnalysisSpecBase, SpectrogramSettings, kw_only=True, frozen=True
-    ): ...
-
-else:
-    _SpectrogramFields = helpers.compose(FrequencyAnalysisSpecBase, SpectrogramSettings)
-
-
-class Spectrogram(_SpectrogramFields, kw_only=True, frozen=True):
+class Spectrogram(SpectrogramSettings, FrequencyAnalysisSpecBase):
     """the keyword block of `spectrogram`.
 
     The time step is the hop period set by `fractional_overlap` and
@@ -310,28 +305,13 @@ class Spectrogram(_SpectrogramFields, kw_only=True, frozen=True):
     """
 
 
-class PowerSpectralDensitySettings(STFTSettings, kw_only=True, frozen=True):
+class PowerSpectralDensitySettings(STFTSettings):
     """the fields of `PowerSpectralDensity` other than those of `STFTBase`."""
 
     time_statistic: tuple[Union[str, float], ...] = ('mean',)
 
 
-if TYPE_CHECKING:
-
-    class _PowerSpectralDensityFields(
-        FrequencyAnalysisSpecBase,
-        PowerSpectralDensitySettings,
-        kw_only=True,
-        frozen=True,
-    ): ...
-
-else:
-    _PowerSpectralDensityFields = helpers.compose(
-        FrequencyAnalysisSpecBase, PowerSpectralDensitySettings
-    )
-
-
-class PowerSpectralDensity(_PowerSpectralDensityFields, kw_only=True, frozen=True):
+class PowerSpectralDensity(PowerSpectralDensitySettings, FrequencyAnalysisSpecBase):
     """the keyword block of `power_spectral_density`.
 
     The STFT fields are those of `FrequencyAnalysisSpecBase`. `power_spectral_density`
@@ -341,11 +321,7 @@ class PowerSpectralDensity(_PowerSpectralDensityFields, kw_only=True, frozen=Tru
     """
 
 
-class SpectrogramHistogram(
-    Spectrogram,
-    kw_only=True,
-    frozen=True,
-):
+class SpectrogramHistogram(Spectrogram):
     """the keyword block of `spectrogram_histogram`.
 
     The STFT fields are those of `Spectrogram`, including `time_aperture`.
@@ -359,11 +335,7 @@ class SpectrogramHistogram(
     power_resolution: types.PowerBinStep
 
 
-class SpectrogramHistogramRatio(
-    SpectrogramHistogram,
-    kw_only=True,
-    frozen=True,
-):
+class SpectrogramHistogramRatio(SpectrogramHistogram):
     """the keyword block of `spectrogram_ratio_histogram`.
 
     The fields are those of `SpectrogramHistogram`, and `power_low`, `power_high`,
@@ -373,7 +345,7 @@ class SpectrogramHistogramRatio(
 
 
 # %% Cellular 5G NR synchronization
-class Cellular5GNRSSBSpectrogramSettings(Analysis, kw_only=True, frozen=True):
+class Cellular5GNRSSBSpectrogramSettings(Analysis):
     """the fields of `Cellular5GNRSSBSpectrogram` other than `subcarrier_spacing` and
     `sample_rate`.
     """
@@ -384,9 +356,7 @@ class Cellular5GNRSSBSpectrogramSettings(Analysis, kw_only=True, frozen=True):
     lo_bandstop: Union[types.LOBandstop, None] = None
 
 
-class Cellular5GNRSSBSpectrogram(
-    Cellular5GNRSSBSpectrogramSettings, kw_only=True, frozen=True
-):
+class Cellular5GNRSSBSpectrogram(Cellular5GNRSSBSpectrogramSettings):
     """the keyword block of `cellular_5g_ssb_spectrogram`.
 
     The spectrogram is evaluated for one burst set per `discovery_periodicity` (in
@@ -397,7 +367,7 @@ class Cellular5GNRSSBSpectrogram(
     sample_rate: float = 15.36e6 / 2
 
 
-class SSBCorrelationSettings(Analysis, kw_only=True, frozen=True):
+class SSBCorrelationSettings(Analysis):
     """the fields shared by the 5G NR PSS and SSS correlation and sync keyword blocks,
     other than `subcarrier_spacing`, `sample_rate`, and `max_lag_symbols`.
     """
@@ -412,9 +382,7 @@ def _check_whole_sample_delay(delay: float, sample_rate: float) -> None:
         raise helpers.ValidationError('delay * sample_rate must be an integer')
 
 
-class Cellular5GNRSSBCorrelatorSettings(
-    SSBCorrelationSettings, kw_only=True, frozen=True
-):
+class Cellular5GNRSSBCorrelatorSettings(SSBCorrelationSettings):
     """the fields of the PSS and SSS correlators other than `subcarrier_spacing`,
     `sample_rate`, and `max_lag_symbols`.
     """
@@ -422,21 +390,18 @@ class Cellular5GNRSSBCorrelatorSettings(
     max_block_count: typing.Optional[int] = 1
 
 
-class _Cellular5GNRSSBBlockCorrelator(
-    Cellular5GNRSSBCorrelatorSettings, kw_only=True, frozen=True
-):
+class _Cellular5GNRSSBBlockCorrelator(Cellular5GNRSSBCorrelatorSettings):
     subcarrier_spacing: types.CellularSubcarrierSpacing
     sample_rate: float = 15.36e6 / 2
     max_lag_symbols: Union[types.MaxLagSymbols, None] = None
 
-    def __post_init__(self) -> None:
-        super().__post_init__()
+    @model_validator(mode='after')
+    def _check_correlator_delay(self) -> Self:
         _check_whole_sample_delay(self.delay, self.sample_rate)
+        return self
 
 
-class Cellular5GNRPSSCorrelator(
-    _Cellular5GNRSSBBlockCorrelator, kw_only=True, frozen=True
-):
+class Cellular5GNRPSSCorrelator(_Cellular5GNRSSBBlockCorrelator):
     """the keyword block of `cellular_5g_pss_correlation`.
 
     ``delay * sample_rate`` must be a whole number. The output holds one block per
@@ -448,9 +413,7 @@ class Cellular5GNRPSSCorrelator(
     # unique spec type for each measurement
 
 
-class Cellular5GNRSSSCorrelator(
-    _Cellular5GNRSSBBlockCorrelator, kw_only=True, frozen=True
-):
+class Cellular5GNRSSSCorrelator(_Cellular5GNRSSBBlockCorrelator):
     """the keyword block of `cellular_5g_sss_correlation`.
 
     ``delay * sample_rate`` must be a whole number. The output holds one block per
@@ -459,7 +422,7 @@ class Cellular5GNRSSSCorrelator(
     """
 
 
-class Cellular5GNRSSBSyncSettings(SSBCorrelationSettings, kw_only=True, frozen=True):
+class Cellular5GNRSSBSyncSettings(SSBCorrelationSettings):
     """the fields of the PSS and SSS sync other than `subcarrier_spacing`, `sample_rate`,
     `max_lag_symbols`, and `window_fill`.
     """
@@ -468,18 +431,19 @@ class Cellular5GNRSSBSyncSettings(SSBCorrelationSettings, kw_only=True, frozen=T
     max_beams: Union[types.MaxBeams, None] = None
 
 
-class _Cellular5GNRSSBSync(Cellular5GNRSSBSyncSettings, frozen=True, kw_only=True):
+class _Cellular5GNRSSBSync(Cellular5GNRSSBSyncSettings):
     subcarrier_spacing: types.CellularSubcarrierSpacing
     sample_rate: float = 15.36e6 / 2
     max_lag_symbols: Union[types.MaxLagSymbols, None] = None
     window_fill: types.WindowFill = 1
 
-    def __post_init__(self) -> None:
-        super().__post_init__()
+    @model_validator(mode='after')
+    def _check_sync_delay(self) -> Self:
         _check_whole_sample_delay(self.delay, self.sample_rate)
+        return self
 
 
-class Cellular5GNPSSSync(_Cellular5GNRSSBSync, kw_only=True, frozen=True):
+class Cellular5GNPSSSync(_Cellular5GNRSSBSync):
     """the keyword block of the `cellular_5g_pss_sync` measurement and signal trigger.
 
     The correlator fields are those of `Cellular5GNRPSSCorrelator` without
@@ -493,7 +457,7 @@ class Cellular5GNPSSSync(_Cellular5GNRSSBSync, kw_only=True, frozen=True):
     # same as SSS, but the registry requires unique spec types
 
 
-class Cellular5GNSSSSync(_Cellular5GNRSSBSync, kw_only=True, frozen=True):
+class Cellular5GNSSSSync(_Cellular5GNRSSBSync):
     """the keyword block of the `cellular_5g_sss_sync` measurement and signal trigger.
 
     The correlator fields are those of `Cellular5GNRSSSCorrelator` without
@@ -525,7 +489,7 @@ def _validate_range(
         )
 
 
-class CellularCyclicAutocorrelatorSettings(Analysis, kw_only=True, frozen=True):
+class CellularCyclicAutocorrelatorSettings(Analysis):
     """the fields of `CellularCyclicAutocorrelator` other than `subcarrier_spacings` and
     `generation`.
     """
@@ -534,21 +498,20 @@ class CellularCyclicAutocorrelatorSettings(Analysis, kw_only=True, frozen=True):
     symbol_range: Union[int, tuple[int, Union[int, None]]] = (0, None)
 
 
-class CellularCyclicAutocorrelator(
-    CellularCyclicAutocorrelatorSettings, kw_only=True, frozen=True
-):
+class CellularCyclicAutocorrelator(CellularCyclicAutocorrelatorSettings):
     """the keyword block of `cellular_cyclic_autocorrelation`."""
 
     subcarrier_spacings: types.CellularSubcarrierSpacingTuple = (15e3, 30e3, 60e3)
     generation: typing.Literal['4G', '5G'] = '5G'
 
-    def __post_init__(self) -> None:
-        super().__post_init__()
+    @model_validator(mode='after')
+    def _check_ranges(self) -> Self:
         _validate_range('frame_range', self.frame_range)
         _validate_range('symbol_range', self.symbol_range)
+        return self
 
 
-class CellularResourcePowerHistogramSettings(Analysis, kw_only=True, frozen=True):
+class CellularResourcePowerHistogramSettings(Analysis):
     """the fields of `CellularResourcePowerHistogram` other than `subcarrier_spacing`."""
 
     window: types.WindowType
@@ -561,30 +524,26 @@ class CellularResourcePowerHistogramSettings(Analysis, kw_only=True, frozen=True
     lo_bandstop: Union[types.LOBandstop, None] = None
 
 
-class CellularResourcePowerHistogram(
-    CellularResourcePowerHistogramSettings, kw_only=True, frozen=True, dict=True
-):
+class CellularResourcePowerHistogram(CellularResourcePowerHistogramSettings):
     """the keyword block of `cellular_resource_power_histogram`."""
 
     subcarrier_spacing: types.CellularSubcarrierSpacing
 
 
 # %% Channel power
-class ChannelPowerTimeSeriesSettings(Analysis, kw_only=True, frozen=True):
+class ChannelPowerTimeSeriesSettings(Analysis):
     """the fields of `ChannelPowerTimeSeries` other than `detector_period`."""
 
     power_detectors: types.PowerDetectors = ('rms', 'peak')
 
 
-class ChannelPowerTimeSeries(ChannelPowerTimeSeriesSettings, kw_only=True, frozen=True):
+class ChannelPowerTimeSeries(ChannelPowerTimeSeriesSettings):
     """the keyword block of `channel_power_time_series`"""
 
     detector_period: types.DetectorPeriod
 
 
-class ChannelPowerHistogramSettings(
-    ChannelPowerTimeSeriesSettings, kw_only=True, frozen=True
-):
+class ChannelPowerHistogramSettings(ChannelPowerTimeSeriesSettings):
     """the fields of `ChannelPowerHistogram` other than `detector_period`."""
 
     power_low: types.PowerBinMin
@@ -592,7 +551,7 @@ class ChannelPowerHistogramSettings(
     power_resolution: types.PowerBinStep
 
 
-class ChannelPowerHistogram(ChannelPowerHistogramSettings, kw_only=True, frozen=True):
+class ChannelPowerHistogram(ChannelPowerHistogramSettings):
     """the keyword block of `channel_power_histogram`.
 
     `detector_period` and `power_detectors` are those of `channel_power_time_series`,
@@ -604,7 +563,7 @@ class ChannelPowerHistogram(ChannelPowerHistogramSettings, kw_only=True, frozen=
     detector_period: types.DetectorPeriod
 
 
-class CyclicChannelPowerSettings(Analysis, kw_only=True, frozen=True):
+class CyclicChannelPowerSettings(Analysis):
     """the fields of `CyclicChannelPower` other than `detector_period` and
     `cyclic_period`.
     """
@@ -613,7 +572,7 @@ class CyclicChannelPowerSettings(Analysis, kw_only=True, frozen=True):
     cyclic_statistics: types.CyclicStatistics = ('min', 'mean', 'max')
 
 
-class CyclicChannelPower(CyclicChannelPowerSettings, kw_only=True, frozen=True):
+class CyclicChannelPower(CyclicChannelPowerSettings):
     """the keyword block of `cyclic_channel_power`.
 
     `detector_period` must be a whole number of samples at the capture `sample_rate`,
@@ -629,11 +588,7 @@ class CyclicChannelPower(CyclicChannelPowerSettings, kw_only=True, frozen=True):
 
 
 # %% Waveforms
-class IQWaveform(
-    Analysis,
-    kw_only=True,
-    frozen=True,
-):
+class IQWaveform(Analysis):
     """the keyword block of `iq_waveform`.
 
     The returned samples run from `start_time_sec` to `stop_time_sec`, in s from the
@@ -647,7 +602,7 @@ class IQWaveform(
     resolution_margin: types.ResolutionMargin = 20
 
 
-class BuiltinAnalyses(AnalysisGroup, kw_only=True, frozen=True, omit_defaults=True):
+class BuiltinAnalyses(AnalysisGroup):
     """the ``analysis:`` block of a sweep: one optional field per registered measurement.
 
     Each field is set to the spec of the measurement with the name of the field, or
@@ -672,7 +627,7 @@ class BuiltinAnalyses(AnalysisGroup, kw_only=True, frozen=True, omit_defaults=Tr
     iq_waveform: Optional[IQWaveform] = None
 
 
-class BuiltinTriggers(AnalysisGroup, kw_only=True, frozen=True, omit_defaults=True):
+class BuiltinTriggers(AnalysisGroup):
     """the struct form of the ``signal_trigger:`` field of a source.
 
     The struct has one optional field per trigger, but exactly one field is set.
@@ -685,23 +640,19 @@ class BuiltinTriggers(AnalysisGroup, kw_only=True, frozen=True, omit_defaults=Tr
 
 
 # %% Cellular sweeps
-class CellularChannelPowerTimeSeriesSettings(
-    ChannelPowerTimeSeriesSettings, kw_only=True, frozen=True
-):
+class CellularChannelPowerTimeSeriesSettings(ChannelPowerTimeSeriesSettings):
     """the `ChannelPowerTimeSeries` settings of a `Cellular5GNRAnalysis`."""
 
     detector_period: Optional[types.DetectorPeriod] = None
 
 
-class CellularChannelPowerHistogramSettings(
-    ChannelPowerHistogramSettings, kw_only=True, frozen=True
-):
+class CellularChannelPowerHistogramSettings(ChannelPowerHistogramSettings):
     """the `ChannelPowerHistogram` settings of a `Cellular5GNRAnalysis`."""
 
     detector_period: Optional[types.DetectorPeriod] = None
 
 
-class Cellular5GNRAnalysis(SpecBase, frozen=True, kw_only=True):
+class Cellular5GNRAnalysis(SpecBase):
     """the settings of each measurement in a sweep over 5G NR channels.
 
     The measurement with the name of a field is disabled when the value of the field

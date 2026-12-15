@@ -44,7 +44,7 @@ def test_split_soapy_capture_fields():
     ]
 
 
-class _LabeledCapture(ss.specs.SoapyCapture, frozen=True, kw_only=True):
+class _LabeledCapture(ss.specs.SoapyCapture):
     label: Union[str, tuple[str, ...], None] = None
 
 
@@ -100,9 +100,7 @@ class _UnboundSweep(
         ss.specs.NoPeripherals,
         ss.specs.SingleToneCapture,
         ss.specs.BuiltinAnalyses,
-    ],
-    frozen=True,
-    kw_only=True,
+    ]
 ):
     pass
 

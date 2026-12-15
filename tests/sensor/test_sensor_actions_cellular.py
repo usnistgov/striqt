@@ -120,7 +120,7 @@ MEASUREMENTS = {
 
 def enabled(analysis: ss.specs.BundledAnalysis) -> dict:
     """return the enabled measurement specs of `analysis` keyed by field name"""
-    specs = {k: getattr(analysis, k) for k in analysis.__struct_fields__}
+    specs = {k: getattr(analysis, k) for k in sa.specs.helpers.field_names(analysis)}
     return {k: v for k, v in specs.items() if v is not None}
 
 
@@ -160,7 +160,7 @@ def test_each_block_enables_its_measurement_with_the_spacing_filled(field):
     measurement = analysis[name]
     assert {k: getattr(measurement, k) for k in filled} == filled
     block = BLOCKS[field]
-    free = [k for k in block.__struct_fields__ if k not in filled]
+    free = [k for k in sa.specs.helpers.field_names(block) if k not in filled]
     assert [getattr(measurement, k) for k in free] == [getattr(block, k) for k in free]
 
 
@@ -253,11 +253,12 @@ def _optional_inner(field: msgspec.structs.FieldInfo) -> type[msgspec.Struct]:
 
 
 MEASUREMENT_TYPES = {
-    f.name: _optional_inner(f) for f in msgspec.structs.fields(sa.specs.BuiltinAnalyses)
+    f.name: _optional_inner(f)
+    for f in sa.specs.helpers.spec_fields(sa.specs.BuiltinAnalyses)
 }
 SETTINGS_TYPES = {
     f.name: _optional_inner(f)
-    for f in msgspec.structs.fields(sa.specs.Cellular5GNRAnalysis)
+    for f in sa.specs.helpers.spec_fields(sa.specs.Cellular5GNRAnalysis)
 }
 # the settings fields that are Optional where the measurement field is required
 WIDENED = {
@@ -268,8 +269,10 @@ WIDENED = {
 
 @pytest.mark.parametrize('name', list(SETTINGS_TYPES))
 def test_cellular_settings_fields_are_those_of_the_measurement(name):
-    spec_fields = {f.name: f for f in msgspec.structs.fields(MEASUREMENT_TYPES[name])}
-    settings = {f.name: f for f in msgspec.structs.fields(SETTINGS_TYPES[name])}
+    spec_fields = {
+        f.name: f for f in sa.specs.helpers.spec_fields(MEASUREMENT_TYPES[name])
+    }
+    settings = {f.name: f for f in sa.specs.helpers.spec_fields(SETTINGS_TYPES[name])}
 
     assert set(settings) <= set(spec_fields)
     for key, field in settings.items():
@@ -310,7 +313,9 @@ def test_build_sweep_copies_the_document_fields():
         loops=(GAIN_LOOP,),
     )
     doc, sweep = runner.spec, runner.sweep
-    copied = set(type(doc).__struct_fields__) & set(type(sweep).__struct_fields__)
+    copied = set(sa.specs.helpers.field_names(type(doc))) & set(
+        sa.specs.helpers.field_names(type(sweep))
+    )
     copied -= {'analysis'}
     assert {
         'description',

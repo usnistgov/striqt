@@ -1,20 +1,20 @@
-"""the schema of an action spec class for the page editor: each field with its owning
-class, kind, choices, per-port flag, default, units, constraints, and nesting.
+"""the schema of the fields, defaults, and nesting of an action spec class.
 
-Field hints are read from `helpers.spec_fields`, which holds the resolved
-`Annotated` hints with the `PER_PORT` marker and the `Meta` extras (`standard_name`,
-`units`).
+Each field hint is read from `helpers.spec_fields` with the `Annotated` wrappers of
+the hint.
 """
 
 from __future__ import annotations as __
 
 import dataclasses
 import fractions
+import json
 import math
 import typing
 from typing import Any, Literal, Optional, Union, get_args, get_origin
 
-import msgspec
+import pydantic
+from pydantic.fields import FieldInfo
 
 import striqt.analysis as sa
 from striqt.analysis.specs import helpers
@@ -159,7 +159,7 @@ def _is_class(hint: Any) -> bool:
 
 
 def _is_struct(hint: Any) -> bool:
-    return _is_class(hint) and issubclass(hint, msgspec.Struct)
+    return _is_class(hint) and issubclass(hint, pydantic.BaseModel)
 
 
 def _literal_choices(members: tuple[Any, ...]) -> Optional[tuple[Any, ...]]:
@@ -175,16 +175,16 @@ def _literal_choices(members: tuple[Any, ...]) -> Optional[tuple[Any, ...]]:
 
 def _tagged_union(
     members: tuple[Any, ...],
-) -> Optional[tuple[str, tuple[type[msgspec.Struct], ...]]]:
+) -> Optional[tuple[str, tuple[type[pydantic.BaseModel], ...]]]:
     """return the tag field and the structs of a tagged union, else None."""
     if len(members) < 2 or not all(_is_struct(m) for m in members):
         return None
-    tag_fields = {m.__struct_config__.tag_field for m in members}
-    tags = [m.__struct_config__.tag for m in members]
-    if len(tag_fields) != 1 or None in tag_fields or None in tags:
+    tags = [helpers.tag_of(m) for m in members]
+    tag_fields = {None if tag is None else tag[0] for tag in tags}
+    if len(tag_fields) != 1 or None in tag_fields:
         return None
-    structs_ = typing.cast('tuple[type[msgspec.Struct], ...]', tuple(members))
-    return tag_fields.pop(), structs_
+    structs_ = typing.cast('tuple[type[pydantic.BaseModel], ...]', tuple(members))
+    return typing.cast(str, tag_fields.pop()), structs_
 
 
 def _element(hint: Any, owner: type) -> FieldSchema:
@@ -255,18 +255,22 @@ def _shape(members: tuple[Any, ...], owner: type) -> _Shape:
     return _Shape('opaque')
 
 
-def _first(metas: tuple[msgspec.Meta, ...], attr: str) -> Any:
+def _first(metas: tuple[FieldInfo, ...], attr: str) -> Any:
     for meta in metas:
-        value = getattr(meta, attr, None)
+        if attr == 'description':
+            value = meta.description
+        else:
+            value = helpers.meta_constraints(meta).get(attr)
         if value is not None:
             return value
     return None
 
 
-def _first_extra(metas: tuple[msgspec.Meta, ...], key: str) -> Optional[str]:
+def _first_extra(metas: tuple[FieldInfo, ...], key: str) -> Optional[str]:
     for meta in metas:
-        if meta.extra and meta.extra.get(key) is not None:
-            return meta.extra[key]
+        value = helpers.meta_extra(meta).get(key)
+        if value is not None:
+            return value
     return None
 
 
@@ -277,7 +281,7 @@ def _jsonable(value: Any) -> Any:
     if isinstance(value, dict):
         return {k: _jsonable(v) for k, v in value.items()}
     if isinstance(value, float) and not math.isfinite(value):
-        # msgspec.json writes inf and nan as null
+        # JSON has no literal for inf or nan
         return str(value)
     return value
 
@@ -285,7 +289,7 @@ def _jsonable(value: Any) -> Any:
 def _json_default(value: Any) -> Any:
     if value is None or value is helpers.NODEFAULT:
         return None
-    builtins = msgspec.to_builtins(value, enc_hook=helpers._enc_hook_no_tuple_keys)
+    builtins = helpers.to_builtins(value, tuple_keys=False)
     return _jsonable(builtins)
 
 
@@ -315,7 +319,7 @@ def _field_schema(
         hint: the field annotation from `helpers.spec_fields`, with its
             `Annotated` wrappers
         owner: the class that first declares the field
-        default: the default value, or None
+        default: the default value of the field; not read when `required` is True
         required: True when the field has no default
 
     Returns:
@@ -354,14 +358,15 @@ def _field_schema(
     )
 
 
-def struct_schema(cls: type[msgspec.Struct]) -> StructSchema:
+def struct_schema(cls: type[pydantic.BaseModel]) -> StructSchema:
     """return the editor schema of the fields of the struct class `cls`.
 
     Returns:
-        a `StructSchema` with one `FieldSchema` per field of `cls`,
-        each with the owner from `field_owners`
+        a `StructSchema` with one `FieldSchema` per field of `cls` other than the
+        tag field, each with the owner from `field_owners`
     """
     owners = field_owners(cls)
+    tag = helpers.tag_of(cls)
     fields = tuple(
         _field_schema(
             info.name,
@@ -371,11 +376,11 @@ def struct_schema(cls: type[msgspec.Struct]) -> StructSchema:
             required=info.required,
         )
         for info in helpers.spec_fields(cls)
+        if tag is None or info.name != tag[0]
     )
-    tag = cls.__struct_config__.tag
     return StructSchema(
         cls=qualname(cls),
-        tag_value=None if tag is None else str(tag),
+        tag_value=None if tag is None else tag[1],
         fields=fields,
     )
 
@@ -387,10 +392,10 @@ def _is_optional_struct_dict(struct: StructSchema) -> bool:
     )
 
 
-def _struct_of(hint: Any) -> Optional[type[msgspec.Struct]]:
+def _struct_of(hint: Any) -> Optional[type[pydantic.BaseModel]]:
     members = resolve_hint(hint, bounds=_TYPEVAR_BOUNDS).members
     if len(members) == 1 and _is_struct(members[0]):
-        return typing.cast('type[msgspec.Struct]', members[0])
+        return typing.cast('type[pydantic.BaseModel]', members[0])
     return None
 
 
@@ -451,11 +456,14 @@ def spec_schema(spec_cls: type[structs.ActionSpec]) -> SpecSchema:
         and `sensor_binding` from the tag of `spec_cls`
     """
     owners = field_owners(spec_cls)
+    tag = helpers.tag_of(spec_cls)
     sections = []
     for info in helpers.spec_fields(spec_cls):
+        if tag is not None and info.name == tag[0]:
+            continue
         default = _raw_default(info)
         hint = info.type
-        if isinstance(hint, typing.TypeVar) and isinstance(default, msgspec.Struct):
+        if isinstance(hint, typing.TypeVar) and isinstance(default, pydantic.BaseModel):
             hint = type(default)
         field = _field_schema(
             info.name,
@@ -465,10 +473,9 @@ def spec_schema(spec_cls: type[structs.ActionSpec]) -> SpecSchema:
             required=info.required,
         )
         sections.append(_section(spec_cls, info.name, hint, field))
-    tag = spec_cls.__struct_config__.tag
     return SpecSchema(
         action_cls=qualname(spec_cls),
-        sensor_binding=None if tag is None else str(tag),
+        sensor_binding=None if tag is None else tag[1],
         sections=tuple(sections),
     )
 
@@ -478,7 +485,6 @@ def schema_json(spec_cls: type[structs.ActionSpec]) -> dict[str, Any]:
 
     Returns:
         the `dataclasses.asdict` form of the schema after a round trip through
-        `msgspec.json`, so tuples are lists and every leaf is a JSON value
+        JSON text, so tuples are lists and every leaf is a JSON value
     """
-    encoded = msgspec.json.encode(dataclasses.asdict(spec_schema(spec_cls)))
-    return msgspec.json.decode(encoded)
+    return json.loads(json.dumps(dataclasses.asdict(spec_schema(spec_cls))))

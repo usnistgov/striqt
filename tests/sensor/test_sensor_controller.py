@@ -12,7 +12,6 @@ import weakref
 from queue import Full
 from threading import Event
 
-import msgspec
 import numpy as np
 import pytest
 from conftest import FAKE_SOAPY_SPEC
@@ -956,13 +955,7 @@ class TestControllerAcquire:
     ):
         fake_soapy.model.tones[1] = (1.505e9, -60.0)
         source_cls = ss.specs.tweak_soapy(share_stream_across_ports=False)(
-            msgspec.defstruct(
-                'UnsharedSource',
-                [],
-                bases=(fake_soapy_ext.FakeSoapySourceSpec,),
-                kw_only=True,
-                frozen=True,
-            )
+            type('UnsharedSource', (fake_soapy_ext.FakeSoapySourceSpec,), {})
         )
         ctrl_cls = ss.lib.bindings.get_controller('fake_soapy')
         with ctrl_cls.from_source_spec(source_cls(), rx_ports=(0, 1)) as ctrl:

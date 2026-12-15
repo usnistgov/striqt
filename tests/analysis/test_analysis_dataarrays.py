@@ -283,7 +283,7 @@ def test_measurement_attrs_layers_and_resolves_the_form():
         info, spec, {'units': sa.units.AMPLITUDE, 'extra': 1}, 'FS'
     )
     assert attrs['units'] == '√FS'
-    assert attrs['detector_period'] == 1e-3
+    assert attrs['detector_period'] == '1/1000'
     assert attrs['extra'] == 1
     assert attrs['standard_name'] == info.attrs['standard_name']
     assert info.attrs['units'] == sa.units.DB_POWER, 'the registration is untouched'

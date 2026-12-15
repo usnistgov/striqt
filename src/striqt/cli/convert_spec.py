@@ -40,9 +40,6 @@ def run(path: str, yaml: bool) -> 'Path':
     """
     from pathlib import Path
 
-    import msgspec
-
-    import striqt.analysis as sa
     import striqt.sensor as ss
 
     try:
@@ -54,13 +51,14 @@ def run(path: str, yaml: bool) -> 'Path':
         out_path = Path(path).with_suffix('.yaml')
         if out_path == Path(path):
             out_path = out_path.with_stem(out_path.stem + '-flat')
-        s = msgspec.yaml.encode(spec, enc_hook=sa.specs.helpers._enc_hook)
-        with open(out_path, 'wb') as stream:
-            stream.write(s)
+        import yaml as pyyaml
+
+        tree = spec.to_dict(unfreeze=True)
+        with open(out_path, 'w') as stream:
+            pyyaml.safe_dump(tree, stream, sort_keys=False, allow_unicode=True)
     else:
         out_path = Path(path).with_suffix('.json')
-        s = msgspec.json.encode(spec, enc_hook=sa.specs.helpers._enc_hook_no_tuple_keys)
-        d = json.loads(s)
+        d = spec.to_dict(unfreeze=True, allow_tuple_keys=False)
         with open(out_path, 'w') as stream:
             stream.write(_custom_indent(d))
 

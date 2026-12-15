@@ -85,7 +85,9 @@ def test_mock_source_swaps_the_source_but_keeps_the_captures(write_yaml):
 def test_sink_including_a_source_fragment_is_rejected(write_yaml):
     write_yaml('frag.yaml', 'master_clock_rate: 125e6\n')
     spec = write_yaml('spec.yaml', INLINE_SITE_SPEC + 'sink: !include frag.yaml\n')
-    with pytest.raises(sa.specs.ValidationError, match=r'master_clock_rate.*\$\.sink'):
+    with pytest.raises(
+        sa.specs.ValidationError, match=r'\$\.sink: .*master_clock_rate'
+    ):
         ss.read_yaml_spec(spec)
 
 
@@ -268,7 +270,7 @@ def test_cellular_capture_with_an_unknown_ssb_case_is_rejected_on_decode(tmp_pat
     captures = [dict(c) for c in tree['captures']]
     captures[1]['ssb_case'] = 'd'
     path = _write_cellular_variant(tmp_path, captures=captures)
-    with pytest.raises(sa.specs.ValidationError, match=r"'d'.*captures\[1\]\.ssb_case"):
+    with pytest.raises(sa.specs.ValidationError, match=r'\$\.captures\[1\]\.ssb_case'):
         ss.read_yaml_spec(path)
 
 
