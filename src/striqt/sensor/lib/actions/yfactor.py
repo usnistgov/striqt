@@ -418,7 +418,7 @@ class ManualYFactorRunner(Generic[SS, SP, SC, SA, PS, PC]):
 
         Raises:
             TypeError: if the class of `spec` is not bound to a sensor
-            msgspec.ValidationError: if `build_calibration_sweep` rejects `spec`
+            ValidationError: if `build_calibration_sweep` rejects `spec`
         """
         return build_calibration_sweep(self.spec)
 

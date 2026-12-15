@@ -281,7 +281,10 @@ class TestReadRetries:
             assert iq.x.shape[0] == 2
             assert iq.x.all()
             # the retried acquisition restarted the holdoff from its own activation
-            assert iq.info.start_time.value > device.streams[0].activate_time_ns
+            assert (
+                int(iq.info.start_time.astype('int64'))
+                > device.streams[0].activate_time_ns
+            )
 
         starts = [r for r in caplog.records if hasattr(r, 'strobe_residual_ns')]
         assert [r.retry_count for r in starts] == [0, 1]
@@ -303,7 +306,9 @@ class TestReadRetries:
             activated = device.streams[0].activate_time_ns
 
         assert len(device.calls_named('activateStream')) == 1
-        assert iq.info.start_time.value >= activated + round(lost * 1e9 / fs)
+        assert int(iq.info.start_time.astype('int64')) >= activated + round(
+            lost * 1e9 / fs
+        )
 
     @pytest.mark.parametrize('receive_retries', [0, 1])
     def test_unstamped_samples_after_an_overflow_retrigger(
@@ -331,7 +336,7 @@ class TestReadRetries:
             activated = device.streams[0].activate_time_ns
 
         assert len(device.calls_named('activateStream')) == 2
-        assert iq.info.start_time.value >= activated
+        assert int(iq.info.start_time.astype('int64')) >= activated
 
     def test_persistent_timeout_exhausts_the_retries(self, fake_soapy, fake_controller):
         with fake_controller(receive_retries=1) as ctrl:
@@ -535,7 +540,7 @@ def record_ns(ctrl, capture) -> int:
 
 
 def start_deltas_ns(segments) -> list[int]:
-    starts = [m.info.start_time.value for m in segments]
+    starts = [int(m.info.start_time.astype('int64')) for m in segments]
     return [b - a for a, b in zip(starts, starts[1:])]
 
 
@@ -600,7 +605,9 @@ class TestBurst:
         # the holdoff is rounded to whole source samples, so the record start is on
         # the strobe grid to within one sample period
         sample_ns = 1e9 / ctrl.get_resampler()['fs_sdr']
-        residual = segments[0].info.start_time.value % round(strobe * 1e9)
+        residual = int(segments[0].info.start_time.astype('int64')) % round(
+            strobe * 1e9
+        )
         assert min(residual, round(strobe * 1e9) - residual) < sample_ns
 
         starts = [r for r in caplog.records if hasattr(r, 'strobe_residual_ns')]
@@ -699,11 +706,11 @@ class TestBurst:
         deltas = start_deltas_ns(segments)
         if on_gap == 'skip':
             assert finalized == [0, 1, 2]
-            assert segments[1].info.start_time.value >= retrigger_ns
+            assert int(segments[1].info.start_time.astype('int64')) >= retrigger_ns
             assert deltas[1] == period
         else:
             assert finalized == [0, 0, 1, 2]
-            assert segments[0].info.start_time.value >= retrigger_ns
+            assert int(segments[0].info.start_time.astype('int64')) >= retrigger_ns
             assert deltas == [period, period]
 
     def test_overflow_at_member_1_without_retries_raises(
@@ -922,8 +929,11 @@ class TestControllerAcquire:
 
             # the timestamp is inside the acquisition window
             window_ns = round(sum(read_sizes) * 1e9 / MCR)
-            assert stream.activate_time_ns <= iq.info.start_time.value
-            assert iq.info.start_time.value <= stream.activate_time_ns + window_ns
+            assert stream.activate_time_ns <= int(iq.info.start_time.astype('int64'))
+            assert (
+                int(iq.info.start_time.astype('int64'))
+                <= stream.activate_time_ns + window_ns
+            )
 
     def test_single_port_capture_keeps_its_own_port_of_a_2_port_stream(
         self, fake_soapy, fake_controller

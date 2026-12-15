@@ -12,7 +12,6 @@ import re
 from types import ModuleType
 from typing import Any, Callable
 
-import msgspec
 import pytest
 from conftest import raises_on_both_paths
 from hypothesis import given, strategies as st
@@ -90,7 +89,7 @@ class TestCaptureRemap:
 
     @pytest.mark.parametrize('lookup', [{'foo': 5}, {1: 5}], ids=['text', 'int'])
     def test_multi_key_undecodable_key_is_a_validation_error(self, lookup):
-        with pytest.raises(msgspec.ValidationError, match='lookup'):
+        with pytest.raises(ss.specs.ValidationError, match='lookup'):
             Remap(key=('a', 'b'), lookup=lookup)
 
     def test_nested_lookup_values_are_frozen(self, construct):
@@ -146,7 +145,7 @@ class TestSweepAdjustCaptures:
     )
     def test_invalid_adjustments_rejected(self, adjust, match):
         kws = make_sweep_kws(adjust_captures=adjust)
-        raises_on_both_paths(SweepCls, msgspec.ValidationError, match, **kws)
+        raises_on_both_paths(SweepCls, ss.specs.ValidationError, match, **kws)
 
 
 def test_adjust_captures_section_is_opaque_and_read_only() -> None:
@@ -293,7 +292,7 @@ def test_adjust_captures_missing_required_source_lookup_raises():
     match = re.escape(
         "$.adjust_captures['ab12'].snr.lookup: Object missing a lookup entry for key"
     )
-    with pytest.raises(msgspec.ValidationError, match=match):
+    with pytest.raises(ss.specs.ValidationError, match=match):
         legacy.adjust_captures(make_capture_kws(frequency_offset=300.0), spec, 'ab12')
 
 
@@ -306,7 +305,7 @@ def test_adjust_captures_missing_required_default_lookup_raises():
     adjust = {'defaults': {'snr': Remap(key='frequency_offset', lookup={100: 1.0})}}
     spec = make_sweep(adjust_captures=adjust).adjust_captures
     with pytest.raises(
-        msgspec.ValidationError, match='Object missing a lookup entry for key'
+        ss.specs.ValidationError, match='Object missing a lookup entry for key'
     ):
         legacy.adjust_captures(make_capture_kws(frequency_offset=300.0), spec, None)
 
@@ -370,7 +369,7 @@ def test_yaml_and_direct_adjustments_agree(site_sweep):
 
 def test_builtin_binding_rejects_site_fields():
     match = re.escape("$.adjust_captures['defaults']") + '.*`channel_name`'
-    with pytest.raises(msgspec.ValidationError, match=match):
+    with pytest.raises(ss.specs.ValidationError, match=match):
         make_sweep(adjust_captures={'defaults': {'channel_name': 'x'}})
 
 
@@ -440,13 +439,13 @@ def test_multi_field_key_with_per_port_values(site_sweep):
 )
 def test_remap_keyed_on_an_unknown_field_is_rejected(key, lookup_key):
     remap = Remap(key=key, lookup={lookup_key: 'x'})
-    with pytest.raises(msgspec.ValidationError, match='centre_frequency'):
+    with pytest.raises(ss.specs.ValidationError, match='centre_frequency'):
         make_site_sweep(adjust_captures={'defaults': {'channel_name': remap}})
 
 
 @pytest.mark.xfail(
     strict=True,
-    raises=msgspec.ValidationError,
+    raises=ss.specs.ValidationError,
     reason='after a fixed value or remap is processed its lookup type is forced to '
     'str, so remaps keyed on numeric aliases reject numeric lookup keys',
 )
@@ -556,7 +555,7 @@ def test_validate_sweep_reports_a_per_source_override():
 
     assert ss.specs.action.validate_sweep(sweep) is None
 
-    with pytest.raises(msgspec.ValidationError) as excinfo:
+    with pytest.raises(ss.specs.ValidationError) as excinfo:
         ss.specs.action.validate_sweep(sweep, 'ab12')
 
     assert str(excinfo.value) == (

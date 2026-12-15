@@ -17,7 +17,7 @@ for k in list(locals().keys()):
         locals().pop(k)
 del k
 
-from striqt.analysis.specs import frozendict
+from striqt.analysis.specs import SpecValidationError, ValidationError, frozendict
 
 from . import action, captures, frontend, paths, sequencing, structs, types
 from .dataclasses import AcquiredIQ, PendingExtraData, Schema

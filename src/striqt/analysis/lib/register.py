@@ -11,8 +11,6 @@ import typing
 from fractions import Fraction
 from typing import TYPE_CHECKING, Any, Callable, Literal, cast, overload
 
-import msgspec
-
 from .. import specs
 from . import util
 
@@ -982,7 +980,7 @@ def _optional_spec_fields(group_type: type[specs.AnalysisGroup]) -> dict[str, ty
             `group_type` is defined without ``omit_defaults=True``
     """
     actual: dict[str, type] = {}
-    for field in msgspec.structs.fields(group_type):
+    for field in specs.helpers.spec_fields(group_type):
         args = set(typing.get_args(field.type))
         if type(None) not in args or len(args) != 2 or field.default is not None:
             raise TypeError(

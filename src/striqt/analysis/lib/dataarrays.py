@@ -409,7 +409,7 @@ def build_dataarray(
             `register.dimension` differs from the registered length
         ValueError: if the values from a coordinate factory cannot be cast to the
             registered dtype, or differ in shape from the dims of the coordinate
-        msgspec.ValidationError: if a field of `delayed.spec` does not satisfy the
+        ValidationError: if a field of `delayed.spec` does not satisfy the
             annotated type or constraints
     """
 

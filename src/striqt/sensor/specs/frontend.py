@@ -1,7 +1,7 @@
 """the schema of an action spec class for the page editor: each field with its owning
 class, kind, choices, per-port flag, default, units, constraints, and nesting.
 
-Field hints are read from `msgspec.structs.fields`, which holds the resolved
+Field hints are read from `helpers.spec_fields`, which holds the resolved
 `Annotated` hints with the `PER_PORT` marker and the `Meta` extras (`standard_name`,
 `units`).
 """
@@ -109,7 +109,7 @@ class StructSchema:
     tag_value: Optional[str]
     """the tag of a tagged struct, else None"""
     fields: tuple[FieldSchema, ...]
-    """the field schemas in `__struct_fields__` order"""
+    """the field schemas in declaration order"""
 
 
 @dataclasses.dataclass(frozen=True)
@@ -137,7 +137,7 @@ class SpecSchema:
     sensor_binding: Optional[str]
     """the ``sensor_binding`` tag of a bound class; None for an unbound class"""
     sections: tuple[SectionSchema, ...]
-    """the sections in `__struct_fields__` order"""
+    """the sections in declaration order"""
 
 
 @dataclasses.dataclass(frozen=True)
@@ -283,19 +283,19 @@ def _jsonable(value: Any) -> Any:
 
 
 def _json_default(value: Any) -> Any:
-    if value is None or value is msgspec.NODEFAULT:
+    if value is None or value is helpers.NODEFAULT:
         return None
     builtins = msgspec.to_builtins(value, enc_hook=helpers._enc_hook_no_tuple_keys)
     return _jsonable(builtins)
 
 
-def _raw_default(info: msgspec.structs.FieldInfo) -> Any:
+def _raw_default(info: helpers.SpecField) -> Any:
     """return the default of `info`, from the default factory when one is set.
 
     The return value is None for a factory that raises `TypeError` or `ValueError`,
-    and is `msgspec.NODEFAULT` for a required field.
+    and is `helpers.NODEFAULT` for a required field.
     """
-    if info.default_factory is not msgspec.NODEFAULT:
+    if info.default_factory is not helpers.NODEFAULT:
         factory = typing.cast('typing.Callable[[], Any]', info.default_factory)
         try:
             return factory()
@@ -312,7 +312,7 @@ def _field_schema(
 
     Args:
         name: the field name; empty for the element of a list or dict
-        hint: the field annotation from `msgspec.structs.fields`, with its
+        hint: the field annotation from `helpers.spec_fields`, with its
             `Annotated` wrappers
         owner: the class that first declares the field
         default: the default value, or None
@@ -358,7 +358,7 @@ def struct_schema(cls: type[msgspec.Struct]) -> StructSchema:
     """return the editor schema of the fields of the struct class `cls`.
 
     Returns:
-        a `StructSchema` with one `FieldSchema` per entry of `__struct_fields__`,
+        a `StructSchema` with one `FieldSchema` per field of `cls`,
         each with the owner from `field_owners`
     """
     owners = field_owners(cls)
@@ -370,7 +370,7 @@ def struct_schema(cls: type[msgspec.Struct]) -> StructSchema:
             default=_raw_default(info),
             required=info.required,
         )
-        for info in msgspec.structs.fields(cls)
+        for info in helpers.spec_fields(cls)
     )
     tag = cls.__struct_config__.tag
     return StructSchema(
@@ -452,7 +452,7 @@ def spec_schema(spec_cls: type[structs.ActionSpec]) -> SpecSchema:
     """
     owners = field_owners(spec_cls)
     sections = []
-    for info in msgspec.structs.fields(spec_cls):
+    for info in helpers.spec_fields(spec_cls):
         default = _raw_default(info)
         hint = info.type
         if isinstance(hint, typing.TypeVar) and isinstance(default, msgspec.Struct):

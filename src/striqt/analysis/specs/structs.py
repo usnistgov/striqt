@@ -49,7 +49,7 @@ class SpecBase(
             `self` when `attrs` is empty; otherwise a copy rebuilt through `validate`
 
         Raises:
-            msgspec.ValidationError: when a value does not satisfy the annotated type
+            ValidationError: when a value does not satisfy the annotated type
                 or constraints of the field
         """
         if len(attrs) == 0:
@@ -94,7 +94,7 @@ class SpecBase(
                 converts to the fraction of its decimal representation
 
         Raises:
-            msgspec.ValidationError: when a required field is missing, a key is not a
+            ValidationError: when a required field is missing, a key is not a
                 field, or a value does not convert to the annotated type
         """
         return helpers.convert_dict(d, type=cls)
@@ -107,7 +107,7 @@ class SpecBase(
         """return an equal instance rebuilt through `to_dict` and `from_dict`.
 
         Raises:
-            msgspec.ValidationError: when a field value does not satisfy the annotated
+            ValidationError: when a field value does not satisfy the annotated
                 type or constraints
         """
         return _validate(self)
@@ -409,7 +409,7 @@ class SSBCorrelationSettings(Analysis, kw_only=True, frozen=True):
 
 def _check_whole_sample_delay(delay: float, sample_rate: float) -> None:
     if not sw.arrays.isroundmod(delay * sample_rate, 1):
-        raise msgspec.ValidationError('delay * sample_rate must be an integer')
+        raise helpers.ValidationError('delay * sample_rate must be an integer')
 
 
 class Cellular5GNRSSBCorrelatorSettings(

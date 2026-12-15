@@ -344,7 +344,7 @@ def _convert_label_lookup_keys(
         result[source_id] = {}
         lookup_types = dict(field_types)
         for field, v in lookup_map.items():
-            if field == 'port' or field in specs.Capture.__struct_fields__:
+            if field == 'port' or field in sa.specs.helpers.field_names(specs.Capture):
                 raise SpecValidationError(
                     f'Object contains reserved capture field `{field}`', at_source
                 )
@@ -373,7 +373,7 @@ def _convert_label_lookup_keys(
                 for k, value in v.lookup.items():
                     lookup_key = msgspec.convert(k, key_type, strict=False)
                     lookup[lookup_key] = value
-            except msgspec.ValidationError as ex:
+            except sa.specs.ValidationError as ex:
                 keys = specs.captures.ensure_tuple(v.key)
                 names = ', '.join(f'`{k}`' for k in keys)
                 plural = 'fields' if len(keys) > 1 else 'field'

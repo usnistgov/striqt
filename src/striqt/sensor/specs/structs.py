@@ -22,9 +22,6 @@ import msgspec
 
 import striqt.analysis as sa
 
-# pd must be bound here for msgspec to resolve the 'pd.Timestamp' types in `types`
-from striqt.analysis.lib.util import pd  # noqa: F401
-
 # re-exported through striqt.sensor.specs as the annotation of any analysis bundle
 from striqt.analysis.specs import (
     AnalysisGroup,
@@ -251,7 +248,9 @@ class Source(SpecBase, frozen=True, kw_only=True):
 
     def __init_subclass__(cls, **kwargs: Any) -> None:
         super().__init_subclass__(**kwargs)
-        misplaced = sorted(set(vars(cls)) & set(type(cls.tweaks).__struct_fields__))
+        misplaced = sorted(
+            set(vars(cls)) & set(sa.specs.helpers.field_names(type(cls.tweaks)))
+        )
         if misplaced:
             raise TypeError(
                 f'{cls.__name__} sets {misplaced} as class attributes; set these '
@@ -787,8 +786,8 @@ def _require_group_fields(
         TypeError: if `group` lacks one of `names`, or declares the field with a spec
             type other than that of the `BuiltinAnalyses` field
     """
-    fields = {f.name: f.type for f in msgspec.structs.fields(group)}
-    builtin = {f.name: f.type for f in msgspec.structs.fields(BuiltinAnalyses)}
+    fields = {f.name: f.type for f in sa.specs.helpers.spec_fields(group)}
+    builtin = {f.name: f.type for f in sa.specs.helpers.spec_fields(BuiltinAnalyses)}
     for name in names:
         if name not in fields:
             raise TypeError(
@@ -999,7 +998,7 @@ class Cellular5GNRSweep(CapturePlan[SS, SP, SC, SA], frozen=True, kw_only=True):
             )
         _require_group_fields(
             schema.analysis,
-            Cellular5GNRAnalysis.__struct_fields__,
+            sa.specs.helpers.field_names(Cellular5GNRAnalysis),
             cls.__name__,
         )
 

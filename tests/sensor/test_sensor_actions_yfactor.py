@@ -10,7 +10,6 @@ import re
 from fractions import Fraction
 from pathlib import Path
 
-import msgspec
 import numpy as np
 import pytest
 import xarray as xr
@@ -188,7 +187,7 @@ def test_calibration_analysis_is_the_group_of_the_binding():
 def test_default_detector_period_needs_one_duration():
     """a duration loop with 2 values leaves no single duration, and the
     `detector_period` error is raised at construction of the spec"""
-    with pytest.raises(msgspec.ValidationError, match=r'calibration\.detector_period'):
+    with pytest.raises(ss.specs.ValidationError, match=r'calibration\.detector_period'):
         make_calibration_sweep(loops=(DURATION_LOOP,))
 
 

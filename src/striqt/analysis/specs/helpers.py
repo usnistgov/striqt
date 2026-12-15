@@ -27,6 +27,7 @@ from typing import (
     Any,
     Callable,
     ForwardRef,
+    Literal,
     TypeVar,
     Union,
     cast,
@@ -36,7 +37,7 @@ from typing import (
 )
 
 import msgspec
-from msgspec import inspect as mi
+import numpy as np
 
 from striqt.waveform.lib import util
 
@@ -328,8 +329,47 @@ def field_owners(cls: type) -> dict[str, type]:
     return owners
 
 
+# %% field access
+ValidationError = msgspec.ValidationError
+
+NODEFAULT: Any = msgspec.NODEFAULT
+
+
+@dataclasses.dataclass(frozen=True)
+class SpecField:
+    """one field of a spec class."""
+
+    name: str
+    """field name"""
+    type: Any
+    """the field type hint, with its `Annotated` wrappers"""
+    default: Any
+    """the default value; `NODEFAULT` for a required field or a field with a factory"""
+    default_factory: Any
+    """the callable that returns the default value; `NODEFAULT` when there is none"""
+
+    @property
+    def required(self) -> bool:
+        """True when the field has neither a default nor a default factory"""
+        return self.default is NODEFAULT and self.default_factory is NODEFAULT
+
+
+@util.lru_cache()
+def spec_fields(cls: Any) -> tuple[SpecField, ...]:
+    """return the fields of the spec class `cls`, in declaration order."""
+    return tuple(
+        SpecField(f.name, f.type, f.default, f.default_factory)
+        for f in msgspec.structs.fields(cls)
+    )
+
+
+def field_names(spec: Any) -> tuple[str, ...]:
+    """return the field names of a spec class or instance, in declaration order."""
+    return spec.__struct_fields__
+
+
 # %% validation of (capture, analysis spec) combinations
-class SpecValidationError(msgspec.ValidationError):
+class SpecValidationError(ValidationError):
     """a spec validation failure with a msgspec-style field path.
 
     `path` is the chain of field accesses from the document root, rendered as
@@ -403,7 +443,7 @@ def validation_path(*parts: str) -> Generator[None, None, None]:
 
     Raises:
         SpecValidationError: in place of a `SpecValidationError`, `ValueError`,
-            `TypeError`, or `msgspec.ValidationError` raised in the block, with
+            `TypeError`, or `ValidationError` raised in the block, with
             `parts` joined ahead of the field path of the original exception
     """
 
@@ -411,7 +451,7 @@ def validation_path(*parts: str) -> Generator[None, None, None]:
         yield
     except SpecValidationError as ex:
         raise ex.prepend(*parts) from ex.__cause__
-    except (ValueError, TypeError, msgspec.ValidationError) as ex:
+    except (ValueError, TypeError, ValidationError) as ex:
         raise SpecValidationError(str(ex), parts) from ex
 
 
@@ -521,7 +561,7 @@ def convert_spec_cached(spec_cls: type[_T], spec: Any) -> _T:
         itself when ``type(spec)`` is `spec_cls`
 
     Raises:
-        msgspec.ValidationError: when `spec` lacks a required field of `spec_cls` or
+        ValidationError: when `spec` lacks a required field of `spec_cls` or
             a field value does not convert to the annotated type
     """
     return convert_spec(spec, type=spec_cls)
@@ -604,32 +644,6 @@ def lru_cache_on_converted(
     return wrapper
 
 
-def _unwrap_type_info(type_: mi.Type) -> tuple[dict[str, Any], list[mi.Type]]:
-    """strip the `Metadata` and ``Optional`` wrappers of `type_`.
-
-    Returns:
-        the ``extra`` dict of the outermost `Metadata`, or an empty dict, and the
-        list of member types under the wrappers without ``None`` and variadic tuple
-        members
-    """
-    attrs: dict[str, Any] | None = None
-    types = [type_]
-
-    while len(types) == 1:
-        inner = types[0]
-        if isinstance(inner, mi.Metadata):
-            if attrs is None:
-                attrs = inner.extra or {}
-            types = [inner.type]
-        elif isinstance(inner, mi.UnionType):
-            skip = (mi.NoneType, mi.VarTupleType)
-            types = [t for t in inner.types if not isinstance(t, skip)]
-        else:
-            break
-
-    return attrs or {}, types
-
-
 @util.lru_cache()
 def get_capture_type_attrs(capture_cls: type[msgspec.Struct]) -> dict[str, Any]:
     """return the `Meta` attrs (`standard_name`, `units`) of each field in `capture_cls`.
@@ -654,7 +668,7 @@ def get_capture_field_types(capture_cls: type[msgspec.Struct]) -> dict[str, Any]
     The returned dict is cached and shared between calls. Callers must not mutate
     the dict.
     """
-    return {field.name: field.type for field in msgspec.structs.fields(capture_cls)}
+    return {field.name: field.type for field in spec_fields(capture_cls)}
 
 
 @util.lru_cache()
@@ -853,61 +867,46 @@ def inspect_freeze_depths(spec_cls: type[msgspec.Struct]) -> dict[str, int]:
     return depths
 
 
-# %% msgspec field type introspection
-def infer_coord_info(type_: msgspec.inspect.Type) -> tuple[dict, Any]:
-    """return the `Meta` attrs and a default coordinate value for a msgspec field type.
+# %% field type introspection
+_COORD_DEFAULTS: dict[Any, Any] = {float: 0.0, bool: False, int: 0, str: '', dict: {}}
 
-    The attrs are the ``extra`` dict of the outermost `Meta` wrapper of the type,
-    or an empty dict for a type without a `Meta` wrapper. The value is
-    determined by the type under the `Meta` and ``Optional`` wrappers, in 3 cases:
+
+def infer_coord_info(hint: Any) -> tuple[dict[str, Any], Any]:
+    """return the `Meta` attrs and a default coordinate value for a field type hint.
+
+    The attrs are the ``extra`` dict of the outermost `Meta` wrapper of the hint,
+    or an empty dict for a hint without a `Meta` wrapper. The value is
+    determined by the type under the `Meta`, ``Optional``, and `PerPort` wrappers,
+    in 3 cases:
 
     - a float, bool, int, str, or dict type: 0.0, False, 0, ``''``, or ``{}``
     - a `Literal` type: the Python type of the first value of the `Literal`
-    - a custom type: ``pandas.Timestamp(0)``
-
-    Args:
-        type_: the field type, as an annotation or as the `msgspec.inspect.Type` of
-            the annotation
+    - `numpy.datetime64`: the epoch, with ns resolution
 
     Returns:
         an ``(attrs, value)`` tuple of the attrs dict and the default value
 
     Raises:
-        TypeError: if the type is a union with a member count other than 1 after None
-            and variable-length tuples are removed, or if the type is not a float, bool, int, str, dict, `Literal`, or custom type
+        TypeError: if the hint is a union with a member count other than 1 after
+            None and variable-length tuples are removed, or if the member is not
+            one of the types listed above
     """
-    BUILTINS: dict[type[mi.Type], Any] = {
-        mi.FloatType: 0.0,
-        mi.BoolType: False,
-        mi.IntType: 0,
-        mi.StrType: '',
-        mi.DictType: {},
-    }
+    resolved = resolve_hint(hint)
+    attrs = dict(resolved.metas[0].extra or {}) if resolved.metas else {}
 
-    if isinstance(type_, mi.Type):
-        type_key = type_
-    else:
-        type_key = mi.type_info(type_)
+    if len(resolved.members) != 1:
+        raise TypeError(
+            f'cannot determine xarray type for union of types {resolved.members!r}'
+        )
 
-    if isinstance(type_key, tuple(BUILTINS.keys())):
-        # a subclass of a builtin type would match its base here
-        return {}, BUILTINS[type(type_key)]
-    elif isinstance(type_key, mi.CustomType):
-        # pandas is imported here because `test_lazy_import` requires that
-        # `import striqt.analysis` does not load pandas
-        from pandas import Timestamp
-
-        return {}, Timestamp(0)
-    elif isinstance(type_key, mi.LiteralType):
-        return {}, type(type_key.values[0])
-    elif isinstance(type_key, (mi.Metadata, mi.UnionType)):
-        attrs, types = _unwrap_type_info(type_key)
-        if len(types) == 1:
-            return attrs, infer_coord_info(types[0])[1]
-        else:
-            names = tuple(type(t).__qualname__ for t in types)
-            raise TypeError(
-                f'cannot determine xarray type for union of msgspec types {names!r}'
-            )
-    else:
-        raise TypeError(f'unsupported msgspec field type {type_key!r}')
+    (member,) = resolved.members
+    origin = get_origin(member)
+    if origin is Literal:
+        return attrs, type(get_args(member)[0])
+    if origin is not None:
+        member = origin
+    if member in _COORD_DEFAULTS:
+        return attrs, _COORD_DEFAULTS[member]
+    if member is np.datetime64:
+        return attrs, np.datetime64(0, 'ns')
+    raise TypeError(f'unsupported field type {member!r}')

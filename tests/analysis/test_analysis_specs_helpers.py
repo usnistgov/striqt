@@ -17,6 +17,7 @@ from typing import (
 )
 
 import msgspec
+import numpy as np
 import pytest
 from analysis_strategies import (
     frozendict_dicts,
@@ -27,7 +28,6 @@ from analysis_strategies import (
     scalars,
 )
 from hypothesis import given, settings, strategies as st
-from msgspec import inspect as mi
 
 import striqt.analysis as sa
 import striqt.sensor as ss
@@ -490,7 +490,7 @@ def test_to_dict_without_tuple_keys_roundtrips_string_components():
     [(float, 0.0), (bool, False), (int, 0), (str, ''), (dict[str, Any], {})],
 )
 def test_infer_coord_info_builtins(type_, default):
-    attrs, value = infer_coord_info(mi.type_info(type_))
+    attrs, value = infer_coord_info(type_)
     assert attrs == {}
     assert value == default
     assert type(value) is type(default)
@@ -516,13 +516,10 @@ def test_infer_coord_info_literal_returns_a_type_object():
     assert value is str
 
 
-def test_infer_coord_info_custom_types():
-    import pandas as pd
-
-    assert infer_coord_info(mi.type_info(pd.Timestamp))[1] == pd.Timestamp(0)
-    # every custom type is presumed to be a timestamp
-    fraction = mi.type_info(fractions.Fraction)
-    assert infer_coord_info(fraction)[1] == pd.Timestamp(0)
+def test_infer_coord_info_timestamp_is_the_epoch_in_ns():
+    value = infer_coord_info(Optional[ss.specs.types.StartTime])[1]
+    assert value == np.datetime64(0, 'ns')
+    assert value.dtype == np.dtype('datetime64[ns]')
 
 
 def test_infer_coord_info_rejects_ambiguous_union():
@@ -531,8 +528,10 @@ def test_infer_coord_info_rejects_ambiguous_union():
 
 
 def test_infer_coord_info_rejects_unsupported_types():
-    with pytest.raises(TypeError, match='unsupported msgspec field type'):
-        infer_coord_info(mi.type_info(list[int]))
+    with pytest.raises(TypeError, match='unsupported field type'):
+        infer_coord_info(list[int])
+    with pytest.raises(TypeError, match='unsupported field type'):
+        infer_coord_info(fractions.Fraction)
 
 
 # %% convert_spec_cached
@@ -796,7 +795,7 @@ def test_validation_path_prepends_to_a_spec_validation_error():
     [
         (ValueError, r'\$\.x: too large'),
         (TypeError, r'\$\.x'),
-        (msgspec.ValidationError, r'\$\.x'),
+        (sa.specs.ValidationError, r'\$\.x'),
     ],
     ids=['ValueError', 'TypeError', 'ValidationError'],
 )
@@ -858,7 +857,7 @@ def test_spec_validation_error_survives_msgspec_decoding(
     decode, expected_locations, expected_str
 ):
     """msgspec re-raises a plain `ValueError` from `__post_init__` as a
-    `msgspec.ValidationError`, but a `ValidationError` subclass propagates unchanged.
+    `ValidationError`, but a `ValidationError` subclass propagates unchanged.
     The path assembled in `__post_init__` is preserved."""
     with pytest.raises(SpecValidationError) as excinfo:
         decode()
@@ -932,9 +931,9 @@ def test_composed_struct_decodes_validates_and_runs_the_base_post_init():
     assert msgspec.json.decode(msgspec.json.encode(obj), type=cls) == obj
     assert msgspec.to_builtins(obj)['trim'] is True
 
-    with pytest.raises(msgspec.ValidationError, match=r'\$\.window'):
+    with pytest.raises(sa.specs.ValidationError, match=r'\$\.window'):
         msgspec.json.decode(b'{"frequency_resolution": 2, "window": 1}', type=cls)
-    with pytest.raises(msgspec.ValidationError, match='unknown field'):
+    with pytest.raises(sa.specs.ValidationError, match='unknown field'):
         msgspec.json.decode(
             b'{"frequency_resolution": 2, "window": "hann", "bogus": 1}', type=cls
         )

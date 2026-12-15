@@ -1,7 +1,6 @@
 from __future__ import annotations as __
 
-import msgspec
-
+import striqt.analysis as sa
 import striqt.sensor as ss
 
 
@@ -19,7 +18,7 @@ class SharedPlotOptions(
             assert self.row_label_format is not None
             assert self.col not in get_format_fields(self.row_label_format)
             if self.col_wrap is not None:
-                raise msgspec.ValidationError(
+                raise sa.specs.ValidationError(
                     'col_wrap must be None if row is specified'
                 )
 
@@ -67,6 +66,6 @@ class PlotOptions(
 
         for n in self.data.groupby_dims:
             if n in (self.plotter.row, self.plotter.col):
-                raise msgspec.ValidationError(
+                raise sa.specs.ValidationError(
                     'data.groupby_dims overlaps with plotter.row or plotter.col'
                 )

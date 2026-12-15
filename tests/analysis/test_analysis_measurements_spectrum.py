@@ -13,7 +13,6 @@ import fractions
 import math
 import re
 
-import msgspec
 import numpy as np
 import pytest
 from analysis_strategies import POWER_BINS, RTOL, registered_tolerance
@@ -211,12 +210,11 @@ class TestSpectrogram:
         ],
     )
     def test_non_integer_binning_raises(self, kwargs, message, quantities):
-        """the sizing validator rejects these before any IQ is read, so the error is a
-        `msgspec.ValidationError` at the field path of the measurement. The message
-        lists the quantities the rule compared after the rule text."""
+        """`spectrogram` raises a `ValidationError` at the field path of the measurement
+        for each `kwargs` case."""
         iq = testing.tone(DURATION, FS)
         with pytest.raises(
-            msgspec.ValidationError, match=re.escape(message)
+            sa.specs.ValidationError, match=re.escape(message)
         ) as excinfo:
             spg_of(iq, as_xarray=False, **kwargs)
 
@@ -243,7 +241,7 @@ class TestSpectrogram:
         array-shape messages once given IQ. The validator rejects each capture first
         and names the capture field."""
         iq = testing.tone(capture.duration, FS)
-        with pytest.raises(msgspec.ValidationError, match=message) as excinfo:
+        with pytest.raises(sa.specs.ValidationError, match=message) as excinfo:
             spg_of(iq, capture, as_xarray=False)
 
         assert str(excinfo.value).startswith('$.spectrogram: ')
@@ -253,7 +251,7 @@ class TestSpectrogram:
         a half-integer for 7 bins, so the band has no whole-bin edges."""
         capture = CAPTURE.replace(analysis_bandwidth=FS / 2)
         iq = testing.tone(DURATION, FS)
-        with pytest.raises(msgspec.ValidationError, match='analysis_bandwidth'):
+        with pytest.raises(sa.specs.ValidationError, match='analysis_bandwidth'):
             spg_of(iq, capture, frequency_resolution=FS / 7, as_xarray=False)
 
         # the same nfft is accepted once the band is not cut
@@ -487,7 +485,7 @@ class TestPowerSpectralDensity:
         read."""
         iq = testing.tone(PSD_DURATION, FS)
         with pytest.raises(
-            msgspec.ValidationError, match=f'time_statistic entry {statistic!r}'
+            sa.specs.ValidationError, match=f'time_statistic entry {statistic!r}'
         ) as excinfo:
             psd_of(iq, time_statistic=('mean', statistic))
 

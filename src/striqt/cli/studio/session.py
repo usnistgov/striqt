@@ -631,7 +631,7 @@ def start(session: StudioSession, events: SessionEvents) -> threading.Thread:
 def validation_pointers(text: str) -> list[str]:
     """return the JSON pointer of each msgspec path (``$.a[0].b``) in `text`, in order.
 
-    A plain `msgspec.ValidationError` names its path in the message only; a
+    A plain `ValidationError` names its path in the message only; a
     `SpecValidationError` carries the path and the locations as fields, read by
     `pointers_of`.
     """
@@ -652,7 +652,6 @@ def revalidate(session: StudioSession) -> None:
     one error; a `SpecValidationError` adds the JSON pointers of the failing field
     and of the further locations the error names.
     """
-    import msgspec
 
     from striqt.analysis.lib import yaml as spec_yaml
 
@@ -667,7 +666,7 @@ def revalidate(session: StudioSession) -> None:
             return
     try:
         session.edited_spec = ss.read_spec(session.spec_path)
-    except msgspec.ValidationError as ex:
+    except sa.specs.ValidationError as ex:
         session.edited_spec = None
         text = str(ex)
         if isinstance(ex, sa.specs.helpers.SpecValidationError):

@@ -124,7 +124,7 @@ def read_yaml_spec(
         an instance of `type`, or of the bound class when `type` is None
 
     Raises:
-        msgspec.ValidationError: if the file does not validate as the spec class, or
+        ValidationError: if the file does not validate as the spec class, or
             if the tag names no registered binding
         TypeError: if `store_backend` is given and the `sink` of the spec is not a
             `ZarrSink`
@@ -165,7 +165,7 @@ def read_json_spec(
         an instance of `type`, or of the bound class when `type` is None
 
     Raises:
-        msgspec.ValidationError: if the file does not validate as the spec class, or
+        ValidationError: if the file does not validate as the spec class, or
             if the tag names no registered binding
         TypeError: if `store_backend` is given and the `sink` of the spec is not a
             `ZarrSink`
@@ -208,7 +208,7 @@ def read_spec(
     Raises:
         ValueError: if the suffix of `path` is none of ``.yaml``, ``.yml``, or
             ``.json``
-        msgspec.ValidationError: if the file does not validate as the spec class, or
+        ValidationError: if the file does not validate as the spec class, or
             if the tag names no registered binding
         TypeError: if `store_backend` is given and the `sink` of the spec is not a
             `ZarrSink`
@@ -254,7 +254,7 @@ def read_zarr_spec(
         an instance of `type`, or of the bound sweep class when `type` is None
 
     Raises:
-        msgspec.ValidationError: if the attrs do not validate as the sweep class, or
+        ValidationError: if the attrs do not validate as the sweep class, or
             if the tag names no registered binding
         TypeError: if `store_backend` is given and the `sink` of the spec is not a
             `ZarrSink`
@@ -272,7 +272,7 @@ def read_zarr_spec(
     # without a registered binding, the `Sweep` fields select the attrs and the
     # tagged union decode reports the unknown tag
     fields_cls = specs.Sweep if sweep_cls is None else sweep_cls
-    fields = set(fields_cls.__struct_fields__)
+    fields = set(sa.specs.helpers.field_names(fields_cls))
     fields |= {specs.structs.SWEEP_TAG_FIELD, 'mock_source'}
     tree = {k: v for k, v in attrs.items() if k in fields}
 
@@ -372,7 +372,7 @@ def _decode_sweep(
     registered bindings.
 
     Raises:
-        msgspec.ValidationError: if `tree` does not validate as `sweep_cls`, or if
+        ValidationError: if `tree` does not validate as `sweep_cls`, or if
             `sweep_cls` is None and no binding is registered under the tag of `tree`
         TypeError: if `store_backend` is given and the decoded `sink` is not a
             `ZarrSink`

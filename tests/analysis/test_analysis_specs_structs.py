@@ -4,7 +4,6 @@ from __future__ import annotations
 
 import math
 
-import msgspec
 import pytest
 from analysis_strategies import (
     descending_ranges,
@@ -94,9 +93,9 @@ class TestCapture:
         ('sample_rate', 'from_dict', 'exc_type', 'match'),
         [
             (math.nan, False, ValueError, PERIOD_MSG),
-            (math.nan, True, msgspec.ValidationError, 'sample_rate'),
+            (math.nan, True, sa.specs.ValidationError, 'sample_rate'),
             (math.inf, False, ValueError, PERIOD_MSG),
-            (-1e6, True, msgspec.ValidationError, 'sample_rate'),
+            (-1e6, True, sa.specs.ValidationError, 'sample_rate'),
         ],
         ids=['nan_direct', 'nan_from_dict', 'inf_direct', 'negative_from_dict'],
     )
@@ -114,9 +113,9 @@ class TestCapture:
 
 
 def test_cellular_context_rejects_an_ssb_case_outside_the_4_values():
-    with pytest.raises(msgspec.ValidationError, match=r'\$\.ssb_case'):
+    with pytest.raises(sa.specs.ValidationError, match=r'\$\.ssb_case'):
         S.CellularContext(ssb_case='zzz').validate()
-    with pytest.raises(msgspec.ValidationError, match=r'\$\.ssb_case'):
+    with pytest.raises(sa.specs.ValidationError, match=r'\$\.ssb_case'):
         S.CellularContext.from_dict({'ssb_case': 'zzz'})
 
 
@@ -134,7 +133,7 @@ class TestSSBCorrelators:
     @given(kws=fractional_delay_kwargs())
     def test_fractional_delay_samples_rejected(self, cls, kws):
         raises_on_both_paths(
-            cls, msgspec.ValidationError, DELAY_MSG, subcarrier_spacing=SCS, **kws
+            cls, sa.specs.ValidationError, DELAY_MSG, subcarrier_spacing=SCS, **kws
         )
 
     def test_subcarrier_spacing_is_required(self):

@@ -13,7 +13,6 @@ import math
 import re
 from fractions import Fraction
 
-import msgspec
 import numpy as np
 import pytest
 from analysis_strategies import (
@@ -123,7 +122,7 @@ def test_ssb_layout_the_resampler_cannot_produce_is_rejected(case):
     spec = sa.specs.Cellular5GNRPSSCorrelator(**{**SSB, **kwargs})
     radio = Context(**{**SSB_RADIO, **radio_kwargs})
 
-    with pytest.raises(msgspec.ValidationError, match=re.escape(message)) as ex:
+    with pytest.raises(sa.specs.ValidationError, match=re.escape(message)) as ex:
         measure(spec, cap, radio)
 
     assert str(ex.value).startswith('$.cellular_5g_pss_correlation: ')
@@ -235,7 +234,7 @@ def test_autocorrelation_index_out_of_the_capture_is_rejected(case):
     kwargs, frame_slots, message = AUTOCORRELATION_REJECTED[case]
     spec = sa.specs.CellularCyclicAutocorrelator(subcarrier_spacings=SCS, **kwargs)
 
-    with pytest.raises(msgspec.ValidationError, match=re.escape(message)) as ex:
+    with pytest.raises(sa.specs.ValidationError, match=re.escape(message)) as ex:
         measure(spec, capture(), Context(frame_slots=frame_slots))
 
     assert str(ex.value).startswith('$.cellular_cyclic_autocorrelation: ')
@@ -466,7 +465,7 @@ class TestCellular5GSSBSpectrogram:
         """the frequency cut and the per-block reshape at the end of the measurement
         raise on these layouts. The validator rejects each layout first and names the
         field."""
-        with pytest.raises(msgspec.ValidationError, match=re.escape(message)) as ex:
+        with pytest.raises(sa.specs.ValidationError, match=re.escape(message)) as ex:
             ssb_of(duration, **kwargs)
 
         assert str(ex.value).startswith('$.cellular_5g_ssb_spectrogram: ')
@@ -741,7 +740,7 @@ def test_cellular_resource_power_histogram_rejects_undersized_grids(
     """`truncate_freqs` and both `binned_mean` calls raise array-shape errors on these
     grids. The validator rejects each grid first, at the measurement path."""
     iq = sa.testing.tone(capture.duration, RESOURCE_GRID_FS)
-    with pytest.raises(msgspec.ValidationError, match=message) as ex:
+    with pytest.raises(sa.specs.ValidationError, match=message) as ex:
         sa.measurements.cellular_resource_power_histogram(
             iq,
             capture,

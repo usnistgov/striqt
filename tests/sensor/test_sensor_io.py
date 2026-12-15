@@ -85,7 +85,7 @@ def test_mock_source_swaps_the_source_but_keeps_the_captures(write_yaml):
 def test_sink_including_a_source_fragment_is_rejected(write_yaml):
     write_yaml('frag.yaml', 'master_clock_rate: 125e6\n')
     spec = write_yaml('spec.yaml', INLINE_SITE_SPEC + 'sink: !include frag.yaml\n')
-    with pytest.raises(msgspec.ValidationError, match=r'master_clock_rate.*\$\.sink'):
+    with pytest.raises(sa.specs.ValidationError, match=r'master_clock_rate.*\$\.sink'):
         ss.read_yaml_spec(spec)
 
 
@@ -100,7 +100,7 @@ def test_legacy_extensions_keys_are_rejected_before_import(
         '  import_name: extensions\n', f'  import_name: extensions\n  {key}: x\n'
     )
     spec = write_yaml('spec.yaml', text)
-    with pytest.raises(msgspec.ValidationError, match=key):
+    with pytest.raises(sa.specs.ValidationError, match=key):
         ss.read_yaml_spec(spec)
     assert 'extensions' not in sys.modules
 
@@ -268,7 +268,7 @@ def test_cellular_capture_with_an_unknown_ssb_case_is_rejected_on_decode(tmp_pat
     captures = [dict(c) for c in tree['captures']]
     captures[1]['ssb_case'] = 'd'
     path = _write_cellular_variant(tmp_path, captures=captures)
-    with pytest.raises(msgspec.ValidationError, match=r"'d'.*captures\[1\]\.ssb_case"):
+    with pytest.raises(sa.specs.ValidationError, match=r"'d'.*captures\[1\]\.ssb_case"):
         ss.read_yaml_spec(path)
 
 
@@ -400,7 +400,7 @@ def test_read_zarr_spec_keeps_the_analysis_group_of_the_binding(tmp_path):
 
 def test_unknown_tree_keys_are_rejected():
     tree = _json_round_trip(ROUND_TRIP_SWEEPS['single_port'])
-    with pytest.raises(msgspec.ValidationError, match='junk'):
+    with pytest.raises(sa.specs.ValidationError, match='junk'):
         _decode_spec_tree({**tree, 'junk': 1}, SWEEP_DIR)
 
 

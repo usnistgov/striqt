@@ -206,7 +206,7 @@ def test_cellular_analysis_is_the_group_of_the_binding():
 def test_pss_trigger_requires_the_pss_sync_block():
     source = SOURCE.replace(signal_trigger=PSS_TRIGGER)
     with pytest.raises(
-        msgspec.ValidationError, match=r'analysis\.cellular_5g_pss_sync'
+        sa.specs.ValidationError, match=r'analysis\.cellular_5g_pss_sync'
     ):
         one_block_sweep('iq_waveform', source=source)
 
@@ -232,7 +232,7 @@ def test_struct_trigger_needs_no_pss_sync_block():
 
 def test_other_string_trigger_is_rejected():
     source = SOURCE.replace(signal_trigger='cellular_5g_sss_sync')
-    with pytest.raises(msgspec.ValidationError, match=r'source\.signal_trigger'):
+    with pytest.raises(sa.specs.ValidationError, match=r'source\.signal_trigger'):
         one_block_sweep('iq_waveform', source=source)
 
 
@@ -240,7 +240,7 @@ def test_measurement_name_trigger_with_its_block_is_rejected_at_the_trigger_fiel
     """``spectrogram`` is a measurement and not a registered trigger. With the block
     of that name enabled, the spec is rejected at ``$.source.signal_trigger``."""
     source = SOURCE.replace(signal_trigger='spectrogram')
-    with pytest.raises(msgspec.ValidationError, match=r'source\.signal_trigger'):
+    with pytest.raises(sa.specs.ValidationError, match=r'source\.signal_trigger'):
         one_block_sweep('spectrogram', source=source)
 
 
@@ -375,7 +375,7 @@ def test_sample_rate_below_the_minimum_is_rejected_at_the_capture(bandwidth):
         make_cellular_capture(),
         make_cellular_capture(analysis_bandwidth=bandwidth, sample_rate=minimum / 2),
     )
-    with pytest.raises(msgspec.ValidationError) as info:
+    with pytest.raises(sa.specs.ValidationError) as info:
         make_cellular_sweep(captures=captures)
     message = str(info.value)
     assert message.startswith('$.sample_rate: ')
@@ -385,7 +385,7 @@ def test_sample_rate_below_the_minimum_is_rejected_at_the_capture(bandwidth):
 
 def test_looped_sample_rate_below_the_minimum_is_rejected_at_the_loop_point():
     loop = ss.specs.List(field='sample_rate', values=(107.52e6, 53.76e6))
-    with pytest.raises(msgspec.ValidationError) as info:
+    with pytest.raises(sa.specs.ValidationError) as info:
         make_cellular_sweep(loops=(loop,))
     message = str(info.value)
     assert repr(107.52e6) in message
@@ -398,7 +398,7 @@ def test_analysis_bandwidth_that_is_no_channel_bandwidth_is_rejected():
         port=0, gain=-10, duration=1e-3, **fields
     )
     with pytest.raises(
-        msgspec.ValidationError, match=r'^\$\.analysis_bandwidth: .*captures\[0\]'
+        sa.specs.ValidationError, match=r'^\$\.analysis_bandwidth: .*captures\[0\]'
     ):
         make_cellular_sweep(captures=(capture,))
 
@@ -433,7 +433,7 @@ def test_ssb_case_of_another_spacing_is_rejected_at_the_capture(field):
         make_cellular_capture(duration=FRAME),
         make_cellular_capture(duration=FRAME, ssb_case='a'),
     )
-    with pytest.raises(msgspec.ValidationError) as info:
+    with pytest.raises(sa.specs.ValidationError) as info:
         one_block_sweep(field, captures=captures)
     message = str(info.value)
     assert message.startswith('$.ssb_case: ')
@@ -442,7 +442,7 @@ def test_ssb_case_of_another_spacing_is_rejected_at_the_capture(field):
 
 def test_looped_ssb_case_is_rejected_at_the_loop_point():
     loop = ss.specs.List(field='ssb_case', values=('c', 'a'))
-    with pytest.raises(msgspec.ValidationError) as info:
+    with pytest.raises(sa.specs.ValidationError) as info:
         one_block_sweep(PSS_TRIGGER, loops=(loop,))
     message = str(info.value)
     assert message.startswith('$.ssb_case: ')
@@ -458,7 +458,7 @@ def test_ssb_case_is_checked_for_a_pss_trigger(trigger):
         'struct': sa.specs.Cellular5GNRAnalysis(iq_waveform=BLOCKS['iq_waveform']),
     }
     captures = (make_cellular_capture(duration=FRAME, ssb_case='a'),)
-    with pytest.raises(msgspec.ValidationError, match=r'^\$\.ssb_case: '):
+    with pytest.raises(sa.specs.ValidationError, match=r'^\$\.ssb_case: '):
         make_cellular_sweep(
             captures=captures, analysis=blocks[trigger], source=PSS_SOURCES[trigger]
         )
@@ -467,7 +467,7 @@ def test_ssb_case_is_checked_for_a_pss_trigger(trigger):
 def test_shared_spectrum_is_rejected_with_ssb_case_b():
     block = BLOCKS['cellular_5g_pss_correlation'].replace(shared_spectrum=True)
     captures = (make_cellular_capture(duration=FRAME, ssb_case='b'),)
-    with pytest.raises(msgspec.ValidationError, match=r'^\$\.ssb_case: .*shared'):
+    with pytest.raises(sa.specs.ValidationError, match=r'^\$\.ssb_case: .*shared'):
         one_block_sweep('cellular_5g_pss_correlation', block, captures=captures)
 
 
@@ -523,7 +523,7 @@ FRAME_SLOTS_ACCEPTED = {
 def test_frame_slots_are_rejected_at_the_capture(case):
     fields, start, fragment = FRAME_SLOTS_REJECTED[case]
     captures = (make_cellular_capture(), make_cellular_capture(**fields))
-    with pytest.raises(msgspec.ValidationError) as info:
+    with pytest.raises(sa.specs.ValidationError) as info:
         make_cellular_sweep(captures=captures)
     message = str(info.value)
     assert message.startswith(start)
@@ -542,7 +542,7 @@ def test_frame_slots_of_a_whole_frame_are_accepted(case):
 
 def test_looped_frame_slots_are_rejected_at_the_loop_point():
     loop = ss.specs.List(field='frame_slots', values=('d', 'dddsuuddd'))
-    with pytest.raises(msgspec.ValidationError) as info:
+    with pytest.raises(sa.specs.ValidationError) as info:
         make_cellular_sweep(loops=(loop,))
     message = str(info.value)
     assert message.startswith('$.frame_slots: Expected 1 or 20 slot characters')

@@ -116,7 +116,7 @@ def loop_captures(
         of the sweep
 
     Raises:
-        msgspec.ValidationError: if a loop names a field that the capture class
+        ValidationError: if a loop names a field that the capture class
             does not declare, if the sweep has neither captures nor a sensor
             binding, if a loop point does not convert to the type of the capture
             field, or if an expanded capture does not convert to the capture class
@@ -145,7 +145,7 @@ def repeat_captures(
         the `loop_captures` tuple
 
     Raises:
-        msgspec.ValidationError: as `loop_captures`
+        ValidationError: as `loop_captures`
     """
     captures = loop_captures(sweep, source_id)
     if len(sweep.loops) > 0 and isinstance(sweep.loops[0], structs.Repeat):
@@ -193,7 +193,7 @@ def loop_capture_origins(
         occurrence of the capture, keyed in expansion order
 
     Raises:
-        msgspec.ValidationError: as `loop_captures`
+        ValidationError: as `loop_captures`
     """
     captures, origins = _expand_plan(sweep, source_id)
 
@@ -250,7 +250,7 @@ def located_captures(
         ends when the captures are exhausted
 
     Raises:
-        msgspec.ValidationError: as `loop_captures`
+        ValidationError: as `loop_captures`
     """
     for capture, origin in zip(*_expand_plan(plan, source_id)):
         yield (
@@ -318,7 +318,7 @@ def _expand_capture_loops_with_origins(
         `loop_only_nyquist` filter
 
     Raises:
-        msgspec.ValidationError: as `loop_captures`
+        ValidationError: as `loop_captures`
     """
     if len(captures) == 0 and len(loops) == 0:
         return (), ()
@@ -375,7 +375,7 @@ def _expand_capture_loops_with_origins(
             expanded = msgspec.convert(
                 result, tuple[cls, ...], strict=False, dec_hook=_dec_hook
             )
-        except msgspec.ValidationError as ex:
+        except sa.specs.ValidationError as ex:
             kept = tuple(
                 loop
                 for loop in loops
@@ -449,7 +449,7 @@ def _build_loop_points_dict(
             loop_points[name] = msgspec.convert(
                 points, list[field_types[name]], strict=False, dec_hook=_dec_hook
             )
-        except msgspec.ValidationError as ex:
+        except sa.specs.ValidationError as ex:
             raise _loop_point_error(
                 loop_indexes[name], name, points, field_types[name], ex
             ) from ex
@@ -459,7 +459,7 @@ def _build_loop_points_dict(
 
 def _locate_conversion_failure(
     values: Iterable[Any], element_type: Any
-) -> tuple[int, msgspec.ValidationError] | None:
+) -> tuple[int, sa.specs.ValidationError] | None:
     """return the first element of `values` not convertible to `element_type` alone.
 
     Returns:
@@ -469,7 +469,7 @@ def _locate_conversion_failure(
     for index, value in enumerate(values):
         try:
             msgspec.convert(value, element_type, strict=False, dec_hook=_dec_hook)
-        except msgspec.ValidationError as element_ex:
+        except sa.specs.ValidationError as element_ex:
             return index, element_ex
 
     return None
@@ -480,7 +480,7 @@ def _loop_point_error(
     name: str,
     points: list,
     field_type: Any,
-    ex: msgspec.ValidationError,
+    ex: sa.specs.ValidationError,
 ) -> SpecValidationError:
     """build the error for the loop at ``$.loops[index]`` with unconvertible points.
 
@@ -507,8 +507,8 @@ def _expanded_capture_error(
     captures: list[dict],
     origins: list[CaptureOrigin],
     capture_cls: type[SC],
-    ex: msgspec.ValidationError,
-) -> msgspec.ValidationError:
+    ex: sa.specs.ValidationError,
+) -> sa.specs.ValidationError:
     """build the error for an invalid expanded capture, located in the sweep.
 
     Returns:
@@ -635,7 +635,7 @@ def select_plan(
 
     Raises:
         KeyError: if a key of `loops` is not the `field` of a loop in `sweep`
-        msgspec.ValidationError: as `loop_captures`
+        ValidationError: as `loop_captures`
     """
     known = {loop.field for loop in sweep.loops if loop.field is not None}
     wanted = {} if loops is None else dict(loops)

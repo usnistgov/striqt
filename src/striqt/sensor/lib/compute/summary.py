@@ -298,7 +298,7 @@ def varying_fields(
         the field names, empty when the sweep plans no captures
 
     Raises:
-        msgspec.ValidationError: if `loop_captures` rejects the loops or the
+        ValidationError: if `loop_captures` rejects the loops or the
             adjustments of `sweep`
     """
     captures = specs.sequencing.loop_captures(sweep, source_id)
@@ -362,7 +362,7 @@ def analysis_labels(analysis: sa.specs.AnalysisGroup) -> dict[str, str]:
         for info in sa_register.registry.measurements.values()
     }
     labels: dict[str, str] = {}
-    for name in analysis.__struct_fields__:
+    for name in sa.specs.helpers.field_names(analysis):
         if getattr(analysis, name) is None:
             continue
         fallback = name.replace('_', ' ').title()

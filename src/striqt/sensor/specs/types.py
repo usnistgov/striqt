@@ -3,7 +3,7 @@ from __future__ import annotations as __
 from typing import Annotated, Any, Literal, Optional, Union
 
 import striqt.waveform as sw
-from striqt.analysis.lib.util import pd
+from striqt.analysis.lib.util import np
 from striqt.analysis.specs.types import *
 
 AmbientTemperature = Annotated[
@@ -100,7 +100,7 @@ SNR = Annotated[
     ),
 ]
 SourceID = Annotated[str, Meta('Source UUID string')]
-StartTime = Annotated['pd.Timestamp', Meta('Capture acquisition start time')]
+StartTime = Annotated[np.datetime64, Meta('Capture acquisition start time')]
 StoreFormat = Annotated[
     Literal['zip', 'directory'], Meta('serialization output format of the sink')
 ]
@@ -142,7 +142,7 @@ TriggerOn = Annotated[
     ),
 ]
 SweepStartTime = Annotated[
-    'pd.Timestamp', Meta('Acquisition start time of the first capture')
+    np.datetime64, Meta('Acquisition start time of the first capture')
 ]
 TimeOffset = Annotated[float, Meta('start time offset', 's')]
 TimeSource = Annotated[

@@ -5,7 +5,7 @@ import typing
 
 import msgspec
 
-from .helpers import is_union_origin
+from .helpers import is_union_origin, spec_fields
 
 
 def format_type_hint(hint) -> str:
@@ -123,7 +123,7 @@ def describe_msgspec_fields(obj: type[msgspec.Struct]):
 
     try:
         hints = typing.get_type_hints(obj, include_extras=True)
-        struct_fields = {f.name for f in msgspec.structs.fields(obj)}
+        struct_fields = {f.name for f in spec_fields(obj)}
     except Exception:
         return {}, {}
 

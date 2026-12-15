@@ -850,10 +850,7 @@ class SoapySource(SourceBackend[SS, specs.SoapyCapture]):
         if time_ns is None:
             ts = None
         else:
-            from pandas._libs import tslibs
-
-            ts = tslibs.Timestamp(time_ns, unit='ns')
-            ts = typing.cast(tslibs.Timestamp, ts)
+            ts = np.datetime64(time_ns, 'ns')
 
         iq.info = specs.SoapyAcquisitionInfo(
             start_time=ts,

@@ -21,6 +21,7 @@ from typing import (
 
 import msgspec
 
+import striqt.analysis as sa
 from striqt.analysis.lib.register import check_group_registered
 
 from .. import specs
@@ -349,7 +350,7 @@ def _bind_spec_class(
             msgspec.field(default_factory=schema.peripherals),
         ),
     ]
-    if 'captures' in base.__struct_fields__:
+    if 'captures' in sa.specs.helpers.field_names(base):
         fields.append(('captures', tuple[schema.capture, ...], ()))
     # only `Sweep.analysis` is the analysis group. The calibration and cellular specs
     # each declare `analysis` with a different block type

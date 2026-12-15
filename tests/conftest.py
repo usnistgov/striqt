@@ -570,12 +570,14 @@ def raises_on_both_paths(cls, exc, match, **kws):
     """assert that constructing `cls` from `kws` raises `exc` matching `match`, both
     directly and through `from_dict`.
 
-    On the `from_dict` path, `msgspec.ValidationError` is accepted in place of `exc`,
+    On the `from_dict` path, `ValidationError` is accepted in place of `exc`,
     and nested spec values in `kws` are converted to builtins.
     """
+    import striqt.analysis as sa
+
     with pytest.raises(exc, match=match):
         cls(**kws)
-    with pytest.raises((exc, msgspec.ValidationError), match=match):
+    with pytest.raises((exc, sa.specs.ValidationError), match=match):
         cls.from_dict(_spec_kws_to_builtins(kws))
 
 
