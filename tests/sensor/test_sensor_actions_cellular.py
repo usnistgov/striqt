@@ -473,6 +473,23 @@ def test_shared_spectrum_is_rejected_with_ssb_case_b():
         one_block_sweep('cellular_5g_pss_correlation', block, captures=captures)
 
 
+def test_ssb_case_is_checked_at_the_center_frequency_of_the_radio_context(
+    monkeypatch,
+):
+    spec = one_block_sweep('cellular_5g_pss_correlation')
+    radio = sa.specs.CellularContext(center_frequency=881e6)
+    monkeypatch.setattr(type(spec.source), 'radio_context', lambda self, c: radio)
+    seen = []
+
+    def select(spacing, center_frequency, shared_spectrum, case):
+        seen.append(center_frequency)
+        return 'b'
+
+    monkeypatch.setattr(sw.comms_5gnr, 'select_ssb_case', select)
+    cellular.check_ssb_cases(spec)
+    assert seen == [881e6]
+
+
 def test_ssb_case_is_not_checked_without_a_sync_measurement():
     capture = make_cellular_capture(ssb_case='auto')
     spec = one_block_sweep('spectrogram', captures=(capture,))

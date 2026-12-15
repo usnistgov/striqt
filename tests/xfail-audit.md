@@ -78,7 +78,6 @@ consequence. Item 95 is the open Tier A item. A not-planned item has no priority
 | 23 | A second extensions directory with the same module name is never imported | High | C | design |
 | 92 | `design_oafilter` gives a rect window a hop of 0 samples | High | C | design decision |
 | 93 | `design_cola_resampler` rounds the LO offset for the window argument but returns `'hann'` | High | C | small |
-| 97 | The `center_frequency` of a `ZarrIQSource` is not compared with the store | High | C | design decision |
 
 Not planned (see "Not planned: retired with `adjust_captures`"):
 
@@ -297,36 +296,6 @@ layout table draws the marks from the module's `scs_cp_layout` builder
 - **Fix.** Round `lo_offset` with the divisor of the returned window, or return
   `window=None` once item 92 lets `oaresample` accept it. Small, once the
   intended default window is decided.
-
-### 97. The `center_frequency` of a `ZarrIQSource` is not compared with the store
-
-`tests/sensor/test_sensor_sources_file.py::test_zarr_radio_context_has_the_center_frequency_of_the_store`
-
-- **Mechanism.** `ZarrIQSource.radio_context` (`sensor/specs/structs.py`) sets
-  the `center_frequency` of the context from the source spec field.
-  `ZarrIQSource.arm` (`sensor/lib/sources/file.py`) reads the `center_frequency`
-  coordinate of the store into `FileAcquisitionInfo`, and the 2 values are not
-  compared. The `center_frequency` of a `CellCapture` bound to the source is
-  replaced in the context and in the capture coordinate, and is read only by
-  `check_ssb_cases`.
-- **Why the test is right.** The coordinate of the store is the frequency of the
-  stored IQ, and the class docstring states that the coordinates of the store
-  are the radio settings of each acquisition. The test sets the source field to
-  twice the store value and asserts that the context and the acquisition info
-  agree.
-- **Impact.** C. The built-in `zarr_iq` binding has a `FileCapture`, and only
-  the measurements registered with `CellularContext` read
-  `radio.center_frequency`, so no in-tree sweep reaches the defect. An
-  out-of-tree binding of `ZarrIQSource` with a `CellCapture` reaches it, and
-  `bind_sensor` accepts that schema. With a store at 1 GHz and a source field of
-  3.5 GHz, `cellular_5g_pss_correlation` with `ssb_case='c'` returns 8 candidate
-  SSBs, while the `center_frequency` coordinate of the dataset is 1 GHz, where
-  case C has 4. With `'auto'` at 30 kHz the source field selects case B or C.
-- **Fix.** Design decision: compare the source field with the store coordinate
-  when the source arms and raise on a difference, or remove the source field and
-  build the context after the store is read. A fix that raises turns the test
-  into a `pytest.raises`. The same decision covers the `center_frequency` of a
-  `CellCapture` on a file source.
 
 ## Not planned: retired with `adjust_captures`
 
