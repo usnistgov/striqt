@@ -600,7 +600,6 @@ def test_sweep_sink_is_a_zarr_sink():
     assert direct.sink == ZarrSink(path='x')
     cls = type(direct)
     revalidated = (
-        direct.validate(),
         direct.replace(loops=()),
         cls.from_dict(direct.to_dict(unfreeze=True)),
     )

@@ -1,7 +1,8 @@
-"""striqt.analysis.specs.structs: SpecBase freezing and __post_init__ validation"""
+"""striqt.analysis.specs.structs: SpecBase freezing and validation on construction"""
 
 from __future__ import annotations
 
+import fractions
 import math
 
 import pytest
@@ -62,10 +63,22 @@ class TestSpecBaseFreezing:
         assert spec.subcarrier_spacings == (15e3, 30e3)
         hash(spec)
 
-    def test_direct_struct_with_list_validates_and_replaces(self):
+    def test_direct_struct_with_list_replaces(self):
         spec = CCA(subcarrier_spacings=[15e3])
-        assert spec.validate() == spec
         assert spec.replace(frame_range=(0, 2)).subcarrier_spacings == (15e3,)
+
+
+def test_default_field_value_is_converted_to_the_field_type():
+    """a default written as an int for a `Fraction` field is held and written in the
+    same form as that value passed as a keyword."""
+    default = S.Spectrogram(frequency_resolution=15e3, window='hamming')
+    explicit = default.replace(fractional_overlap=0, window_fill=1)
+
+    assert default.fractional_overlap == fractions.Fraction(0)
+    assert type(default.fractional_overlap) is fractions.Fraction
+    assert default.to_dict() == explicit.to_dict()
+    assert default.to_dict()['window_fill'] == '1'
+    assert S.Spectrogram.from_dict(default.to_dict()) == default
 
 
 # %% Capture
@@ -113,7 +126,7 @@ class TestCapture:
 
 def test_cellular_context_rejects_an_ssb_case_outside_the_4_values():
     with pytest.raises(sa.specs.ValidationError, match=r'\$\.ssb_case'):
-        S.CellularContext(ssb_case='zzz').validate()
+        S.CellularContext(ssb_case='zzz')
     with pytest.raises(sa.specs.ValidationError, match=r'\$\.ssb_case'):
         S.CellularContext.from_dict({'ssb_case': 'zzz'})
 

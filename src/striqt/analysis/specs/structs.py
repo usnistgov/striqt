@@ -28,7 +28,10 @@ class SpecBase(pydantic.BaseModel):
     """
 
     model_config = pydantic.ConfigDict(
-        frozen=True, extra='forbid', arbitrary_types_allowed=True
+        frozen=True,
+        extra='forbid',
+        arbitrary_types_allowed=True,
+        validate_default=True,
     )
 
     __tag_field__: typing.ClassVar[Optional[str]] = None
@@ -128,15 +131,6 @@ class SpecBase(pydantic.BaseModel):
     @classmethod
     def from_spec(cls, other: SpecBase) -> Self:
         return helpers.convert_spec(other, type=cls)
-
-    def validate(self) -> Self:  # ty: ignore[incompatible-method-override]
-        """return an equal instance built from the validated field values of `self`.
-
-        Raises:
-            SpecValidationError: when a field value does not satisfy the annotated
-                type or constraints
-        """
-        return self.__class__(**self.__dict__)
 
 
 class Capture(SpecBase):
