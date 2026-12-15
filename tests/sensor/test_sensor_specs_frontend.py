@@ -219,7 +219,7 @@ def test_bound_calibration_sections():
     assert secs['captures'].schema.cls == qualname(
         ss.specs.captures.get_capture_type(spec_cls)
     )
-    assert secs['analysis'].kind == 'opaque'
+    assert 'analysis' not in secs
     assert secs['mock_source'].kind == 'opaque'
 
 

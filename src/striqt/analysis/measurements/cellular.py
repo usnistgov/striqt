@@ -333,7 +333,7 @@ def choose_sync_offsets(
     iq: Array,
     capture: specs.Capture,
     *,
-    spec: specs.Cellular5GNPSSSync | specs.Cellular5GNSSSSync,
+    spec: specs.Cellular5GNPSSSync,
     kind: Literal['pss', 'sss'],
     radio: specs.CellularContext,
 ) -> Array:
@@ -367,7 +367,7 @@ def choose_sync_offsets(
 def _sync_delay(
     x: Array,
     capture: specs.Capture,
-    spec: specs.Cellular5GNPSSSync | specs.Cellular5GNSSSSync,
+    spec: specs.Cellular5GNPSSSync,
     kind: Literal['pss', 'sss'],
     radio: specs.CellularContext,
 ) -> Array:
@@ -475,44 +475,6 @@ def cellular_5g_pss_correlation(
 
     spec = specs.Cellular5GNRPSSCorrelator(**kwargs)
     return _sync_correlation(x, capture, spec, 'pss', radio)
-
-
-@register.hint_keywords(specs.Cellular5GNSSSSync)
-@register.signal_trigger(specs.Cellular5GNSSSSync, lag_coord_func=cellular_ssb_lag)
-@register.measurement(
-    specs.Cellular5GNSSSSync,
-    coord_factories=[],
-    dtype='float32',
-    caches=(_ssb_correlator_cache, ssb_iq_cache, _ssb_sync_cache),
-    standard_name='SSS synchronization delay',
-    long_name='Cellular 5G SSS synchronization',
-    units='s',
-    validate=validated_5g_ssb_sync_params,
-    radio_context=specs.CellularContext,
-    hooks=_SSB_SYNC_HOOKS,
-)
-def cellular_5g_sss_sync(
-    x: Array, capture: specs.Capture, radio: specs.CellularContext, **kwargs: Any
-) -> Measurement:
-    """return the start-of-waveform delay (in s) detected from the SSS correlation.
-
-    The input is the IQ before the `analysis_bandwidth` filter and before trigger
-    alignment. The value is the lag of the `cellular_5g_sss_correlation` peak plus
-    `delay`, rounded to a sample at `sample_rate`. One value is shared across the
-    ports when `per_port` is False. A source with ``signal_trigger`` set to this
-    measurement aligns the capture by the output.
-
-    Output:
-        - Array dtype: {dtype}
-        - Dimensions: {dims}
-        - Attributes: {attrs}
-
-    Args:
-    {args}
-    """
-
-    spec = specs.Cellular5GNSSSSync(**kwargs)
-    return _sync_delay(x, capture, spec, 'sss', radio)
 
 
 @register.hint_keywords(specs.Cellular5GNRSSSCorrelator)

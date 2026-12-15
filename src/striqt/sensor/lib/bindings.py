@@ -10,7 +10,6 @@ from __future__ import annotations as __
 import dataclasses
 import functools
 import sys
-import warnings
 from typing import (
     Any,
     Generic,
@@ -208,38 +207,6 @@ def bind_sensor(
             tagged_sweeps = Union[tagged_sweeps, tagged_cls]
 
     return cls
-
-
-def bind_manual_yfactor_calibration(
-    name: str, ctrl_cls: type[Controller[SS, SP, Any, SA, PS, PC]]
-) -> type[Controller[SS, SP, Any, SA, PS, PC]]:
-    """bind the sensor of `ctrl_cls` under `name` for a Y-factor calibration.
-
-    The action spec type is `LegacyManualYFactorCalibration`.
-
-    The function is deprecated and emits a `DeprecationWarning` on each call. The
-    replacement is `bind_sensor` with `ctrl_cls.sensor` and
-    ``dataclasses.replace(ctrl_cls.schema, action=specs.ManualYFactorCalibration)``.
-    The `__module__` of the returned class is the module of the caller.
-    """
-    warnings.warn(
-        'bind_manual_yfactor_calibration is deprecated; call bind_sensor with '
-        'dataclasses.replace(ctrl_cls.schema, action=specs.ManualYFactorCalibration)',
-        DeprecationWarning,
-        stacklevel=2,
-    )
-    from .actions import legacy
-
-    schema = dataclasses.replace(
-        ctrl_cls.schema, action=legacy.LegacyManualYFactorCalibration
-    )
-
-    return bind_sensor(
-        name,
-        ctrl_cls.sensor,
-        cast(specs.Schema[SS, SP, Any, SA, PS, PC], schema),
-        module=sys._getframe(1).f_globals.get('__name__'),
-    )
 
 
 def get_registry() -> dict[str, type[Controller[Any, Any, Any, Any, Any, Any]]]:

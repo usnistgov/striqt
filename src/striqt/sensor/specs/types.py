@@ -115,7 +115,6 @@ ChunkBytes = Annotated[
         'Upper bound on the uncompressed size of one chunk of each variable', 'B', gt=0
     ),
 ]
-BatchedWriteCount = Annotated[int, Meta('ignored, with no effect on the sink')]
 BurstCount = Annotated[
     int,
     Meta(

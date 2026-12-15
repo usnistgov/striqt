@@ -189,35 +189,6 @@ def test_derived_calibration_binding_records_the_extension_module():
     assert S.EXT.site_single_tone.__module__ == S.EXT.__name__
 
 
-# %% bind_manual_yfactor_calibration
-
-
-def test_bind_manual_yfactor_calibration_is_deprecated(isolated_bindings):
-    with pytest.warns(DeprecationWarning, match='bind_sensor'):
-        derived = ss.lib.bindings.bind_manual_yfactor_calibration(
-            'deprecated_cal_test', TONE
-        )
-    direct = ss.bindings.bind_sensor(
-        'direct_cal_test',
-        TONE.sensor,
-        dataclasses.replace(TONE.schema, action=legacy.LegacyManualYFactorCalibration),
-        register=False,
-        module='some.extension',
-    )
-    assert derived.schema == direct.schema
-    assert derived.schema.action is legacy.LegacyManualYFactorCalibration
-    for ctrl_cls in (derived, direct):
-        action_cls = ctrl_cls.sensor.sweep_spec_cls
-        assert action_cls.__mro__[1] is legacy.LegacyManualYFactorCalibration
-        assert action_cls.sweep_cls.__mro__[1] is legacy.LegacySweep
-    assert sa.specs.helpers.field_names(
-        derived.sensor.sweep_spec_cls
-    ) == sa.specs.helpers.field_names(direct.sensor.sweep_spec_cls)
-    assert derived.__module__ == __name__
-    assert direct.__module__ == 'some.extension'
-    assert isolated_bindings.registry['deprecated_cal_test'] is derived
-
-
 # %% cellular bindings and ActionSpec.check_schema
 
 CELLULAR = ss.bindings.air7101b_cellular

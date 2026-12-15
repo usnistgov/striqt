@@ -27,7 +27,6 @@ CORRELATORS = (
     S.Cellular5GNRPSSCorrelator,
     S.Cellular5GNRSSSCorrelator,
     S.Cellular5GNPSSSync,
-    S.Cellular5GNSSSSync,
 )
 SCS = 30e3
 PERIOD_MSG = 'is not an integer multiple of sample period'
