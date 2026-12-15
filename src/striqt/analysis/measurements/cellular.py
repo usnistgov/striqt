@@ -34,10 +34,6 @@ def sync_params(
         kind: the sync signal, ``'pss'`` or ``'sss'``
         radio: the context that sets the candidate SSBs through `ssb_case` and
             `center_frequency`
-
-    Raises:
-        ValueError: if `radio.ssb_case` in lowercase is not ``'auto'``, ``'a'``,
-            ``'b'``, or ``'c'``
     """
     if kind == 'pss':
         build = sw.comms_5gnr.pss_params
@@ -50,7 +46,7 @@ def sync_params(
         discovery_periodicity=spec.discovery_periodicity,
         shared_spectrum=spec.shared_spectrum,
         max_lag_symbols=spec.max_lag_symbols,
-        symbol_indexes=typing.cast('sw.typing.CellSSBIndexes', radio.ssb_case),
+        symbol_indexes=radio.ssb_case,
         center_frequency=radio.center_frequency,
     )
 
@@ -87,7 +83,9 @@ def cellular_cell_id2(capture: specs.Capture, spec: Any):
 
 
 @register.coordinates(
-    dtype='uint16', standard_name='SSB beam index', radio_context=True
+    dtype='uint16',
+    standard_name='SSB beam index',
+    radio_context=specs.CellularContext,
 )
 @specs.helpers.lru_cache_on_converted(specs.Capture)
 def cellular_ssb_beam_index(
@@ -101,7 +99,10 @@ def cellular_ssb_beam_index(
 
 
 @register.coordinates(
-    dtype='float32', standard_name='Time elapsed', units='s', radio_context=True
+    dtype='float32',
+    standard_name='Time elapsed',
+    units='s',
+    radio_context=specs.CellularContext,
 )
 @specs.helpers.lru_cache_on_converted(specs.Capture)
 def cellular_ssb_start_time(
@@ -111,14 +112,16 @@ def cellular_ssb_start_time(
 ) -> np.ndarray:
     """start time of each sync block in the capture, in steps of
     `discovery_periodicity`, up to `max_block_count` blocks"""
-    params = sync_params(spec, 'pss', radio)
-    count = ssb_block_count(params.duration, spec)
+    count = ssb_block_count(capture.duration, spec)
 
     return np.arange(count).astype('float32') * spec.discovery_periodicity
 
 
 @register.coordinates(
-    dtype='float32', standard_name='Lag', units='s', radio_context=True
+    dtype='float32',
+    standard_name='Lag',
+    units='s',
+    radio_context=specs.CellularContext,
 )
 @specs.helpers.lru_cache_on_converted(specs.Capture)
 def cellular_ssb_lag(
@@ -154,11 +157,27 @@ def validated_5g_ssb_sync_params(
     """return the SSS `sw.comms_5gnr.SyncParams` built from `spec` and `radio`.
 
     Raises:
-        ValueError: if `radio.ssb_frequency_offset` is not a multiple of the
-            reciprocal of `capture.duration`, if `sw.fourier.resample_edges` rejects
-            the resampling of `capture` to `spec.sample_rate`, or if
-            `sw.comms_5gnr.sync_frame_count` rejects the resampled sample count
+        ValueError: if `radio.ssb_case` selects no candidate SSBs at
+            `spec.subcarrier_spacing`, if `radio.ssb_frequency_offset` is not a
+            multiple of the reciprocal of `capture.duration`, if
+            `sw.fourier.resample_edges` rejects the resampling of `capture` to
+            `spec.sample_rate`, or if `sw.comms_5gnr.sync_frame_count` rejects the
+            resampled sample count
     """
+    try:
+        sw.comms_5gnr.index_pss_symbols(
+            spec.subcarrier_spacing,
+            spec.shared_spectrum,
+            radio.ssb_case,
+            radio.center_frequency,
+        )
+    except ValueError as ex:
+        raise ValueError(
+            f'ssb_case {radio.ssb_case!r} selects no candidate SSBs at '
+            f'subcarrier_spacing {spec.subcarrier_spacing}: {ex} '
+            f'(shared_spectrum: {spec.shared_spectrum})'
+        ) from ex
+
     params = sync_params(spec, 'sss', radio)
 
     size_in = shared.capture_sample_count(capture)
@@ -564,7 +583,7 @@ def cellular_ssb_symbol_index(
     dtype='float64',
     standard_name='SSB baseband frequency',
     units='Hz',
-    radio_context=True,
+    radio_context=specs.CellularContext,
 )
 @specs.helpers.lru_cache_on_converted(specs.Capture)
 def cellular_ssb_baseband_frequency(
@@ -1254,7 +1273,7 @@ def cellular_cyclic_autocorrelation(
     dtype='float32',
     standard_name='Cellular resource grid bin power',
     units=sw.units.DB_POWER,
-    radio_context=True,
+    radio_context=specs.CellularContext,
 )
 @specs.helpers.lru_cache_on_converted(specs.Capture)
 def cellular_resource_power_bin(
@@ -1607,6 +1626,7 @@ def cellular_resource_power_histogram(
         special_symbols=radio.special_symbols,
         guard_left=radio.guard_bandwidth_lower,
         guard_right=radio.guard_bandwidth_upper,
+        normal_cp=spec.cyclic_prefix == 'normal',
         xp=xp,
     )
 

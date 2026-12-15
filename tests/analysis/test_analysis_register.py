@@ -277,14 +277,16 @@ def test_validate_defaults_to_none_and_the_measurement_still_runs():
 RADIO = sa.specs.RadioContext(center_frequency=3.5e9, trigger_strobe=20e-3)
 
 
-def build_radio_registry(seen, radio_context=True):
+def build_radio_registry(
+    seen, radio_context=sa.specs.RadioContext, coord_context=sa.specs.RadioContext
+):
     """register a `ToySpec` measurement, a validator, and a coordinate that take the
     radio context, and return the wrapped measurement.
 
     Each of the 3 functions appends a label and the radio context to `seen`.
     """
 
-    @register.coordinates('float32', standard_name='Toy', radio_context=True)
+    @register.coordinates('float32', standard_name='Toy', radio_context=coord_context)
     def toy_coord(capture, spec, radio):
         seen.append(('coord', radio))
         return np.arange(2, dtype='float32')
@@ -377,11 +379,6 @@ CELL_RADIO = sa.specs.CellularContext(ssb_frequency_offset=30e3, ssb_case='c')
         (RADIO, sa.specs.RadioContext, RADIO),
         (CELL_RADIO, sa.specs.CellularContext, CELL_RADIO),
         (CELL_RADIO, sa.specs.RadioContext, CELL_RADIO),
-        (
-            RADIO,
-            sa.specs.CellularContext,
-            sa.specs.CellularContext(center_frequency=3.5e9, trigger_strobe=20e-3),
-        ),
     ],
     ids=[
         'none_as_base',
@@ -389,43 +386,98 @@ CELL_RADIO = sa.specs.CellularContext(ssb_frequency_offset=30e3, ssb_case='c')
         'base_as_base',
         'subclass_as_subclass',
         'subclass_as_base',
-        'base_as_subclass',
     ],
 )
-def test_as_radio_context_converts_to_the_context_type(radio, context_type, expected):
+def test_as_radio_context_returns_an_instance_of_the_context_type(
+    radio, context_type, expected
+):
     context = register.as_radio_context(radio, context_type)
 
     assert context == expected
     assert isinstance(context, context_type)
-    if radio is not None and isinstance(radio, context_type):
+    if radio is not None:
         assert context is radio
+
+
+def test_as_radio_context_rejects_an_instance_of_another_type():
+    with pytest.raises(TypeError, match=r'CellularContext.*\bRadioContext'):
+        register.as_radio_context(RADIO, sa.specs.CellularContext)
 
 
 @pytest.mark.usefixtures('isolated_analysis_registry')
 def test_a_registered_context_type_reaches_every_function_and_the_delayed_result():
-    """the validator, the body, the coordinate factory, and the `DelayedDataArray` of
-    a measurement registered with a context type receive the base context converted
-    to that type."""
     seen = []
-    toy = build_radio_registry(seen, radio_context=sa.specs.CellularContext)
-    converted = sa.specs.CellularContext(center_frequency=3.5e9, trigger_strobe=20e-3)
+    toy = build_radio_registry(
+        seen,
+        radio_context=sa.specs.CellularContext,
+        coord_context=sa.specs.CellularContext,
+    )
     iq = np.zeros((1, 100), dtype='complex64')
 
-    delayed = toy(iq, CAPTURE, as_xarray='delayed', radio=RADIO)
-    assert delayed.radio == converted
+    delayed = toy(iq, CAPTURE, as_xarray='delayed', radio=CELL_RADIO)
+    assert delayed.radio is CELL_RADIO
     delayed.to_xarray(expand_dims=('port',))
-    register.validate_group(CAPTURE, ToyGroup(toy=ToySpec()), RADIO)
+    register.validate_group(CAPTURE, ToyGroup(toy=ToySpec()), CELL_RADIO)
     info = register.registry.measurements[ToySpec]
-    dataarrays.measurement_shape(info, CAPTURE, ToySpec(), radio=RADIO)
+    dataarrays.measurement_shape(info, CAPTURE, ToySpec(), radio=CELL_RADIO)
 
     assert seen == [
-        ('validate', converted),
-        ('body', converted),
-        ('coord', converted),
-        ('validate', converted),
-        ('coord', converted),
+        ('validate', CELL_RADIO),
+        ('body', CELL_RADIO),
+        ('coord', CELL_RADIO),
+        ('validate', CELL_RADIO),
+        ('coord', CELL_RADIO),
     ]
-    assert info.radio_type is sa.specs.CellularContext
+    assert info.radio_context is sa.specs.CellularContext
+    (coord,) = info.coord_factories
+    assert (
+        register.registry.coordinates[coord].radio_context is sa.specs.CellularContext
+    )
+
+
+@pytest.mark.usefixtures('isolated_analysis_registry')
+def test_a_context_of_another_type_is_rejected_before_the_measurement_runs():
+    seen = []
+    toy = build_radio_registry(
+        seen,
+        radio_context=sa.specs.CellularContext,
+        coord_context=sa.specs.CellularContext,
+    )
+    info = register.registry.measurements[ToySpec]
+
+    with pytest.raises(TypeError, match='CellularContext'):
+        toy(np.zeros((1, 100), dtype='complex64'), CAPTURE, radio=RADIO)
+    with pytest.raises(TypeError, match='CellularContext'):
+        dataarrays.measurement_coords(info, CAPTURE, ToySpec(), radio=RADIO)
+
+    assert seen == []
+
+
+@pytest.mark.usefixtures('isolated_analysis_registry')
+def test_validate_group_locates_a_context_of_another_type_at_the_measurement():
+    seen = []
+    build_radio_registry(seen, radio_context=sa.specs.CellularContext)
+
+    with pytest.raises(SpecValidationError, match='CellularContext') as excinfo:
+        register.validate_group(CAPTURE, ToyGroup(toy=ToySpec()), RADIO)
+
+    assert excinfo.value.path == ('.analysis', '.toy')
+    assert seen == []
+
+
+@pytest.mark.parametrize(
+    'radio_context', [None, sa.specs.RadioContext], ids=['none', 'base_type']
+)
+@pytest.mark.usefixtures('isolated_analysis_registry')
+def test_measurement_requires_the_context_type_of_each_coordinate_factory(
+    radio_context,
+):
+    with pytest.raises(TypeError, match=r'toy_coord.*CellularContext'):
+        build_radio_registry(
+            [], radio_context=radio_context, coord_context=sa.specs.CellularContext
+        )
+
+    assert ToySpec not in register.registry.measurements
 
 
 @pytest.mark.usefixtures('isolated_analysis_registry')

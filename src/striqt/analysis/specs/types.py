@@ -28,7 +28,7 @@ ResolutionMargin = Annotated[
     ),
 ]
 CellSSBCase = Annotated[
-    str,
+    Literal['auto', 'a', 'b', 'c'],
     Meta(
         "SSB case 'a', 'b', or 'c' (3GPP TS 38.213 §4.1), or 'auto' to select by band"
     ),

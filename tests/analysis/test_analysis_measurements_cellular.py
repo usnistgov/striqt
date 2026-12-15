@@ -105,6 +105,14 @@ SSB_REJECTED = {
         {},
         'duration must hold whole 10 ms frames for the correlator',
     ),
+    'auto_case_at_30_kHz': (
+        capture(),
+        # 'auto' selects no case at 30 kHz outside shared spectrum (3GPP TS 38.213
+        # §4.1 defines cases B and C there)
+        {},
+        {'ssb_case': 'auto'},
+        "ssb_case 'auto' selects no candidate SSBs at subcarrier_spacing 30000.0",
+    ),
 }
 
 
@@ -137,6 +145,26 @@ def test_ssb_beam_index_count_follows_the_center_frequency_of_the_radio(
     radio = Context(center_frequency=center_frequency, ssb_case='c')
     beams = cellular.cellular_ssb_beam_index(capture(), spec, radio)
     assert list(beams) == list(range(count))
+
+
+@pytest.mark.parametrize(
+    ('max_block_count', 'count'), [(None, 4), (3, 3), (1, 1)], ids=['all', '3', '1']
+)
+def test_ssb_start_time_has_one_entry_per_block_of_the_correlation(
+    max_block_count, count
+):
+    # 4 frames hold 4 discovery periods of 10 ms
+    cap = capture(4 * CELL_FRAME)
+    spec = sa.specs.Cellular5GNRPSSCorrelator(
+        **SSB, discovery_periodicity=10e-3, max_block_count=max_block_count
+    )
+    radio = Context(**SSB_RADIO)
+
+    R, _ = measure(spec, cap, radio)
+    start_time = cellular.cellular_ssb_start_time(cap, spec, radio)
+
+    assert R.shape[2] == count
+    assert_close(start_time, 10e-3 * np.arange(count), rtol=RTOL)
 
 
 # %% cellular_cyclic_autocorrelation
@@ -571,6 +599,25 @@ def test_cellular_resource_power_histogram_splits_the_fraction_by_link_direction
 
     assert tuple(da.link_direction.values) == ('downlink', 'uplink')
     assert_close(da.values[0].sum(axis=-1), expected, rtol=RTOL)
+
+
+def test_cellular_resource_power_histogram_extended_prefix_slot_has_12_symbols():
+    # an extended-prefix slot has 12 OFDM symbols (3GPP TS 38.211 Table 4.3.2-2).
+    # At 120 kS/s the STFT (16-sample window hopping 10 samples over 240 samples)
+    # yields 23 windows: the 12 symbols of the downlink slot, then 11 uplink symbols
+    fs = 120e3
+    cap = sa.specs.Capture(
+        duration=RESOURCE_GRID_DURATION, sample_rate=fs, analysis_bandwidth=90e3
+    )
+
+    da = sa.measurements.cellular_resource_power_histogram(
+        sa.testing.tone(RESOURCE_GRID_DURATION, fs),
+        cap,
+        radio=Context(frame_slots='d' + 'u' * (RESOURCE_GRID_SLOTS - 1)),
+        **(RESOURCE_GRID_KWS | {'cyclic_prefix': 'extended'}),
+    )
+
+    assert_close(da.values[0].sum(axis=-1), (12 / 23, 11 / 23), rtol=RTOL)
 
 
 # the 150 kHz analysis band spans 10 subcarriers, and `binned_mean` keeps the odd

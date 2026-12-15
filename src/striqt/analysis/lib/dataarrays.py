@@ -300,25 +300,25 @@ def measurement_coords(
         power_units: the power unit into which a power-form `units` attr is
             resolved; with None, a power-form `units` attr is not resolved
         radio: the radio context passed through `register.as_radio_context` to
-            each factory registered with `radio_context` True
+            each factory registered with a `radio_context` type
 
     Returns:
         a dict of ``(values, attrs)`` tuples of a numpy array and a dict, keyed by
         coordinate name in the order of `info.coord_factories`
 
     Raises:
-        TypeError: when a factory returns a tuple that is not ``(values, attrs)``
+        TypeError: when a factory returns a tuple that is not ``(values, attrs)``,
+            or when `radio` is not None and not an instance of the `radio_context`
+            type of a factory
         ValueError: when the values of a factory cannot be cast to the registered
             coordinate dtype
     """
     coords: dict[str, tuple[np.ndarray, dict[str, typing.Any]]] = {}
-    context = register.as_radio_context(radio, info.radio_type)
-
     for factory in info.coord_factories:
         coord_info = register.registry.coordinates[factory]
         qualname = f'{info.name}.{coord_info.name}'
         ret, attrs = register.normalize_factory_return(
-            register.call_coord_factory(factory, capture, spec, context), qualname
+            register.call_coord_factory(factory, capture, spec, radio), qualname
         )
 
         try:
@@ -347,7 +347,7 @@ def measurement_shape(
         capture: the acquisition parameters that set the coordinate values
         spec: the measurement parameters that set the coordinate values
         radio: the radio context passed through `register.as_radio_context` to
-            each factory registered with `radio_context` True
+            each factory registered with a `radio_context` type
 
     Returns:
         one length per dimension of `measurement_dims(info)`, taken from the shape
@@ -355,7 +355,9 @@ def measurement_shape(
         `measurement_dim_sizes` for a dimension without a coordinate
 
     Raises:
-        TypeError: when a factory returns a tuple that is not ``(values, attrs)``
+        TypeError: when a factory returns a tuple that is not ``(values, attrs)``,
+            or when `radio` is not None and not an instance of the `radio_context`
+            type of a factory
         ValueError: when the values of a factory cannot be cast to the registered
             coordinate dtype
     """
@@ -509,8 +511,8 @@ class DelayedDataArray(collections.UserDict):
     power_units: sw.units.PowerUnits = 'a.u.'
     """the power unit of the acquisition: ``'mW'``, ``'FS'``, or ``'a.u.'``"""
     radio: specs.RadioContext = dataclasses.field(default_factory=specs.RadioContext)
-    """the radio context passed to the coordinate factories registered with
-    `radio_context` True"""
+    """the radio context passed to the coordinate factories registered with a
+    `radio_context` type"""
 
     def compute(self) -> DelayedDataArray:
         """return a copy with `result` materialized to numpy.
@@ -573,8 +575,9 @@ class EvaluationOptions(msgspec.Struct, typing.Generic[TAR]):
     expand_dims: typing.Sequence[str] = (PORT_DIM,)
     """the names of the leading dimensions of each `xarray.DataArray`, which index
     the leading axes of the input; read only when `as_xarray` is ``True``"""
-    radio: specs.RadioContext = msgspec.field(default_factory=specs.RadioContext)
-    """the radio settings of the acquisition, passed to each measurement"""
+    radio: typing.Optional[specs.RadioContext] = None
+    """the radio settings of the acquisition, passed to each measurement; None
+    selects each setting at the default"""
 
     def __post_init__(self):
         if self.as_xarray not in (True, False, 'delayed'):

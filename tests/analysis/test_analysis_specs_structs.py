@@ -110,6 +110,16 @@ class TestCapture:
             build(duration=1e-3, sample_rate=sample_rate)
 
 
+# %% CellularContext
+
+
+def test_cellular_context_rejects_an_ssb_case_outside_the_4_values():
+    with pytest.raises(msgspec.ValidationError, match=r'\$\.ssb_case'):
+        S.CellularContext(ssb_case='zzz').validate()
+    with pytest.raises(msgspec.ValidationError, match=r'\$\.ssb_case'):
+        S.CellularContext.from_dict({'ssb_case': 'zzz'})
+
+
 # %% Cellular 5G NR SSB correlators
 
 
