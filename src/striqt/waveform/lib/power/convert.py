@@ -597,14 +597,16 @@ def _arraylike_with_buffer(
         raise TypeError('min_dtype must be at least float32 or larger')
 
     type_ = type(x)
-    if hasattr(type_, '__array_function__') or hasattr(type_, '__array_namespace__'):
+    if isinstance(x, (int, float, np.generic)):
+        # a numpy scalar has no `__array_namespace__` in numpy 2.0. The widening to
+        # `min_dtype` raises for a numpy scalar in numpy 2.5.
+        values: Array = np.array(x)
+        xp = np
+    elif hasattr(type_, '__array_function__') or hasattr(type_, '__array_namespace__'):
         values: Array = x
         xp = array_namespace(values)
         if xp.ndim(values) == 0:
             overwrite_x = False
-    elif isinstance(x, (int, float)):
-        values: Array = np.array(x)
-        xp = np
     elif hasattr(type_, 'values'):
         values = _infer_contained_array(x)
         xp = array_namespace(values)
