@@ -525,16 +525,14 @@ class Controller(Generic[SS, SP, SC, SA, PS, PC]):
         cls,
         spec: specs.Sweep[SS, Any, SC, SA],
         format_path: specs.paths.PathFormatter | None = None,
+        *,
+        more_rx_ports: tuple[int, ...] = (),
     ) -> Controller[SS, SP, SC, SA, PS, PC]:
         self = cast(Controller[SS, SP, SC, SA, PS, PC], object.__new__(cls))
 
         # the stream is opened on every receiver port in the captures of the sweep,
         # because `setupStream` takes seconds on some devices
-        ports = {
-            port
-            for capture in specs.sequencing.loop_captures(spec)
-            for port in specs.captures.ensure_tuple(capture.port)
-        }
+        ports = {*specs.sequencing.sweep_ports(spec), *more_rx_ports}
         init_rx_ports = tuple(sorted(ports)) if ports else None
 
         config = ControllerConfig(
@@ -545,6 +543,18 @@ class Controller(Generic[SS, SP, SC, SA, PS, PC]):
             signal_trigger=_resolve_trigger(spec.source, spec.analysis),
         )
         return self._setup(spec.source, config)
+
+    def set_sweep(self, spec: specs.Sweep[SS, Any, SC, SA]) -> None:
+        """set the analysis, the signal trigger, and `reuse_iq` from `spec`.
+
+        The receiver ports of the open stream and the path formatter are kept.
+        """
+        self._config = dataclasses.replace(
+            self._config,
+            reuse_iq=spec.options.reuse_iq,
+            analysis=spec.analysis,
+            signal_trigger=_resolve_trigger(spec.source, spec.analysis),
+        )
 
     @classmethod
     def from_source_spec(

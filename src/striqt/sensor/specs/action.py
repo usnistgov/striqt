@@ -73,13 +73,43 @@ def _validate_site_entries(plan: structs.CapturePlan[Any, Any, Any, Any]) -> Non
             raise SpecValidationError(
                 f'Expected no `{field}` in a spec with `{site_field}`', (f'.{field}',)
             )
-    for key in plan.site_captures or plan.site_port_info:
-        keys = {
+    for keys in _site_keys(plan):
+        _replace_site_entries(plan, keys)
+
+
+def _site_keys(spec: structs.ActionSpec[Any, Any, Any]) -> list[dict[str, str]]:
+    """return the entry key of each site field, for each key of the site entries.
+
+    The keys are those of `site_captures`, or those of `site_port_info` for a spec
+    without `site_captures`. Each item maps ``'site_captures'`` or
+    ``'site_port_info'`` to the key, for the fields with an entry at that key.
+    """
+    site_captures = getattr(spec, 'site_captures', None)
+    site_port_info = getattr(spec, 'site_port_info', None)
+    return [
+        {
             site_field: key
             for site_field in _SITE_FIELDS
-            if key in getattr(plan, site_field)
+            if key in (getattr(spec, site_field, None) or ())
         }
-        _replace_site_entries(plan, keys)
+        for key in site_captures or site_port_info or ()
+    ]
+
+
+def site_specs(
+    spec: structs.ActionSpec[Any, Any, Any],
+) -> tuple[structs.ActionSpec[Any, Any, Any], ...]:
+    """return one copy of `spec` for each key of the site entries.
+
+    Returns:
+        ``(spec,)`` for a spec for which `has_site_entries` returns False;
+        otherwise the copies in key order, each with the entries at one key as
+        `captures` and `port_info`, and both `site_captures` and `site_port_info`
+        empty
+    """
+    if not has_site_entries(spec):
+        return (spec,)
+    return tuple(_replace_site_entries(spec, keys) for keys in _site_keys(spec))
 
 
 def _replace_site_entries(

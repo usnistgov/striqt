@@ -133,18 +133,6 @@ class Airstack1Source(soapy.SoapySource):
         """return the hostname of the Jetson that hosts the AIR-T."""
         return socket.gethostname()
 
-    @classmethod
-    def identify(cls, spec: specs.Source) -> tuple[str, str]:
-        """return the ``eth0`` MAC address and the hostname of the Jetson.
-
-        The device is not opened.
-
-        Raises:
-            OSError: if the host has no ``eth0`` interface, or if the interface has
-                no MAC address
-        """
-        return _eth0_mac(), socket.gethostname()
-
     def read_peripherals(self) -> dict[str, float]:
         """return the transceiver temperature (in °C), keyed by ``'transceiver'``"""
         assert self.device is not None

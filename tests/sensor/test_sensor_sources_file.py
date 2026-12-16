@@ -686,27 +686,3 @@ def test_file_bindings_resolve_file_acquisition_info(binding):
     """the acquisition metadata class of every file source is `FileAcquisitionInfo`"""
     cls = ss.lib.sources.acquisition_info_cls(binding.sensor.source_cls)
     assert cls is ss.specs.FileAcquisitionInfo
-
-
-# %% identify
-
-
-@pytest.mark.parametrize(
-    'source_cls, file, make_spec',
-    [
-        (ss.lib.sources.ZarrIQSource, lf('zarr_iq_file'), zarr_spec),
-        (ss.lib.sources.MATSource, lf('mat_files'), lambda f: mat_spec(f[1])),
-        (ss.lib.sources.TDMSSource, lf('tdms_file'), tdms_spec),
-    ],
-    ids=['zarr', 'mat', 'tdms'],
-)
-def test_identify_is_the_id_and_the_name_of_the_open_source(
-    source_cls, file, make_spec
-):
-    spec = make_spec(file)
-    source = source_cls(spec)
-    try:
-        opened = (source.get_id(), source.get_name())
-    finally:
-        source.close()
-    assert source_cls.identify(spec) == opened == (spec.path, None)

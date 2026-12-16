@@ -246,20 +246,30 @@ present. An entry is a whole capture list. The fields of an entry are not merged
 the fields of another entry, and `defaults` is a key like any other, unlike the
 `defaults` key of an `adjust_captures` block.
 
-`lib/resources.py:_open` resolves the spec once, before the runner, the controller,
-and the sink are built. `resources['action_spec']` and `resources['sweep_spec']` are
-thus resolved, and the attrs of the stored dataset have the selected list as
-`captures`. The device is not open at that point, so `_open` calls the classmethod
-`identify(spec.source)` on the source class of the binding. `identify` returns the id
-and the name of the source, or None, by source class:
+`lib/resources.py:_open` resolves the spec once, with `lookup.id` and `lookup.name`
+for `spec.source`. Both calls block until `Controller._setup` has constructed the
+backend and stored the id and the name. The runner, the sink, the second
+`validate_sweep`, and the setup of the peripherals follow the resolved spec, so
+`resources['action_spec']`, `resources['sweep_spec']`, and the attrs of the stored
+dataset have the selected list as `captures`. 3 steps of `_open` start before the id
+is stored, and use every site key or the first site key:
+
+- The stream opens on the receiver ports of the sweep for every site key
+  (`more_rx_ports` of `Controller.from_sweep_spec`).
+- The controller is constructed for the sweep of the first site key. After the spec
+  is resolved, `Controller.set_sweep` replaces the analysis, the signal trigger, and
+  `reuse_iq` of the controller with those of the resolved sweep.
+- The compute warmup runs the first capture of the first site key, so the warmup
+  overlaps the open of the device as for a spec without site entries.
+
+`get_id` and `get_name` return the id and the name, by source class:
 
 - `Airstack1Source`: the MAC address of `eth0` and the hostname of the Jetson.
+- `SoapySource`: the hardware key of the device, and None for the name.
 - `TDMSSource`, `MATSource`, and `ZarrIQSource`: the `path` of the source spec, and
   None for the name.
 - `TestSourceBase` (the function sources): an empty id, and None for the name.
 - `NoSource`: `'null'`, and None for the name.
-- `SourceBackend`, which `SoapySource` inherits: None, because the id is read from the
-  open device. `_open` then raises `SpecValidationError` at `.site_captures`.
 
 `Controller.source_name` is the return value of `get_name` on the open backend. The
 `{source_name}` path field is that name, or an empty string for None.

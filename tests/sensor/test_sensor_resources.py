@@ -284,8 +284,9 @@ def deployed_sweep(key: str):
     return tone_sweep((), site_captures=deployed)
 
 
-def patch_identify(monkeypatch, identity):
-    monkeypatch.setattr(SOURCE_CLS, 'identify', classmethod(lambda cls, spec: identity))
+def patch_identity(monkeypatch, source_id, source_name):
+    monkeypatch.setattr(SOURCE_CLS, 'get_id', lambda self: source_id)
+    monkeypatch.setattr(SOURCE_CLS, 'get_name', lambda self: source_name)
 
 
 @pytest.mark.parametrize(
@@ -297,7 +298,7 @@ def test_open_selects_the_site_captures_of_the_source(
     identity, key, isolated_lookup, monkeypatch
 ):
     if identity is not None:
-        patch_identify(monkeypatch, identity)
+        patch_identity(monkeypatch, *identity)
     sweep = deployed_sweep(key)
 
     with ss.open_resources(sweep, None, test_only=True) as res:
@@ -305,34 +306,55 @@ def test_open_selects_the_site_captures_of_the_source(
             assert res[name].captures == tone_captures(OFFSETS)
             assert res[name].site_captures == {}
         assert res['runner'].sweep is res['sweep_spec']
-        assert res['format_path'].sweep_spec is res['action_spec']
+        assert res['runner'].spec is res['action_spec']
         assert type(res['action_spec']) is type(sweep)
 
 
 def test_the_source_id_is_selected_before_the_source_name(monkeypatch):
-    patch_identify(monkeypatch, ('elsewhere', 'radio03'))
+    patch_identity(monkeypatch, 'elsewhere', 'radio03')
     with ss.open_resources(deployed_sweep('radio03'), None, test_only=True) as res:
         assert res['sweep_spec'].captures == ELSEWHERE
 
 
-@pytest.mark.parametrize(
-    'identity, match',
-    [(('a1b2', 'radio03'), "'a1b2'.*'radio03'"), (None, 'SingleToneSource')],
-    ids=['miss', 'not identified'],
-)
-def test_unresolved_site_captures_raise_on_entry_and_open_nothing(
-    identity, match, isolated_lookup, monkeypatch, tmp_path
+def test_the_stream_opens_on_the_ports_of_every_site_key(monkeypatch):
+    patch_identity(monkeypatch, 'a1b2', None)
+    setups = []
+    setup = SOURCE_CLS.setup
+    monkeypatch.setattr(
+        SOURCE_CLS,
+        'setup',
+        lambda self, *, rx_ports=None: (
+            setups.append(rx_ports),
+            setup(self, rx_ports=rx_ports),
+        )[1],
+    )
+    here = tone_captures(OFFSETS)
+    there = tuple(c.replace(port=1) for c in ELSEWHERE)
+    sweep = tone_sweep(
+        (),
+        site_captures={'elsewhere': there, 'a1b2': here},
+        source=tone_sweep(OFFSETS).source.replace(num_rx_ports=2),
+    )
+
+    with ss.open_resources(sweep, None, test_only=True) as res:
+        assert res['sweep_spec'].captures == here
+    assert setups == [(0, 1)]
+
+
+def test_a_source_without_a_site_key_raises_on_entry_and_closes_the_source(
+    isolated_lookup, monkeypatch, tmp_path
 ):
     monkeypatch.chdir(tmp_path)
-    patch_identify(monkeypatch, identity)
+    patch_identity(monkeypatch, 'a1b2', 'radio03')
     sweep = deployed_sweep('other')
     opened = []
     monkeypatch.setattr(
         ss.lib.actions.SweepRunner, 'open_sink', lambda *a: opened.append(a)
     )
+    (tmp_path / 'sub').mkdir()
 
     with (
-        pytest.raises(SpecValidationError, match=match) as info,
+        pytest.raises(SpecValidationError, match=r"'a1b2'.*'radio03'") as info,
         ss.open_resources(sweep, tmp_path / 'sub' / 'sweep.yaml'),
     ):
         pass
@@ -341,11 +363,10 @@ def test_unresolved_site_captures_raise_on_entry_and_open_nothing(
     assert opened == []
     assert Path.cwd().resolve() == tmp_path.resolve()
     assert_source_released(isolated_lookup, sweep)
-    assert not isinstance(isolated_lookup._obj[sweep.source], BaseException)
 
 
 def test_open_selects_the_site_port_info_of_the_source(monkeypatch):
-    patch_identify(monkeypatch, ('a1b2', 'radio03'))
+    patch_identity(monkeypatch, 'a1b2', 'radio03')
     here = (ss.specs.AntennaInfo(name='Omni'),)
     there = (ss.specs.AntennaInfo(name='Panel'),)
     sweep = tone_sweep(OFFSETS, site_port_info={'radio03': here, 'elsewhere': there})
@@ -354,19 +375,6 @@ def test_open_selects_the_site_port_info_of_the_source(monkeypatch):
         for name in ('action_spec', 'sweep_spec'):
             assert res[name].port_info == here
             assert res[name].site_port_info == {}
-
-
-def test_site_port_info_without_an_identified_source_raises_on_entry(monkeypatch):
-    patch_identify(monkeypatch, None)
-    info = (ss.specs.AntennaInfo(name='Omni'),)
-    sweep = tone_sweep(OFFSETS, site_port_info={'radio03': info})
-
-    with (
-        pytest.raises(SpecValidationError, match='SingleToneSource') as raised,
-        ss.open_resources(sweep, None, test_only=True),
-    ):
-        pass
-    assert raised.value.path == ('.site_port_info',)
 
 
 # %% callbacks (bundle)

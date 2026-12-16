@@ -931,6 +931,41 @@ def test_from_sweep_spec_opens_one_stream_on_every_port_of_the_sweep(
         assert [s.channels for s in streams] == ([] if expected is None else [expected])
 
 
+def test_from_sweep_spec_opens_the_stream_on_more_rx_ports(fake_soapy, fake_soapy_ext):
+    sweep = ss.read_yaml_spec(FAKE_SOAPY_SPEC).replace(
+        captures=(soapy_capture(port=1),), loops=()
+    )
+    ctrl_cls = ss.lib.bindings.get_controller('fake_soapy')
+
+    with ctrl_cls.from_sweep_spec(sweep, more_rx_ports=(0,)):
+        assert [s.channels for s in fake_soapy.devices[0].streams] == [(0, 1)]
+
+
+def test_set_sweep_replaces_the_analysis_and_reuse_iq_and_keeps_the_ports(
+    fake_soapy, fake_soapy_ext
+):
+    sweep = ss.read_yaml_spec(FAKE_SOAPY_SPEC).replace(
+        captures=(soapy_capture(port=1),), loops=()
+    )
+    other = sweep.replace(
+        analysis=type(sweep.analysis)(),
+        options=sweep.options.replace(reuse_iq=not sweep.options.reuse_iq),
+    )
+    assert other.analysis != sweep.analysis
+    ctrl_cls = ss.lib.bindings.get_controller('fake_soapy')
+
+    with ctrl_cls.from_sweep_spec(sweep) as ctrl:
+        before = ctrl._config
+        ctrl.set_sweep(other)
+        after = ctrl._config
+
+    assert (after.analysis, after.reuse_iq) == (other.analysis, other.options.reuse_iq)
+    assert (after.init_rx_ports, after.format_path) == (
+        before.init_rx_ports,
+        before.format_path,
+    )
+
+
 # %% acquire through the fake_soapy binding
 
 
