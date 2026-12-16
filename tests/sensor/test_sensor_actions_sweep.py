@@ -30,6 +30,13 @@ def test_build_sweep_is_the_spec_itself():
         assert isinstance(res['runner'], SweepRunner)
 
 
+def test_sweep_runner_counts_each_capture_of_each_repeat() -> None:
+    sweep = tone_sweep(OFFSETS).replace(loops=(ss.specs.Repeat(count=3),))
+    runner = SweepRunner(sweep)
+    assert runner.capture_index_period() == len(OFFSETS)
+    assert runner.acquisition_count() == 3 * len(OFFSETS)
+
+
 # %% iterate_sweep dispatch
 
 

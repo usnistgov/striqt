@@ -475,7 +475,6 @@ def run_sweep(
     """
     from striqt.cli.sensor_sweep import logging_callbacks
     from striqt.sensor.lib import actions
-    from striqt.sensor.specs import sequencing
 
     assert session.open is not None
     spec = session.open.action_spec
@@ -483,8 +482,8 @@ def run_sweep(
     sweep = runner.sweep
 
     run = RunState(
-        count=sequencing.count_acquisitions(sweep),
-        per_sweep=len(sequencing.loop_captures(sweep)),
+        count=runner.acquisition_count(),
+        per_sweep=runner.capture_index_period(),
     )
     session.run = run
     session.mode = 'running'

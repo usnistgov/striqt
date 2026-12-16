@@ -353,6 +353,19 @@ def no_stdin(monkeypatch):
     monkeypatch.setattr(sa.util, 'blocking_input', refuse)
 
 
+# %% calibration_acquisition_count
+
+
+def test_a_calibration_acquires_each_capture_with_the_diode_off_and_on() -> None:
+    runner = make_calibration_runner(loops=(PORT_LOOP, GAIN_LOOP))
+    # the count is the product of 2 values of `port`, 2 diode states, and the number
+    # of points in the gain loop
+    count = 2 * 2 * len(GAIN_LOOP.get_points())
+    assert yfactor.calibration_acquisition_count(runner.spec) == count
+    assert runner.acquisition_count() == count
+    assert runner.capture_index_period() == count
+
+
 # %% ManualYFactorRunner.iterate
 
 

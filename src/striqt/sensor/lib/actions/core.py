@@ -67,6 +67,16 @@ class ActionRunner(Protocol[TA, SS, SP, SC, SA, PS, PC]):
         """
         ...
 
+    def acquisition_count(self) -> int:
+        """return the number of acquisitions in one run of `iterate` without `loop`
+        or `captures`."""
+        ...
+
+    def capture_index_period(self) -> int:
+        """return the number of acquisitions after which `capture_index` restarts
+        from 0."""
+        ...
+
     def iterate(
         self,
         resources: Resources[SS, SP, SC, SA, PS, PC],

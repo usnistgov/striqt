@@ -345,6 +345,22 @@ def pass_sweep(
     return sweep.replace(captures=captures, loops=loops)
 
 
+def calibration_acquisition_count(
+    spec: specs.ManualYFactorCalibration[Any, Any, Any, Any],
+) -> int:
+    """return the number of acquisitions in the passes of the calibration `spec`.
+
+    Each capture at each `port` returned by `calibration_ports` is acquired once with
+    the noise diode off and once with the noise diode on.
+    """
+    sweep = build_calibration_sweep(spec)
+    per_state = sum(
+        len(specs.sequencing.loop_captures(pass_sweep(sweep, port)))
+        for port in calibration_ports(spec)
+    )
+    return 2 * per_state
+
+
 def calibration_fields(
     spec: specs.ManualYFactorCalibration[Any, Any, Any, Any],
     sweep: specs.Sweep[Any, Any, Any, Any],
@@ -460,6 +476,16 @@ class ManualYFactorRunner(Generic[SS, SP, SC, SA, PS, PC]):
         """
         return MemoryCacheSink(self.sweep)
 
+    def acquisition_count(self) -> int:
+        """return the number of acquisitions in the passes of the calibration `spec`."""
+        return calibration_acquisition_count(self.spec)
+
+    def capture_index_period(self) -> int:
+        """return the number of acquisitions in the passes of the calibration `spec`."""
+        # the indexer numbers the acquisitions of every pass in one sequence, so the
+        # period is the acquisition count
+        return self.acquisition_count()
+
     def iterate(
         self,
         resources: Resources[SS, SP, SC, SA, PS, PC],
@@ -501,10 +527,7 @@ class ManualYFactorRunner(Generic[SS, SP, SC, SA, PS, PC]):
         sweeps = {
             port: pass_sweep(self.sweep, port) for port in calibration_ports(self.spec)
         }
-        count = 2 * sum(
-            len(specs.sequencing.loop_captures(sweep)) for sweep in sweeps.values()
-        )
-        indexer = core.AcquisitionIndexer(count)
+        indexer = core.AcquisitionIndexer(self.capture_index_period())
 
         for port, diode_on in calibration_passes(self.spec):
             switch_diode(port, diode_on, prompt)
