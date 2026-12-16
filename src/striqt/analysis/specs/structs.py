@@ -75,6 +75,15 @@ class SpecBase(pydantic.BaseModel):
             private['_hash'] = cached
         return cached
 
+    def __getstate__(self) -> dict[typing.Any, typing.Any]:
+        state = super().__getstate__()
+        private = state.get('__pydantic_private__')
+        if private and private.get('_hash') is not None:
+            # the hash of a `str` field value differs in a process with another
+            # hash seed, so the cached hash is not valid there
+            state = {**state, '__pydantic_private__': {**private, '_hash': None}}
+        return state
+
     def replace(self, **attrs: typing.Any) -> Self:
         """return a copy of `self` with the field values in `attrs`.
 
