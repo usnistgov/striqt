@@ -70,28 +70,10 @@ consequence. No Tier A item is open. A not-planned item has no priority.
 
 | # | Defect | Confidence | Impact | Fix |
 | --- | --- | --- | --- | --- |
-| 65 | `stft(noverlap=0)` is scaled by `1/nfft` relative to the overlapped path | High | B | design |
 | 82 | `ZarrIQSource.get_resampler` lets the design pick a rate the file cannot supply | High | C | design |
 | 23 | A second extensions directory with the same module name is never imported | High | C | design |
 | 92 | `design_oafilter` gives a rect window a hop of 0 samples | High | C | design decision |
 | 93 | `design_cola_resampler` rounds the LO offset for the window argument but returns `'hann'` | High | C | small |
-
-## Tier B: reachable from plausible YAML or a spec default
-
-### 65. `stft(noverlap=0)` is scaled by `1/nfft` relative to the overlapped path
-
-`tests/waveform/test_waveform_fourier_stft.py::TestIstft::test_no_overlap_roundtrip_is_identity`
-
-- **Mechanism.** With `norm=None` the no-overlap path of `stft` applies `w / nfft`
-  uncompensated (`lib/fourier/stft.py`), while `_stack_stft_windows` in the same
-  module normalizes the same factor away, so the same segment
-  differs by `nfft` between the two supported overlaps and
-  `istft(stft(x))` returns `x / nfft` for `noverlap=0`.
-- **Why the test is right.** The previous test fitted an arbitrary gain by
-  least squares and so could not see this. Either overlap should round-trip.
-- **Impact.** Measurements use `norm='power'`, which is consistent across
-  overlaps; the raw path is exposed through the public `stft`.
-- **Fix.** Decide which scale is the contract and apply it on both paths.
 
 ## Tier C: Python API only, dead code, or GPU-latent
 
