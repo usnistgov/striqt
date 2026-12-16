@@ -518,6 +518,16 @@ def test_group_tolerances_maps_the_declared_measurements_of_the_group(
 
 
 @pytest.mark.usefixtures('isolated_analysis_registry')
+def test_group_tolerances_returns_a_dict_that_the_caller_may_change():
+    build_group_registry(None, None, tolerances=(recording_tolerance([]), None))
+    group = ToyGroup(toy=ToySpec(nfft=4))
+
+    register.group_tolerances(CAPTURE, group).clear()
+
+    assert register.group_tolerances(CAPTURE, group) == {'toy': TOY_TOLERANCE}
+
+
+@pytest.mark.usefixtures('isolated_analysis_registry')
 def test_group_tolerances_pass_the_projected_capture_spec_and_keywords():
     seen = []
     build_group_registry(None, None, tolerances=(recording_tolerance(seen), None))

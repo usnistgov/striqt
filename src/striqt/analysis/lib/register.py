@@ -893,7 +893,9 @@ def group_tolerances(
         measurements left unset in `analysis`, those with a spec type that has
         no fields, and those registered without a `tolerance=` function
     """
-    return _analysis_group_tolerances(capture, analysis, array_backend, input_error)
+    return dict(
+        _analysis_group_tolerances(capture, analysis, array_backend, input_error)
+    )
 
 
 def enabled_measurements(
