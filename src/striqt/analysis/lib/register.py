@@ -8,6 +8,7 @@ import contextlib
 import dataclasses
 import functools
 import inspect
+import threading
 import typing
 from fractions import Fraction
 from typing import TYPE_CHECKING, Any, Callable, Literal, cast, overload
@@ -48,11 +49,11 @@ class KwArgCache:
     """a memo of the results of one measurement function.
 
     An entry is keyed on the identity of the input array and the values of the
-    `fields` named at construction. The keywords available to `fields` include
-    ``'capture'``. Up to `maxsize` entries are held at once, the oldest evicted
-    first. The cache is disabled until entered as a context manager. Exit clears the
-    entries and the callback. Each entry holds a reference to the input array until
-    the entry is cleared or evicted.
+    keywords named in `fields`, where ``'capture'`` names the capture argument.
+    The cache holds up to `maxsize` entries, each with a reference to the input
+    array, and evicts the oldest entry first. The cache is enabled only inside a
+    `with` block, so the exit from the outermost block clears the entries and the
+    callback.
     """
 
     enabled = False
@@ -65,6 +66,11 @@ class KwArgCache:
         self._maxsize = maxsize
         self._entries: dict[tuple[int, frozenset], tuple[Array, Any]] = {}
         self._callback = None
+        self._depth = 0
+        # `dataarrays.evaluate_by_spec` enters the cache from the thread of the
+        # caller, so 2 threads may enter and exit at the same time. The lock
+        # serializes the changes to `_depth` and `_entries`.
+        self._lock = threading.Lock()
 
     def kw_key(self, kws: dict[str, Any]):
         if kws is None:
@@ -88,11 +94,13 @@ class KwArgCache:
             return None
 
     def update(self, iq: Array, kws: dict, value):
-        if not self.enabled:
-            return
-        while len(self._entries) >= self._maxsize:
-            self._entries.pop(next(iter(self._entries)))
-        self._entries[(id(iq), self.kw_key(kws))] = (iq, value)
+        key = (id(iq), self.kw_key(kws))
+        with self._lock:
+            if not self.enabled:
+                return
+            while len(self._entries) >= self._maxsize:
+                self._entries.pop(next(iter(self._entries)))
+            self._entries[key] = (iq, value)
 
     def apply(self, func: AnalysisFunc[P, RM]) -> AnalysisFunc[P, RM]:
         """wrap `func` to return the cached result on a repeated call.
@@ -147,20 +155,32 @@ class KwArgCache:
         self._callback = func
         self._callback_capture = capture
 
-    def __enter__(self):
-        """enable the cache.
+    def __enter__(self) -> Self:
+        """enable the cache and count the `with` block.
 
         Returns:
             `self`
         """
-        self.enabled = True
+        with self._lock:
+            self._depth += 1
+            self.enabled = True
         return self
 
-    def __exit__(self, *exc_info):
-        """disable the cache and clear the entries and the callback."""
-        self.enabled = False
-        self._callback = None
-        self.clear()
+    def __exit__(self, *exc_info: object) -> None:
+        """disable the cache and clear the entries and the callback at the exit
+        from the outermost `with` block.
+
+        The exit from a nested `with` block leaves the entries and the callback in
+        place.
+        """
+        with self._lock:
+            self._depth -= 1
+            if self._depth > 0:
+                return
+            self.enabled = False
+            self._callback = None
+            self._callback_capture = None
+            self._entries.clear()
 
 
 @dataclasses.dataclass(frozen=True, eq=False)
@@ -479,6 +499,16 @@ AnalysisValidator = Callable[..., Any]
 #      input_error: float = 0.0) -> Tolerance
 AnalysisTolerance = Callable[..., 'specs.Tolerance']
 
+# func(iq: Array | AcquiredIQ, capture: Capture, spec, as_xarray=True, radio=None,
+#      *args) -> the return value of the measurement wrapper for `as_xarray`
+SpecEvaluator = Callable[..., Any]
+
+
+def _check_as_xarray(as_xarray: Any) -> None:
+    """raise `ValueError` unless `as_xarray` is True, False, or ``'delayed'``."""
+    if as_xarray not in ('delayed', True, False):
+        raise ValueError('xarray argument must be one of (True, False, "delayed")')
+
 
 @dataclasses.dataclass(frozen=True)
 class MeasurementHooks:
@@ -569,6 +599,10 @@ class AnalysisInfo:
     """the `__name__` of the decorated function"""
     func: AnalysisFunc
     """the wrapper returned by the `measurement` decorator"""
+    evaluate: SpecEvaluator
+    """the measurement called as ``evaluate(iq, capture, spec, as_xarray=True,
+    radio=None)`` for a validated `spec` of the registered spec type; returns the
+    value that `func` returns for the fields of `spec` as keywords"""
     coord_factories: tuple[AnyCoordFunc, ...]
     """the entries of the `coord_factories` argument of `measurement` that are
     registered with `coordinates`"""
@@ -757,25 +791,20 @@ def measurement(
     def wrapper(
         func: AnalysisFunc[P, Measurement],
     ) -> WrappedAnalysis[P, Measurement]:
-        @functools.wraps(func)
-        def wrapped(
+        context_type = radio_context or specs.RadioContext
+
+        def evaluate(
             iq: Array | AcquiredIQ,
             capture: specs.Capture,
+            spec: specs.Analysis,
             as_xarray: bool | Literal['delayed'] = True,
             radio: specs.RadioContext | None = None,
-            *args: P.args,
-            **kwargs: P.kwargs,
-        ) -> Measurement:
+            *args: Any,
+        ) -> Any:
             from .dataarrays import DelayedDataArray
 
-            context = as_radio_context(radio, radio_context or specs.RadioContext)
-
-            if as_xarray not in ('delayed', True, False):
-                raise ValueError(
-                    'xarray argument must be one of (True, False, "delayed")'
-                )
-
-            spec = spec_type.from_dict(kwargs)
+            context = as_radio_context(radio, context_type)
+            _check_as_xarray(as_xarray)
 
             info = registry.measurements[spec_type]
             if validate is not None:
@@ -814,6 +843,23 @@ def measurement(
             else:
                 return data.to_xarray(expand_dims=('port',))
 
+        @functools.wraps(func)
+        def wrapped(
+            iq: Array | AcquiredIQ,
+            capture: specs.Capture,
+            as_xarray: bool | Literal['delayed'] = True,
+            radio: specs.RadioContext | None = None,
+            *args: P.args,
+            **kwargs: P.kwargs,
+        ) -> Measurement:
+            # `evaluate` repeats these 2 checks, because a call with an invalid
+            # `radio` or `as_xarray` raises for that argument before `from_dict`
+            # validates the keywords
+            context = as_radio_context(radio, context_type)
+            _check_as_xarray(as_xarray)
+            spec = spec_type.from_dict(kwargs)
+            return evaluate(iq, capture, spec, as_xarray, context, *args)
+
         name = info_kws['name'] = func.__name__
         if name in registry.names:
             raise TypeError(f'a measurement named {name!r} was already registered')
@@ -830,7 +876,9 @@ def measurement(
                 'cache argument must be an tuple or list of KeywordArgumentCache'
             )
 
-        registry.measurements[spec_type] = AnalysisInfo(func=wrapped, **info_kws)
+        registry.measurements[spec_type] = AnalysisInfo(
+            func=wrapped, evaluate=evaluate, **info_kws
+        )
 
         # ty rejects assignment to `__signature__` on the wrapper type
         setattr(wrapped, '__signature__', _make_measurement_signature(spec_type))  # noqa: B010
@@ -992,33 +1040,46 @@ def cache_context(
 ) -> Generator[contextlib.ExitStack, None, None]:
     """enable the `KwArgCache` instances of the registered measurements.
 
+    The context nests. The caches are disabled and cleared at the exit of the
+    outermost context, including an exit by an exception. A nested context with
+    `callback` None keeps the callback of the enclosing context. The exit of a
+    nested context restores the callback and the callback capture that each cache
+    had at the entry of that context, and leaves the entries in place.
+
     Args:
-        capture: the capture under evaluation, passed to `callback`
+        capture: the capture under evaluation, passed to `callback`; not read when
+            `callback` is None
         callback: called as ``callback(cache=..., capture=..., result=..., **kwargs)``
             after each call to a cached function that is not answered from the
             cache, with `kwargs` the keywords of that call
 
     Yields:
-        the `contextlib.ExitStack` that holds the entered caches; the caches are
-        cleared and disabled on exit
+        the `contextlib.ExitStack` that exits the caches
     """
-    caches: list[KwArgCache] = []
-    for deps in registry.caches.values():
-        caches.extend(deps)
-    caches = list(set(caches))
+    caches = {cache for deps in registry.caches.values() for cache in deps}
+    entered: list[tuple[KwArgCache, Callable | None, specs.Capture | None]] = []
 
-    cm = contextlib.ExitStack()
+    with contextlib.ExitStack() as cm:
+        cm.callback(_exit_caches, entered)
+        for cache in caches:
+            # `cm.enter_context(cache)` for the 5 builtin caches takes 10 µs on
+            # Python 3.15, but this loop with the 1 exit callback takes 3 µs
+            cache.__enter__()  # noqa: PLC2801
+            entered.append((cache, cache._callback, cache._callback_capture))
+            if callback is not None:
+                cache.set_callback(callback, capture)
+        yield cm
 
-    with cm:
-        try:
-            for cache in caches:
-                cm.enter_context(cache)
-                if callback is not None:
-                    cache.set_callback(callback, capture)
-            yield cm
-        except:
-            cm.close()
-            raise
+
+def _exit_caches(
+    entered: list[tuple[KwArgCache, Callable | None, specs.Capture | None]],
+) -> None:
+    """exit each cache in `entered` after setting the callback and the callback
+    capture listed with the cache."""
+    for cache, callback, capture in entered:
+        cache._callback = callback
+        cache._callback_capture = capture
+        cache.__exit__(None, None, None)
 
 
 def _optional_spec_fields(group_type: type[specs.AnalysisGroup]) -> dict[str, type]:
@@ -1135,8 +1196,7 @@ class Trigger:
         capture: specs.Capture,
         radio: specs.RadioContext | None = None,
     ) -> Array:
-        meas_kws = self.meas_spec.to_dict()
-        ret = self.info.func(iq, capture, as_xarray=False, radio=radio, **meas_kws)
+        ret = self.meas_info.evaluate(iq, capture, self.meas_spec, False, radio)
         return ret[0]
 
     def max_lag(

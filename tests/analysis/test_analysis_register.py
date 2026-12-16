@@ -388,6 +388,79 @@ def test_a_measurement_without_radio_context_keeps_its_call_forms():
     ]
 
 
+# %% AnalysisInfo.evaluate
+
+
+def build_attrs_toy(validate=None):
+    body_kwargs = []
+
+    @register.measurement(
+        ToySpec,
+        dtype='float32',
+        standard_name='Toy',
+        long_name='Toy',
+        coord_factories=[toy_dimension()],
+        validate=validate,
+    )
+    def toy(iq, capture, **kwargs):
+        body_kwargs.append(kwargs)
+        return np.full((1, 2), kwargs['nfft'], dtype='float32'), {
+            'seen': kwargs['nfft']
+        }
+
+    return toy, register.registry.measurements[ToySpec], body_kwargs
+
+
+@pytest.mark.parametrize('as_xarray', [False, 'delayed', True], ids=repr)
+@pytest.mark.usefixtures('isolated_analysis_registry')
+def test_evaluate_returns_the_result_of_the_wrapper_called_with_the_spec_fields(
+    as_xarray,
+):
+    toy, info, body_kwargs = build_attrs_toy()
+    x = np.zeros((1, 100), dtype='complex64')
+
+    expected = toy(x, CAPTURE, as_xarray=as_xarray, nfft=16)
+    actual = info.evaluate(x, CAPTURE, ToySpec(nfft=16), as_xarray)
+
+    assert body_kwargs == [{'nfft': 16}, {'nfft': 16}]
+    if as_xarray is True:
+        assert actual.identical(expected)
+    elif as_xarray == 'delayed':
+        assert type(actual) is type(expected)
+        assert np.array_equal(actual.result, expected.result)
+        assert (actual.spec, actual.attrs, actual.info, actual.radio) == (
+            expected.spec,
+            expected.attrs,
+            expected.info,
+            expected.radio,
+        )
+    else:
+        assert np.array_equal(actual[0], expected[0])
+        assert actual[1] == expected[1] == {'seen': 16}
+
+
+@pytest.mark.usefixtures('isolated_analysis_registry')
+def test_evaluate_rejects_what_the_wrapper_rejects():
+    def validate(capture, spec):
+        raise ValueError('nfft too large')
+
+    toy, info, body_kwargs = build_attrs_toy(validate)
+    x = np.zeros((1, 100), dtype='complex64')
+
+    with pytest.raises(SpecValidationError) as from_wrapper:
+        toy(x, CAPTURE, as_xarray=False)
+    with pytest.raises(SpecValidationError) as from_evaluate:
+        info.evaluate(x, CAPTURE, ToySpec(), False)
+    with pytest.raises(ValueError, match='xarray'):
+        info.evaluate(x, CAPTURE, ToySpec(), 'lazy')
+    with pytest.raises(TypeError, match='radio context'):
+        info.evaluate(x, CAPTURE, ToySpec(), False, ToySpec())
+
+    assert from_evaluate.value.path == from_wrapper.value.path == ('.toy',)
+    assert str(from_evaluate.value) == str(from_wrapper.value)
+    assert body_kwargs == []
+
+
 # %% validate_group
 
 
@@ -683,6 +756,15 @@ def measure(spec, as_xarray):
     x = sa.testing.tone(capture.duration, capture.sample_rate, ports=ports)
     iq = sa.AcquiredIQ(x, capture, power_units='mW', dynamic_range_dB=None)
     return info, info.func(iq, capture, as_xarray=as_xarray, **spec.to_dict())
+
+
+@pytest.mark.parametrize('spec', CONTRACT_SPECS, ids=SPEC_IDS)
+def test_the_spec_decoded_by_the_wrapper_equals_the_spec_given_to_evaluate(spec):
+    decoded = type(spec).from_dict(spec.to_dict())
+
+    assert type(decoded) is type(spec)
+    assert decoded == spec
+    assert decoded.to_dict() == spec.to_dict()
 
 
 @pytest.mark.parametrize('spec', CONTRACT_SPECS, ids=SPEC_IDS)
@@ -1006,6 +1088,140 @@ def test_kwargcache_maxsize_evicts_the_oldest_entry():
         helper(x, CAPTURE, nfft=8)
 
     assert [nfft for _, nfft in calls] == [8, 16, 8]
+
+
+def test_kwargcache_keeps_the_entries_until_the_outermost_exit():
+    cache, helper, calls = build_counting_cache()
+    x = np.ones((1, 4))
+    ref = weakref.ref(x)
+
+    with cache:
+        helper(x, CAPTURE, nfft=8)
+        with cache:
+            helper(x, CAPTURE, nfft=8)
+        assert cache.enabled
+        helper(x, CAPTURE, nfft=8)
+        del x
+        assert ref() is not None
+
+    assert len(calls) == 1
+    assert not cache.enabled
+    assert ref() is None
+
+
+def test_kwargcache_is_cleared_when_an_exception_leaves_a_nested_entry():
+    cache, helper, calls = build_counting_cache()
+    x = np.ones((1, 4))
+    ref = weakref.ref(x)
+
+    def fail_in_nested_entry(x):
+        with cache, cache:
+            helper(x, CAPTURE, nfft=8)
+            raise RuntimeError
+
+    with pytest.raises(RuntimeError):
+        fail_in_nested_entry(x)
+
+    del x
+    assert not cache.enabled
+    assert ref() is None
+    with cache:
+        helper(np.ones((1, 4)), CAPTURE, nfft=8)
+    assert len(calls) == 2
+
+
+# %% cache_context
+
+
+def register_cached_toy():
+    cache, helper, calls = build_counting_cache()
+
+    @register.measurement(
+        ToySpec,
+        dtype='float32',
+        standard_name='Toy',
+        long_name='Toy',
+        coord_factories=[toy_dimension()],
+        caches=cache,
+    )
+    def toy(iq, capture, **kwargs):
+        helper(iq, capture, nfft=kwargs['nfft'])
+        return np.zeros((1, 2), dtype='float32')
+
+    return cache, helper, calls
+
+
+@pytest.mark.usefixtures('isolated_analysis_registry')
+def test_a_nested_cache_context_leaves_the_entries_of_the_outer_context():
+    cache, helper, calls = register_cached_toy()
+    x = np.ones((1, 4))
+
+    with register.cache_context(CAPTURE):
+        helper(x, CAPTURE, nfft=8)
+        with register.cache_context(CAPTURE):
+            helper(x, CAPTURE, nfft=8)
+            helper(x, CAPTURE, nfft=16)
+        assert cache.enabled
+        helper(x, CAPTURE, nfft=8)
+        helper(x, CAPTURE, nfft=16)
+
+    assert [nfft for _, nfft in calls] == [8, 16]
+    assert not cache.enabled
+    with cache:
+        helper(x, CAPTURE, nfft=8)
+    assert len(calls) == 3
+
+
+@pytest.mark.usefixtures('isolated_analysis_registry')
+def test_a_nested_cache_context_restores_the_callback_of_the_outer_context():
+    _, helper, _ = register_cached_toy()
+    inner_capture = CAPTURE.replace(duration=2e-4)
+    x = np.ones((1, 4))
+    seen = []
+
+    def callback(name):
+        return lambda cache, capture, result, **kwargs: seen.append((
+            name,
+            capture,
+            kwargs,
+        ))
+
+    with register.cache_context(CAPTURE, callback('outer')):
+        helper(x, CAPTURE, nfft=1)
+        with register.cache_context(inner_capture):
+            helper(x, CAPTURE, nfft=2)
+        with register.cache_context(inner_capture, callback('inner')):
+            helper(x, CAPTURE, nfft=3)
+        helper(x, CAPTURE, nfft=4)
+    helper(x, CAPTURE, nfft=5)
+
+    assert seen == [
+        ('outer', CAPTURE, {'nfft': 1}),
+        ('outer', CAPTURE, {'nfft': 2}),
+        ('inner', inner_capture, {'nfft': 3}),
+        ('outer', CAPTURE, {'nfft': 4}),
+    ]
+
+
+@pytest.mark.usefixtures('isolated_analysis_registry')
+def test_an_exception_in_a_nested_cache_context_clears_the_caches():
+    cache, helper, _ = register_cached_toy()
+    x = np.ones((1, 4))
+    ref = weakref.ref(x)
+
+    def fail_in_nested_context(x):
+        outer = register.cache_context(CAPTURE, lambda **kwargs: None)
+        with outer, register.cache_context(CAPTURE):
+            helper(x, CAPTURE, nfft=8)
+            raise RuntimeError
+
+    with pytest.raises(RuntimeError):
+        fail_in_nested_context(x)
+
+    del x
+    assert not cache.enabled
+    assert cache._callback is None
+    assert ref() is None
 
 
 # %% registration keywords
@@ -1455,3 +1671,6 @@ def test_register_decorators_write_to_the_default_registry(
 
     trigger = sa.Trigger('toy', ToySpec())
     assert trigger.meas_info is registry.measurements[ToySpec]
+
+    x = np.zeros((1, 100), dtype='complex64')
+    assert np.array_equal(trigger(x, CAPTURE), toy(x, CAPTURE, as_xarray=False)[0])

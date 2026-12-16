@@ -610,7 +610,10 @@ def evaluate_by_spec(
 ) -> dict[str, DelayedDataArray] | dict[str, Array]:
     """evaluate each enabled measurement of `spec` on the IQ waveform.
 
-    A measurement with a spec type that has no fields is skipped.
+    A measurement with a spec type that has no fields is skipped. The evaluation
+    runs inside `register.cache_context`, so the `KwArgCache` instances of the
+    registered measurements are enabled during the call. The caches are cleared at
+    return unless the caller holds an enclosing `register.cache_context` open.
 
     With `options.as_xarray` ``True`` or ``'delayed'``, the value of each
     measurement is a `DelayedDataArray` with `result` copied to numpy. With
@@ -648,22 +651,17 @@ def evaluate_by_spec(
     if sw.is_cupy_array(_raw_array(iq)):
         tuning.configure_cupy()
 
-    for name, meas_spec, meas in register.enabled_measurements(spec):
-        with util.stage(name):
-            ret = meas.func(
-                iq,
-                capture=capture,
-                as_xarray=as_xarray,
-                radio=options.radio,
-                **meas_spec.to_dict(),
-            )
+    with register.cache_context(capture):
+        for name, meas_spec, meas in register.enabled_measurements(spec):
+            with util.stage(name):
+                ret = meas.evaluate(iq, capture, meas_spec, as_xarray, options.radio)
 
-            if not as_xarray:
-                results[name] = ret[0]
-            elif options.block_each:
-                results[name] = ret.compute()
-            else:
-                results[name] = ret
+                if not as_xarray:
+                    results[name] = ret[0]
+                elif options.block_each:
+                    results[name] = ret.compute()
+                else:
+                    results[name] = ret
 
     if not as_xarray or options.block_each:
         return results
@@ -728,7 +726,10 @@ def analyze_by_spec(
 ) -> Array | dict[str, Array] | xr.Dataset | dict[str, DelayedDataArray]:
     """evaluate the enabled measurements of `spec` on the IQ waveform.
 
-    A measurement with a spec type that has no fields is skipped.
+    A measurement with a spec type that has no fields is skipped. The evaluation
+    runs inside `register.cache_context`, so the `KwArgCache` instances of the
+    registered measurements are enabled during the call. The caches are cleared at
+    return unless the caller holds an enclosing `register.cache_context` open.
 
     `options.as_xarray` selects one of 3 result types:
 
