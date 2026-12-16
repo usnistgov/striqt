@@ -6,6 +6,7 @@ concurrently in `util.threadpool`. A failure in one closes the others.
 
 from __future__ import annotations as __
 
+import concurrent.futures
 import contextlib
 import dataclasses
 import os
@@ -247,10 +248,21 @@ def _open_devices(
     spec: specs.Sweep,
     skip_peripherals: bool = False,
     format_path: specs.paths.PathFormatter | None = None,
+    more_rx_ports: tuple[int, ...] = (),
+    site_runner: concurrent.futures.Future[ActionRunner] | None = None,
 ):
-    """open the source and peripherals, with `NoPeripherals` when `skip_peripherals`"""
+    """open the source and peripherals, with `NoPeripherals` when `skip_peripherals`.
 
-    source = util.threadpool.submit(ctrl_cls.from_sweep_spec, spec, format_path)
+    Args:
+        more_rx_ports: receiver ports on which the stream opens, beyond the ports
+            of `spec`
+        site_runner: a future for the runner of the sweep for which the peripherals
+            are set up; None selects `spec`
+    """
+
+    source = util.threadpool.submit(
+        ctrl_cls.from_sweep_spec, spec, format_path, more_rx_ports=more_rx_ports
+    )
 
     peripherals_cls: type[Peripherals] = (
         NoPeripherals if skip_peripherals else ctrl_cls.sensor.peripherals_cls
@@ -269,6 +281,13 @@ def _open_devices(
             # ty 0.0.81 does not accept a Protocol with __enter__/__exit__ as an
             # AbstractContextManager
             conn.enter_context(peripherals)  # ty: ignore[invalid-argument-type]
+
+    if site_runner is not None:
+        runner = _site_runner(site_runner)
+        if runner is None:
+            return
+        spec = runner.sweep
+        source.set_sweep(spec)
 
     # setup runs only after both the source and the peripherals are open
     peripherals.setup(spec.captures, spec.loops)
@@ -330,36 +349,45 @@ def _resolve_site(
 ) -> specs.ActionSpec[SS, SP, SA]:
     """return `spec` with the `site_captures` and `site_port_info` entries for its source.
 
-    The source class of the binding identifies the source without opening the
-    device. A spec for which `specs.action.has_site_entries` returns False is
-    returned unchanged.
+    The call blocks until the controller for `spec.source` has set the source id.
 
     Raises:
-        KeyError: if `bind_sensor` did not bind the type of `spec`
-        ValidationError: if the source class does not identify a source before the
-            device opens, or if `site_captures` or `site_port_info` has entries
-            and no key equal to the id or the name of the source
+        ValidationError: if `site_captures` or `site_port_info` has entries and no
+            key equal to the id or the name of the source
     """
-    if not specs.action.has_site_entries(spec):
-        return spec
-
-    source_cls = bindings.get_controller(spec).sensor.source_cls
-    identity = source_cls.identify(spec.source)
-    if identity is None:
-        site_field = (
-            'site_captures'
-            if getattr(spec, 'site_captures', None)
-            else 'site_port_info'
-        )
-        raise specs.ValidationError(
-            f'Expected no entries, since the source class '
-            f'{sa.util.qualified_name(source_cls)} reads the source id from the '
-            f'open device',
-            (f'.{site_field}',),
-        )
-    source_id, source_name = identity
+    source_id = controller.lookup.id(spec.source)
+    source_name = controller.lookup.name(spec.source)
     resolved = specs.action.resolve_site(spec, source_id, source_name)
     return cast('specs.ActionSpec[SS, SP, SA]', resolved)
+
+
+def _site_runner(
+    site_runner: concurrent.futures.Future[ActionRunner],
+) -> ActionRunner | None:
+    """return ``site_runner.result()``, or None when that call raises."""
+    try:
+        return site_runner.result()
+    except BaseException:
+        # `_open` raises the exception from `site_runner`
+        return None
+
+
+def _open_site_sink(
+    site_runner: concurrent.futures.Future[ActionRunner],
+    format_path: specs.paths.PathFormatter | None = None,
+) -> SinkBase | None:
+    runner = _site_runner(site_runner)
+    if runner is None:
+        return None
+    return _open_sink(runner, format_path)
+
+
+def _prepare_site_sweep(
+    site_runner: concurrent.futures.Future[ActionRunner], callbacks: SweepCallbacks
+) -> None:
+    runner = _site_runner(site_runner)
+    if runner is not None:
+        _prepare_sweep(runner.sweep, callbacks)
 
 
 def open_resources(
@@ -380,9 +408,11 @@ def open_resources(
     With a `spec_path`, the process working directory between entry and exit is the
     parent directory of `spec_path`.
 
-    On entry, before any resource opens, a `spec` with a `site_captures` entry or
-    a `site_port_info` entry is replaced by the return value of
-    `specs.action.resolve_site` for the id and the name of the source.
+    For a `spec` with a `site_captures` entry or a `site_port_info` entry, the
+    runner, the sink, and the `Resources` are built from the return value of
+    `specs.action.resolve_site` for the id and the name of the open source. The
+    stream of the source opens on the receiver ports named in the captures at every
+    site key. The compute warmup runs the captures at the first site key.
 
     Args:
         spec: the action spec that selects the action runner and the sensor binding
@@ -396,8 +426,8 @@ def open_resources(
         TypeError: on entry, if no action runner is registered for the type of `spec`
         KeyError: on entry, if `bind_sensor` did not bind the type of `spec`
         ValidationError: on entry, if `spec` has a `site_captures` entry or a
-            `site_port_info` entry and the source class returns None from
-            `identify`, or no key equals the id or the name of the source
+            `site_port_info` entry and no key equals the id or the name of the
+            open source
         ExceptionGroup: on entry, if more than one resource fails to open; when one
             resource fails, entry raises the exception from that resource
     """
@@ -417,7 +447,7 @@ def _open(conn: ConnectionManager[SS, SP, SC, SA, PS, PC]) -> None:
 
     from . import actions
 
-    spec = _resolve_site(conn._spec)
+    spec = conn._spec
     spec_path = conn._spec_path
     test_only = conn._test_only
     callbacks = conn._callbacks
@@ -428,22 +458,47 @@ def _open(conn: ConnectionManager[SS, SP, SC, SA, PS, PC]) -> None:
         conn.callback(os.chdir, os.getcwd())
         os.chdir(str(Path(spec_path).parent))
 
+    by_site = specs.action.has_site_entries(spec)
     try:
-        runner = actions.registry.lookup(spec)(spec)
-        sweep = runner.sweep
         ctrl_cls = bindings.get_controller(spec)
+        # the source id is set after the device opens, so the device and the warmup
+        # are given the sweep for the first site key, and the stream opens on the
+        # receiver ports of the sweep for every site key
+        early, *others = (
+            actions.registry.lookup(site)(site)
+            for site in specs.action.site_specs(spec)
+        )
+        sweep = early.sweep
+        more_rx_ports = tuple(
+            sorted({p for o in others for p in controller.sweep_ports(o.sweep)})
+        )
     except BaseException:
         conn.close()
         raise
-    conn._resources['sweep_spec'] = sweep
+
+    def site_runner() -> ActionRunner:
+        if not by_site:
+            return early
+        site = _resolve_site(spec)
+        return actions.registry.lookup(site)(site)
 
     exc = util.ExceptionStack('failed to open resources', cancel_on_except=True)
     with util.share_thread_interrupts():
+        runner_future = util.threadpool.submit(site_runner)
         devices = util.threadpool.submit(
-            _open_devices, conn, ctrl_cls, sweep, test_only, fmt
+            _open_devices,
+            conn,
+            ctrl_cls,
+            sweep,
+            test_only,
+            fmt,
+            more_rx_ports,
+            runner_future if by_site else None,
         )
-        prep_sweep = util.threadpool.submit(_prepare_sweep, sweep, callbacks)
-        sink = util.threadpool.submit(_open_sink, runner, fmt)
+        prep_sweep = util.threadpool.submit(
+            _prepare_site_sweep, runner_future, callbacks
+        )
+        sink = util.threadpool.submit(_open_site_sink, runner_future, fmt)
 
         with exc.defer():
             # foreground thread 1: initialize warmup sweeps
@@ -479,9 +534,14 @@ def _open(conn: ConnectionManager[SS, SP, SC, SA, PS, PC]) -> None:
                 util.cancel_threads()
                 raise
 
+        runner = early
         with exc.defer():
-            sink = conn._resources['sink'] = sink.result()
-            conn.enter_context(sink)
+            runner = runner_future.result()
+        with exc.defer():
+            opened_sink = sink.result()
+            if opened_sink is not None:
+                conn._resources['sink'] = opened_sink
+                conn.enter_context(opened_sink)
         with exc.defer():
             devices.result()
         with exc.defer():
@@ -500,7 +560,8 @@ def _open(conn: ConnectionManager[SS, SP, SC, SA, PS, PC]) -> None:
         conn.__exit__(*sys.exc_info())
         raise
 
-    conn._resources['action_spec'] = spec
+    conn._resources['sweep_spec'] = runner.sweep
+    conn._resources['action_spec'] = runner.spec
     conn._resources['runner'] = runner
     conn._resources['format_path'] = fmt
     conn._resources['callbacks'] = callbacks

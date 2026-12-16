@@ -31,11 +31,6 @@ class TestSourceBase(base.VirtualSource[SS, SC]):
     def get_id(self):
         return ''
 
-    @classmethod
-    def identify(cls, spec: specs.Source) -> tuple[str, None]:
-        """return an empty id, and None as the name."""
-        return '', None
-
     def get_info(self):
         return specs.SourceInfo(num_rx_ports=self.setup_spec.num_rx_ports)
 

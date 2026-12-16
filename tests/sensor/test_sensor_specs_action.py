@@ -463,6 +463,17 @@ def test_a_spec_without_site_captures_is_returned_unchanged():
     assert ss.specs.action.resolve_site(no_plan, SOURCE_ID, None) is no_plan
 
 
+def test_site_specs_has_one_resolved_copy_per_site_key():
+    sweep = make_sweep(site_captures={SOURCE_ID: BY_ID, SOURCE_NAME: BY_NAME})
+
+    by_id, by_name = ss.specs.action.site_specs(sweep)
+
+    assert by_id == ss.specs.action.resolve_site(sweep, SOURCE_ID, None)
+    assert by_name == ss.specs.action.resolve_site(sweep, None, SOURCE_NAME)
+    plain = make_sweep(captures=BY_ID)
+    assert ss.specs.action.site_specs(plain) == (plain,)
+
+
 def test_the_loops_of_the_spec_expand_over_the_selected_entry():
     sweep = make_sweep(
         site_captures={SOURCE_ID: BY_ID, SOURCE_NAME: BY_NAME},
