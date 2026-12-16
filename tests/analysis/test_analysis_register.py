@@ -972,6 +972,20 @@ def test_kwargcache_holds_several_keyword_values():
     assert [nfft for _, nfft in calls] == [8, 16]
 
 
+def test_kwargcache_keys_a_field_passed_by_position():
+    cache = register.KwArgCache(['nfft'])
+
+    @cache.apply
+    def helper(iq, capture, nfft):
+        return np.zeros(nfft)
+
+    x = np.ones((1, 4))
+    with cache:
+        first = helper(x, CAPTURE, 8)
+        assert helper(x, CAPTURE, 16).size == 16
+        assert helper(x, CAPTURE, nfft=8) is first
+
+
 def test_kwargcache_maxsize_evicts_the_oldest_entry():
     cache, helper, calls = build_counting_cache(maxsize=1)
     x = np.ones((1, 4))

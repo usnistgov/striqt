@@ -7,6 +7,7 @@ from __future__ import annotations as __
 import contextlib
 import dataclasses
 import functools
+import inspect
 import typing
 from fractions import Fraction
 from typing import TYPE_CHECKING, Any, Callable, Literal, cast, overload
@@ -15,7 +16,6 @@ from .. import specs
 from . import util
 
 if TYPE_CHECKING:
-    import inspect
     from collections.abc import Generator
 
     from striqt.waveform.lib.typing import ArrayBackend, DTypeLike
@@ -110,6 +110,8 @@ class KwArgCache:
             a wrapper with the signature of `func`
         """
 
+        signature = inspect.signature(func)
+
         @functools.wraps(func)
         def wrapped(
             x: Array,
@@ -118,6 +120,10 @@ class KwArgCache:
             **kwargs: P.kwargs,
         ) -> RM:
             all_kws = dict(kwargs, capture=capture)
+            if args:
+                # a field passed by position is keyed under the parameter name
+                bound = signature.bind(x, capture, *args, **kwargs).arguments
+                all_kws.update(list(bound.items())[2:])
             match = self.lookup(x, all_kws)
             if match is not None:
                 return match
