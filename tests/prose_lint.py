@@ -16,6 +16,16 @@ from collections.abc import Iterator
 
 ERROR = 'error'
 FLAG = 'flag'
+# rules with severity `ERROR` that `tests/test_docstrings.py` does not apply to the
+# tree: 48 items under `src/` matched these rules when the rules were promoted from
+# `FLAG` (2026-12-16), and each rule leaves this set when `src/` has no match for it
+CHANGED_PROSE_ONLY = frozenset([
+    'summary-article',
+    'of-run',
+    'ends-on-alone',
+    'opens-on-no',
+    'which-in-comment',
+])
 
 UNGATED_PREFIXES = ('docs/',)
 
@@ -452,6 +462,14 @@ BARE_KEY = re.compile(
     r'\bthe (attr|key)\b(?!\s+(?:name|path|type|value|of|in|named)\b)'
 )
 SOFT_WORDS = re.compile(r'\b(should|just|cheap\w*|no longer|(?:the|a|this) fix)\b')
+WHICH = re.compile(r'\bwhich\b(?! of\b)')
+TRAILING_WHICH = re.compile(r', which\b')
+NO_ON_OBJECT = re.compile(
+    r'\b(?!(?:has|have|is|are|with|be|there|was|were|had|having|and|or|but|that|when'
+    r'|if|of|in|for|to|on|at|by|from|than|as|selects?|§)\b)[a-z]+(?:s|es|ed)? no '
+    r'(?!more than|later than|longer|fewer than|less than|other|effect\b)[a-z§]',
+    re.IGNORECASE,
+)
 CLAUSE_JOIN = re.compile(
     r', (?:and|so|but) (?:(?:the|a|an|each|every|that|this) )?§?\w*(?: \w+)? '
     r'(?:is|are|has|have|must|can|will|may)\b'
@@ -572,19 +590,25 @@ def lint(item: Item, *, public: bool = True) -> list[Finding]:
 
     for sentence in sentences(prose):
         if OPENS_ON_NO.match(sentence):
-            add('opens-on-no', FLAG, sentence)
+            add('opens-on-no', ERROR, sentence)
         if OF_RUN.search(_OF_QUANTIFIER.sub('', sentence)):
-            add('of-run', FLAG, sentence)
+            add('of-run', ERROR, sentence)
         if ENDS_ON_PREPOSITION.search(sentence):
             add('ends-on-preposition', FLAG, sentence)
         if ENDS_ON_ALONE.search(sentence):
-            add('ends-on-alone', FLAG, sentence)
+            add('ends-on-alone', ERROR, sentence)
         if SEMICOLON_CONJUNCTION.search(sentence):
             add('semicolon-conjunction', FLAG, sentence)
         elif sentence.count(';') > 1:
             add('semicolons', FLAG, sentence)
         if SOFT_WORDS.search(sentence):
             add('soft-word', FLAG, sentence)
+        if item.kind == 'comment' and WHICH.search(sentence):
+            add('which-in-comment', ERROR, sentence)
+        elif TRAILING_WHICH.search(sentence):
+            add('trailing-which', FLAG, sentence)
+        if NO_ON_OBJECT.search(sentence):
+            add('no-on-object', FLAG, sentence)
 
     for sentence in _and_joins(item, prose):
         add('join-and', FLAG, sentence)
@@ -621,7 +645,7 @@ def _summary_findings(item: Item) -> list[Finding]:
         if inflected:
             found.append(Finding('summary-imperative', ERROR, word))
         elif lower in ('the', 'a', 'an'):
-            found.append(Finding('summary-article', FLAG, paragraph.splitlines()[0]))
+            found.append(Finding('summary-article', ERROR, paragraph.splitlines()[0]))
     if item.kind in ('function', 'class') and word[:1].isupper() and not word.isupper():
         found.append(Finding('summary-capital', FLAG, paragraph.splitlines()[0]))
     return found

@@ -41,6 +41,10 @@ REJECTED = {
         'return x.\n\n    Returns:\n        the gain in dB. The array namespace follows `x`.\n'
     ),
     'summary-imperative': 'returns the gain (in dB) of `x`.',
+    'summary-article': 'the gain of the first port.',
+    'opens-on-no': 'return x. No window is cached for an odd `nfft`.',
+    'of-run': 'return the unit of the magnitude of the IQ of the source.',
+    'ends-on-alone': 'return x. The gate is set by the PSS correlator alone.',
 }
 ACCEPTED = (
     'return the gain (in dB) between 2 ports, e.g., the first 2.\n\n'
@@ -52,6 +56,16 @@ ACCEPTED = (
 @pytest.mark.parametrize('rule', list(REJECTED), ids=list(REJECTED))
 def test_error_rule_rejects(rule):
     assert rule in rules(docstring(REJECTED[rule]), ERROR)
+
+
+def test_the_rules_exempt_from_the_tree_scan_are_error_rules():
+    blocked = {
+        rule
+        for text, kind in [(t, 'function') for t in REJECTED.values()]
+        + [('the buffer, which `prod` is not', 'comment')]
+        for rule in rules(docstring(text, kind), ERROR)
+    }
+    assert prose_lint.CHANGED_PROSE_ONLY <= blocked
 
 
 def test_accepted_docstring_has_no_finding():
@@ -85,19 +99,43 @@ def test_a_coordinate_docstring_is_exempt_from_the_summary_rules():
     assert rules(docstring(text, 'coordinate'), ERROR) == set()
 
 
+@pytest.mark.parametrize(
+    ('text', 'blocked'),
+    [
+        ('the FFT requires a C-contiguous buffer, which `prod` is not', True),
+        ('the overloads state which of the 2 factory types is selected', False),
+    ],
+    ids=['relative', 'which-of'],
+)
+def test_which_in_a_comment(text, blocked):
+    found = rules(docstring(text, 'comment'), ERROR)
+    assert ('which-in-comment' in found) is blocked
+
+
+@pytest.mark.parametrize(
+    'text',
+    [
+        'return x. The capture has no `burst` field.',
+        'return x. The cache holds no more than 4 entries.',
+        'return x. None selects no maximum.',
+    ],
+    ids=['has', 'bound', 'selects'],
+)
+def test_no_on_object_skips_absence_and_bounds(text):
+    assert 'no-on-object' not in rules(docstring(text))
+
+
 # %% rules that require a reviewer verdict
 
 FLAGGED = {
-    'opens-on-no': 'return x. No window is cached for an odd `nfft`.',
-    'of-run': 'return the unit of the magnitude of the IQ of the source.',
     'ends-on-preposition': 'return the grid that the figure is drawn on, by.',
-    'ends-on-alone': 'return x. The gate is set by the PSS correlator alone.',
     'semicolon-conjunction': 'return x; and the lag is in s.',
     'semicolons': 'return x; the lag is in s; the gain is in dB.',
     'soft-word': 'return x. The caller should copy the array.',
     'bare-key': 'return x, or None to omit the attr.',
     'summary-capital': 'Return the gain.',
-    'summary-article': 'the gain of the first port.',
+    'trailing-which': 'return x. The lag is rounded, which removes the offset.',
+    'no-on-object': 'return x. The sweep opens no sink.',
     'entry-clauses': (
         'return x.\n\n    Args:\n        x: the array; None for zeros, and the '
         'dtype is float32\n'

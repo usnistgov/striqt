@@ -43,7 +43,7 @@ if TYPE_CHECKING:
 
     from prose_lint import Item
 
-GATE_VERSION = '1'
+GATE_VERSION = '2'
 MAX_REVIEWERS = 8
 DEFAULT_MODEL = 'opus'
 DEFAULT_EFFORT = 'medium'
@@ -174,9 +174,12 @@ Procedure:
 7. Do not propose replacement text. A sentence proposed by a reviewer is new prose
    that needs its own review.
 8. Default to `fail` when a test cannot be completed.
+9. A sentence marked `[accepted]` has a `pass` verdict from an earlier review of
+   the item. Return no verdict for that sentence. The sentence is still an earlier
+   sentence of the item for `join`, `scope`, `fit`, and `list`.
 
-Return only the structured object: `verdicts`, one entry per (item, sentence), with
-`rule` set to `none` for a pass.
+Return only the structured object: `verdicts`, one entry per (item, sentence) that
+ITEMS_JSON does not list as `accepted`, with `rule` set to `none` for a pass.
 """
 
 
@@ -470,9 +473,11 @@ def evaluate(
     """return the reason to reject `items`, or None.
 
     `evaluate` caches the verdicts for an item when `judge` does not report a
-    failed sentence for the item. The cache key is computed from `GATE_VERSION`, the content of
-    AGENTS.md, the model and the effort level of the reviewer, and the path, name,
-    kind, and text of the item. An item with cached verdicts is not reviewed.
+    failed sentence for the item, so an item with cached verdicts is not reviewed.
+    `evaluate` also caches each accepted sentence under `sentence_key`, unless
+    `STRIQT_PROSE_GATE_SENTENCE_CACHE` is ``off``. The reviewer returns no verdict
+    for a cached sentence, and an item with every sentence cached has no reviewer
+    run.
 
     A second reviewer run reviews each item with a rejected sentence, unless
     `STRIQT_PROSE_GATE_CONFIRM` is ``off``. `evaluate` accepts a sentence accepted
@@ -506,16 +511,32 @@ def evaluate(
     )
     model, effort = reviewer_settings()
 
+    rules = prose_rules(agents_md.decode())
+
     def cache_of(item: Item) -> pathlib.Path:
-        key = cache_key(item, agents_md, model, effort)
+        key = cache_key(item, rules, model, effort)
         return common / 'prose-gate' / f'{key}.json'
+
+    def sentence_cache_of(item: Item, sentences: list[str], k: int) -> pathlib.Path:
+        key = sentence_key(item, sentences, k, rules, model, effort)
+        return common / 'prose-gate' / 'sentences' / f'{key}.json'
 
     pending = [item for item in items if not cache_of(item).exists()]
     if not pending:
         return None
     numbered, pending_findings, excerpts = prepare(pending, source_of)
+    by_sentence = (
+        os.environ.get('STRIQT_PROSE_GATE_SENTENCE_CACHE', '').lower() != 'off'
+    )
+    pinned = {
+        n: {
+            k
+            for k in range(len(sentences))
+            if by_sentence and sentence_cache_of(pending[n], sentences, k).exists()
+        }
+        for n, sentences in numbered.items()
+    }
     started = time.monotonic()
-    rules = prose_rules(agents_md.decode())
     verdicts = review(
         pending,
         numbered,
@@ -526,6 +547,7 @@ def evaluate(
         excerpts,
         model=model,
         effort=effort,
+        pinned=pinned,
     )
     failures = judge(pending, numbered, verdicts)
     if failures and os.environ.get('STRIQT_PROSE_GATE_CONFIRM', '').lower() != 'off':
@@ -545,12 +567,19 @@ def evaluate(
             {m: excerpts[n] for m, n in enumerate(rejected)},
             model=model,
             effort=effort,
+            pinned={m: pinned[n] for m, n in enumerate(rejected)},
         )
         verdicts = confirmed(verdicts, second, rejected, numbered)
         failures = judge(pending, numbered, verdicts)
     elapsed = time.monotonic() - started
     record(root, pending, numbered, verdicts, failures, elapsed)
 
+    for n, sentences in numbered.items():
+        for k in range(len(sentences)):
+            if by_sentence and k not in pinned[n] and accepted(verdicts, n, k):
+                cache = sentence_cache_of(pending[n], sentences, k)
+                cache.parent.mkdir(parents=True, exist_ok=True)
+                cache.write_text(json.dumps(sentences[: k + 1]))
     failed = {line.split(' [')[0] for line in failures}
     for n, item in enumerate(pending):
         if f'- {item.path}:{item.start} {item.qualname}' not in failed:
@@ -641,18 +670,62 @@ def prepare(
     return numbered, lint_findings(items), excerpts
 
 
-def cache_key(item: Item, agents_md: bytes, model: str, effort: str | None) -> str:
+def cache_key(item: Item, rules: str, model: str, effort: str | None) -> str:
+    """return the key of the cached verdicts for `item`.
+
+    The key is computed from `GATE_VERSION`, `rules`, `model`, `effort`, and the
+    path, name, kind, and text of `item`.
+
+    Args:
+        rules: the rule text given to the reviewer
+        effort: the effort level of the reviewer; None is hashed as ``''``
+    """
     import hashlib
 
     fields = [
         GATE_VERSION,
-        hashlib.sha256(agents_md).hexdigest(),
+        hashlib.sha256(rules.encode()).hexdigest(),
         model,
         effort or '',
         item.path,
         item.qualname,
         item.kind,
         item.text,
+    ]
+    return hashlib.sha256(json.dumps(fields).encode()).hexdigest()[:20]
+
+
+def sentence_key(
+    item: Item,
+    sentences: list[str],
+    k: int,
+    rules: str,
+    model: str,
+    effort: str | None,
+) -> str:
+    """return the key of the cached verdict for sentence `k` of `item`.
+
+    The key is computed from `GATE_VERSION`, `rules`, `model`, `effort`, the path,
+    name, and kind of `item`, and the sentences of `item` up to and including
+    sentence `k`.
+
+    Args:
+        sentences: the sentences of `item`, in order
+        k: the index of the sentence in `sentences`, from 0
+        rules: the rule text given to the reviewer
+        effort: the effort level of the reviewer; None is hashed as ``''``
+    """
+    import hashlib
+
+    fields = [
+        GATE_VERSION,
+        hashlib.sha256(rules.encode()).hexdigest(),
+        model,
+        effort or '',
+        item.path,
+        item.qualname,
+        item.kind,
+        sentences[: k + 1],
     ]
     return hashlib.sha256(json.dumps(fields).encode()).hexdigest()[:20]
 
@@ -1140,6 +1213,7 @@ def prompt_for(
     rules: str = '',
     excerpts: dict | None = None,
     rules_position: str = 'end',
+    pinned: dict[int, set[int]] | None = None,
 ) -> str:
     """return the reviewer prompt for the items of `items` at the indexes in `batch`.
 
@@ -1148,11 +1222,14 @@ def prompt_for(
             a dict of contexts keyed by the index of the item
         rules_position: ``'end'``, ``'start'``, or ``'system'``, for `rules` after
             the items, before the items, or absent from the prompt
+        pinned: the indexes of the sentences marked ``[accepted]``, keyed by the
+            index of the item; None marks no sentence
     """
     blocks = []
     listing = []
     for n in batch:
         item = items[n]
+        skipped = (pinned or {}).get(n, set())
         flags = sorted({f'{f.rule}: {f.text}' for f in findings[n]})
         lines = [
             (
@@ -1162,7 +1239,10 @@ def prompt_for(
             'text:',
             item.text.strip('\n'),
             'sentences:',
-            *[f'  {k}. {s}' for k, s in enumerate(numbered[n])],
+            *[
+                f'  {k}. {"[accepted] " if k in skipped else ""}{s}'
+                for k, s in enumerate(numbered[n])
+            ],
             'flags: ' + ('; '.join(flags) if flags else 'none'),
         ]
         shown = context.get(n, '') if isinstance(context, dict) else context
@@ -1171,7 +1251,10 @@ def prompt_for(
         if excerpts and excerpts.get(n):
             lines += ['source (not under review):', excerpts[n]]
         blocks.append('\n'.join(lines))
-        listing.append({'item': n, 'sentences': len(numbered[n])})
+        entry: dict = {'item': n, 'sentences': len(numbered[n])}
+        if skipped:
+            entry['accepted'] = sorted(skipped)
+        listing.append(entry)
     head = INSTRUCTIONS.replace('RULES_PLACE', RULES_PLACES[rules_position])
     body = '\n\n'.join(blocks) + '\n\nITEMS_JSON: ' + json.dumps(listing)
     section = '## Rules\n\n' + rules + '\n'
@@ -1298,6 +1381,7 @@ def review(
     effort: str | None = None,
     max_workers: int = MAX_REVIEWERS,
     tools: str = REVIEWER_TOOLS,
+    pinned: dict[int, set[int]] | None = None,
 ) -> list[dict]:
     """return the verdict list for every item, from one reviewer run per item.
 
@@ -1307,6 +1391,10 @@ def review(
     Args:
         max_workers: the upper bound on the count of reviewer runs in progress at
             one time
+        pinned: the indexes of the sentences accepted by an earlier review, keyed
+            by the index of the item; None selects a verdict from the reviewer for
+            every sentence. A pinned sentence has a ``pass`` verdict with the rule
+            ``cached``, and an item with every sentence pinned has no reviewer run.
 
     Raises:
         RuntimeError: when a reviewer run exits with a nonzero code, or when the
@@ -1326,7 +1414,7 @@ def review(
         if stopped.is_set():
             raise RuntimeError('reviewer run not started')
         prompt = prompt_for(
-            batch, items, numbered, findings, context, rules, excerpts, 'system'
+            batch, items, numbered, findings, context, rules, excerpts, 'system', pinned
         )
         return review_one(
             prompt,
@@ -1338,7 +1426,21 @@ def review(
             running=running,
         )[0]
 
-    batches = [[n] for n in range(len(items))]
+    pinned = pinned or {}
+    cached = [
+        {
+            'item': n,
+            'sentence': k,
+            'verdict': 'pass',
+            'rule': 'cached',
+            'evidence': 'accepted by an earlier review of the item',
+        }
+        for n in range(len(items))
+        for k in sorted(pinned.get(n, ()))
+    ]
+    batches = [
+        [n] for n in range(len(items)) if len(pinned.get(n, ())) < len(numbered[n])
+    ]
     with ThreadPoolExecutor(max_workers=max_workers) as pool:
         futures = [pool.submit(run, batch) for batch in batches]
         done, _ = wait(futures, return_when=FIRST_EXCEPTION)
@@ -1354,7 +1456,13 @@ def review(
             error = failed[0].exception()
             assert error is not None
             raise error
-        return [v for future in futures for v in future.result()]
+        judged = [
+            v
+            for future in futures
+            for v in future.result()
+            if v.get('sentence') not in pinned.get(v.get('item'), ())
+        ]
+        return judged + cached
 
 
 def judge(items: list, numbered: dict, verdicts: list[dict]) -> list[str]:
