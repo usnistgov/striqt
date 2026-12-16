@@ -202,23 +202,25 @@ def test_sweep_sections():
         assert secs[name].kind == 'struct'
 
 
-def test_site_captures_is_a_read_only_section_beside_captures():
+def test_sites_is_a_read_only_section_beside_captures():
     secs = sections(ss.specs.Sweep)
-    deployed = secs['site_captures']
-    assert deployed.kind == 'opaque'
-    assert deployed.read_only
-    assert deployed.field.kind == 'dict'
-    assert deployed.field.item.kind == 'list'
-    assert deployed.field.item.item.kind == 'struct'
-    assert deployed.field.default == {}
-    assert 'source id' in deployed.field.standard_name
+    sites = secs['sites']
+    assert sites.kind == 'opaque'
+    assert sites.read_only
+    assert sites.field.kind == 'dict'
+    assert sites.field.item.kind == 'struct'
+    entry = {f.name: f for f in sites.field.item.fields}
+    assert set(entry) == {'captures', 'ports'}
+    assert entry['captures'].item.kind == 'struct'
+    assert sites.field.default == {}
+    assert 'source id' in sites.field.description
 
     assert secs['captures'].kind == 'struct_list'
     assert not secs['captures'].read_only
 
     properties = sa.specs.helpers.json_schema(ss.specs.Sweep)['properties']
-    assert properties['site_captures']['type'] == 'object'
-    assert properties['site_captures']['additionalProperties']['type'] == 'array'
+    assert properties['sites']['type'] == 'object'
+    assert '$ref' in properties['sites']['additionalProperties']
 
 
 def test_unbound_sweep_has_no_binding():
@@ -268,9 +270,7 @@ def test_schema_json_round_trips():
     )
 
 
-def test_port_info_is_a_tagged_list_beside_a_read_only_site_port_info():
+def test_ports_is_a_tagged_list():
     secs = sections(ss.specs.Sweep)
     assert secs['ports'].kind == 'tagged_list'
     assert not secs['ports'].read_only
-    assert secs['site_port_info'].kind == 'opaque'
-    assert secs['site_port_info'].read_only

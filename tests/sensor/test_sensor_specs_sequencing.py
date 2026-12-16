@@ -24,6 +24,7 @@ from sweep_strategies import (
     make_plan,
     make_sweep,
     range_loop,
+    site_entries,
     sweeps,
 )
 
@@ -219,12 +220,12 @@ def test_loops_that_leave_a_required_field_unset_name_the_loop_point():
     assert message.endswith("- at $.loops: {'snr': 1.0}")
 
 
-def test_site_captures_are_not_expanded_before_a_source_selects_an_entry():
-    sweep = make_sweep(site_captures={RADIO_ID: (make_capture(),)})
+def test_site_entries_are_not_expanded_before_a_source_selects_an_entry():
+    sweep = make_sweep(sites=site_entries({RADIO_ID: (make_capture(),)}))
 
     with pytest.raises(ss.specs.ValidationError) as info:
         S.loop_captures(sweep)
-    assert info.value.path == ('.site_captures',)
+    assert info.value.path == ('.sites',)
 
     resolved = ss.specs.action.resolve_site(sweep, RADIO_ID, None)
     assert S.loop_captures(resolved) == (make_capture(),)

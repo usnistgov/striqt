@@ -258,13 +258,13 @@ def test_provenance_origin_names_the_file_that_set_each_key(sweeps_copy):
 
 def test_provenance_of_a_glob_include_names_each_matched_file(sweeps_copy):
     site = sweeps_copy / 'site' / 'site-captures.yaml'
-    radio02 = sweeps_copy / 'site_captures' / 'radio02.yaml'
-    matched = tuple(sorted((sweeps_copy / 'site_captures').glob('*.yaml')))
+    radio02 = sweeps_copy / 'site_entries' / 'radio02.yaml'
+    matched = tuple(sorted((sweeps_copy / 'site_entries').glob('*.yaml')))
 
     prov = load_provenance(site)
 
-    assert prov.origin['/site_captures/48b02d17a587'] == (radio02, '/48b02d17a587')
-    assert prov.regions['/site_captures'] == matched
+    assert prov.origin['/sites/48b02d17a587'] == (radio02, '/48b02d17a587')
+    assert prov.regions['/sites'] == matched
     assert set(matched) <= set(prov.files)
 
 

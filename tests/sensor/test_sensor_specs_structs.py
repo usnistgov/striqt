@@ -25,6 +25,7 @@ from sweep_strategies import (
     make_cellular_capture,
     make_sweep,
     make_sweep_kws,
+    site_entries,
 )
 
 import striqt.analysis as sa
@@ -693,32 +694,33 @@ class TestSpecChain:
         )
 
 
-# %% CapturePlan.site_captures
+# %% CapturePlan.sites
 
 SOURCE_ID = '48b02d17a587'
 SOURCE_NAME = 'radio-03'
-AT_ID = ('.site_captures', f'[{SOURCE_ID!r}]')
+AT_ID = ('.sites', f'[{SOURCE_ID!r}]', '.captures')
 BOTH_MSG = re.escape('$.captures: Expected no `captures`')
 
 
-class TestSiteCaptures:
+class TestSites:
     def test_an_entry_is_converted_as_a_capture_list_and_round_trips(self):
         deployed = {SOURCE_ID: (make_capture(),), SOURCE_NAME: (make_capture(port=1),)}
-        kws = make_sweep_kws(site_captures=deployed)
+        kws = make_sweep_kws(sites=site_entries(deployed))
         direct, decoded = construct_both(SweepCls, **kws)
 
-        assert direct.site_captures == deployed
+        assert {k: entry.captures for k, entry in direct.sites.items()} == deployed
+        assert all(entry.ports is None for entry in direct.sites.values())
         assert direct.captures == ()
         assert decoded == direct
         assert hash(decoded) == hash(direct)
         assert SweepCls.from_dict(direct.to_dict(True)) == direct
-        assert direct.to_dict(True)['site_captures'][SOURCE_NAME][0]['port'] == 1
+        assert direct.to_dict(True)['sites'][SOURCE_NAME]['captures'][0]['port'] == 1
 
     @pytest.mark.parametrize('cls', [PlanCls, SweepCls], ids=['plan', 'sweep'])
-    def test_captures_with_site_captures_are_rejected(self, cls):
+    def test_captures_with_captures_in_a_site_entry_are_rejected(self, cls):
         kws = make_sweep_kws(
             captures=(make_capture(),),
-            site_captures={SOURCE_ID: (make_capture(),)},
+            sites=site_entries({SOURCE_ID: (make_capture(),)}),
         )
         raises_on_both_paths(cls, sa.specs.ValidationError, BOTH_MSG, **kws)
 
@@ -727,17 +729,17 @@ class TestSiteCaptures:
             make_capture().to_dict(),
             {**make_capture().to_dict(), 'duration': 'x'},
         ]
-        kws = make_sweep_kws(site_captures={SOURCE_NAME: (), SOURCE_ID: entry})
+        kws = make_sweep_kws(sites=site_entries({SOURCE_NAME: (), SOURCE_ID: entry}))
 
         with pytest.raises(sa.specs.ValidationError) as info:
             SweepCls.from_dict(sa.specs.helpers.to_builtins(kws))
 
         assert info.value.path == (*AT_ID, '[1]', '.duration')
         assert str(info.value).startswith(
-            f'$.site_captures[{SOURCE_ID!r}][1].duration: '
+            f'$.sites[{SOURCE_ID!r}].captures[1].duration: '
         )
         assert sa.specs.helpers.pointers_of(info.value) == (
-            f'/site_captures/{SOURCE_ID}/1/duration',
+            f'/sites/{SOURCE_ID}/captures/1/duration',
             [],
         )
 
@@ -750,7 +752,7 @@ class TestSiteCaptures:
             ),
         }
         kws = make_sweep_kws(
-            site_captures=deployed,
+            sites=site_entries(deployed),
             loops=(List(field='frequency_offset', values=(0.0,)),),
         )
         for cls in (PlanCls, SweepCls):
@@ -758,24 +760,24 @@ class TestSiteCaptures:
                 cls(**kws)
             assert info.value.path == ('.loops', '[0]')
             assert info.value.locations == (
-                f'.site_captures[{SOURCE_ID!r}][0]',
-                f'.site_captures[{SOURCE_ID!r}][1]',
+                f'.sites[{SOURCE_ID!r}].captures[0]',
+                f'.sites[{SOURCE_ID!r}].captures[1]',
             )
             assert sa.specs.helpers.pointers_of(info.value)[1] == [
-                f'/site_captures/{SOURCE_ID}/0',
-                f'/site_captures/{SOURCE_ID}/1',
+                f'/sites/{SOURCE_ID}/captures/0',
+                f'/sites/{SOURCE_ID}/captures/1',
             ]
 
     def test_a_sweep_check_of_an_entry_is_located_at_the_entry(self):
         # a 5 MHz analysis bandwidth exceeds the 1 MS/s sample rate of the capture
         entry = (make_capture(), make_capture(analysis_bandwidth=5e6))
-        kws = make_sweep_kws(site_captures={SOURCE_ID: entry})
+        kws = make_sweep_kws(sites=site_entries({SOURCE_ID: entry}))
 
         with pytest.raises(sa.specs.ValidationError) as info:
             SweepCls(**kws)
 
         assert info.value.path == (*AT_ID, '[1]', '.analysis_bandwidth')
-        assert info.value.locations == (f'.site_captures[{SOURCE_ID!r}][1]',)
+        assert info.value.locations == (f'.sites[{SOURCE_ID!r}].captures[1]',)
 
     def test_a_failure_outside_the_captures_keeps_its_path(self):
         capture = make_cellular_capture(ss.specs.CellCapture, port=(0, 1), duration=0.1)
@@ -784,25 +786,25 @@ class TestSiteCaptures:
             sa.specs.ValidationError,
             r'\$\.subcarrier_spacing',
             source=ss.bindings.air7101b.schema.source(),
-            site_captures={SOURCE_ID: (capture,)},
+            sites=site_entries({SOURCE_ID: (capture,)}),
             subcarrier_spacing=15e3,
         )
 
     def test_the_calibration_rules_apply_to_each_entry(self):
         kws = make_calibration_sweep_kws(captures=())
         accepted = CalSweepCls(
-            **kws, site_captures={SOURCE_ID: (make_calibration_capture(),)}
+            **kws, sites=site_entries({SOURCE_ID: (make_calibration_capture(),)})
         )
         assert accepted.captures == ()
 
         entry = (make_calibration_capture(), make_calibration_capture(gain=-10))
         with pytest.raises(sa.specs.ValidationError, match='implied_loops') as info:
-            CalSweepCls(**kws, site_captures={SOURCE_ID: entry})
+            CalSweepCls(**kws, sites=site_entries({SOURCE_ID: entry}))
         assert info.value.path == AT_ID
 
         entry = (make_calibration_capture(burst=2),)
         with pytest.raises(sa.specs.ValidationError) as info:
-            CalSweepCls(**kws, site_captures={SOURCE_ID: entry})
+            CalSweepCls(**kws, sites=site_entries({SOURCE_ID: entry}))
         assert info.value.path == (*AT_ID, '[0]', '.burst')
 
 
@@ -1027,38 +1029,45 @@ class TestPortInfo:
             SweepCls.from_dict(sa.specs.helpers.to_builtins(kws))
         assert info.value.path[: len(path)] == path
 
-    def test_port_info_with_site_port_info_is_rejected(self):
+    def test_ports_with_ports_in_a_site_entry_are_rejected(self):
         kws = make_sweep_kws(
             captures=(make_capture(),),
             ports=PORT_INFO,
-            site_port_info={SOURCE_ID: PORT_INFO},
+            sites=site_entries(ports={SOURCE_ID: PORT_INFO}),
         )
         match = re.escape('$.ports: Expected no `ports`')
         raises_on_both_paths(SweepCls, sa.specs.ValidationError, match, **kws)
 
-    def test_a_site_port_info_entry_shorter_than_the_ports_is_rejected(self):
+    def test_ports_of_a_site_entry_shorter_than_the_port_indexes_are_rejected(self):
         kws = make_sweep_kws(
             captures=(make_capture(port=1),),
-            site_port_info={SOURCE_NAME: PORT_INFO, SOURCE_ID: PORT_INFO[:1]},
+            sites=site_entries(
+                ports={SOURCE_NAME: PORT_INFO, SOURCE_ID: PORT_INFO[:1]}
+            ),
         )
         with pytest.raises(sa.specs.ValidationError) as info:
             SweepCls(**kws)
-        assert info.value.path == ('.site_port_info', f'[{SOURCE_ID!r}]')
+        assert info.value.path == ('.sites', f'[{SOURCE_ID!r}]', '.ports')
 
-    def test_a_site_port_info_entry_is_validated_with_the_site_captures_of_its_key(
+    def test_the_ports_of_a_site_entry_are_validated_with_the_captures_of_the_entry(
         self,
     ):
         kws = make_sweep_kws(
-            site_captures={
-                SOURCE_ID: (make_capture(port=2),),
-                SOURCE_NAME: (make_capture(port=0),),
-            },
-            site_port_info={SOURCE_ID: PORT_INFO[:2], SOURCE_NAME: PORT_INFO[:1]},
+            sites=site_entries(
+                {SOURCE_ID: (make_capture(port=2),), SOURCE_NAME: (make_capture(),)},
+                {SOURCE_ID: PORT_INFO[:2], SOURCE_NAME: PORT_INFO[:1]},
+            )
         )
         with pytest.raises(sa.specs.ValidationError) as info:
             SweepCls(**kws)
-        assert info.value.path == ('.site_port_info', f'[{SOURCE_ID!r}]')
-        assert info.value.locations == (f'.site_captures[{SOURCE_ID!r}][0]',)
+        assert info.value.path == ('.sites', f'[{SOURCE_ID!r}]', '.ports')
+        assert info.value.locations == (f'.sites[{SOURCE_ID!r}].captures[0]',)
+
+    @pytest.mark.parametrize('name', ['site_captures', 'site_port_info', 'port_info'])
+    def test_a_field_name_replaced_by_sites_or_ports_is_rejected(self, name):
+        kws = make_sweep_kws(captures=(make_capture(),), **{name: {}})
+        match = re.escape(f'unknown field `{name}`')
+        raises_on_both_paths(SweepCls, sa.specs.ValidationError, match, **kws)
 
     def test_a_calibration_requires_a_noise_diode_at_each_port(self):
         kws = make_calibration_sweep_kws(

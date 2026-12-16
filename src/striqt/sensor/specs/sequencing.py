@@ -77,9 +77,8 @@ def loop_captures(
     Raises:
         ValidationError: if a loop names a field that the capture class
             does not declare, if the sweep has neither captures nor a sensor
-            binding, if the sweep has a `site_captures` entry or a `site_port_info`
-            entry, if a loop point does not convert to the type of the capture
-            field, or if an expanded capture does not convert to the capture class
+            binding, if the sweep has a `sites` entry, if a loop point does not
+            convert to the type of the capture field, or if an expanded capture does not convert to the capture class
             (a `Meta` bound, a rule of a `Capture` validator, or a required field
             left unset)
     """
@@ -258,15 +257,14 @@ def _expand_plan(
 
     Raises:
         SpecValidationError: if `plan` has neither captures nor a sensor binding, or
-            if `plan` has a `site_captures` entry or a `site_port_info` entry
+            if `plan` has a `sites` entry
     """
-    for site_field in ('site_captures', 'site_port_info'):
-        if getattr(plan, site_field):
-            raise SpecValidationError(
-                f'Expected no entries, since `{site_field}` is resolved for a source '
-                'by `resolve_site` before the captures are expanded',
-                (f'.{site_field}',),
-            )
+    if plan.sites:
+        raise SpecValidationError(
+            'Expected no entries, since `sites` is resolved for a source by '
+            '`resolve_site` before the captures are expanded',
+            ('.sites',),
+        )
     if len(plan.captures) == 0 and plan.sensor is None:
         raise SpecValidationError(
             'Expected a non-empty `captures` list, unless the sweep is bound to a '

@@ -323,10 +323,12 @@ def _bind_spec_class(
     }
     if 'captures' in sa.specs.helpers.field_names(base):
         fields['captures'] = (tuple[schema.capture, ...], ())
-        fields['site_captures'] = (
+        fields['sites'] = (
             Annotated[
-                sa.specs.helpers.frozendict[str, tuple[schema.capture, ...]],
-                specs.structs.SITE_CAPTURES_META,
+                sa.specs.helpers.frozendict[
+                    str, specs.structs.SiteEntry[schema.capture]
+                ],
+                specs.structs.SITES_META,
             ],
             Field(default_factory=sa.specs.helpers.frozendict),
         )

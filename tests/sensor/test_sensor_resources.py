@@ -8,7 +8,7 @@ from pathlib import Path
 
 import pytest
 from conftest import FAKE_SOAPY_SPEC, assert_source_released
-from sweep_strategies import make_cellular_sweep
+from sweep_strategies import make_cellular_sweep, site_entries
 from synthetic_sources import (
     SCALE_ONLY,
     preset_capture,
@@ -234,7 +234,7 @@ def test_on_source_opened_is_called_once_with_the_spec_and_id():
     assert calls == [(sweep, source_id)]
 
 
-# %% site_captures
+# %% sites
 
 
 SOURCE_CLS = ss.lib.sources.SingleToneSource
@@ -245,7 +245,7 @@ def deployed_sweep(key: str):
     """return a tone sweep with the `OFFSETS` captures deployed under `key`, and
     another capture list under ``'elsewhere'``."""
     deployed = {'elsewhere': ELSEWHERE, key: tone_captures(OFFSETS)}
-    return tone_sweep((), site_captures=deployed)
+    return tone_sweep((), sites=site_entries(deployed))
 
 
 def patch_identity(monkeypatch, source_id, source_name):
@@ -258,7 +258,7 @@ def patch_identity(monkeypatch, source_id, source_name):
     [(None, ''), (('a1b2', None), 'a1b2'), (('a1b2', 'radio03'), 'radio03')],
     ids=['class id', 'id', 'name'],
 )
-def test_open_selects_the_site_captures_of_the_source(
+def test_open_selects_the_site_entry_of_the_source(
     identity, key, isolated_lookup, monkeypatch
 ):
     if identity is not None:
@@ -268,7 +268,7 @@ def test_open_selects_the_site_captures_of_the_source(
     with ss.open_resources(sweep, None, test_only=True) as res:
         for name in ('action_spec', 'sweep_spec'):
             assert res[name].captures == tone_captures(OFFSETS)
-            assert res[name].site_captures == {}
+            assert res[name].sites == {}
         assert res['runner'].sweep is res['sweep_spec']
         assert res['runner'].spec is res['action_spec']
         assert type(res['action_spec']) is type(sweep)
@@ -296,7 +296,7 @@ def test_the_stream_opens_on_the_ports_of_every_site_key(monkeypatch):
     there = tuple(c.replace(port=1) for c in ELSEWHERE)
     sweep = tone_sweep(
         (),
-        site_captures={'elsewhere': there, 'a1b2': here},
+        sites=site_entries({'elsewhere': there, 'a1b2': here}),
         source=tone_sweep(OFFSETS).source.replace(num_rx_ports=2),
     )
 
@@ -323,22 +323,23 @@ def test_a_source_without_a_site_key_raises_on_entry_and_closes_the_source(
     ):
         pass
 
-    assert info.value.path == ('.site_captures',)
+    assert info.value.path == ('.sites',)
     assert opened == []
     assert Path.cwd().resolve() == tmp_path.resolve()
     assert_source_released(isolated_lookup, sweep)
 
 
-def test_open_selects_the_site_port_info_of_the_source(monkeypatch):
+def test_open_selects_the_ports_of_the_site_entry_of_the_source(monkeypatch):
     patch_identity(monkeypatch, 'a1b2', 'radio03')
     here = (ss.specs.AntennaInfo(name='Omni'),)
     there = (ss.specs.AntennaInfo(name='Panel'),)
-    sweep = tone_sweep(OFFSETS, site_port_info={'radio03': here, 'elsewhere': there})
+    sites = site_entries(ports={'radio03': here, 'elsewhere': there})
+    sweep = tone_sweep(OFFSETS, sites=sites)
 
     with ss.open_resources(sweep, None, test_only=True) as res:
         for name in ('action_spec', 'sweep_spec'):
             assert res[name].ports == here
-            assert res[name].site_port_info == {}
+            assert res[name].sites == {}
 
 
 # %% callbacks (bundle)

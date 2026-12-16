@@ -171,20 +171,18 @@ def check_site(ds):
 
 
 def check_site_captures(ds, written, stored):
-    # site_captures/radio02.yaml is keyed on the RADIO_ID of extensions.py, and
-    # site_captures/bench.yaml on a source name
-    assert set(written.site_captures) == {RADIO_ID, 'bench-jetson'}
-    assert stored.captures == written.site_captures[RADIO_ID]
-    assert not stored.site_captures
+    # site_entries/radio02.yaml is keyed on the RADIO_ID of extensions.py, and
+    # site_entries/bench.yaml on a source name
+    assert set(written.sites) == {RADIO_ID, 'bench-jetson'}
+    assert stored.captures == written.sites[RADIO_ID].captures
+    assert not stored.sites
     assert set(ds.source_id.values) == {RADIO_ID}
     assert ds.center_frequency.values.tolist() == [3750e6, 3829.8e6]
     assert ds.channel_name.values.tolist() == ['3750 MHz', '3830 MHz']
     assert ds.antenna_name.values.tolist() == ['Omni', '1x32']
     assert set(ds.radio_name.values) == {'radio02'}
 
-    assert set(written.site_port_info) == {RADIO_ID, 'bench-jetson'}
-    assert stored.ports == written.site_port_info[RADIO_ID]
-    assert not stored.site_port_info
+    assert stored.ports == written.sites[RADIO_ID].ports
     assert ds.port.values.tolist() == [0, 1]
     assert ds.port_kind.values.tolist() == ['measurement'] * 2
     assert ds.measurement_name.values.tolist() == [
@@ -212,7 +210,7 @@ def test_cli_run(name, tmp_path, monkeypatch, subtests):
     sensor_sweep.run(str(path), output_path=str(out_path))
 
     written = ss.read_yaml_spec(path, output_path=str(out_path))
-    # the stored spec has the `site_captures` entry for the source as `captures`
+    # the stored spec has the captures of the `sites` entry for the source
     spec = ss.specs.action.resolve_site(written, RADIO_ID, None)
     stored = ss.read_zarr_spec(out_path, extension_root=path.parent)
     assert stored == spec
@@ -355,21 +353,21 @@ def test_check_sweep_reads_the_json_written_by_convert_spec(
     )
 
 
-def test_convert_spec_keeps_site_captures(sweeps_copy):
+def test_convert_spec_keeps_the_site_entries(sweeps_copy):
     path = sweeps_copy / 'site' / 'site-captures.yaml'
 
     json_path = convert_spec.run(str(path), yaml=False)
 
     spec = ss.read_json_spec(json_path)
     assert spec == ss.read_yaml_spec(path)
-    assert {key: len(entry) for key, entry in spec.site_captures.items()} == {
+    assert {key: len(entry.captures) for key, entry in spec.sites.items()} == {
         RADIO_ID: 2,
         'bench-jetson': 1,
     }
     assert spec.captures == ()
 
 
-def test_check_sweep_reports_the_site_captures_of_the_source(
+def test_check_sweep_reports_the_site_entry_of_the_source(
     sweeps_copy, monkeypatch, capsys
 ):
     path = sweeps_copy / 'site' / 'site-captures.yaml'

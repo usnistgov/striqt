@@ -8,7 +8,7 @@ extensions:
 
 description:
   summary: End-to-end run of a site-style sweep with the captures selected by source id
-  version: v2026-12-15
+  version: v2026-12-16
 
 peripherals:
   control_orientation: false
@@ -18,18 +18,8 @@ options:
 
 source: !include [../fragments/source/tone.yaml, ../fragments/source/tone_unsync.yaml]
 
-site_captures: !include "../site_captures/*.yaml"
-
-# the device cabled to each receiver port, by the keys of site_captures
-site_port_info:
-  48b02d17a587:
-    - kind: measurement
-      name: tone generator
-      model: SG-1
-    - kind: measurement
-      name: reference generator
-  bench-jetson:
-    - null
+# the captures and the device cabled to each receiver port, by source
+sites: !include "../site_entries/*.yaml"
 
 loops:
   - kind: repeat

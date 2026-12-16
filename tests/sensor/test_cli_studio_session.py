@@ -290,14 +290,14 @@ def test_worker_previews_runs_and_applies_in_turn(tmp_path):
     assert 'running' in modes
 
 
-def test_configure_and_run_use_the_site_captures_of_the_open_source(sweeps_copy):
+def test_configure_and_run_use_the_site_entry_of_the_open_source(sweeps_copy):
     import striqt.analysis as sa
     import striqt.sensor as ss
 
     path = sweeps_copy / 'site' / 'site-captures.yaml'
     spec = ss.read_yaml_spec(path)
     radio_id = '48b02d17a587'
-    entry = spec.site_captures[radio_id]
+    entry = spec.sites[radio_id].captures
     state = session.StudioSession(spec_path=str(path))
     events, _, _, _ = recording_events(state)
 

@@ -39,8 +39,7 @@ SectionKind = Literal[
 
 # top-level fields that an editor shows but does not edit, whatever the hint
 _OPAQUE_SECTIONS = frozenset({
-    'site_captures',
-    'site_port_info',
+    'sites',
     'plot_hint',
     'mock_source',
 })

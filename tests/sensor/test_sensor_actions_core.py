@@ -18,7 +18,7 @@ import numpy as np
 import pytest
 from conftest import assert_source_released
 from numeric_checks import assert_close, cross_backend
-from sweep_strategies import SOURCE, make_calibration_sweep
+from sweep_strategies import SOURCE, make_calibration_sweep, site_entries
 from synthetic_sources import (
     BINDINGS,
     IQ_ONLY,
@@ -786,14 +786,15 @@ def test_derive_sweep_requires_a_bound_spec_class():
         core.derive_sweep(_UnboundAction())
 
 
-def test_derive_sweep_rejects_a_spec_with_unresolved_site_captures():
+def test_derive_sweep_rejects_a_spec_with_an_unresolved_site_entry():
     resolved = make_calibration_sweep()
-    spec = resolved.replace(captures=(), site_captures={'beef': resolved.captures})
+    sites = site_entries({'beef': resolved.captures})
+    spec = resolved.replace(captures=(), sites=sites)
 
     with pytest.raises(ss.specs.ValidationError) as info:
         core.derive_sweep(spec)
 
-    assert info.value.path == ('.site_captures',)
+    assert info.value.path == ('.sites',)
     by_id = ss.specs.action.resolve_site(spec, 'beef', None)
     assert core.derive_sweep(by_id).captures == resolved.captures
 

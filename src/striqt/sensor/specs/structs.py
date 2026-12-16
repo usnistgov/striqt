@@ -915,12 +915,6 @@ class ActionSpec(SpecBase, Generic[SS, SP, SA]):
         """
 
 
-SITE_CAPTURES_META = Meta(
-    'Capture lists by source id or source name; the list for the open source '
-    'replaces `captures`'
-)
-
-
 PORTS_META = Meta(
     'Port descriptions',
     description=(
@@ -928,10 +922,22 @@ PORTS_META = Meta(
         '`null` for a port without a description'
     ),
 )
-SITE_PORT_INFO_META = Meta(
-    'Port descriptions by source id or source name; the list for the open source '
-    'replaces `ports`'
+SITES_META = Meta(
+    'Site entries',
+    description=(
+        'The `captures` and `ports` of each source, by source id or source name; '
+        'the entry for the open source replaces the fields that the entry sets'
+    ),
 )
+
+
+class SiteEntry(SpecBase, Generic[SC]):
+    """the fields of a `CapturePlan` for one source, in the ``sites`` block."""
+
+    captures: Optional[tuple[SC, ...]] = None
+    """the captures of the plan for the source; None selects `captures` of the plan"""
+    ports: Optional[PortInfoList] = None
+    """the port descriptions for the source; None selects `ports` of the plan"""
 
 
 class CapturePlan(ActionSpec[SS, SP, SA], Generic[SS, SP, SC, SA]):
@@ -942,18 +948,15 @@ class CapturePlan(ActionSpec[SS, SP, SA], Generic[SS, SP, SC, SA]):
     2 loops over the same field, and a loop over a field that the `captures` entries
     set to different values.
 
-    Construction rejects a spec that sets both `captures` and `site_captures`, and
-    a spec that sets both `ports` and `site_port_info`.
+    Construction rejects a spec that sets `captures` or `ports` and has a `sites`
+    entry that sets the same field.
     """
 
     captures: tuple[SC, ...] = ()
-    site_captures: Annotated[frozendict[str, tuple[SC, ...]], SITE_CAPTURES_META] = (
-        Field(default_factory=frozendict)
-    )
     loops: tuple[LoopSpec, ...] = ()
     ports: Annotated[PortInfoList, PORTS_META] = ()
-    site_port_info: Annotated[frozendict[str, PortInfoList], SITE_PORT_INFO_META] = (
-        Field(default_factory=frozendict)
+    sites: Annotated[frozendict[str, SiteEntry[SC]], SITES_META] = Field(
+        default_factory=frozendict
     )
 
     @model_validator(mode='after')
