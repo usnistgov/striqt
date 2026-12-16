@@ -384,6 +384,8 @@ def _decode_sweep(
     if output_path is not None:
         sink = sink.replace(path=output_path)
 
+    if sink is spec.sink:
+        return spec
     return spec.replace(sink=sink)
 
 
