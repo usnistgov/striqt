@@ -46,8 +46,9 @@ repository.
   carries a description) and `tests/test_gen_api.py` (`docs/gen_api.py` writes every
   API page that the nav names).
 - **The commit hook and its lint** are tested by `tests/test_prose_gate.py`,
-  `tests/test_prose_lint.py`, and `tests/test_prose_gate_bench.py` (the benchmark
-  harness). The root conftest collects the 3 modules only under `--prose-gate` or when a
+  `tests/test_prose_lint.py`, `tests/test_prose_gate_bench.py` (the benchmark
+  harness), and `tests/test_prose_quiz.py` (the quiz on the recorded verdicts,
+  `tests/prose_quiz.py`). The root conftest collects the 4 modules only under `--prose-gate` or when a
   run names one of them (`pixi run prose-gate-tests`), so the regular suite does not run
   them.
 - The downstream project's patterns are reproduced by `tests/sensor/sweeps/src/extensions.py`

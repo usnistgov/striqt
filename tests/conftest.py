@@ -945,6 +945,7 @@ PROSE_GATE_TESTS = frozenset(
         'test_prose_gate.py',
         'test_prose_gate_bench.py',
         'test_prose_lint.py',
+        'test_prose_quiz.py',
     )
 )
 
