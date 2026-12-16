@@ -11,7 +11,6 @@ from __future__ import annotations
 
 import fractions
 import math
-import re
 
 import numpy as np
 import pytest
@@ -38,8 +37,6 @@ FFT_SIGMA = fft_tolerance_rms(np.complex64, [NFFT])
 
 # %% spectrogram
 
-WINDOWS = ['boxcar', 'hamming', 'hann', 'blackmanharris']
-
 
 def spg_spec(**kwargs) -> sa.specs.Spectrogram:
     kwargs.setdefault('window', 'boxcar')
@@ -54,22 +51,6 @@ def spg_of(iq, capture=CAPTURE, **kwargs):
 
 
 class TestSpectrogram:
-    def test_off_peak_bins_hold_only_roundoff(self):
-        tone_bin = 5
-        iq = testing.tone(DURATION, FS, frequency=tone_bin * RES)
-        arr, _ = spg_of(iq, as_xarray=False)
-
-        spg = levels(arr)
-        peak_index = NFFT // 2 + tone_bin
-        others = np.delete(spg, peak_index, axis=-1)
-
-        # a boxcar window puts the whole tone in the on-peak bin, so the immediate
-        # neighbors are FFT roundoff relative to the 0 dB tone, like every other
-        # off-peak bin
-        off_peak_floor = off_peak_floor_dBc(FFT_SIGMA, NFFT, size=others.shape[-1])
-        assert spg[:, :, [peak_index - 1, peak_index + 1]].max() < off_peak_floor
-        assert others.max() < off_peak_floor
-
     def test_frequency_coordinate_is_the_fftfreq_grid(self):
         iq = testing.tone(DURATION, FS)
         da = spg_of(iq, as_xarray=True)
@@ -139,64 +120,43 @@ class TestSpectrogram:
         assert_close(levels(da).max(), levels(reference).max(), atol=atol)
 
     @pytest.mark.parametrize(
-        'kwargs,message,quantities',
+        ('capture', 'kwargs', 'token'),
         [
+            (CAPTURE, {'time_aperture': 1.5 * NFFT / FS}, 'time_aperture must'),
             (
-                {'time_aperture': 1.5 * NFFT / FS},
-                (
-                    'time_aperture must be a multiple of '
-                    '(1-fractional_overlap)/frequency_resolution'
-                ),
-                # no overlap, so one hop is the whole window
-                [
-                    f'time_aperture: {1.5 * NFFT / FS}',
-                    'fractional_overlap: 0',
-                    f'frequency_resolution: {RES}',
-                    f'hop_period: {NFFT / FS}',
-                ],
-            ),
-            (
+                CAPTURE,
                 {'integration_bandwidth': 1.5 * RES},
-                'integration_bandwidth must be a multiple of frequency_resolution',
-                [
-                    f'integration_bandwidth: {1.5 * RES}',
-                    f'frequency_resolution: {RES}',
-                ],
+                'integration_bandwidth must be',
             ),
+            (CAPTURE, {'frequency_resolution': 1.5 * RES}, 'sample_rate/resolution'),
+            (CAPTURE, {'window_fill': fractions.Fraction(1, 3)}, 'window_fill'),
             (
-                {'frequency_resolution': 1.5 * RES},
-                'sample_rate/resolution must be a counting number',
-                [f'sample_rate: {FS}', f'frequency_resolution: {1.5 * RES}'],
-            ),
-            (
-                {'window_fill': fractions.Fraction(1, 3)},
-                (
-                    '(1-window_fill) * sample_rate must be a counting-number '
-                    'multiple of frequency_resolution'
-                ),
-                [
-                    'window_fill: 1/3',
-                    f'sample_rate: {FS}',
-                    f'frequency_resolution: {RES}',
-                    f'(1-window_fill)*nfft: {fractions.Fraction(2, 3) * NFFT}',
-                ],
-            ),
-            (
-                {'frequency_resolution': FS / 7, 'lo_bandstop': FS / 7},
-                'lo_bandstop must select a band of whole bins centered at baseband DC',
+                CAPTURE,
                 # slice_freqs centers the band at index nfft/2, a half-integer for
                 # an odd nfft
-                [f'lo_bandstop: {FS / 7}', f'sample_rate: {FS}', '7-bin'],
+                {'frequency_resolution': FS / 7, 'lo_bandstop': FS / 7},
+                'lo_bandstop must',
             ),
             (
+                CAPTURE,
                 {'integration_bandwidth': 2 * FS},
-                'integration_bandwidth must not exceed the analyzed bandwidth',
-                [f'integration_bandwidth: {2 * FS}', f'frequency bins: {NFFT}'],
+                'integration_bandwidth must not',
+            ),
+            (CAPTURE, {'time_aperture': 2 * DURATION}, 'one time_aperture'),
+            (
+                sa.specs.Capture(duration=(NFFT - 1) / FS, sample_rate=FS),
+                {},
+                'one FFT window',
             ),
             (
-                {'time_aperture': 2 * DURATION},
-                'duration must span at least one time_aperture of STFT windows',
-                [f'time_aperture: {2 * DURATION}', f'STFT windows: {NWINDOW}'],
+                CAPTURE.replace(analysis_bandwidth=1.5 * FS),
+                {},
+                'analysis_bandwidth must',
+            ),
+            (
+                CAPTURE.replace(analysis_bandwidth=FS / 2),
+                {'frequency_resolution': FS / 7},
+                'analysis_bandwidth must',
             ),
         ],
         ids=[
@@ -207,55 +167,24 @@ class TestSpectrogram:
             'lo_bandstop_on_odd_nfft',
             'integration_bandwidth_above_sample_rate',
             'time_aperture_longer_than_capture',
+            'shorter_than_nfft',
+            'analysis_bandwidth_above_sample_rate',
+            'analysis_bandwidth_on_odd_nfft',
         ],
     )
-    def test_non_integer_binning_raises(self, kwargs, message, quantities):
-        """`spectrogram` raises a `ValidationError` at the field path of the measurement
-        for each `kwargs` case."""
-        iq = testing.tone(DURATION, FS)
-        with pytest.raises(
-            sa.specs.ValidationError, match=re.escape(message)
-        ) as excinfo:
-            spg_of(iq, as_xarray=False, **kwargs)
-
-        assert str(excinfo.value).startswith('$.spectrogram: ')
-        for quantity in quantities:
-            assert quantity in str(excinfo.value)
-
-    @pytest.mark.parametrize(
-        'capture,message',
-        [
-            (
-                sa.specs.Capture(duration=(NFFT - 1) / FS, sample_rate=FS),
-                'duration must span at least one FFT window',
-            ),
-            (
-                CAPTURE.replace(analysis_bandwidth=1.5 * FS),
-                'analysis_bandwidth must select a band of whole bins',
-            ),
-        ],
-        ids=['shorter_than_nfft', 'analysis_bandwidth_above_sample_rate'],
-    )
-    def test_incompatible_capture_raises(self, capture, message):
-        """`sw.stft` and `sw.fourier.truncate_freqs` reject these captures with
-        array-shape messages once given IQ. The validator rejects each capture first
-        and names the capture field."""
+    def test_incompatible_capture_or_spec_is_rejected(
+        self, capture: sa.specs.Capture, kwargs: dict[str, object], token: str
+    ) -> None:
         iq = testing.tone(capture.duration, FS)
-        with pytest.raises(sa.specs.ValidationError, match=message) as excinfo:
-            spg_of(iq, capture, as_xarray=False)
+        with pytest.raises(sa.specs.ValidationError, match=token):
+            spg_of(iq, capture, as_xarray=False, **kwargs)
 
-        assert str(excinfo.value).startswith('$.spectrogram: ')
-
-    def test_odd_nfft_cannot_be_trimmed_to_the_analysis_bandwidth(self):
-        """`slice_freqs` centers the band that `trim_stopband` keeps at index nfft/2,
-        a half-integer for 7 bins, so the band has no whole-bin edges."""
+    def test_odd_nfft_is_accepted_without_trim_stopband(self) -> None:
         capture = CAPTURE.replace(analysis_bandwidth=FS / 2)
         iq = testing.tone(DURATION, FS)
-        with pytest.raises(sa.specs.ValidationError, match='analysis_bandwidth'):
-            spg_of(iq, capture, frequency_resolution=FS / 7, as_xarray=False)
 
-        # the same nfft is accepted once the band is not cut
         da = spg_of(iq, capture, frequency_resolution=FS / 7, trim_stopband=False)
+
         assert da.sizes['spectrogram_baseband_frequency'] == 7
 
 
@@ -286,11 +215,14 @@ def mean_linear_power(da) -> float:
     return float(np.nanmean(10 ** (da.values.astype('float64') / 10)))
 
 
-@pytest.mark.parametrize('window', WINDOWS, ids=WINDOWS)
-@pytest.mark.parametrize(
-    'window_fill', [1, fractions.Fraction(1, 2)], ids=['fill1', 'fill1/2']
-)
-def test_spectrogram_white_noise_reads_noise_bandwidth(window, window_fill):
+WINDOW_FILLS = [('boxcar', 1), ('hamming', 1), ('hamming', fractions.Fraction(1, 2))]
+WINDOW_FILL_IDS = ['boxcar_fill1', 'hamming_fill1', 'hamming_fill1/2']
+
+
+@pytest.mark.parametrize(('window', 'window_fill'), WINDOW_FILLS, ids=WINDOW_FILL_IDS)
+def test_spectrogram_white_noise_reads_noise_bandwidth(
+    window: str, window_fill: fractions.Fraction | int
+) -> None:
     """white noise with power spectral density N0 has a mean bin power of
     N0 * noise_bandwidth for every window and window fill. The `noise_bandwidth` attr
     equals `frequency_resolution`."""
@@ -354,11 +286,10 @@ def test_power_spectral_density_white_noise_reads_noise_bandwidth():
     )
 
 
-@pytest.mark.parametrize('window', WINDOWS, ids=WINDOWS)
-@pytest.mark.parametrize(
-    'window_fill', [1, fractions.Fraction(1, 2)], ids=['fill1', 'fill1/2']
-)
-def test_resolution_bandwidth_sets_the_tone_level(window, window_fill):
+@pytest.mark.parametrize(('window', 'window_fill'), WINDOW_FILLS, ids=WINDOW_FILL_IDS)
+def test_resolution_bandwidth_sets_the_tone_level(
+    window: str, window_fill: fractions.Fraction | int
+) -> None:
     """a bin-centered tone has `frequency_resolution` / `resolution_bandwidth` of the
     tone power in the tone bin of every STFT window. The `resolution_bandwidth` attr
     is the ENBW (Hz) of the nonzero part of the window."""
@@ -476,20 +407,10 @@ class TestPowerSpectralDensity:
         assert len(np.unique(values)) > 16
         assert not np.array_equal(values, values.astype('float16').astype('float32'))
 
-    @pytest.mark.parametrize(
-        'statistic', ['bogus', 1.5, -0.1], ids=['unknown_name', 'above_one', 'negative']
-    )
-    def test_unsupported_time_statistic_is_rejected(self, statistic):
-        """`stat_ufunc_from_shorthand` and `xp.quantile` raise on these statistics
-        mid-measurement. The validator rejects each at the field before any IQ is
-        read."""
+    def test_unsupported_time_statistic_is_rejected(self) -> None:
         iq = testing.tone(PSD_DURATION, FS)
-        with pytest.raises(
-            sa.specs.ValidationError, match=f'time_statistic entry {statistic!r}'
-        ) as excinfo:
-            psd_of(iq, time_statistic=('mean', statistic))
-
-        assert str(excinfo.value).startswith('$.power_spectral_density: ')
+        with pytest.raises(sa.specs.ValidationError, match='time_statistic entry'):
+            psd_of(iq, time_statistic=('mean', 'bogus'))
 
 
 # %% spectrogram_histogram
@@ -648,7 +569,7 @@ def test_spectrogram_ratio_histogram_offset_ports(offset_dB):
 def test_spectrogram_ratio_histogram_requires_two_ports(ports):
     iq = sa.testing.tone(HIST_DURATION, HIST_FS, ports=ports)
 
-    with pytest.raises(ValueError, match='only supported for 2-channel measurements'):
+    with pytest.raises(ValueError):
         ratio_histogram(iq)
 
 

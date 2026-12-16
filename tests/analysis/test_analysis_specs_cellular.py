@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import typing
 from fractions import Fraction
 
 import pytest
@@ -97,13 +98,52 @@ def test_cellular_analyses_is_a_valid_group():
     assert S.BuiltinAnalyses.from_dict(analyses.to_dict()) == analyses
 
 
-@pytest.mark.parametrize('name', list(FILLED))
-def test_cellular_analyses_leaves_the_channel_parameters_to_the_context(name):
+def test_cellular_analyses_leaves_the_channel_parameters_to_the_context() -> None:
     analyses = cellular.cellular_analyses(EVERY_SETTING, 30e3)
     channel = set(sa.specs.helpers.field_names(S.CellularContext)) - set(
         sa.specs.helpers.field_names(S.RadioContext)
     )
 
-    assert not channel & set(sa.specs.helpers.field_names(getattr(analyses, name)))
-    with pytest.raises(TypeError):
-        cellular.cellular_analyses(EVERY_SETTING, 30e3, **dict.fromkeys(channel))
+    for name in FILLED:
+        fields = set(sa.specs.helpers.field_names(getattr(analyses, name)))
+        assert not channel & fields, name
+
+
+# %% the settings parts
+
+
+def _optional_inner(field: sa.specs.helpers.SpecField) -> type:
+    (inner,) = set(typing.get_args(field.type)) - {type(None)}
+    return inner
+
+
+MEASUREMENT_TYPES = {
+    f.name: _optional_inner(f)
+    for f in sa.specs.helpers.spec_fields(sa.specs.BuiltinAnalyses)
+}
+SETTINGS_TYPES = {
+    f.name: _optional_inner(f)
+    for f in sa.specs.helpers.spec_fields(sa.specs.Cellular5GNRAnalysis)
+}
+# the settings fields that are Optional where the measurement field is required
+WIDENED = {
+    'channel_power_time_series': {'detector_period'},
+    'channel_power_histogram': {'detector_period'},
+}
+
+
+@pytest.mark.parametrize('name', list(SETTINGS_TYPES))
+def test_cellular_settings_fields_are_those_of_the_measurement(name):
+    spec_fields = {
+        f.name: f for f in sa.specs.helpers.spec_fields(MEASUREMENT_TYPES[name])
+    }
+    settings = {f.name: f for f in sa.specs.helpers.spec_fields(SETTINGS_TYPES[name])}
+
+    assert set(settings) <= set(spec_fields)
+    for key, field in settings.items():
+        ref = spec_fields[key]
+        if key in WIDENED.get(name, ()):
+            assert field.default is None
+            assert set(typing.get_args(field.type)) == {ref.type, type(None)}
+        else:
+            assert (field.type, field.default) == (ref.type, ref.default)

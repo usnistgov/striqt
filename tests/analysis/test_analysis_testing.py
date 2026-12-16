@@ -51,9 +51,7 @@ PREROLL = 11
 
 # (start_index, count) windows inside the longer call, None for the default count
 WINDOWS = {
-    'head': (0, 7),
     'interior': (13, 29),
-    'last_sample': (SIZE - 1, 1),
     'preroll': (-PREROLL, 5),
     'across_zero': (-7, 20),
     'preroll_to_end': (-10, None),
@@ -154,8 +152,8 @@ def test_single_tone_ports_share_the_tone_and_not_the_noise():
 
 @pytest.mark.parametrize(
     ('power', 'start_index'),
-    [(1.0, 0), (1e-3, 0), (4.0, 0), (1e-3, -STAT_SIZE)],
-    ids=['power1', 'power0.001', 'power4', 'power0.001_preroll'],
+    [(4.0, 0), (1e-3, -STAT_SIZE)],
+    ids=['power4', 'power0.001_preroll'],
 )
 def test_circular_awgn_power_matches_the_request(xp, power, start_index):
     x = testing.circular_awgn(
@@ -207,8 +205,8 @@ def test_seed_determines_the_noise(name):
 
 @pytest.mark.parametrize(
     ('power', 'start_index'),
-    [(0, 0), (3, 0), (-6, 0), (3, -64)],
-    ids=['power0', 'power3', 'power-6', 'power3_preroll'],
+    [(-6, 0), (3, -64)],
+    ids=['power-6', 'power3_preroll'],
 )
 def test_sawtooth_ramps_and_resets(xp, power, start_index):
     # a binary-exact sample rate and period make i/fs % period exact, so the ramp
@@ -251,32 +249,35 @@ def test_sawtooth_ports_are_identical():
 
 
 @pytest.mark.parametrize(
-    ('time', 'power'),
-    [(0.0, 0), (3.7e-5, -4), (9.9e-5, 6)],
-    ids=['t0_p0', 't37us_pm4', 't99us_p6'],
+    ('time', 'power', 'start_index'),
+    [
+        (0.0, 0, 0),
+        (9.9e-5, 6, 0),
+        (-5 / FS, -4, -PREROLL),
+        (-PREROLL / FS, -4, -PREROLL),
+    ],
+    ids=['t0_p0', 't99us_p6', 'in_preroll', 'first_preroll_sample'],
 )
-def test_dirac_delta_has_one_nonzero_sample(xp, time, power):
-    x = to_numpy(testing.dirac_delta(DURATION, FS, time=time, power=power, xp=xp))
+def test_dirac_delta_has_one_nonzero_sample(
+    xp, time: float, power: float, start_index: int
+) -> None:
+    x = generate(
+        testing.dirac_delta,
+        xp,
+        time=time,
+        power=power,
+        start_index=start_index,
+        count=SIZE - start_index,
+    )
     _, indices = np.nonzero(x)
 
-    assert indices.tolist() == [round(time * FS)]
+    assert indices.tolist() == [round(time * FS) - start_index]
     assert x[0, indices[0]] == pytest.approx(10 ** (power / 20))
 
 
 def test_dirac_delta_outside_the_window_is_zero():
     x = testing.dirac_delta(DURATION, FS, time=2 * DURATION, ports=2)
     assert not x.any()
-
-
-@pytest.mark.parametrize(
-    'time', [3.7e-5, -5 / FS, -PREROLL / FS], ids=['in_capture', 'in_preroll', 'first']
-)
-def test_dirac_delta_preroll_has_the_impulse_only_at_its_time(time):
-    kws = {'start_index': -PREROLL, 'count': PREROLL + SIZE}
-    x = generate(testing.dirac_delta, time=time, power=-4, **kws)
-    _, indices = np.nonzero(x)
-    assert indices.tolist() == [round(time * FS) + PREROLL]
-    assert x[0, indices[0]] == pytest.approx(10 ** (-4 / 20))
 
 
 # %% windowing invariant

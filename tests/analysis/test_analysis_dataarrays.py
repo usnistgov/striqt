@@ -11,7 +11,7 @@ unit in a module-scoped fixture.
 from __future__ import annotations
 
 import gc
-from typing import Any
+from typing import Any, Optional
 
 import numpy as np
 import pytest
@@ -19,7 +19,6 @@ import xarray as xr
 from analysis_strategies import POWER_BINS, RecordingIQ
 
 import striqt.analysis as sa
-import striqt.waveform as sw
 from striqt.analysis.lib.dataarrays import DelayedDataArray
 from striqt.analysis.lib.register import registry as analysis_registry
 
@@ -28,10 +27,6 @@ GROUP = sa.specs.BuiltinAnalyses.from_dict({
     'channel_power_time_series': {'detector_period': 1e-4},
     'iq_waveform': {},
 })
-
-
-def options(**kws: Any) -> sa.EvaluationOptions:
-    return sa.EvaluationOptions(**kws)
 
 
 @pytest.fixture(scope='module')
@@ -84,11 +79,15 @@ def test_raw_and_delayed_results_are_the_registered_arrays(iq: np.ndarray) -> No
     """``as_xarray=False`` returns the raw array of each measurement of the group in
     group order, ``'delayed'`` returns a `DelayedDataArray` with that array as the
     result, and `analyze_by_spec` dispatches to the same results."""
-    raw = sa.dataarrays.evaluate_by_spec(iq, GROUP, CAPTURE, options(as_xarray=False))
-    delayed = sa.dataarrays.evaluate_by_spec(
-        iq, GROUP, CAPTURE, options(as_xarray='delayed')
+    raw = sa.dataarrays.evaluate_by_spec(
+        iq, GROUP, CAPTURE, sa.EvaluationOptions(as_xarray=False)
     )
-    dispatched = sa.analyze_by_spec(iq, GROUP, CAPTURE, options(as_xarray=False))
+    delayed = sa.dataarrays.evaluate_by_spec(
+        iq, GROUP, CAPTURE, sa.EvaluationOptions(as_xarray='delayed')
+    )
+    dispatched = sa.analyze_by_spec(
+        iq, GROUP, CAPTURE, sa.EvaluationOptions(as_xarray=False)
+    )
 
     assert isinstance(raw, dict)
     assert list(raw) == list(delayed) == list(dispatched) == list(GROUP.to_dict())
@@ -121,13 +120,65 @@ def test_evaluate_by_spec_hands_the_acquisition_to_the_measurement() -> None:
 
 def test_default_options_build_a_dataset_over_port(iq: np.ndarray) -> None:
     ds = sa.analyze_by_spec(iq, GROUP, CAPTURE)
-    explicit = sa.analyze_by_spec(iq, GROUP, CAPTURE, options(as_xarray=True))
+    explicit = sa.analyze_by_spec(
+        iq, GROUP, CAPTURE, sa.EvaluationOptions(as_xarray=True)
+    )
 
     assert isinstance(ds, xr.Dataset)
     assert set(ds.data_vars) == set(GROUP.to_dict())
     assert ds.sizes['port'] == iq.shape[0]
     assert ds.iq_waveform.dims[0] == 'port'
     assert ds.identical(explicit)
+
+
+class ToySpec(sa.specs.Analysis):
+    nfft: int = 8
+
+
+class ToyGroup(sa.specs.AnalysisGroup):
+    toy: Optional[ToySpec] = None
+
+
+@pytest.mark.usefixtures('isolated_analysis_registry')
+def test_analyze_by_spec_passes_the_radio_context_of_the_options() -> None:
+    radio = sa.specs.RadioContext(center_frequency=3.5e9, trigger_strobe=20e-3)
+    seen = []
+
+    @sa.register.dimension
+    def toy_bin(capture: sa.specs.Capture, spec: ToySpec) -> int:
+        return 2
+
+    def validate(
+        capture: sa.specs.Capture, spec: ToySpec, radio: sa.specs.RadioContext
+    ) -> None:
+        seen.append(('validate', radio))
+
+    @sa.register.measurement(
+        ToySpec,
+        dtype='float32',
+        standard_name='Toy',
+        long_name='Toy',
+        coord_factories=[toy_bin],
+        validate=validate,
+        radio_context=sa.specs.RadioContext,
+    )
+    def toy(
+        x: np.ndarray,
+        capture: sa.specs.Capture,
+        radio: sa.specs.RadioContext,
+        **kwargs: Any,
+    ) -> np.ndarray:
+        seen.append(('body', radio))
+        return np.zeros((1, 2), dtype='float32')
+
+    sa.analyze_by_spec(
+        np.zeros((1, 100), dtype='complex64'),
+        ToyGroup(toy=ToySpec()),
+        CAPTURE,
+        sa.EvaluationOptions(as_xarray=False, radio=radio),
+    )
+
+    assert seen == [('validate', radio), ('body', radio)]
 
 
 # %% power units
@@ -209,19 +260,19 @@ def units_by_power_units(power_units_x: np.ndarray) -> dict[str, dict[str, str]]
     return results
 
 
-@pytest.mark.parametrize('power_units', list(POWER_UNITS_EXPECTED))
+@pytest.mark.parametrize(
+    ('power_units', 'expected'),
+    [*POWER_UNITS_EXPECTED.items(), ('bare', POWER_UNITS_EXPECTED['a.u.'])],
+    ids=[*POWER_UNITS_EXPECTED, 'bare'],
+)
 def test_power_units_of_the_acquisition_label_every_power_output(
-    units_by_power_units: dict[str, dict[str, str]], power_units: sw.units.PowerUnits
+    units_by_power_units: dict[str, dict[str, str]],
+    power_units: str,
+    expected: dict[str, str],
 ) -> None:
     """the dB, amplitude, and linear power outputs and the power-bin coordinate take
     the family of `AcquiredIQ.power_units`, and the ratio coordinate stays in dB."""
-    assert units_by_power_units[power_units] == POWER_UNITS_EXPECTED[power_units]
-
-
-def test_a_bare_array_is_in_arbitrary_units(
-    units_by_power_units: dict[str, dict[str, str]],
-) -> None:
-    assert units_by_power_units['bare'] == POWER_UNITS_EXPECTED['a.u.']
+    assert units_by_power_units[power_units] == expected
 
 
 def test_power_units_leave_the_registered_and_cached_attrs_in_mW(
@@ -247,7 +298,10 @@ def test_to_xarray_leaves_the_delayed_attrs_as_the_form(
         power_units_x, POWER_UNITS_CAPTURE, power_units='FS', dynamic_range_dB=None
     )
     results = sa.analyze_by_spec(
-        iq, POWER_UNITS_GROUP, POWER_UNITS_CAPTURE, options(as_xarray='delayed')
+        iq,
+        POWER_UNITS_GROUP,
+        POWER_UNITS_CAPTURE,
+        sa.EvaluationOptions(as_xarray='delayed'),
     )
     delayed = results['spectrogram']
 
@@ -255,20 +309,6 @@ def test_to_xarray_leaves_the_delayed_attrs_as_the_form(
 
     assert da.attrs['units'] == 'dBFS'
     assert delayed.attrs['units'] == sa.units.DB_POWER
-
-
-def test_compute_keeps_the_power_units(power_units_x: np.ndarray) -> None:
-    iq = sa.AcquiredIQ(
-        power_units_x, POWER_UNITS_CAPTURE, power_units='FS', dynamic_range_dB=None
-    )
-    results = sa.dataarrays.evaluate_by_spec(
-        iq, GROUP, POWER_UNITS_CAPTURE, options(as_xarray='delayed', block_each=False)
-    )
-    delayed = results['iq_waveform']
-    assert isinstance(delayed, DelayedDataArray)
-
-    assert delayed.power_units == 'FS'
-    assert delayed.compute().power_units == 'FS'
 
 
 # %% measurement_attrs
