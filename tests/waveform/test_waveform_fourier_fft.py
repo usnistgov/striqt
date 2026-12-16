@@ -286,8 +286,6 @@ class TestOffPeakFloor:
         segments."""
         return testing.tone(None, nfft, frequency=k, count=self.NSEG * nfft)[0]
 
-    # Each of the 3 tests below draws 10 bins per FFT size, because the roundoff
-    # floor does not depend on the bin.
     @pytest.mark.parametrize('nfft', OFF_PEAK_NFFTS)
     @settings(max_examples=10)
     @given(bin_fraction=st.floats(min_value=0, max_value=1))

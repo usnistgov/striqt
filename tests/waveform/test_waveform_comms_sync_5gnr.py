@@ -262,8 +262,8 @@ class TestSyncParams:
         assert explicit.symbol_indexes == [4, 10]
 
     def test_sss_is_symbol_2_of_each_candidate_block(self):
-        # the candidate blocks of Case B start at symbols {4, 8, 16, 20} + 28n
-        # for n = 0, 1 (3GPP TS 38.213 §4.1)
+        # the candidate SS/PBCH blocks of Case B start at OFDM symbols
+        # {4, 8, 16, 20} + 28n for n = 0, 1 (3GPP TS 38.213 §4.1)
         block_starts = [offset + 28 * n for n in range(2) for offset in (4, 8, 16, 20)]
 
         sss = sync_5gnr.sss_params(

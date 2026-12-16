@@ -12,7 +12,7 @@ import pytest
 from prose_lint import Item
 
 # `STUB` reads the prompt of the gate on stdin and returns a `pass` verdict for every
-# sentence. For the mode `crash`, `STUB` exits with status 3.
+# sentence. `STUB` exits with status 3 when `STUB_MODE` is ``crash``.
 STUB = """
 import json, os, sys
 prompt = sys.stdin.read()

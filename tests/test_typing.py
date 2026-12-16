@@ -56,14 +56,14 @@ DIAGNOSTIC = re.compile(r'^(?P<path>.+?):\d+:\d+: ')
 
 @pytest.fixture(scope='session')
 def probe_diagnostics() -> dict[str, list[str]]:
-    """return the ty diagnostics of each probe under `PROBE_DIR`, keyed by file name."""
+    """return the diagnostics that ty reports in each probe file under `PROBE_DIR`,
+    keyed by file name."""
     proc = ty_check(PROBE_DIR)
     found: dict[str, list[str]] = {probe.name: [] for probe in PROBES}
     for line in proc.stdout.splitlines():
         match = DIAGNOSTIC.match(line)
         if match and pathlib.Path(match['path']).name in found:
             found[pathlib.Path(match['path']).name].append(line)
-    # a ty failure without a diagnostic in a probe fails every row
     assert proc.returncode == 0 or any(found.values()), proc.stdout + proc.stderr
     return found
 

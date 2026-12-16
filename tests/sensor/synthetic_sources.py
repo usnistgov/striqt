@@ -44,8 +44,6 @@ SIGNAL_KWS = {
     'dirac_delta': ('time', 'power'),
 }
 
-# the 4 signal paths of the conditioning stages. Both durations are multiples of the
-# 1/8000 s detector period.
 RESAMPLE_FILTER = {
     'port': (0, 1),
     'sample_rate': 6.144e6,
@@ -191,8 +189,9 @@ def expected_raw(
     overlaps=None,
     xp=np,
 ):
-    """return the acquisition buffer ``[lead overlap | source_count | tail overlap]`` as
-    one generator call at `fs_sdr`.
+    """return the acquisition buffer ``[lead overlap | source_count | tail overlap]``,
+    computed by one call of the generator of `binding` at the sample rate returned by
+    `fs_sdr`.
 
     Args:
         binding: a key of `BINDINGS`
@@ -203,7 +202,7 @@ def expected_raw(
         xp: the array namespace of the result
 
     Returns:
-        the generator from index ``-lead``, shape
+        the samples from index ``-lead``, shape
         ``(ports, lead + source_count + tail)``
     """
     if overlaps is None:

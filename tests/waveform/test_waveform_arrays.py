@@ -118,8 +118,6 @@ def fft_bin_cases(draw):
 # %% binned_mean
 class TestBinnedMean:
     def test_strided_axis_reduction_is_inside_the_in_order_bound(self):
-        """numpy sums a strided axis in order, so the error of a bin that straddles 2
-        levels is bounded by `accum_rtol`."""
         n = 100_000
         x = np.full((2, n, 8), 3e-4, dtype=np.float32)
         x[:, : n // 2] = 1.0

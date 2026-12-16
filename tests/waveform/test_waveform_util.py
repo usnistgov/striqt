@@ -177,9 +177,6 @@ def test_the_wrapped_functions_own_error_propagates_unchanged(shelf):
 def test_lazy_import_binds_a_submodule_onto_its_imported_parent(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
-    """`lazy_import` of a submodule binds the submodule onto the imported parent, as
-    ``import json.tool`` does. array_api_compat 1.11 reads ``dask.array.Array`` after
-    a `lazy_import` of ``dask.array``."""
     monkeypatch.delitem(sys.modules, 'json.tool', raising=False)
     monkeypatch.delattr(json, 'tool', raising=False)
 

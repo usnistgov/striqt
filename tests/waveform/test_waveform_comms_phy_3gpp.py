@@ -31,7 +31,6 @@ def scs_cp_layout(reason_15khz, reason_60khz):
     ]
 
 
-# The normal cyclic prefix size 144 * nfft / 2048 is a whole number at each pair.
 SLOT_STRUCTURE_CASES = [
     pytest.param(sample_rate, scs, id=f'{khz_id(scs)}-{msps_id(sample_rate)}')
     for scs in SCS_5G
@@ -261,7 +260,6 @@ class TestNRSampleRate:
         phy = phy_3gpp.Phy3GPP(bw, scs, generation='5G', sample_rate=rate)
         assert phy.nfft == rate / scs
         assert phy.cp_sizes.dtype.kind == 'i'
-        # the sample count of one bin period at SCS/2 resolution is a multiple of 28
         assert (rate / (scs / 2)) % 28 == 0
 
     @pytest.mark.parametrize(

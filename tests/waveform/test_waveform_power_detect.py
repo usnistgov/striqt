@@ -244,7 +244,7 @@ class TestIqToBinPower:
 class TestIqToCyclicPower:
     """`iq_to_cyclic_power` on (channel, sample) input with ``axis=1``.
 
-    The expectations follow _training_material/papers/cyclic_power.tex: the detector output is
+    The expectations follow doc/papers/cyclic_power.tex: the detector output is
     folded into a (cycle, lag) matrix with cyclic_period / detector_period lags per
     cycle, and each cyclic statistic reduces the cycle axis.
     """

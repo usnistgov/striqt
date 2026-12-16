@@ -34,7 +34,6 @@ class TestSpectrogram:
         self, noverlap: int, return_axis_arrays: bool
     ) -> None:
         nfft, k = self.NFFT, 5
-        # a sample rate of nfft puts the frequency axis in units of bins
         x = testing.tone(None, nfft, frequency=k, count=8 * nfft)[0]
         kws = {'fs': nfft, 'window': 'rect', 'nperseg': nfft, 'noverlap': noverlap}
 
@@ -47,8 +46,9 @@ class TestSpectrogram:
             Sxx = spectrogram(x, return_axis_arrays=False, **kws)
 
         assert Sxx.dtype == np.float32
-        # The rect window at unit mean square is all ones, and the STFT divides each
-        # segment by `nperseg`, so the power in the bin of a unit tone is 1.
+        # `spectrogram` scales the rect window to unit mean square, so each window
+        # sample is 1. The STFT divides each segment by `nperseg`. Thus, the power of
+        # a unit tone in its DFT bin is 1.
         peak_bin = k + nfft // 2
         on_peak_rtol = 2 * on_peak_roundoff(x.dtype) + envelope_power_rtol(
             Sxx.dtype, complex_input=True

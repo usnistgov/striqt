@@ -70,8 +70,9 @@ def test_adc_overload_is_headroom_at_or_below_zero(headroom, adc):
     assert [p.im3_victims for p in ports] == [(), ()]
 
 
-# `HIGH_GAIN` has 30 dB of gain at port 0 and 2 GHz, so 2 GHz is a victim of `CAPTURE`
-# at port 0 when ``if_headroom + 2/3 * (0 - 30) <= 0``
+# Port 0 of `HIGH_GAIN` is tuned to 2 GHz with a gain of 30 dB. The gain of `CAPTURE`
+# is 0 dB. The IM3 rule lists 2 GHz as a victim when
+# ``if_headroom + 2/3 * (0 - 30) <= 0``.
 @pytest.mark.parametrize(
     'if_headroom, victims',
     [(10.0, [(2e9,), ()]), (21.0, [(), ()])],
@@ -211,7 +212,7 @@ def test_capture_fields_share_one_si_prefix_per_field(
     center_frequency: tuple[float, float], units: str, values: tuple[str, str]
 ) -> None:
     """1 GHz and 2 GHz share the giga prefix. 1 GHz and 500 MHz are 500 MHz apart, so
-    both values take the mega prefix. `Meta` of the field gives the base units."""
+    both values take the mega prefix."""
     capture = soapy_capture(port=(0, 1), center_frequency=center_frequency, gain=0.0)
     fields = field_by_name(summary.capture_fields(delayed({}, capture)))
     expected = summary.FieldValue('center_frequency', values, units)

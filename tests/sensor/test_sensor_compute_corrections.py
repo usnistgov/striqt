@@ -771,17 +771,11 @@ def _drawn_capture(sample_rate, count, bandwidth_fraction):
 # the FIR pad is 2000 output samples, which the 12.5 MS/s -> 12.065 MS/s resample
 # scales to 2000 * 12.5 / 12.065 source samples
 @example(sample_rate=12065e3, count=24977, bandwidth_fraction=0.5, max_lag=0.0)
-# 23076 samples at 10 MS/s resample 25:24 from a source record of 24037.5 samples
 @example(sample_rate=1e7, count=23076, bandwidth_fraction=inf, max_lag=0.0)
 @soapy_record_examples(max_lag=0.0)
 def test_overlaps_cover_the_filter_and_trigger_pads(
     sample_rate, count, bandwidth_fraction, max_lag, resample_path
 ):
-    """check that the overlaps pad the source-rate record to a length that resamples
-    to a whole number of output samples.
-
-    The lead overlap and the tail overlap need not be even or equal.
-    """
     capture = _drawn_capture(sample_rate, count, bandwidth_fraction)
     trigger = FakeTrigger(0.0, max_lag=max_lag)
     radio = FUNCTION_SOURCE.radio_context(capture)
@@ -878,8 +872,8 @@ def test_overlaps_include_the_trigger_lag_of_a_cell_capture(ssb_case):
 
 # %% acquisitions with odd or non-integral source-rate pads
 
-# 1 ms at 6 MS/s without an analysis filter pads to (25, 25) on the whole-record
-# resampler path: each overlap is one 25-sample block of the 25:24 ratio
+# On the whole-record resampler path, each overlap of this capture is one 25-sample
+# block at the 25:24 resampling ratio.
 ODD_OVERLAP_CAPTURE = {**RESAMPLE_ONLY, 'duration': 1e-3}
 # 4 MS/s comes from 125 MHz / 31, so 1 ms is 4032.26 source samples
 NONINTEGRAL_CAPTURE = {**RESAMPLE_ONLY, 'sample_rate': 4e6, 'duration': 1e-3}

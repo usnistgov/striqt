@@ -340,8 +340,6 @@ class TestOaresample:
         for row, gain in zip(yi, scale):
             assert_tone_level(row[np.newaxis], gain)
 
-    # the input block is the largest even multiple of the COLA hop count of the
-    # window at or below NFFT
     @pytest.mark.parametrize(
         'window, down', [('hann', 256), ('blackman', 252)], ids=['hann', 'blackman']
     )

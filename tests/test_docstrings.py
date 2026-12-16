@@ -1,5 +1,5 @@
-"""the docstring gate: the whole-tree rules of `prose_lint` over `src/` and
-`docs/*.py`, and the structure of the generated measurement docstrings."""
+"""test the whole-tree rules of `prose_lint` over `src/` and `docs/*.py`, and the
+structure of the generated measurement docstrings."""
 
 import pathlib
 import re

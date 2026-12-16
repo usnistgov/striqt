@@ -54,9 +54,7 @@ def measure(spec, cap: sa.specs.Capture, radio: sa.specs.CellularContext):
 
 # %% the 5G NR SSB correlators and synchronizers
 
-# the PSS and SSS correlators and synchronizers share the same validator, so every
-# case runs on the PSS correlator only. A row is (capture, spec fields, context fields,
-# message token)
+# A row is (capture, spec fields, context fields, message token)
 SSB_REJECTED = {
     'odd_sample_count': (
         capture(2 * CELL_FRAME + 1),

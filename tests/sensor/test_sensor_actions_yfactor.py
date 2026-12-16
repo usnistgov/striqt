@@ -224,7 +224,7 @@ def test_passes_are_port_major_with_the_diode_off_then_on(case):
     ]
 
 
-# a row is (runner keywords, loop fields of the pass, captures in the pass).
+# a row is (runner keywords, loop fields of the pass, number of captures in the pass).
 # `loop_captures` does not expand a `Repeat`.
 PASS_SWEEPS = {
     'port_loop': (
@@ -368,11 +368,7 @@ class _RecordingSource:
 
 @pytest.fixture
 def pipeline_calls(monkeypatch: pytest.MonkeyPatch) -> list:
-    """replace `core.iterate_captures` with a generator that yields nothing.
-
-    Returns:
-        the ``(discard count of the source, extra_data)`` of each call
-    """
+    """replace `core.iterate_captures` with a generator that yields nothing."""
     calls = []
 
     def fake_iterate_captures(resources, **kws):

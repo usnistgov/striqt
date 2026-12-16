@@ -30,8 +30,8 @@ GATE = ROOT / 'tests' / 'prose_gate.py'
 # - `crash`: exit status 3 without a verdict
 # - `crash-or-stall`: exit status 3, after 60 s for an item that contains "stall"
 #
-# `STUB` appends one line per run to the `STUB_LOG` file, with the sentence indexes
-# that the prompt does not list as accepted.
+# A run in the mode `pass`, `fail`, `marked`, or `once` appends one line to the
+# `STUB_LOG` file, with the sentence indexes that the prompt does not list as accepted.
 STUB = """
 import hashlib, json, os, sys
 prompt = sys.stdin.read()
@@ -223,8 +223,6 @@ def reviews(repo) -> int:
 
 
 def judged(repo) -> list[list[int]]:
-    """return the sentence indexes of each item that the last stub run did not
-    list as accepted."""
     return json.loads((repo.parent / 'stub.log').read_text().splitlines()[-1])
 
 

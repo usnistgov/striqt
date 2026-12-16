@@ -225,11 +225,7 @@ def positional_array() -> xr.DataArray:
 
 def capture_backend(backend_type: type[_TB], col_wrap: int | None = None) -> _TB:
     """return a `backend_type` faceted on the `capture` dimension of the synthetic
-    dataset.
-
-    The dataset has no `start_time` coordinate, so the suptitle and the facet titles
-    are formatted from `center_frequency`.
-    """
+    dataset."""
     opts = specs.SharedPlotOptions(
         col='capture',
         col_wrap=col_wrap,

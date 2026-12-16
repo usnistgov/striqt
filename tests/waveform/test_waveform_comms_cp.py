@@ -38,8 +38,8 @@ def ofdm_slots(phy: Phy3GPP, n_slots: int) -> np.ndarray:
 
 
 def cp_case() -> tuple[Phy3GPP, np.ndarray, np.ndarray]:
-    """return (phy, waveform, cyclic prefix indexes) at 30 kHz over every slot of a
-    frame."""
+    """return (phy, waveform, cyclic prefix indexes) for every slot of a radio frame
+    at a subcarrier spacing of 30 kHz."""
     phy = phy_5g(30e3)
     n_slots = phy.SCS_TO_SLOTS_PER_FRAME[30e3]
     return phy, ofdm_slots(phy, n_slots), phy.index_cyclic_prefix(slots='all')
@@ -73,9 +73,7 @@ def corr_reference(inds, x, nfft, ncp, norm):
 def corr_cases(draw: st.DrawFn) -> tuple[np.ndarray, np.ndarray, int, int, bool]:
     """draw (inds, x, nfft, ncp, norm) arguments with arbitrary index sets.
 
-    The waveform length ranges from one at which only the smallest index keeps every
-    pair inside `x` to one at which every index does. The indices are in arbitrary
-    order. `ncp` is the index count.
+    The indices are in arbitrary order. `ncp` is the index count.
     """
     nfft = draw(st.sampled_from([32, 64, 128]))
     ncp = draw(st.integers(min_value=1, max_value=8))

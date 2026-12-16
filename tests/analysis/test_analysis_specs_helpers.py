@@ -1,6 +1,3 @@
-"""striqt.analysis.specs.helpers: frozendict, freezing, Meta, conversion, json_schema,
-and coordinate inference."""
-
 from __future__ import annotations
 
 import fractions
@@ -540,8 +537,8 @@ def derived_without_touching_the_original():
 
 LOOPS = ".loops: {'azimuth': 43}"
 
-# (build the error, expected path, expected locations, expected str or None). `prepend`
-# and `at` each add the outermost element last and return a new error.
+# a row is (function that builds the error, expected path, expected locations,
+# expected `str` of the error or None to skip the `str` assertion)
 VALIDATION_ERROR_RENDERINGS = {
     'path_then_locations': (
         lambda: SpecValidationError(

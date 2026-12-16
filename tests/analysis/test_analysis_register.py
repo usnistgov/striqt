@@ -544,8 +544,6 @@ VALIDATED = [
     if info.validate is not None
 ]
 VALIDATED_IDS = [info.name for info in VALIDATED]
-# the SSS correlator shares the PSS validator and searches all 1008 cell ids per
-# accepted example, so the PSS measurements alone draw from the shared domain
 SHARES_PSS_VALIDATOR = {'cellular_5g_sss_correlation'}
 OTHERS = [info for info in VALIDATED if info.name not in SHARES_PSS_VALIDATOR]
 
@@ -631,8 +629,6 @@ CONTRACT_SPECS = (
     ),
 )
 
-# one 10 ms radio frame, the shortest capture accepted by the PSS correlator and the PSS
-# synchronizer
 CONTRACT_FRAME_CAPTURE = capture_of(CELL_FRAME, CELL_FS)
 CONTRACT_SSB = {
     'subcarrier_spacing': CONTRACT_SCS,
@@ -671,9 +667,6 @@ def contract_capture(spec: sa.specs.Analysis) -> sa.specs.Capture:
 
 
 def measure(spec, as_xarray):
-    """return the `AnalysisInfo` registered for `type(spec)` and the value that the
-    measurement returns for a unit tone over `contract_capture(spec)`, acquired in
-    mW."""
     info = register.registry.measurements[type(spec)]
     capture = contract_capture(spec)
     ports = 2 if isinstance(spec, sa.specs.SpectrogramHistogramRatio) else 1

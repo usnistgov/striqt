@@ -1,8 +1,7 @@
 """test the registration and the MRO lookup of `ActionRegistry`.
 
 Each test of `runner` and `lookup` builds a private `ActionRegistry`. The last cell
-reads the global registry. Spec instances come from the bound `single_tone` class.
-An unbound `Sweep` subclass has no capture type and cannot be instantiated.
+reads the global registry.
 """
 
 from __future__ import annotations
