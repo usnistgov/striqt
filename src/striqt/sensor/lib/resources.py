@@ -317,7 +317,7 @@ def resident_bytes_bound(sweep: specs.Sweep[Any, Any, Any, Any]) -> int:
         count = buffers.get_read_count(
             capture, sweep.source, include_holdoff=True, overlap=sum(overlaps)
         )
-        ports = len(specs.captures.split_capture_ports(capture))
+        ports = specs.captures.port_count(capture)
         largest = max(largest, ports * 8 * count)
     return (sweep.source.bursts.buffers + 2) * largest
 

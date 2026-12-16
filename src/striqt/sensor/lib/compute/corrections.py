@@ -407,7 +407,6 @@ def get_correction_overlaps(
     return _get_resampler_overlaps(capture, setup, min_overlap=max_trigger_lag)
 
 
-@sa.specs.helpers.lru_cache_on_converted(specs.SensorCapture, maxsize=30000)
 def _get_resampler_overlaps(
     capture: specs.SensorCapture, setup: specs.Source, min_overlap: int = 0
 ) -> tuple[int, int]:
@@ -485,7 +484,6 @@ def needs_resample(
 
 
 # %% compute resampling parameters based on a given capture and MCR
-@sa.specs.helpers.lru_cache_on_converted(specs.SensorCapture, maxsize=30000)
 def design_resampler(
     capture: specs.SensorCapture,
     master_clock_rate: float,
@@ -516,8 +514,9 @@ def design_resampler(
         capture.analysis_bandwidth != float('inf')
         and capture.analysis_bandwidth > capture.sample_rate
     ):
+        projected = sa.specs.helpers.convert_spec_cached(specs.SensorCapture, capture)
         raise ValueError(
-            f'analysis bandwidth must be smaller than sample rate in {capture}'
+            f'analysis bandwidth must be smaller than sample rate in {projected}'
         )
 
     if master_clock_rate is not None:
@@ -808,7 +807,6 @@ def _get_max_trigger_lag(
     return lag_pad
 
 
-@sa.util.lru_cache()
 def _get_oaresample_overlaps(
     capture: specs.SensorCapture, master_clock_rate: float, min_overlap: int = 0
 ) -> tuple[int, int]:
@@ -857,7 +855,6 @@ def source_record_size(capture: specs.SensorCapture, design: sw.ResamplerDesign)
     return (2 * samples_out * nfft + nfft_out) // (2 * nfft_out)
 
 
-@sa.specs.helpers.lru_cache_on_converted(specs.SensorCapture, maxsize=30000)
 def _get_resample_overlap(
     capture: specs.SensorCapture, setup: specs.Source, min_overlap: int = 0
 ) -> tuple[int, int]:

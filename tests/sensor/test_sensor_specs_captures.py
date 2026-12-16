@@ -25,7 +25,7 @@ C = ss.specs.captures
 
 def test_split_scalar_port_is_identity():
     capture = make_capture(port=1)
-    assert C.split_capture_ports(capture) == [capture]
+    assert C.split_capture_ports(capture) == (capture,)
 
 
 @given(spec=ports_and_lo())
