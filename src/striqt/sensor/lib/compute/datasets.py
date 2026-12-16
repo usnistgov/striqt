@@ -703,7 +703,7 @@ def sweep_row_count(sweep: specs.Sweep) -> int:
     captures = specs.sequencing.repeat_captures(sweep)
     if port_layout(sweep) is not None:
         return sum(c.burst for c in captures)
-    return sum(len(specs.captures.split_capture_ports(c)) * c.burst for c in captures)
+    return sum(specs.captures.port_count(c) * c.burst for c in captures)
 
 
 def _fill_value(dtype: np.dtype) -> Any:
@@ -974,7 +974,7 @@ def capture_coords_template(
     for capture in captures:
         for name, value in capture.to_dict().items():
             if name in template:
-                known[name].extend(value if isinstance(value, tuple) else [value])
+                known[name].extend(specs.captures.ensure_tuple(value))
     known[SOURCE_ID_NAME].append(source_id)
 
     coords: dict[str, Any] = {}
@@ -1097,17 +1097,7 @@ def sweep_template(
     )
     encoding.update(rounded_output_encoding(sweep))
 
-    capture_attrs = drop_conflicts([
-        {
-            **c.to_dict(),
-            **(
-                {'analysis_filter': c.analysis_filter.to_dict()}
-                if isinstance(c, sa.specs.FilteredCapture)
-                else {}
-            ),
-        }
-        for c in captures
-    ])
+    capture_attrs = drop_conflicts([c.to_dict() for c in captures])
     for name in capture_coords:
         capture_attrs.pop(str(name), None)
 
