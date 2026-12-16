@@ -36,6 +36,7 @@ from synthetic_sources import (
     FILTER_SIZE,
     ONE_PORT,
     RESAMPLE_FILTER,
+    flat_rows,
     fs_sdr,
     preset_capture,
     preset_sweep,
@@ -53,6 +54,12 @@ from striqt.waveform.fourier import off_peak_floor_dBc, on_peak_roundoff
 
 # the ports of a capture in row order
 ports_of = ss.specs.captures.ensure_tuple
+
+
+def port_rows(ds):
+    """return ``flat_rows(ds)`` for a `ds` with a `port` dimension, and `ds` otherwise."""
+    return flat_rows(ds) if 'port' in ds.dims else ds
+
 
 # %% oracles
 
@@ -214,10 +221,29 @@ def test_cli_run(name, tmp_path, monkeypatch, subtests):
     spec = ss.specs.action.resolve_site(written, RADIO_ID, None)
     stored = ss.read_zarr_spec(out_path, extension_root=path.parent)
     assert stored == spec
-    ds = sa.load(out_path)
+    stored_ds = sa.load(out_path)
 
     captures = ss.specs.sequencing.loop_captures(spec)
     repeat = spec.loops[0].count if isinstance(spec.loops[0], ss.specs.Repeat) else 1
+
+    # a sweep of 2-port captures is stored along `capture` and `port`, but a sweep
+    # of single-port captures along `capture` only
+    multi_port = name != 'site-captures'
+    assert ('port' in stored_ds.dims) == multi_port
+    if multi_port:
+        assert stored_ds.sizes['capture'] == len(captures) * repeat
+        assert stored_ds.port.values.tolist() == [0, 1]
+        assert stored_ds.power_spectral_density.dims[:2] == ('capture', 'port')
+    if name == 'synthetic':
+        # the second `captures` entry sets one LO frequency per port
+        lo = stored_ds.external_lo_frequency
+        assert lo.dims == ('capture', 'port')
+        assert np.unique(lo.values[~np.isnan(lo.values[:, 0])], axis=0).tolist() == [
+            [10.0e9, 10.5e9]
+        ]
+        assert stored_ds.frequency_offset.dims == ('capture',)
+    ds = port_rows(stored_ds)
+
     rows = [(i, p) for i, c in enumerate(captures) for p in ports_of(c.port)]
     assert ds.capture_index.values.tolist() == [i for i, _ in rows] * repeat
     assert ds.port.values.tolist() == [p for _, p in rows] * repeat
@@ -422,7 +448,9 @@ def test_cli_run_cellular(fake_soapy, tmp_path, monkeypatch):
     spec = ss.read_yaml_spec(path, output_path=str(out_path))
     assert isinstance(spec, ss.specs.Cellular5GNRSweep)
     assert ss.read_zarr_spec(out_path, extension_root=path.parent) == spec
-    ds = sa.load(out_path)
+    stored_ds = sa.load(out_path)
+    assert stored_ds.cellular_5g_pss_correlation.dims[:2] == ('capture', 'port')
+    ds = port_rows(stored_ds)
 
     rates = minimum_sample_rates(spec)
     assert sorted(set(rates)) == [53.76e6, 107.52e6]
@@ -611,7 +639,8 @@ def test_in_memory_fidelity(binding, subtests):
     datasets = run_in_memory(preset_sweep(binding, captures))
     assert len(datasets) == len(captures)
     for i, (capture, ds) in enumerate(zip(captures, datasets)):
-        assert ds.sizes['capture'] == len(ports_of(capture.port))
+        assert dict(ds.sizes)['port'] == len(ports_of(capture.port))
+        ds = port_rows(ds)
         assert set(ANALYSIS.to_dict()) <= set(ds.data_vars)
         with subtests.test(capture=i):
             CHECKS[binding](ds, capture, subtests)

@@ -65,11 +65,12 @@ TWO_PORT = {**ONE_PORT, 'port': (0, 1)}
     ('captures', 'rows'),
     [
         ((*tone_captures((1e6,)), *tone_captures((2e6,), burst=3)), 1 + 3),
-        ((tone_capture(TWO_PORT), tone_capture(TWO_PORT, burst=2)), 2 + 4),
+        # one acquisition of a 2-port capture is one `capture` entry
+        ((tone_capture(TWO_PORT), tone_capture(TWO_PORT, burst=2)), 1 + 2),
     ],
     ids=['1_port', '2_ports'],
 )
-def test_sweep_row_count_sums_ports_times_burst(captures, rows):
+def test_sweep_row_count_sums_the_bursts(captures, rows):
     sweep = tone_sweep((1e6,), analysis=IQ_ONLY).replace(captures=captures)
     assert compute.datasets.sweep_row_count(sweep) == rows
 
@@ -111,6 +112,47 @@ def test_zarr_capture_sink_store_equals_the_concatenated_captures(tmp_path):
             else:
                 assert np.array_equal(a, b), name
     assert dict(stored.iq_waveform.attrs) == json_attrs(expected.iq_waveform.attrs)
+
+
+PORT_INFO = (
+    ss.specs.AntennaInfo(name='Omni', polarization='Vertical'),
+    ss.specs.MeasurementInfo(name='generator', model='SG-1'),
+)
+
+
+def test_zarr_capture_sink_stores_a_multi_port_sweep_along_capture_and_port(tmp_path):
+    """each acquisition of a 2-port sweep is one `capture` entry, so a burst of 2 is
+    2 entries. The store has the dims and the values of the per-acquisition datasets
+    joined along `capture`: the port descriptions along `port`, the field set per
+    port along `capture` and `port`, and the other fields along `capture`."""
+    import xarray as xr
+
+    captures = (
+        tone_capture(TWO_PORT, external_lo_frequency=(10e9, 10.5e9)),
+        tone_capture(TWO_PORT, frequency_offset=2e6, burst=2),
+    )
+    sink = ss.specs.ZarrSink(path=str(tmp_path / 'ports.zarr'), max_chunk_bytes=200_000)
+    sweep = tone_sweep((1e6,)).replace(captures=captures, ports=PORT_INFO, sink=sink)
+    results = materialize(run_to_store(sweep))
+    assert len(results) == compute.datasets.sweep_row_count(sweep) == 3
+
+    stored = sa.load(sink.path)
+    expected = outer_join(results)
+    assert stored.iq_waveform.dims == ('capture', 'port', 'iq_index')
+    assert dict(stored.sizes) == dict(expected.sizes)
+    assert stored.burst_index.values.tolist() == [0, 0, 1]
+    assert stored.antenna_name.dims == ('port',)
+    assert stored.external_lo_frequency.dims == ('capture', 'port')
+    assert stored.frequency_offset.dims == ('capture',)
+    xr.testing.assert_equal(
+        stored.iq_waveform.reset_coords(drop=True),
+        expected.iq_waveform.reset_coords(drop=True),
+    )
+    assert set(stored.coords) == set(expected.coords)
+    for name, coord in expected.coords.items():
+        assert stored[name].dims == coord.dims, name
+        a, b = stored[name].values, coord.values
+        assert np.array_equal(a, b, equal_nan=a.dtype.kind == 'f'), name
 
 
 def noise_zarr_sweep(path, source, capture_kws=(), **iq_kws):
@@ -362,8 +404,8 @@ def test_zarr_capture_sink_unions_mixed_grids_like_outer_join(tmp_path):
     for result, length in zip(results, lengths):
         values = result.iq_waveform.values
         block = stored.iq_waveform.values[row : row + values.shape[0]]
-        assert np.array_equal(block[:, :length], values)
-        assert np.isnan(block[:, length:]).all()
+        assert np.array_equal(block[..., :length], values)
+        assert np.isnan(block[..., length:]).all()
         row += values.shape[0]
     assert row == stored.sizes['capture']
 
@@ -376,11 +418,11 @@ def test_zarr_capture_sink_fills_the_tail_of_a_length_only_dim(
     run_to_store(sweep)
     stored = sa.load(path)
 
-    assert stored.toy_rows.dims == ('capture', 'toy_bin', 'toy_sample')
+    assert stored.toy_rows.dims == ('capture', 'port', 'toy_bin', 'toy_sample')
     assert 'toy_sample' not in stored.variables
     assert stored.toy_bin.values.tolist() == [0, 1, 2]
     expected = [toy_rows_reference(ms, (3, 6)) for ms in (1, 2)]
-    np.testing.assert_array_equal(stored.toy_rows.values, np.concatenate(expected))
+    np.testing.assert_array_equal(stored.toy_rows.values, np.stack(expected))
     assert stored.toy_rows.dtype == np.dtype('float32')
 
 

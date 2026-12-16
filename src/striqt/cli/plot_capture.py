@@ -152,7 +152,10 @@ def load_data(zarr_path: str, opts: sf.specs.PlotOptions, index=True) -> xr.Data
 
     if index:
         idx_coords = sf.util.guess_index_coords(dataset, opts) + [opts.plotter.col]
-        dataset = dataset.set_xindex(idx_coords)
+        # `set_xindex` raises for a name that is a dimension of `dataset`
+        idx_coords = [name for name in idx_coords if name not in dataset.dims]
+        if idx_coords:
+            dataset = dataset.set_xindex(idx_coords)
 
     return dataset
 
