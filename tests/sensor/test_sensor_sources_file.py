@@ -20,6 +20,7 @@ from synthetic_sources import (
     SCALE_ONLY,
     acquire_corrected,
     filtered,
+    flat_rows,
     preset_capture,
     preset_sweep,
     run_in_memory,
@@ -113,7 +114,7 @@ def zarr_iq_file(tmp_path_factory):
     path = tmp_path_factory.mktemp('zarr_iq') / 'iq.zarr'
     sa.dump(sa.open_store(path, mode='w'), ds)
     stored = sa.load(path).iq_waveform.values
-    assert stored.shape == (2 * len(captures), FILE_SAMPLES)
+    assert stored.shape == (len(captures), 2, FILE_SAMPLES)
     return SimpleNamespace(path=path, stored=stored, captures=captures)
 
 
@@ -128,7 +129,7 @@ def zarr_spec(zarr_iq_file, **select):
 
 def zarr_rows(zarr_iq_file, capture_index):
     """return the stored rows of capture `capture_index`, in port order"""
-    return zarr_iq_file.stored[2 * capture_index : 2 * capture_index + 2]
+    return zarr_iq_file.stored[capture_index]
 
 
 @PREROLL_FILLS
@@ -140,13 +141,31 @@ def test_zarr_get_waveform_preroll(zarr_iq_file, xp, fill):
 
 
 def test_zarr_select_narrows_rows(zarr_iq_file):
-    everything = ss.lib.sources.ZarrIQSource(zarr_spec(zarr_iq_file))
-    assert everything.get_info().num_rx_ports == zarr_iq_file.stored.shape[0]
+    with pytest.raises(ValueError, match='expected 2 dimensions'):
+        ss.lib.sources.ZarrIQSource(zarr_spec(zarr_iq_file))
 
     second = ss.lib.sources.ZarrIQSource(zarr_spec(zarr_iq_file, capture_index=1))
     assert second.get_info().num_rx_ports == 2
     waveform = second.get_waveform(16, 0, port=0, xp=np)
     assert_close(waveform[0], zarr_rows(zarr_iq_file, 1)[0, :16])
+
+
+def test_zarr_store_without_a_port_dimension_reads_the_same_iq(zarr_iq_file, tmp_path):
+    path = tmp_path / 'flat.zarr'
+    flat = flat_rows(sa.load(zarr_iq_file.path).load())
+    assert flat.iq_waveform.dims == ('capture', 'iq_index')
+    sa.dump(sa.open_store(path, mode='w'), flat)
+
+    everything = ss.lib.sources.ZarrIQSource(zarr_spec(SimpleNamespace(path=path)))
+    assert everything.get_info().num_rx_ports == 4
+
+    results = []
+    for store in (path, zarr_iq_file.path):
+        source = zarr_spec(SimpleNamespace(path=store), capture_index=1)
+        raw = acquire_corrected(ss.bindings.zarr_iq, file_capture(), source=source).raw
+        results.append(raw)
+    np.testing.assert_array_equal(to_numpy(results[0].x), to_numpy(results[1].x))
+    assert results[0].info == results[1].info
 
 
 def test_zarr_store_with_an_iq_index_coordinate_is_read(zarr_iq_file, tmp_path):
@@ -359,7 +378,7 @@ def test_zarr_power_units_of_a_synthetic_store(zarr_iq_file):
     """a store written by the synthetic sources has ``'√mW'`` on `iq_waveform` and the
     family ``'mW'``"""
     assert sa.load(zarr_iq_file.path).iq_waveform.attrs['units'] == '√mW'
-    source = ss.lib.sources.ZarrIQSource(zarr_spec(zarr_iq_file))
+    source = ss.lib.sources.ZarrIQSource(zarr_spec(zarr_iq_file, capture_index=0))
     assert source.power_units() == 'mW'
 
 
@@ -380,7 +399,7 @@ def test_zarr_power_units_follow_the_units_attr(
     path = tmp_path / 'rewritten.zarr'
     sa.dump(sa.open_store(path, mode='w'), ds)
 
-    spec = zarr_spec(zarr_iq_file).replace(path=str(path))
+    spec = zarr_spec(zarr_iq_file, capture_index=0).replace(path=str(path))
     assert ss.lib.sources.ZarrIQSource(spec).power_units() == expected
 
 

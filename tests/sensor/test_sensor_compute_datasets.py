@@ -25,6 +25,7 @@ from synthetic_sources import (
     IQ_ONLY,
     SCALE_ONLY,
     SPECTROGRAM,
+    flat_rows,
     mixed_rate_sweep,
     outer_join,
     preset_capture,
@@ -85,18 +86,77 @@ def test_from_delayed_does_not_warn_on_an_adc_overload(caplog):
     )
     with caplog.at_level(logging.WARNING, logger='striqt.analysis'):
         ds = compute.from_delayed(dd)
-    assert ds.sizes['capture'] == 2
+    assert dict(ds.sizes) == {'capture': 1, 'port': 2}
     assert caplog.records == []
 
 
-def test_from_delayed_one_row_per_port_with_split_fields():
+def test_from_delayed_has_a_port_dimension_for_a_multi_port_sweep():
+    """check the dims of one 2-port capture.
+
+    The capture is one `capture` entry. The `port` index and the field set per
+    port span `port`, but the fields with one value per capture span `capture`.
+    """
     ds = compute.from_delayed(two_port_run()[1])
-    assert ds.sizes['capture'] == 2
+    assert ds.iq_waveform.dims == ('capture', 'port', 'iq_index')
+    assert ds.sizes['capture'] == 1
+    assert ds.port.dims == ('port',)
     assert ds.port.values.tolist() == [0, 1]
-    assert ds.external_lo_frequency.values.tolist() == list(LO_FREQUENCIES)
-    assert ds.frequency_offset.values.tolist() == [OFFSETS[1]] * 2
-    assert ds.capture_index.values.tolist() == [1, 1]
-    assert ds.sweep_index.values.tolist() == [0, 0]
+    assert ds.external_lo_frequency.dims == ('capture', 'port')
+    assert ds.external_lo_frequency.values.tolist() == [list(LO_FREQUENCIES)]
+    assert ds.frequency_offset.values.tolist() == [OFFSETS[1]]
+    assert ds.capture_index.values.tolist() == [1]
+    assert ds.sweep_index.values.tolist() == [0]
+
+
+def test_from_delayed_has_one_capture_entry_per_port_for_a_single_port_sweep():
+    """check that a sweep of single-port captures has no `port` dimension, with
+    `port` and a port description as `capture` coordinates."""
+    captures = tuple(
+        c.replace(port=p, external_lo_frequency=None)
+        for c in two_port_captures()
+        for p in (0, 1)
+    )
+    sweep = preset_sweep('single_tone', captures, analysis=IQ_ONLY, ports=PORT_INFO)
+    assert datasets.port_layout(sweep) is None
+    results = [compute.from_delayed(dd) for dd in delayed_results(sweep)]
+    assert [ds.iq_waveform.dims for ds in results] == [('capture', 'iq_index')] * 4
+    assert [ds.port.values.tolist() for ds in results] == [[0], [1], [0], [1]]
+    assert results[1].measurement_name.dims == ('capture',)
+    assert results[1].measurement_name.values.tolist() == ['generator']
+
+
+# %% port_layout
+
+
+def test_port_layout_lists_the_ports_and_the_fields_set_per_port():
+    sweep = two_port_run()[0].config.sweep_spec
+    layout = datasets.port_layout(sweep)
+    assert layout == datasets.PortLayout((0, 1), frozenset({'external_lo_frequency'}))
+
+    uniform = tuple(c.replace(external_lo_frequency=None) for c in sweep.captures)
+    assert datasets.port_layout(sweep.replace(captures=uniform)) == datasets.PortLayout(
+        (0, 1), frozenset()
+    )
+
+
+def test_port_layout_follows_a_loop_over_port():
+    sweep = two_port_run()[0].config.sweep_spec
+    captures = tuple(c.replace(external_lo_frequency=None) for c in sweep.captures)
+    sweep = sweep.replace(captures=captures)
+
+    swapped = (*LOOPS, ss.specs.List(field='port', values=((1, 0),)))
+    assert datasets.port_layout(sweep.replace(loops=swapped)).ports == (1, 0)
+
+    cycled = (*LOOPS, ss.specs.List(field='port', values=(0, 1)))
+    assert datasets.port_layout(sweep.replace(loops=cycled)) is None
+
+
+def test_port_layout_rejects_a_sweep_with_site_entries():
+    sweep = two_port_run()[0].config.sweep_spec
+    entry = ss.specs.SiteEntry(captures=sweep.captures)
+    unresolved = sweep.replace(captures=(), sites={'radio-01': entry})
+    with pytest.raises(sa.specs.ValidationError, match='sites'):
+        datasets.port_layout(unresolved)
 
 
 def test_from_delayed_attrs_hold_the_sweep_but_not_the_coordinates():
@@ -113,8 +173,9 @@ def test_from_delayed_broadcasts_extra_data_over_the_rows():
     )
     ds = compute.from_delayed(dd)
     assert ds.temperature.dims == ('capture',)
-    assert ds.temperature.values.tolist() == [21.5, 21.5]
-    assert ds.per_port.values.tolist() == [1.0, 2.0]
+    assert ds.temperature.values.tolist() == [21.5]
+    assert ds.per_port.dims == ('capture', 'port')
+    assert ds.per_port.values.tolist() == [[1.0, 2.0]]
 
 
 def test_from_delayed_joins_a_pending_peripheral_read():
@@ -125,7 +186,7 @@ def test_from_delayed_joins_a_pending_peripheral_read():
         pending_extra_data=ss.specs.PendingExtraData(future, {}),
     )
     ds = compute.from_delayed(dd)
-    assert ds.temperature.values.tolist() == [21.5, 21.5]
+    assert ds.temperature.values.tolist() == [21.5]
 
 
 # %% resolve_extra_data
@@ -200,6 +261,38 @@ def test_build_capture_coords_looks_up_port_info_at_the_port_of_each_entry():
     assert coords['antenna_name'].attrs == {'standard_name': 'Antenna name'}
 
 
+def test_build_capture_coords_with_a_layout_has_one_entry_along_capture():
+    layout = datasets.PortLayout((1, 0), frozenset({'external_lo_frequency'}))
+    info = ss.specs.AcquisitionInfo(source_id='beef', capture_index=7)
+    capture = two_port_captures()[0].replace(port=(1, 0))
+
+    coords = datasets.build_capture_coords(capture, info, PORT_INFO, layout)
+    assert coords['port'].values.tolist() == [1, 0]
+    assert coords['port_kind'].dims == ('port',)
+    assert coords['port_kind'].values.tolist() == ['measurement', 'antenna']
+    assert coords['external_lo_frequency'].values.tolist() == [list(LO_FREQUENCIES)]
+    assert coords['frequency_offset'].values.tolist() == [OFFSETS[0]]
+    assert coords['source_id'].values.tolist() == ['beef']
+    assert coords['capture_index'].values.tolist() == [7]
+
+    shared = capture.replace(external_lo_frequency=10e9)
+    coords = datasets.build_capture_coords(shared, info, PORT_INFO, layout)
+    assert coords['external_lo_frequency'].values.tolist() == [[10e9, 10e9]]
+
+
+def test_build_capture_coords_with_a_layout_rejects_a_capture_outside_the_layout():
+    info = ss.specs.AcquisitionInfo()
+    capture = two_port_captures()[0]
+    with pytest.raises(ValueError, match='ports'):
+        datasets.build_capture_coords(
+            capture, info, (), datasets.PortLayout((1, 0), frozenset())
+        )
+    with pytest.raises(ValueError, match='external_lo_frequency'):
+        datasets.build_capture_coords(
+            capture, info, (), datasets.PortLayout((0, 1), frozenset())
+        )
+
+
 def test_build_capture_coords_has_no_port_coordinate_without_port_info():
     coords = datasets.build_capture_coords(
         two_port_captures()[0], ss.specs.AcquisitionInfo()
@@ -216,16 +309,21 @@ def test_from_delayed_and_the_sweep_template_carry_the_port_info_coordinates():
         ports=PORT_INFO,
     )
     (ds, *_) = [compute.from_delayed(dd) for dd in delayed_results(sweep)]
-    assert ds.antenna_name.dims == ('capture',)
+    assert ds.antenna_name.dims == ('port',)
     assert ds.antenna_name.values.tolist() == ['Omni', '']
     assert ds.measurement_name.values.tolist() == ['', 'generator']
 
     template, *_ = datasets.sweep_template(
         sweep, '', ss.specs.AcquisitionInfo, attrs={}, power_units='mW'
     )
-    assert template.sizes['capture'] == 0
-    assert set(ds.coords) == set(template.coords)
+    assert dict(template.sizes) == {'capture': 0, 'port': 2, 'iq_index': 15360}
+    assert {n: c.dims for n, c in ds.coords.items()} == {
+        n: c.dims for n, c in template.coords.items()
+    }
     assert template.measurement_name.dtype.kind == 'U'
+    # a coordinate along `port` alone is complete in the zero-row template
+    assert template.port.values.tolist() == [0, 1]
+    assert template.measurement_name.values.tolist() == ['', 'generator']
 
 
 def test_build_capture_coords_carries_burst_and_burst_index():
@@ -278,24 +376,25 @@ def test_concat_time_dim_places_the_frames_back_to_back():
         two_port_captures()[0], SPECTROGRAM.spectrogram
     )
     assert first.sizes['spectrogram_time'] == frames
-    assert first.sizes['capture'] == 2, 'one capture row per port'
-    # the synthetic tone is the same on both ports, so a join of the first row alone
-    # is distinguishable only with the second row offset
-    first['spectrogram'].values[1] += 1
-    second['spectrogram'].values[1] += 2
+    assert first.sizes['port'] == 2
+    # the spectrogram values at port 0 and port 1 are equal before the 2 additions
+    first['spectrogram'].values[0, 1] += 1
+    second['spectrogram'].values[0, 1] += 2
 
     joined = compute.concat_time_dim([first, second], 'spectrogram_time')
 
     assert joined.sizes['spectrogram_time'] == 2 * frames
-    assert joined.sizes['capture'] == first.sizes['capture']
+    assert joined.sizes['capture'] == first.sizes['capture'] == 1
     time = joined.spectrogram_time.values.astype('float64')
     assert_close(np.diff(time), hop_period, rtol=elementwise_rtol(np.float32))
-    for row in range(first.sizes['capture']):
+    for port in range(first.sizes['port']):
         assert np.array_equal(
-            joined.spectrogram.values[row, :frames], first.spectrogram.values[row]
+            joined.spectrogram.values[0, port, :frames],
+            first.spectrogram.values[0, port],
         )
         assert np.array_equal(
-            joined.spectrogram.values[row, frames:], second.spectrogram.values[row]
+            joined.spectrogram.values[0, port, frames:],
+            second.spectrogram.values[0, port],
         )
 
 
@@ -360,53 +459,87 @@ def full_run():
     return xr.concat([compute.from_delayed(dd) for dd in two_port_run()], 'capture')
 
 
-def test_unstack_dataset_forms_the_2x2_grid():
-    ds = full_run()
-    unstacked = compute.unstack_dataset(ds, ['frequency_offset', 'port'])
+def flat_run():
+    return flat_rows(full_run())
+
+
+LAYOUTS = pytest.mark.parametrize(
+    'run', [full_run, flat_run], ids=['port_dimension', 'port_coordinate']
+)
+
+
+@LAYOUTS
+def test_unstack_dataset_forms_the_2x2_grid(run):
+    unstacked = compute.unstack_dataset(run(), ['frequency_offset', 'port'])
     assert unstacked.sizes['frequency_offset'] == 2
     assert unstacked.sizes['port'] == 2
     assert unstacked.frequency_offset.values.tolist() == list(OFFSETS)
     assert unstacked.port.values.tolist() == [0, 1]
-    # row 3 of the flat dataset is (capture 1, port 1)
     cell = unstacked.iq_waveform.sel(frequency_offset=OFFSETS[1], port=1)
-    assert np.array_equal(cell.values, ds.iq_waveform.values[3])
+    assert np.array_equal(cell.values, full_run().iq_waveform.values[1, 1])
 
 
-def test_unstack_dataset_drops_the_sweep_index_from_the_capture_coordinates():
+def test_unstack_dataset_gives_the_same_grid_with_and_without_a_port_dimension():
+    import xarray as xr
+
+    dims = ['frequency_offset', 'port']
+    from_port = compute.unstack_dataset(full_run(), dims)
+    from_flat = compute.unstack_dataset(flat_run(), dims)
+
+    xr.testing.assert_equal(
+        from_port.iq_waveform.reset_coords(drop=True),
+        from_flat.iq_waveform.reset_coords(drop=True).transpose(*dims, ...),
+    )
+    lo = 'external_lo_frequency'
+    assert from_port[lo].dims == from_flat[lo].dims == tuple(dims)
+    np.testing.assert_array_equal(from_port[lo].values, from_flat[lo].values)
+    assert from_port.snr.dims == ('frequency_offset',)
+    assert from_flat.snr.dims == ('frequency_offset', 'port')
+
+
+@LAYOUTS
+def test_unstack_dataset_drops_the_sweep_index_from_the_capture_coordinates(run):
     """an acquisition from a function source carries `sweep_index` and no
     `sweep_start_time`, so `sweep_index` is the only sweep dimension of the dataset.
     The data keep that dimension and the capture coordinates span the loop
     dimensions alone."""
-    ds = full_run()
     dims = ['sweep_index', 'frequency_offset', 'port']
-    unstacked = compute.unstack_dataset(ds, dims)
+    unstacked = compute.unstack_dataset(run(), dims)
     assert [unstacked.sizes[d] for d in dims] == [1, 2, 2]
-    assert unstacked.snr.dims == ('frequency_offset', 'port')
+    assert 'sweep_index' not in unstacked.snr.dims
     cell = unstacked.iq_waveform.sel(sweep_index=0, frequency_offset=OFFSETS[1], port=1)
-    assert np.array_equal(cell.values, ds.iq_waveform.values[3])
+    assert np.array_equal(cell.values, full_run().iq_waveform.values[1, 1])
 
 
-def test_index_dataset_selects_by_the_coordinate_pair():
-    ds = full_run()
-    indexed = compute.index_dataset(ds, ['frequency_offset', 'port'])
+@LAYOUTS
+def test_index_dataset_selects_by_the_coordinate_pair(run):
+    indexed = compute.index_dataset(run(), ['frequency_offset', 'port'])
     row = indexed.iq_waveform.sel(frequency_offset=OFFSETS[0], port=1)
-    assert np.array_equal(row.values, ds.iq_waveform.values[1])
+    assert np.array_equal(row.values, full_run().iq_waveform.values[0, 1])
+
+
+def test_index_dataset_skips_a_name_that_is_a_dimension():
+    ds = full_run()
+    assert compute.index_dataset(ds, ['port']) is ds
 
 
 def test_check_coord_indexes_rejects_a_non_unique_index():
     if datasets._xarray_version() < (2024, 9, 0):
         pytest.skip('xarray is too old to validate coord indexes')
     with pytest.raises(ValueError, match='insufficient'):
-        compute.index_dataset(full_run(), ['port'])
+        compute.index_dataset(flat_run(), ['port'])
 
 
-def test_index_dataset_selects_one_burst_segment():
-    """2 segments of one capture share every capture coordinate, so `burst_index` with
-    `port` selects one row: row 3 of the stacked dataset is (segment 1, port 1)"""
+@pytest.mark.parametrize(
+    'flat', [False, True], ids=['port_dimension', 'port_coordinate']
+)
+def test_index_dataset_selects_one_burst_segment(flat):
     ds = burst_dataset(2)
-    indexed = compute.index_dataset(ds, ['burst_index', 'port'])
+    indexed = compute.index_dataset(
+        flat_rows(ds) if flat else ds, ['burst_index', 'port']
+    )
     row = indexed.iq_waveform.sel(burst_index=1, port=1)
-    assert np.array_equal(row.values, ds.iq_waveform.values[3])
+    assert np.array_equal(row.values, ds.iq_waveform.values[1, 1])
 
 
 def test_check_coord_indexes_suggests_burst_index():
@@ -414,7 +547,7 @@ def test_check_coord_indexes_suggests_burst_index():
     if datasets._xarray_version() < (2024, 9, 0):
         pytest.skip('xarray is too old to validate coord indexes')
     with pytest.raises(ValueError, match='burst_index'):
-        compute.index_dataset(burst_dataset(2), ['port'])
+        compute.index_dataset(flat_rows(burst_dataset(2)), ['port'])
 
 
 def test_check_coord_indexes_warns_on_old_xarray(monkeypatch, caplog):
@@ -422,7 +555,7 @@ def test_check_coord_indexes_warns_on_old_xarray(monkeypatch, caplog):
     logger records one WARNING in place of the error"""
     monkeypatch.setattr(datasets, '_xarray_version', lambda: (2024, 8, 0))
     with caplog.at_level(logging.WARNING, logger='striqt.analysis'):
-        datasets._check_coord_indexes(full_run(), ['port'])
+        datasets._check_coord_indexes(flat_run(), ['port'])
     assert [r.levelno for r in caplog.records] == [logging.WARNING]
 
 
@@ -585,7 +718,7 @@ def test_row_index_and_scatter_rows_reproduce_the_outer_join_fill():
         block = datasets.scatter_rows(
             grid, dd.delayed['power_spectral_density'].result, index
         )
-        rows = ref.power_spectral_density.sel(
+        (rows,) = ref.power_spectral_density.sel(
             capture=ref.sample_rate == dd.capture.sample_rate
         )
         assert block.shape == rows.shape
@@ -640,8 +773,8 @@ def test_sweep_template_gives_a_length_only_dim_the_longest_length(
     assert grid.shape == (len(bins), length)
     assert set(grid.coords) == set(grid.coord_attrs) == {'toy_bin'}
     assert grid.dtype == np.dtype('float32')
-    assert template.toy_rows.dims == ('capture', 'toy_bin', 'toy_sample')
-    assert template.toy_rows.shape == (0, len(bins), length)
+    assert template.toy_rows.dims == ('capture', 'port', 'toy_bin', 'toy_sample')
+    assert template.toy_rows.shape == (0, 2, len(bins), length)
     assert template.toy_bin.values.tolist() == bins
     assert 'toy_sample' not in template.variables
 

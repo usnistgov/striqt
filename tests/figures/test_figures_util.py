@@ -222,3 +222,46 @@ def test_check_noise_floor_rejects_variables_without_a_floor() -> None:
         util.check_noise_floor(ds, 'channel_power_time_series')
     with pytest.raises(ValueError, match='predict the floor'):
         util.check_noise_floor(ds, 'spectrogram_ratio_histogram')
+
+
+# %% query_captures
+
+
+def port_dimension_dataset() -> xr.Dataset:
+    coords = {
+        'port': ('port', [0, 1]),
+        'antenna_name': ('port', ['omni', 'patch']),
+        'snr': ('capture', [60.0, 80.0, 60.0]),
+        'gain': (('capture', 'port'), np.zeros((3, 2))),
+    }
+    power = (('capture', 'port'), np.arange(6.0).reshape(3, 2))
+    return xr.Dataset({'power': power}, coords=coords)
+
+
+@pytest.mark.parametrize(
+    ('query', 'expected'),
+    [
+        ('port == 1', [[1.0], [3.0], [5.0]]),
+        ("antenna_name == 'omni' and port < 2", [[0.0], [2.0], [4.0]]),
+        ('snr == 60', [[0.0, 1.0], [4.0, 5.0]]),
+    ],
+    ids=['port', 'port_coordinates', 'capture'],
+)
+def test_query_captures_runs_along_the_dimension_of_the_named_variables(
+    query: str, expected: list
+) -> None:
+    result = util.query_captures(port_dimension_dataset(), query)
+    assert result.power.dims == ('capture', 'port')
+    assert result.power.values.tolist() == expected
+
+
+def test_query_captures_runs_along_capture_without_a_port_dimension() -> None:
+    ds = port_dimension_dataset().isel(port=1)
+    result = util.query_captures(ds, 'port == 1 and snr == 60')
+    assert result.power.values.tolist() == [1.0, 5.0]
+
+
+@pytest.mark.parametrize('query', ['snr == 60 and port == 1', 'gain == 0'])
+def test_query_captures_rejects_a_query_across_port_and_capture(query: str) -> None:
+    with pytest.raises(ValueError, match='port'):
+        util.query_captures(port_dimension_dataset(), query)

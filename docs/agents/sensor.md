@@ -231,7 +231,10 @@ spec: a copy with the fields of one entry and an empty `sites`. One key selects 
 
 The id is tried first because Jetsons cloned from the same image share a hostname.
 The function raises `SpecValidationError` at `.sites` when neither key is
-present. An entry sets no field of another entry.
+present. An entry sets no field of another entry. The layout of the stored dataset
+follows the resolved spec, so 2 entries with different port patterns give one dataset
+with a `port` dimension and one without (see "The `port` dimension" under "Sweep
+execution").
 
 `lib/resources.py:_open` resolves the spec once, with `lookup.id` and `lookup.name`
 for `spec.source`. Both calls block until `Controller._setup` has constructed the
@@ -289,16 +292,18 @@ entry (or `null`) at each port index of the expanded captures. The port count of
 hardware is not checked, because the device information is not read before the
 source opens.
 
-`specs/captures.py:port_info_coords(port_info)` returns the capture coordinates of a
+`specs/captures.py:port_info_coords(port_info)` returns the coordinates of a
 `ports` tuple: `port_kind`, and one coordinate named `<kind>_<field>` for each field
-of each entry class in the tuple (`antenna_name`, `noise_diode_enr`). A row takes the
-value from the entry at the `port` of the row. The row takes the fill value (an empty
-string or `nan`) when the entry is None, has another `kind`,
+of each entry class in the tuple (`antenna_name`, `noise_diode_enr`). The value at a
+port is read from the entry at the index of the port. The value is the fill value
+(an empty string or `nan`) when the entry is None, has another `kind`,
 or has None in the field. `validate_sweep` rejects a `ports` tuple with a coordinate
 named like a field of the capture type, so a capture type with an `antenna_name`
 field does not take an `AntennaInfo`. `compute/datasets.py` adds the coordinates in
 `build_capture_coords` and `capture_coords_template`, so `from_delayed` and the zarr
-sink store the same set along `capture`.
+sink store the same set. The coordinates span `port` in the dataset of a multi-port
+sweep, and span `capture` otherwise (see "The `port` dimension" under "Sweep
+execution").
 
 A `sites` entry may set the `ports` of one source (see "Site entries" above). The
 editor shows `ports` as a tagged list.
@@ -555,9 +560,10 @@ segment 0.
 captures under a leading `Repeat`.
 
 Output is written by `ZarrCaptureSink` (`lib/sinks.py`) into a zarr store that the sink
-allocates at `open` from the sweep spec: one row per port per burst segment of every
-expanded capture along `capture`, every data variable and coordinate at full length, and
-no data. The row count is `compute/datasets.py:sweep_row_count`; `burst` and
+allocates at `open` from the sweep spec: one entry along `capture` per port per burst
+segment of every expanded capture, or one entry per burst segment in a store with a
+`port` dimension (see "The `port` dimension" below), every data variable and coordinate
+at full length, and no data. The row count is `compute/datasets.py:sweep_row_count`; `burst` and
 `burst_index` are `capture`-dim coordinates, and `get_looped_coords` appends
 `burst_index` to the index fields of a dataset with a `burst` above 1.
 `compute/datasets.py:sweep_template` builds that zero-row dataset without IQ: the axis
@@ -620,6 +626,62 @@ twice. `close` writes the partial chunks, trims the arrays to the rows written, 
 consolidates the metadata. A row group written for a re-acquired burst segment stays in
 the store (see `on_gap` above).
 `Zipper` remains for the `zip-zarr` CLI.
+
+### The `port` dimension
+
+`compute/datasets.py:port_layout(sweep)` selects one of 2 layouts for the dataset of a
+resolved sweep, from the port patterns that `validate_sweep` accepts:
+
+- Every capture has the same `port` tuple of 2 or more ports: the dataset has a `port`
+  dimension. One acquisition is one entry along `capture`, and a data variable has the
+  dims `(capture, port, ...)`.
+- Every capture has one port, which may differ between captures: the dataset has no
+  `port` dimension. One acquisition is one entry along `capture`, and `port` is a
+  `capture` coordinate.
+
+`from_delayed` and `ZarrCaptureSink` apply the same layout, so the stored dataset equals
+the per-acquisition datasets concatenated along `capture`. A burst segment is one
+acquisition in both layouts, so `burst_index` and `start_time` are `capture` coordinates.
+
+With a `port` dimension, each coordinate has one of 3 sets of dims:
+
+- `(port,)`: the `port` index, with the port indexes in the order of the `port` field,
+  and the port descriptions returned by `port_info_coords`.
+- `(capture, port)`: a capture field that an expanded capture of the sweep sets to a
+  tuple (`PortLayout.per_port_fields`), and an acquisition info field with a `PerPort`
+  type. A capture with one value for such a field stores the value at each port.
+- `(capture,)`: every other capture field and acquisition info field.
+
+An `extra_data` value with one entry per port (`system_noise`, `adc_headroom`,
+`if_headroom`) has the dims `(capture, port)`, and a scalar has the dim `capture`. The
+layout is selected from the spec and not from the `PerPort` marker of a capture field,
+because `split_capture_ports` distributes every tuple-valued field. `build_capture_coords`
+raises `ValueError` for a capture passed through `captures=` with another `port` tuple,
+or with a tuple in a field outside `per_port_fields`.
+
+A reader tests `'port' in ds.dims`, because a store of a multi-port sweep with one
+`capture` entry per port has the layout of the dataset of a single-port sweep.
+4 readers accept both layouts:
+
+- `index_dataset` and `unstack_dataset` skip an index name that is a dimension of the
+  dataset, so the default names `('start_time', 'port')` give the same unstacked
+  dimensions for both layouts. A `capture` coordinate does not span `port` after the
+  unstack of a dataset with a `port` dimension.
+- `ZarrIQSource` takes the ports of the selection from `port` when the selection leaves
+  one `capture` entry, and from `capture` otherwise. A scalar coordinate of the selected
+  acquisition (`gain`) is repeated for each port in the acquisition info.
+- `save_yfactor_corrections` unstacks the collected captures with `unstack_dataset`, so
+  a calibration with a `port` loop over one tuple acquires the ports of the tuple in
+  each pass.
+- `plot-capture` and the preview of `striqt-studio` index the capture coordinates
+  other than a faceted dimension. `label_by_coord` reads the label fields of one
+  selected capture from the coordinates along `port` and the scalar coordinates.
+
+`figures/util.py:query_captures` runs the `data.query` plot option of `plot-capture`
+along `port` when every variable named in the query has only the `port` dimension, and
+along `capture` when no named variable has the `port` dimension. The function raises
+`ValueError` for a query that names variables along both dimensions
+(`snr == 60 and port == 1`), or a variable with the dims `(capture, port)`.
 
 ### Timestamps and the trigger strobe
 

@@ -284,6 +284,37 @@ def query_match_at_index(ds: _T, dim: str, var_name: str, index: int) -> _T:
     return ds.query({dim: f'{var_name} == {var_name}[{index}]'})  # .squeeze(var_name)
 
 
+def query_captures(ds: _T, query: str) -> _T:
+    """return the entries of `ds` selected by `query` along ``capture`` or ``port``.
+
+    The query runs along ``port`` when every variable of `ds` named in `query` has
+    only the ``port`` dimension, and along ``capture`` when no named variable has
+    the ``port`` dimension.
+
+    Args:
+        ds: a sensor dataset, with or without a ``port`` dimension
+        query: an `xarray.Dataset.query` expression over the coordinates and the
+            data variables of `ds`
+
+    Raises:
+        ValueError: if `query` names a variable with the ``port`` dimension and a
+            variable with another dimension
+    """
+    import re
+
+    names = set(re.findall(r'[A-Za-z_]\w*', query)) & {str(n) for n in ds.variables}
+    dims = {str(dim) for name in names for dim in ds[name].dims}
+    if sa.dataarrays.PORT_DIM not in dims:
+        return ds.query({sa.dataarrays.CAPTURE_DIM: query})
+    if dims == {sa.dataarrays.PORT_DIM}:
+        return ds.query({sa.dataarrays.PORT_DIM: query})
+    raise ValueError(
+        f'the query {query!r} names variables along `port` and along '
+        f'{sorted(dims - {sa.dataarrays.PORT_DIM})!r}; select the ports and the '
+        'captures in separate steps (`data.select` accepts `port`)'
+    )
+
+
 class _SliceLiteralEval(ast.NodeVisitor):
     def __init__(self):
         self.allowed_constants = {

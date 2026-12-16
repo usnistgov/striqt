@@ -10,7 +10,7 @@ from typing import Any, Literal
 import striqt.analysis as sa
 import striqt.waveform as sw
 from striqt.analysis.lib import register as sa_register
-from striqt.analysis.lib.dataarrays import CAPTURE_DIM
+from striqt.analysis.lib.dataarrays import CAPTURE_DIM, PORT_DIM
 from striqt.analysis.lib.util import np, pd, xr
 
 from ... import specs
@@ -47,6 +47,48 @@ class DelayedDataset:
     pending_extra_data: specs.PendingExtraData | None = None
     """the peripheral read of the capture while the read runs, or None when
     `extra_data` is complete"""
+
+
+@dataclasses.dataclass(frozen=True)
+class PortLayout:
+    """the receiver ports and the per-port fields of a dataset with a ``port`` dimension"""
+
+    ports: tuple[int, ...]
+    """the receiver port indexes along ``port``, in the order of the `port` field
+    of each capture"""
+
+    per_port_fields: frozenset[str]
+    """the names of the capture fields, other than `port`, that have the dims
+    ``(capture, port)``"""
+
+
+@sa.util.lru_cache()
+def port_layout(sweep: specs.Sweep[Any, Any, Any, Any]) -> PortLayout | None:
+    """return the `PortLayout` of the datasets computed from `sweep`, or None.
+
+    The return value is a `PortLayout` when `specs.sequencing.port_values` returns
+    one tuple of 2 or more receiver port indexes for `sweep`, and None otherwise.
+    `per_port_fields` has each capture field other than `port` that a capture
+    returned by `specs.sequencing.loop_captures` sets to a tuple.
+
+    Raises:
+        ValidationError: if `sweep` has a `sites` entry
+    """
+    captures = specs.sequencing.loop_captures(sweep)
+    values = specs.sequencing.port_values(sweep)
+    if len(values) != 1 or not isinstance(values[0], (tuple, list)):
+        return None
+    ports = tuple(int(port) for port in values[0])
+    if len(ports) < 2:
+        return None
+
+    per_port = {
+        name
+        for capture in captures
+        for name, value in capture.to_dict().items()
+        if isinstance(value, tuple) and name != PORT_DIM
+    }
+    return PortLayout(ports, frozenset(per_port))
 
 
 def peripheral_result(pending: specs.PendingExtraData) -> dict[str, Any]:
@@ -87,9 +129,11 @@ def from_delayed(dd: DelayedDataset) -> xr.Dataset:
 
     The dataset has 4 parts:
 
-    - one ``capture`` entry per port of `dd.capture`;
-    - the coordinates returned by `build_capture_coords` for the `ports` field of
+    - one ``capture`` entry per port of `dd.capture`, or one ``capture`` entry and
+      a ``port`` dimension when `port_layout` returns a layout for
       ``dd.config.sweep_spec``;
+    - the coordinates returned by `build_capture_coords` for the `ports` field and
+      the layout of ``dd.config.sweep_spec``;
     - one variable per measurement and per key of the dict returned by
       `resolve_extra_data`;
     - ``dd.config.extra_attrs`` among the attrs.
@@ -97,19 +141,25 @@ def from_delayed(dd: DelayedDataset) -> xr.Dataset:
     The call blocks until a pending peripheral read completes.
 
     Raises:
-        ValueError: if the first axis of an `extra_data` array has a size other
-            than 0, 1, or the port count
+        ValueError: if `extra_data_arrays` or `build_capture_coords` rejects the
+            extra data or the capture
         TypeError: if the peripheral read returned an object other than a dict
     """
+    layout = port_layout(dd.config.sweep_spec)
 
     with sa.util.stage('package xarray'):
-        analysis = sa.dataarrays.package_analysis(
-            dd.capture, dd.delayed, expand_dims=(CAPTURE_DIM,)
-        )
+        if layout is None:
+            analysis = sa.dataarrays.package_analysis(
+                dd.capture, dd.delayed, expand_dims=(CAPTURE_DIM,)
+            )
+        else:
+            analysis = sa.dataarrays.package_analysis(
+                dd.capture, dd.delayed, expand_dims=(PORT_DIM,)
+            ).expand_dims(CAPTURE_DIM, axis=0)
 
     with sa.util.stage('build coords'):
         coords = build_capture_coords(
-            dd.capture, dd.extra_coords, dd.config.sweep_spec.ports
+            dd.capture, dd.extra_coords, dd.config.sweep_spec.ports, layout
         )
 
         analysis = analysis.assign_coords(coords)
@@ -124,15 +174,16 @@ def from_delayed(dd: DelayedDataset) -> xr.Dataset:
     with sa.util.stage('add peripheral data'):
         extra_data = resolve_extra_data(dd)
         if extra_data:
+            port_dim = CAPTURE_DIM if layout is None else PORT_DIM
             analysis = analysis.assign(
-                extra_data_arrays(extra_data, analysis.capture.size)
+                extra_data_arrays(extra_data, analysis.sizes[port_dim], layout)
             )
 
     return analysis
 
 
 def extra_data_arrays(
-    extra_data: dict[str, Any], port_count: int
+    extra_data: dict[str, Any], port_count: int, layout: PortLayout | None = None
 ) -> dict[str, xr.DataArray]:
     """return the data variables of the `extra_data` of one capture.
 
@@ -142,10 +193,17 @@ def extra_data_arrays(
     is expanded along a leading ``capture`` axis of `port_count` entries unless the
     first dim is ``capture``.
 
+    With a `layout`, each variable has a leading ``capture`` axis of 1 entry. A
+    first axis named ``capture`` with `port_count` entries is renamed ``port``. A
+    first axis named ``capture`` with 1 entry is that leading axis.
+
     Raises:
         ValueError: if the ``capture`` axis of a value has a size other than 0, 1,
-            or `port_count`
+            or `port_count`, or other than 1 or `port_count` with a `layout`
     """
+    if layout is not None:
+        return {k: _port_extra_data(k, v, port_count) for k, v in extra_data.items()}
+
     allowed_capture_shapes = (0, 1, port_count)
     arrays = {}
 
@@ -170,6 +228,31 @@ def extra_data_arrays(
         arrays[k] = v
 
     return arrays
+
+
+def _port_extra_data(key: str, value: Any, port_count: int) -> xr.DataArray:
+    """return `value` as a `DataArray` with a leading ``capture`` axis of 1 entry.
+
+    Raises:
+        ValueError: if the first axis of `value` is named ``capture`` and has a size
+            other than 1 or `port_count`
+    """
+    ndim = getattr(value, 'ndim', 0)
+    if not isinstance(value, xr.DataArray):
+        dims = [CAPTURE_DIM] + [f'{key}_dim{n}' for n in range(1, ndim)]
+        value = xr.DataArray(value, dims=dims[:ndim])
+
+    if ndim > 0 and value.dims[0] == CAPTURE_DIM:
+        size = value.sizes[CAPTURE_DIM]
+        if size == 1:
+            return value
+        if size != port_count:
+            raise ValueError(
+                f'size of first axis of extra data "{key}" must be one of '
+                f'{(1, port_count)}'
+            )
+        value = value.rename({CAPTURE_DIM: PORT_DIM})
+    return value.expand_dims(CAPTURE_DIM, axis=0)
 
 
 def concat_time_dim(datasets: list[xr.Dataset], time_dim: str) -> xr.Dataset:
@@ -203,6 +286,7 @@ def build_capture_coords(
     capture: specs.SensorCapture,
     extras: specs.AcquisitionInfo,
     port_info: tuple[specs.PortInfoBase | None, ...] = (),
+    layout: PortLayout | None = None,
 ) -> xr.Coordinates | None:
     """return the ``capture`` coordinates of one acquisition of `capture`.
 
@@ -210,17 +294,33 @@ def build_capture_coords(
     `capture.port`. Where `capture` and `extras` have a field with the same name,
     the coordinate is set to the value from `extras`.
 
+    With a `layout`, the coordinates have one ``capture`` entry. The ``port``
+    coordinate and the `port_info` coordinates have the dim ``port``. A field in
+    ``layout.per_port_fields`` has the dims ``(capture, port)``, and so does a
+    field of `extras` with a `PerPort` type.
+
     Args:
         capture: the capture with the fields that become coordinates
         extras: the acquisition info with the fields that become coordinates
         port_info: the description of each receiver port, by port index; selects
             the coordinates returned by `specs.captures.port_info_coords`, with the
             values returned by `specs.captures.port_info_values` for `capture.port`
+        layout: the ``port`` dimension of the dataset; None selects one entry per
+            port along ``capture``
 
     Returns:
         one coordinate per field of `capture` and of `extras`, and per `port_info`
         coordinate; None for a capture without ports
+
+    Raises:
+        ValueError: with a `layout`, if `capture.port` differs from
+            ``layout.ports``, if a field outside the per-port fields is a tuple, or
+            if a per-port field has a number of values other than 1 or the port
+            count
     """
+    if layout is not None:
+        return _build_port_coords(capture, extras, port_info, layout)
+
     captures = specs.captures.split_capture_ports(capture)
 
     if len(captures) == 0:
@@ -250,6 +350,49 @@ def build_capture_coords(
             coords[name].data[:] = np.array(values)
         else:
             raise KeyError(f'unsupported field name {name!r}')
+    return coords
+
+
+def _build_port_coords(
+    capture: specs.SensorCapture,
+    extras: specs.AcquisitionInfo,
+    port_info: tuple[specs.PortInfoBase | None, ...],
+    layout: PortLayout,
+) -> xr.Coordinates:
+    """return the coordinates of one acquisition in a dataset with a ``port`` dimension."""
+    ports = specs.captures.ensure_tuple(capture.port)
+    if ports != layout.ports:
+        raise ValueError(
+            f'the ports {ports!r} of the capture differ from the ports '
+            f'{layout.ports!r} of the sweep'
+        )
+
+    coords = _coords_template(
+        type(capture), type(extras), port_info, port_count=len(ports), layout=layout
+    )
+    coords = coords.copy(deep=True)
+
+    for name, value in (capture.to_dict() | extras.to_dict()).items():
+        if name not in coords or name == PORT_DIM:
+            continue
+        if PORT_DIM in coords[name].dims:
+            values = specs.captures.ensure_tuple(value, size=len(ports))
+            if len(values) != len(ports):
+                raise ValueError(
+                    f'the field {name!r} has {len(values)} values for '
+                    f'{len(ports)} ports'
+                )
+            coords[name].data[0, :] = np.array(values)
+        elif isinstance(value, tuple):
+            raise ValueError(
+                f'the field {name!r} is a tuple, but no capture of the sweep '
+                'sets the field for each port'
+            )
+        else:
+            coords[name].data[:] = np.array([value])
+
+    for name, values in specs.captures.port_info_values(port_info, ports).items():
+        coords[name].data[:] = np.array(values)
     return coords
 
 
@@ -291,15 +434,17 @@ def index_dataset(
 ) -> xr.Dataset:
     """return `ds` with a multi-index over `index_coords`.
 
-    With xarray older than 2024.9.0 the uniqueness check is skipped and a WARNING is
-    logged on the ``analysis`` logger.
+    When xarray is older than 2024.9.0, `index_dataset` does not check that
+    `index_coords` select exactly one capture, and logs on ``analysis`` at WARNING.
 
     Args:
         ds: the sensor dataset to index
         index_coords: capture field names, or ``'sweep_start_time'``, that together
-            select exactly one capture
-        chunks: a chunk size or ``'auto'`` backs the result with dask arrays
-            (`xarray.Dataset.chunk`), and None keeps the arrays of `ds`
+            select exactly one capture; a name that is a dimension of `ds`, such as
+            ``'port'`` in the dataset of a multi-port sweep, is skipped
+        chunks: the chunk size of the dask arrays in the returned dataset, or
+            ``'auto'`` for the size chosen by `xarray.Dataset.chunk`; None keeps the
+            arrays of `ds`
 
     Returns:
         the data and coordinates of `ds` with the multi-index set
@@ -308,10 +453,13 @@ def index_dataset(
         ValueError: if `index_coords` do not select exactly one capture
     """
 
-    index_coords = list(index_coords)
-    _check_coord_indexes(ds, index_coords)  # must be before ds.chunk(...)
+    index_coords = [name for name in index_coords if name not in ds.dims]
+    if len(index_coords) > 0:
+        _check_coord_indexes(ds, index_coords)  # must be before ds.chunk(...)
     if chunks is not None:
         ds = ds.chunk(chunks)
+    if len(index_coords) == 0:
+        return ds
     return ds.set_xindex(index_coords)
 
 
@@ -324,8 +472,10 @@ def unstack_dataset(
     """return `ds` with the ``capture`` dimension unstacked into `dim_coords`.
 
     When `dim_coords` includes ``'sweep_start_time'`` or ``'sweep_index'``, a
-    coordinate that spans the other new dimensions is replaced by its values at
-    index 0 of that sweep dimension.
+    coordinate that spans another dimension named in `dim_coords` is replaced by its
+    values at index 0 of that sweep dimension. A name in `dim_coords` that is a
+    dimension of `ds` stays that dimension (``'port'`` in the dataset of a
+    multi-port sweep).
 
     Args:
         ds: the sensor dataset to unstack
@@ -343,8 +493,15 @@ def unstack_dataset(
         ValueError: if `dim_coords` do not select exactly one capture
     """
     dim_coords = list(dim_coords)
-    idx_ds = index_dataset(ds, dim_coords, chunks=chunks)
-    unstacked = idx_ds.unstack()
+    capture_coords = [name for name in dim_coords if name not in ds.dims]
+    if len(capture_coords) == 1:
+        # `unstack` leaves the plain index of one coordinate on ``capture``
+        _check_coord_indexes(ds, capture_coords)
+        if chunks is not None:
+            ds = ds.chunk(chunks)
+        unstacked = ds.swap_dims({CAPTURE_DIM: capture_coords[0]})
+    else:
+        unstacked = index_dataset(ds, dim_coords, chunks=chunks).unstack()
 
     if 'sweep_start_time' in dim_coords:
         sweep_dim = 'sweep_start_time'
@@ -373,36 +530,64 @@ def _coords_template(
     port_info: tuple[specs.PortInfoBase | None, ...] = (),
     *,
     port_count: int,
+    layout: PortLayout | None = None,
 ) -> xr.Coordinates:
     """return `port_count` rows of ``capture`` coordinates filled with defaults.
 
     The coordinates are the fields of `capture_cls` and `info_cls`, followed by the
     coordinates returned by `specs.captures.port_info_coords` for `port_info`. The
     returned object is cached and must be copied before modification.
+
+    With a `layout`, the coordinates have one ``capture`` entry and `port_count`
+    ``port`` entries. The dims are ``(port,)`` for `port` and the `port_info`
+    coordinates, ``(capture, port)`` for a field in ``layout.per_port_fields`` and
+    for a field of `info_cls` with a `PerPort` type, and ``(capture,)`` for every
+    other field.
     """
 
     coord_vars = {}
 
-    def make_var(attrs: dict[str, Any], default: Any) -> xr.Variable:
-        v = xr.Variable(
-            (CAPTURE_DIM,), data=port_count * [default], attrs=attrs, fastpath=True
-        )
+    def make_var(
+        attrs: dict[str, Any], default: Any, dims: tuple[str, ...] = (CAPTURE_DIM,)
+    ) -> xr.Variable:
+        data: Any = port_count * [default]
+        if dims == (CAPTURE_DIM, PORT_DIM):
+            data = [data]
+        elif layout is not None and dims == (CAPTURE_DIM,):
+            data = [default]
+        v = xr.Variable(dims, data=data, attrs=attrs, fastpath=True)
 
         if isinstance(default, str):
             return v.astype(object)
         else:
             return v
 
+    def field_dims(name: str, hint: Any, is_info: bool) -> tuple[str, ...]:
+        if layout is None:
+            return (CAPTURE_DIM,)
+        if name == PORT_DIM:
+            return (PORT_DIM,)
+        if name in layout.per_port_fields:
+            return (CAPTURE_DIM, PORT_DIM)
+        if is_info and sa.specs.types.is_per_port(hint):
+            return (CAPTURE_DIM, PORT_DIM)
+        return (CAPTURE_DIM,)
+
     for spec_cls in (capture_cls, info_cls):
         for field in sa.specs.helpers.spec_fields(spec_cls):
             if field.name.startswith('_'):
                 continue
             coord_vars[field.name] = make_var(
-                *sa.specs.helpers.infer_coord_info(field.type)
+                *sa.specs.helpers.infer_coord_info(field.type),
+                field_dims(field.name, field.type, spec_cls is info_cls),
             )
 
+    port_dims = (CAPTURE_DIM,) if layout is None else (PORT_DIM,)
     for coord in specs.captures.port_info_coords(port_info):
-        coord_vars[coord.name] = make_var(coord.attrs, coord.fill)
+        coord_vars[coord.name] = make_var(coord.attrs, coord.fill, port_dims)
+
+    if layout is not None:
+        coord_vars[PORT_DIM].data[:] = np.array(layout.ports)
 
     return xr.Coordinates(coord_vars)
 
@@ -509,13 +694,15 @@ def drop_conflicts(attrs_list: Sequence[Mapping[str, Any]]) -> dict[str, Any]:
 
 
 def sweep_row_count(sweep: specs.Sweep) -> int:
-    """return the row count of a store of `sweep`, one row per port per burst segment.
+    """return the number of ``capture`` entries in a store written for `sweep`.
 
-    The captures are those of `specs.sequencing.repeat_captures`, so a leading
-    `Repeat` loop multiplies the count. Each capture counts `burst` acquisitions per
-    port.
+    The count is the sum of `burst` over the captures returned by
+    `specs.sequencing.repeat_captures`, with `burst` multiplied by the number of
+    receiver ports of the capture when `port_layout` returns None for `sweep`.
     """
     captures = specs.sequencing.repeat_captures(sweep)
+    if port_layout(sweep) is not None:
+        return sum(c.burst for c in captures)
     return sum(len(specs.captures.split_capture_ports(c)) * c.burst for c in captures)
 
 
@@ -760,22 +947,33 @@ def capture_coords_template(
     source_id: str,
     info_cls: type[specs.AcquisitionInfo],
     port_info: tuple[specs.PortInfoBase | None, ...] = (),
+    layout: PortLayout | None = None,
 ) -> tuple[xr.Coordinates, dict[str, dict[str, Any]], dict[str, Callable]]:
     """return the zero-row per-capture coordinates, xarray encodings, and row encoders for `captures`.
 
     The coordinates are those returned by `build_capture_coords` for a capture of
-    the type of ``captures[0]``, an acquisition info of the type `info_cls`, and
-    `port_info`. The width of each string coordinate is at least the length of the
-    longest value of that coordinate in `captures`, `source_id`, and `port_info`.
+    the type of ``captures[0]``, an acquisition info of the type `info_cls`,
+    `port_info`, and `layout`. The width of each string coordinate is at least the
+    length of the longest value of that coordinate in `captures`, `source_id`, and
+    `port_info`. With a `layout`, a coordinate without the ``capture`` dim has the
+    values for ``layout.ports`` and no row encoder.
 
     Returns:
         the coordinates with no entries along ``capture``, the xarray encoding per
-        coordinate that needs one, and the row encoder per coordinate
+        coordinate that needs one, and the row encoder per coordinate with the
+        ``capture`` dim
     """
-    template = _coords_template(type(captures[0]), info_cls, port_info, port_count=1)
+    port_count = 1 if layout is None else len(layout.ports)
+    template = _coords_template(
+        type(captures[0]), info_cls, port_info, port_count=port_count, layout=layout
+    )
     known: dict[str, list[Any]] = defaultdict(list)
     all_ports = tuple(range(len(port_info)))
     known.update(specs.captures.port_info_values(port_info, all_ports))
+    port_values: dict[str, Any] = {}
+    if layout is not None:
+        port_values = specs.captures.port_info_values(port_info, layout.ports)
+        port_values[PORT_DIM] = list(layout.ports)
     for capture in captures:
         for name, value in capture.to_dict().items():
             if name in template:
@@ -787,8 +985,15 @@ def capture_coords_template(
     encoders: dict[str, Callable] = {}
     for key, var in template.items():
         name = str(key)
-        dtype, enc, encoder = capture_coord_storage(var.values, known.get(name, ()))
-        coords[name] = (var.dims, np.empty((0,), dtype=dtype), dict(var.attrs))
+        dtype, enc, encoder = capture_coord_storage(
+            var.values.ravel(), known.get(name, ())
+        )
+        if CAPTURE_DIM not in var.dims:
+            values = encoder(np.array(port_values[name]))
+            coords[name] = (var.dims, values, dict(var.attrs))
+            continue
+        empty = np.empty((0, *var.shape[1:]), dtype=dtype)
+        coords[name] = (var.dims, empty, dict(var.attrs))
         if enc:
             encoding[name] = enc
         encoders[name] = encoder
@@ -834,7 +1039,8 @@ def sweep_template(
 
     The data variable of each enabled measurement has a leading ``capture`` axis of
     length 0 and the dims, dtype, coordinates, and attrs returned by
-    `measurement_grids`. A dim without a coordinate in the grids has no coordinate
+    `measurement_grids`. When `port_layout` returns a layout for `sweep`, a ``port``
+    axis follows the ``capture`` axis. A dim without a coordinate in the grids has no coordinate
     variable. The dataset has the per-capture coordinates returned by
     `capture_coords_template` for `sweep.ports`. The returned encodings are the entries returned by
     `capture_coords_template` and `rounded_output_encoding`. The dataset attrs are
@@ -865,6 +1071,13 @@ def sweep_template(
     """
     captures = specs.sequencing.loop_captures(sweep)
     grids = measurement_grids(sweep, captures, power_units)
+    layout = port_layout(sweep)
+    if layout is None:
+        row_dims: tuple[str, ...] = (CAPTURE_DIM,)
+        row_shape: tuple[int, ...] = (0,)
+    else:
+        row_dims = (CAPTURE_DIM, PORT_DIM)
+        row_shape = (0, len(layout.ports))
 
     coords: dict[str, Any] = {}
     data_vars: dict[str, Any] = {}
@@ -881,12 +1094,12 @@ def sweep_template(
                 raise ValueError(f'measurements disagree on the coordinate {dim!r}')
             coords.setdefault(dim, entry)
         data_vars[name] = (
-            (CAPTURE_DIM, *grid.dims),
-            np.empty((0, *grid.shape), dtype=grid.dtype),
+            (*row_dims, *grid.dims),
+            np.empty((*row_shape, *grid.shape), dtype=grid.dtype),
             grid.attrs,
         )
     capture_coords, encoding, encoders = capture_coords_template(
-        captures, source_id, info_cls, sweep.ports
+        captures, source_id, info_cls, sweep.ports, layout
     )
     encoding.update(rounded_output_encoding(sweep))
 

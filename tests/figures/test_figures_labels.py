@@ -237,6 +237,31 @@ def test_label_by_coord_renders_each_coordinate_kind(
     assert labels.label_by_coord(facet_array(), fmt, coord_or_dim='capture') == expected
 
 
+def test_label_by_coord_reads_the_fields_of_one_capture_along_a_port_dimension() -> (
+    None
+):
+    """one capture selected from the dataset of a multi-port sweep has `port` as a
+    dimension. A label field is a coordinate along `port` (the port description, or
+    a capture field set per port) or a scalar coordinate of the capture. The value
+    of a scalar coordinate is repeated for each port."""
+    hz = {'units': 'Hz'}
+    coords = {
+        'port': ('port', np.array([0, 1])),
+        'antenna_name': ('port', np.array(['Omni', 'Patch'])),
+        'external_lo_frequency': ('port', np.array([10e9, 10.5e9]), hz),
+        'center_frequency': ((), 1e9, hz),
+    }
+    da = xr.DataArray(np.zeros((2, 4)), dims=('port', 't'), coords=coords)
+
+    fmt = (
+        'Port {port} {antenna_name}: {center_frequency:G}, {external_lo_frequency:G} LO'
+    )
+    assert labels.label_by_coord(da, fmt) == [
+        'Port 0 Omni: 1 GHz, 10 GHz LO',
+        'Port 1 Patch: 1 GHz, 10.5 GHz LO',
+    ]
+
+
 def test_label_by_coord_extra_fields_and_title_case() -> None:
     da = facet_array()
 
