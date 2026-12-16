@@ -42,7 +42,6 @@ def get_capture_type(
     return _declared_capture_type(type(plan))
 
 
-@sa.util.lru_cache()
 def _declared_capture_type(
     plan_cls: type[structs.CapturePlan],
 ) -> type[structs.SensorCapture]:
@@ -183,8 +182,8 @@ def validate_ports(capture: structs.SensorCapture) -> None:
             )
 
 
-@sa.util.lru_cache()
-def split_capture_ports(capture: SC) -> list[SC]:
+@sa.util.lru_cache(maxsize=30000)
+def split_capture_ports(capture: SC) -> tuple[SC, ...]:
     """split a multi-port capture into one single-port capture per entry of `port`.
 
     Each tuple-valued field is distributed by position, with or without the
@@ -200,7 +199,7 @@ def split_capture_ports(capture: SC) -> list[SC]:
     """
 
     if isinstance(capture.port, numbers.Number):
-        return [capture]
+        return (capture,)
     else:
         assert isinstance(capture.port, tuple)
 
@@ -218,7 +217,7 @@ def split_capture_ports(capture: SC) -> list[SC]:
         for remap, value in zip(remaps, values):
             remap[field] = value
 
-    return [capture.replace(**remap) for remap in remaps]
+    return tuple(capture.replace(**remap) for remap in remaps)
 
 
 def port_count(capture: structs.SensorCapture) -> int:

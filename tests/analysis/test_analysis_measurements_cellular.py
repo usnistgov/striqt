@@ -378,6 +378,29 @@ class TestCellular5GSSBSpectrogram:
         assert np.all(np.argmax(levels(da), axis=-1) == expected)
         assert_array_equal(levels(da), levels(centered))
 
+    def test_frequency_axis_is_shared_by_captures_that_differ_in_center_frequency(
+        self,
+    ):
+        cap = ssb_spectrogram_capture(SSB_SPECTROGRAM_PERIODICITY)
+        offset = 2 * SSB_SPECTROGRAM_SCS
+        freqs = [
+            cellular.cellular_ssb_baseband_frequency(
+                cap,
+                SSB_SPECTROGRAM_SPEC,
+                Context(center_frequency=fc, ssb_frequency_offset=offset),
+            )
+            for fc in (None, 1.9e9, 3.75e9)
+        ]
+        centered = cellular.cellular_ssb_baseband_frequency(
+            cap, SSB_SPECTROGRAM_SPEC, Context(center_frequency=1.9e9)
+        )
+
+        # the axis does not depend on `center_frequency`, so the 3 calls return the
+        # same cached array
+        assert freqs[1] is freqs[0]
+        assert freqs[2] is freqs[0]
+        assert centered is not freqs[0]
+
     def test_tone_level_sums_the_tone_bin_with_its_leaking_neighbor(self):
         duration = 2 * SSB_SPECTROGRAM_PERIODICITY
         da = ssb_of(duration, frequency=SSB_SPECTROGRAM_SCS)

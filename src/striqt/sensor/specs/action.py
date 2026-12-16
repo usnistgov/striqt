@@ -269,7 +269,6 @@ def validate_sweep(
     sweep.source.check_sweep(sweep, info)
 
 
-@sa.util.lru_cache()
 def _validate_loops(loops: tuple[structs.LoopSpec, ...]) -> None:
     if len(loops) == 0:
         return
@@ -306,7 +305,6 @@ def _validate_loops(loops: tuple[structs.LoopSpec, ...]) -> None:
 _MISSING = object()
 
 
-@sa.util.lru_cache()
 def _validate_loop_capture_collisions(
     loops: tuple[structs.LoopSpec, ...], captures: tuple[structs.SensorCapture, ...]
 ) -> None:

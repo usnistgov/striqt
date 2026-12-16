@@ -118,7 +118,6 @@ def time_elapsed(
 
 
 @register.coordinates(dtype=object, standard_name='Power detector')
-@specs.helpers.lru_cache_on_converted(specs.Capture)
 def power_detector(
     capture: specs.Capture, spec: specs.ChannelPowerTimeSeries
 ) -> np.ndarray:
@@ -304,7 +303,6 @@ def spec_power_histogram_bin_edges(spec: _PowerBinSpec, *, xp: ModuleType) -> Ar
     standard_name='Channel power',
     units=sw.units.DB_POWER,
 )
-@specs.helpers.lru_cache_on_converted(specs.Capture)
 def channel_power_bin(
     capture: specs.Capture, spec: specs.ChannelPowerHistogram
 ) -> tuple[np.ndarray, dict[str, Any]]:
@@ -385,7 +383,6 @@ def channel_power_histogram(
 
 # %% cyclic_channel_power
 @register.coordinates(dtype=object, standard_name='Cyclic statistic')
-@specs.helpers.lru_cache_on_converted(specs.Capture)
 def cyclic_statistic(capture: specs.Capture, spec: specs.CyclicChannelPower):
     """statistic of each trace, in the order of `cyclic_statistics`"""
     return list(spec.cyclic_statistics)

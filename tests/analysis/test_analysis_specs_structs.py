@@ -4,6 +4,10 @@ from __future__ import annotations
 
 import fractions
 import math
+import os
+import pickle
+import subprocess
+import sys
 
 import pytest
 from analysis_strategies import (
@@ -40,6 +44,31 @@ def test_a_list_for_a_tuple_field_is_frozen() -> None:
     assert spec.subcarrier_spacings == (15e3, 30e3)
     assert spec.replace(frame_range=(0, 2)).subcarrier_spacings == (15e3, 30e3)
     hash(spec)
+
+
+@pytest.mark.parametrize('seed', ['1', '2'])
+def test_a_hashed_spec_unpickled_in_another_process_hashes_as_an_equal_spec(
+    seed: str,
+) -> None:
+    spec = S.Capture(duration=1e-3, sample_rate=1e6)
+    hash(spec)
+    # `str` hashes differ between 2 processes with different hash seeds
+    child = (
+        'import pickle, sys\n'
+        'import striqt.analysis as sa\n'
+        'loaded = pickle.loads(sys.stdin.buffer.read())\n'
+        'fresh = sa.specs.Capture(duration=1e-3, sample_rate=1e6)\n'
+        'assert loaded == fresh\n'
+        'assert {fresh: 1}[loaded] == 1\n'
+    )
+    result = subprocess.run(
+        [sys.executable, '-c', child],
+        input=pickle.dumps(spec),
+        env={**os.environ, 'PYTHONHASHSEED': seed},
+        capture_output=True,
+        check=False,
+    )
+    assert result.returncode == 0, result.stderr.decode()
 
 
 def test_a_nested_spec_field_accepts_a_dict() -> None:

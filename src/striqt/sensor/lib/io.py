@@ -384,6 +384,8 @@ def _decode_sweep(
     if output_path is not None:
         sink = sink.replace(path=output_path)
 
+    if sink is spec.sink:
+        return spec
     return spec.replace(sink=sink)
 
 
@@ -459,9 +461,21 @@ def read_calibration(
         return dataset.load()
 
 
-def save_calibration(path, corrections: xr.Dataset):
+def save_calibration(path: str | Path, corrections: xr.Dataset) -> None:
+    """write the Y-factor corrections dataset to the netCDF file at `path`.
+
+    The parent directory is created if absent. The caches of `read_calibration` and
+    of the calibration lookups are cleared, so a later read returns `corrections`.
+    """
+    from .compute import cal_lookups
+
     Path(path).parent.mkdir(parents=True, exist_ok=True)
     corrections.to_netcdf(path)
+    # the overloads of `read_calibration` hide the `lru_cache` wrapper from ty
+    cached_read: Any = read_calibration
+    cached_read.cache_clear()
+    cal_lookups.lookup_power_correction.cache_clear()
+    cal_lookups.lookup_system_noise_power.cache_clear()
 
 
 def _import_extensions_from_spec(

@@ -31,20 +31,19 @@ def get_format_fields(s: str, exclude: tuple[str, ...] = ()) -> list[str]:
     ]
 
 
-@sa.util.lru_cache()
 def get_path_fields(
     sweep: structs.ActionSpec,
     *,
     source_id: str | Callable[[], str],
     spec_path: Path | str | None = None,
     source_name: str | None = None,
+    start_time: datetime | None = None,
 ) -> dict[str, str]:
     """return the ``{field_name}`` values for sink and calibration path templates.
 
     The return value has up to 6 keys:
 
-    - ``start_time``: the time of the first call with equal arguments, formatted as
-      ``%Y%m%d-%Hh%Mm%S``;
+    - ``start_time``: `start_time`, formatted as ``%Y%m%d-%Hh%Mm%S``;
     - ``sensor_binding``: the type name of `sweep`;
     - ``source_id``: the hex id of the source;
     - ``source_name``: `source_name`, or an empty string when `source_name` is None;
@@ -57,6 +56,8 @@ def get_path_fields(
         spec_path: the path of the file from which `sweep` was decoded; None
             selects a return value without ``spec_name`` and ``parent_name``
         source_name: the name of the open source; None for a source without a name
+        start_time: the local time of the start of the run; None selects the time
+            of the call
 
     Returns:
         a dict of the string value of each path field, keyed by field name
@@ -69,8 +70,11 @@ def get_path_fields(
     else:
         id_ = source_id()
 
+    if start_time is None:
+        start_time = datetime.now()
+
     fields = {}
-    fields['start_time'] = datetime.now().strftime('%Y%m%d-%Hh%Mm%S')
+    fields['start_time'] = start_time.strftime('%Y%m%d-%Hh%Mm%S')
     fields['sensor_binding'] = type(sweep).__name__
     if spec_path is not None:
         fields['spec_name'] = Path(spec_path).stem
@@ -82,6 +86,9 @@ def get_path_fields(
 
 
 class PathFormatter:
+    start_time: datetime
+    """the local time at construction, formatted into the ``{start_time}`` path field"""
+
     def __init__(
         self,
         sweep: structs.ActionSpec,
@@ -94,6 +101,7 @@ class PathFormatter:
         else:
             self.spec_path = Path(spec_path).resolve()
         self.id_timeout = id_timeout
+        self.start_time = datetime.now()
 
     def __call__(self, path: str | Path) -> str:
         path_fields = get_format_fields(str(path))
@@ -107,7 +115,11 @@ class PathFormatter:
         path = Path(path).expanduser()
 
         fields = get_path_fields(
-            self.sweep_spec, source_id=id_, spec_path=self.spec_path, source_name=name
+            self.sweep_spec,
+            source_id=id_,
+            spec_path=self.spec_path,
+            source_name=name,
+            start_time=self.start_time,
         )
 
         try:

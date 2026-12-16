@@ -26,7 +26,6 @@ if typing.TYPE_CHECKING:
 
 
 # %% 5G NR synchronization block helpers
-@util.lru_cache()
 def sync_params(
     spec: _Cellular5GNRSSBCorrelator,
     kind: Literal['pss', 'sss'],
@@ -79,7 +78,6 @@ def ssb_block_count(
 @register.coordinates(
     dtype='uint16', standard_name=r'Cell sector ID ($N_{ID}^\text{(2)}$)'
 )
-@specs.helpers.lru_cache_on_converted(specs.Capture)
 def cellular_cell_id2(capture: specs.Capture, spec: Any):
     """sector part of the physical cell ID of each sync template, 0 through 2"""
     values = np.array([0, 1, 2], dtype='uint16')
@@ -91,7 +89,6 @@ def cellular_cell_id2(capture: specs.Capture, spec: Any):
     standard_name='SSB beam index',
     radio_context=specs.CellularContext,
 )
-@specs.helpers.lru_cache_on_converted(specs.Capture)
 def cellular_ssb_beam_index(
     capture: specs.Capture, spec: _Cellular5GNRSSBSync, radio: specs.CellularContext
 ) -> list[int]:
@@ -108,7 +105,6 @@ def cellular_ssb_beam_index(
     units='s',
     radio_context=specs.CellularContext,
 )
-@specs.helpers.lru_cache_on_converted(specs.Capture)
 def cellular_ssb_start_time(
     capture: specs.Capture,
     spec: specs.Cellular5GNRPSSCorrelator | specs.Cellular5GNRSSSCorrelator,
@@ -127,7 +123,6 @@ def cellular_ssb_start_time(
     units='s',
     radio_context=specs.CellularContext,
 )
-@specs.helpers.lru_cache_on_converted(specs.Capture)
 def cellular_ssb_lag(
     capture: specs.Capture,
     spec: _Cellular5GNRSSBCorrelator,
@@ -513,7 +508,6 @@ def cellular_ssb_symbol_index(
     units='Hz',
     radio_context=specs.CellularContext,
 )
-@specs.helpers.lru_cache_on_converted(specs.Capture)
 def cellular_ssb_baseband_frequency(
     capture: specs.Capture,
     spec: specs.Cellular5GNRSSBSpectrogram,
@@ -521,23 +515,50 @@ def cellular_ssb_baseband_frequency(
 ) -> np.ndarray:
     """baseband frequency of each subcarrier relative to `ssb_frequency_offset`, in
     steps of `subcarrier_spacing` across the `sample_rate` band"""
-    nfft = round(2 * capture.sample_rate / spec.subcarrier_spacing)
-    bb_freqs = sw.fftfreq(nfft, capture.sample_rate)
+    return _ssb_subcarrier_frequencies(
+        capture.sample_rate,
+        spec.subcarrier_spacing,
+        spec.sample_rate,
+        radio.ssb_frequency_offset,
+    )
+
+
+@util.lru_cache()
+def _ssb_subcarrier_frequencies(
+    capture_sample_rate: float,
+    subcarrier_spacing: float,
+    sample_rate: float,
+    ssb_frequency_offset: float,
+) -> np.ndarray:
+    """return the frequency (in Hz) of each subcarrier in the SSB band.
+
+    Args:
+        capture_sample_rate: the sample rate (in S/s) of the capture
+        subcarrier_spacing: the step (in Hz) between the frequencies
+        sample_rate: the width (in Hz) of the band about `ssb_frequency_offset`
+        ssb_frequency_offset: the center (in Hz) of the band, from the capture
+            center
+
+    Returns:
+        1-D float64 array (in Hz) relative to `ssb_frequency_offset`, shared between
+        calls with the same arguments
+    """
+    nfft = round(2 * capture_sample_rate / subcarrier_spacing)
+    bb_freqs = sw.fftfreq(nfft, capture_sample_rate)
     bb_freqs = sw.binned_mean(bb_freqs, count=2, axis=0, fft=True)
     bb_freqs = sw.fourier.truncate_freqs(
         bb_freqs,
         nfft // 2,
-        capture.sample_rate,
-        spec.sample_rate,
-        offset=radio.ssb_frequency_offset,
+        capture_sample_rate,
+        sample_rate,
+        offset=ssb_frequency_offset,
         axis=0,
     )
 
-    return bb_freqs - radio.ssb_frequency_offset
+    return bb_freqs - ssb_frequency_offset
 
 
 @register.coordinates(dtype='uint16', standard_name='Capture SSB index')
-@specs.helpers.lru_cache_on_converted(specs.Capture)
 def cellular_ssb_index(
     capture: specs.Capture, spec: specs.Cellular5GNRSSBSpectrogram
 ) -> np.ndarray:
@@ -899,7 +920,6 @@ def cyclic_sample_lag(
 
 
 @register.coordinates(dtype='float32', standard_name='Subcarrier spacing', units='Hz')
-@specs.helpers.lru_cache_on_converted(specs.Capture)
 def subcarrier_spacing(
     capture: specs.Capture, spec: specs.CellularCyclicAutocorrelator
 ):
@@ -908,7 +928,6 @@ def subcarrier_spacing(
 
 
 @register.coordinates(dtype='str', standard_name='Link direction')
-@specs.helpers.lru_cache_on_converted(specs.Capture)
 def link_direction(capture: specs.Capture, spec: specs.CellularCyclicAutocorrelator):
     """TDD link direction of the summed slots, ``'downlink'`` then ``'uplink'``"""
     values = np.array(['downlink', 'uplink'], dtype='U8')

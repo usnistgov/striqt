@@ -11,7 +11,8 @@ unit in a module-scoped fixture.
 from __future__ import annotations
 
 import gc
-from typing import Any, Optional
+import weakref
+from typing import Any, Callable, ClassVar, Optional
 
 import numpy as np
 import pytest
@@ -20,7 +21,7 @@ from analysis_strategies import POWER_BINS, RecordingIQ
 
 import striqt.analysis as sa
 from striqt.analysis.lib.dataarrays import DelayedDataArray
-from striqt.analysis.lib.register import registry as analysis_registry
+from striqt.analysis.lib.register import cache_context, registry as analysis_registry
 
 CAPTURE = sa.specs.Capture(duration=1e-3, sample_rate=1e6)
 GROUP = sa.specs.BuiltinAnalyses.from_dict({
@@ -73,6 +74,14 @@ def test_a_preprocessor_outliving_its_acquisition_raises() -> None:
 
 
 # %% evaluate_by_spec
+
+
+class ToySpec(sa.specs.Analysis):
+    nfft: int = 8
+
+
+class ToyGroup(sa.specs.AnalysisGroup):
+    toy: Optional[ToySpec] = None
 
 
 def test_raw_and_delayed_results_are_the_registered_arrays(iq: np.ndarray) -> None:
@@ -134,6 +143,192 @@ def test_evaluate_by_spec_hands_the_acquisition_to_the_measurement() -> None:
     assert iq.preprocess.calls == [(True, True)]
 
 
+class CountedSpec(sa.specs.Analysis):
+    nfft: int = 8
+    built: ClassVar[int] = 0
+
+    def __init__(self, **data: Any) -> None:
+        type(self).built += 1
+        super().__init__(**data)
+
+
+class OtherCountedSpec(sa.specs.Analysis):
+    nfft: int = 8
+    scale: float = 1.0
+
+
+class CountedGroup(sa.specs.AnalysisGroup):
+    counted: Optional[CountedSpec] = None
+    other_counted: Optional[OtherCountedSpec] = None
+
+
+def register_counted_measurements(
+    body: Optional[Callable[..., Any]] = None,
+) -> tuple[sa.register.KwArgCache, list[int]]:
+    """register `counted` and `other_counted`, 2 measurements that call the same
+    cached helper keyed on `nfft`.
+
+    Args:
+        body: called as ``body(x, capture, **kwargs)`` by `counted` after the
+            helper; None selects no call
+
+    Returns:
+        the cache and the list of the `nfft` of each helper call
+    """
+    cache = sa.register.KwArgCache(['nfft'])
+    helper_calls: list[int] = []
+
+    @sa.register.dimension
+    def counted_bin(capture: sa.specs.Capture, spec: sa.specs.Analysis) -> int:
+        return 2
+
+    @cache.apply
+    def helper(x: np.ndarray, capture: sa.specs.Capture, *, nfft: int) -> np.ndarray:
+        helper_calls.append(nfft)
+        return np.zeros((1, 2), dtype='float32')
+
+    @sa.register.measurement(
+        CountedSpec,
+        dtype='float32',
+        standard_name='Counted',
+        long_name='Counted',
+        coord_factories=[counted_bin],
+        caches=cache,
+    )
+    def counted(x: np.ndarray, capture: sa.specs.Capture, **kwargs: Any) -> np.ndarray:
+        ret = helper(x, capture, nfft=kwargs['nfft'])
+        if body is not None:
+            body(x, capture, **kwargs)
+        return ret
+
+    @sa.register.measurement(
+        OtherCountedSpec,
+        dtype='float32',
+        standard_name='Other counted',
+        long_name='Other counted',
+        coord_factories=[counted_bin],
+        caches=cache,
+    )
+    def other_counted(
+        x: np.ndarray, capture: sa.specs.Capture, **kwargs: Any
+    ) -> np.ndarray:
+        return helper(x, capture, nfft=kwargs['nfft'])
+
+    return cache, helper_calls
+
+
+@pytest.mark.usefixtures('isolated_analysis_registry')
+def test_evaluate_by_spec_builds_no_spec_of_the_measurement_type() -> None:
+    register_counted_measurements()
+    x = np.zeros((1, 100), dtype='complex64')
+    group = CountedGroup(counted=CountedSpec(nfft=16))
+    info = analysis_registry.measurements[CountedSpec]
+    built = CountedSpec.built
+
+    sa.dataarrays.evaluate_by_spec(
+        x, group, CAPTURE, sa.EvaluationOptions(as_xarray=False)
+    )
+    after_evaluate = CountedSpec.built
+    info.func(x, CAPTURE, as_xarray=False, nfft=16)
+
+    assert after_evaluate == built
+    assert CountedSpec.built == built + 1
+
+
+@pytest.mark.usefixtures('isolated_analysis_registry')
+def test_evaluate_by_spec_raises_the_validation_path_of_the_wrapper() -> None:
+    def validate(capture: sa.specs.Capture, spec: ToySpec) -> None:
+        raise ValueError('nfft too large')
+
+    @sa.register.dimension
+    def toy_bin(capture: sa.specs.Capture, spec: ToySpec) -> int:
+        return 2
+
+    @sa.register.measurement(
+        ToySpec,
+        dtype='float32',
+        standard_name='Toy',
+        long_name='Toy',
+        coord_factories=[toy_bin],
+        validate=validate,
+    )
+    def toy(x: np.ndarray, capture: sa.specs.Capture, **kwargs: Any) -> np.ndarray:
+        return np.zeros((1, 2), dtype='float32')
+
+    x = np.zeros((1, 100), dtype='complex64')
+    with pytest.raises(sa.specs.ValidationError) as from_wrapper:
+        toy(x, CAPTURE, as_xarray=False)
+    with pytest.raises(sa.specs.ValidationError) as from_group:
+        sa.dataarrays.evaluate_by_spec(
+            x, ToyGroup(toy=ToySpec()), CAPTURE, sa.EvaluationOptions(as_xarray=False)
+        )
+
+    assert from_group.value.path == from_wrapper.value.path == ('.toy',)
+
+
+@pytest.mark.parametrize(
+    'evaluate', [sa.dataarrays.evaluate_by_spec, sa.analyze_by_spec], ids=repr
+)
+@pytest.mark.usefixtures('isolated_analysis_registry')
+def test_a_direct_evaluation_computes_a_shared_intermediate_once(
+    evaluate: Callable[..., Any],
+) -> None:
+    cache, helper_calls = register_counted_measurements()
+    x = np.zeros((1, 100), dtype='complex64')
+    ref = weakref.ref(x)
+    group = CountedGroup(
+        counted=CountedSpec(nfft=16), other_counted=OtherCountedSpec(nfft=16)
+    )
+
+    results = evaluate(x, group, CAPTURE, sa.EvaluationOptions(as_xarray='delayed'))
+    del x
+
+    assert list(results) == ['counted', 'other_counted']
+    assert helper_calls == [16]
+    assert not cache.enabled
+    assert ref() is None
+
+
+@pytest.mark.usefixtures('isolated_analysis_registry')
+def test_a_direct_evaluation_inside_a_cache_context_leaves_the_entries() -> None:
+    cache, helper_calls = register_counted_measurements()
+    x = np.zeros((1, 100), dtype='complex64')
+    group = CountedGroup(counted=CountedSpec(nfft=16))
+    options = sa.EvaluationOptions(as_xarray=False)
+    seen = []
+
+    def callback(cache: Any, capture: Any, result: Any, **kwargs: Any) -> None:
+        seen.append((capture, kwargs))
+
+    with cache_context(CAPTURE, callback):
+        sa.analyze_by_spec(x, group, CAPTURE, options)
+        assert cache.enabled
+        sa.analyze_by_spec(x, group, CAPTURE, options)
+
+    assert helper_calls == [16]
+    assert seen == [(CAPTURE, {'nfft': 16})]
+    assert not cache.enabled
+
+
+@pytest.mark.usefixtures('isolated_analysis_registry')
+def test_a_direct_evaluation_that_raises_releases_the_input_array() -> None:
+    def body(x: np.ndarray, capture: sa.specs.Capture, **kwargs: Any) -> None:
+        raise RuntimeError
+
+    cache, helper_calls = register_counted_measurements(body)
+    x = np.zeros((1, 100), dtype='complex64')
+    ref = weakref.ref(x)
+    group = CountedGroup(counted=CountedSpec(nfft=16))
+
+    with pytest.raises(RuntimeError):
+        sa.analyze_by_spec(x, group, CAPTURE, sa.EvaluationOptions(as_xarray=False))
+    del x
+
+    assert helper_calls == [16]
+    assert not cache.enabled
+    assert ref() is None
+
+
 # %% analyze_by_spec
 
 
@@ -148,14 +343,6 @@ def test_default_options_build_a_dataset_over_port(iq: np.ndarray) -> None:
     assert ds.sizes['port'] == iq.shape[0]
     assert ds.iq_waveform.dims[0] == 'port'
     assert ds.identical(explicit)
-
-
-class ToySpec(sa.specs.Analysis):
-    nfft: int = 8
-
-
-class ToyGroup(sa.specs.AnalysisGroup):
-    toy: Optional[ToySpec] = None
 
 
 @pytest.mark.usefixtures('isolated_analysis_registry')

@@ -39,7 +39,6 @@ def get_trigger_from_spec(
     return sa.Trigger.from_spec(name, analysis)
 
 
-@sa.util.lru_cache()
 def _get_signal_trigger_name(setup: specs.Source) -> str | None:
     if isinstance(setup.signal_trigger, specs.AnalysisGroup):
         meas = sa.specs.helpers.enabled_specs(setup.signal_trigger)

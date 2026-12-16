@@ -39,6 +39,7 @@ from sweep_strategies import (
 )
 
 import striqt.sensor as ss
+import striqt.waveform as sw
 from striqt.sensor.lib.actions import yfactor
 from striqt.sensor.lib.compute import cal_lookups
 from striqt.sensor.lib.compute.datasets import build_capture_coords, port_layout
@@ -107,11 +108,74 @@ def single_frequency_nc(tmp_path, clear_function_caches):
     return save_yfactor_calibration(tmp_path / 'one.nc', grid)
 
 
+def test_a_saved_calibration_replaces_the_cached_read_and_lookup(calibration_nc):
+    saved = ss.read_calibration(calibration_nc)
+    before = _lookup_pc(calibration_nc, soapy_capture())
+
+    # the saved correction is doubled, so the value of each lookup doubles
+    ss.lib.io.save_calibration(
+        calibration_nc, saved.assign(power_correction=2 * saved.power_correction)
+    )
+
+    after = _lookup_pc(calibration_nc, soapy_capture())
+    assert float(ss.read_calibration(calibration_nc).power_correction.max()) == (
+        2 * float(saved.power_correction.max())
+    )
+    np.testing.assert_allclose(after, 2 * np.asarray(before), rtol=1e-6)
+
+
 def test_read_calibration_does_not_depend_on_the_open_file(calibration_nc):
     saved = ss.read_calibration(calibration_nc)
     Path(calibration_nc).write_bytes(b'')
     assert saved.noise_figure.max().item() == pytest.approx(8.0)
     saved.close()
+
+
+LOOKUPS = [cal_lookups.lookup_power_correction, cal_lookups.lookup_system_noise_power]
+
+
+@pytest.mark.parametrize('lookup', LOOKUPS)
+def test_captures_that_differ_in_an_unread_field_share_a_cache_entry(
+    calibration_nc, lookup
+):
+    before = lookup.cache_info()
+    first = lookup(calibration_nc, soapy_capture(duration=0.01), MCR)
+    second = lookup(calibration_nc, soapy_capture(duration=0.02), MCR)
+    after = lookup.cache_info()
+
+    assert after.misses - before.misses == 1
+    assert after.hits - before.hits == 1
+    assert second is first
+
+
+@pytest.mark.parametrize('lookup', LOOKUPS)
+def test_numpy_result_is_read_only(calibration_nc, lookup):
+    values = np.asarray(lookup(calibration_nc, soapy_capture(), MCR))
+    assert not values.flags.writeable
+    with pytest.raises(ValueError, match='read-only'):
+        values[0] = 0.0
+
+
+def test_cache_holds_more_captures_than_the_default_lru_bound(calibration_nc):
+    # a default `lru_cache` holds 128 entries, so the second pass over 129 captures
+    # hits only in a cache with a higher bound
+    captures = [soapy_capture(center_frequency=1e9 + 1e6 * i) for i in range(129)]
+    first = [_lookup_pc(calibration_nc, c) for c in captures]
+    before = cal_lookups.lookup_power_correction.cache_info()
+    second = [_lookup_pc(calibration_nc, c) for c in captures]
+    after = cal_lookups.lookup_power_correction.cache_info()
+
+    assert after.hits - before.hits == len(captures)
+    assert after.misses == before.misses
+    assert all(a is b for a, b in zip(first, second))
+
+
+@pytest.mark.parametrize('lookup', LOOKUPS)
+def test_clear_caches_empties_the_lookup_cache(calibration_nc, lookup):
+    lookup(calibration_nc, soapy_capture(), MCR)
+    assert lookup.cache_info().currsize > 0
+    sw.util.clear_caches()
+    assert lookup.cache_info().currsize == 0
 
 
 class TestLookupPowerCorrection:

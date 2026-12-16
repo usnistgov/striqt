@@ -202,8 +202,11 @@ of the spec widened to a `ZarrSink`. `iterate` then runs the passes:
 The Y-factor math is in `actions/yfactor.py`: the diode-off source temperature is
 the `noise_diode_ambient_temperature` coordinate of the port, the diode-on temperature exceeds that temperature by
 290 K times the linear ENR, and the noise figure is referred to 290 K. The lookups that measurement sweeps use
-are in `lib/compute/cal_lookups.py`. There is no calibration peripheral, derived capture
-class, or toggle loop.
+are in `lib/compute/cal_lookups.py`. Each lookup is cached on the port, gain, LO shift,
+center frequency, analysis bandwidth, and backend sample rate of each receiver port, so
+captures that differ in another field share an entry, and a numpy return value is
+read-only. `io.save_calibration` clears the lookup caches and the `read_calibration`
+cache. There is no calibration peripheral, derived capture class, or toggle loop.
 
 `bind_sensor(name, ctrl_cls.sensor, dataclasses.replace(ctrl_cls.schema, action=ManualYFactorCalibration))`
 binds the sensor of `ctrl_cls` for a Y-factor calibration. In
@@ -270,7 +273,9 @@ is stored, and use every site key or the first site key:
 `Controller.source_name` is the return value of `get_name` on the open backend.
 `{source_id}` and `{source_name}` are the per-source path fields that
 `specs.paths.get_path_fields` returns. The `{source_name}` path field is that name,
-or an empty string for None.
+or an empty string for None. The `{start_time}` path field is the time at which the
+`PathFormatter` was constructed, so every path formatted for one run has the same
+start time.
 
 A front end reads one of 2 specs. `check-sweep`, `sensor-sweep`, and the preview and
 run of `striqt-studio` read the resolved spec from the open resources. `convert-spec`
