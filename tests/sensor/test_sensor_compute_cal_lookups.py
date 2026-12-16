@@ -24,7 +24,6 @@ from sweep_strategies import (
     GAIN_LOOP,
     INF,
     PORT_LOOP,
-    YFACTOR_ENR_DB,
     YFACTOR_GRID,
     YFACTOR_NF_DB,
     CalSourceCls,
@@ -37,7 +36,6 @@ from sweep_strategies import (
     receiver_gain,
     save_yfactor_calibration,
     yfactor_rms_power,
-    yfactor_spec,
 )
 
 import striqt.sensor as ss
@@ -55,9 +53,7 @@ TOGGLE = 'noise_diode_enabled'
 @pytest.fixture(scope='module')
 def model_corrections():
     nf = {0: {1e9: 5.0, 2e9: 7.0}, 1: 8.0}
-    return yfactor.compute_y_factor_corrections(
-        make_yfactor_dataset(nf_dB=nf), yfactor_spec()
-    )
+    return yfactor.compute_y_factor_corrections(make_yfactor_dataset(nf_dB=nf))
 
 
 @pytest.mark.parametrize(
@@ -294,7 +290,7 @@ def _capture_dataset(runner, capture, index, start, diode_on):
     pvt_dims = ('capture', 'power_detector', 'time_elapsed')
     coords = {'power_detector': ['rms', 'peak'], 'time_elapsed': np.arange(4) * 1e-3}
     ds = xr.Dataset({'channel_power_time_series': (pvt_dims, values)}, coords=coords)
-    ds = ds.assign_coords(build_capture_coords(capture, info))
+    ds = ds.assign_coords(build_capture_coords(capture, info, runner.spec.port_info))
     runner_data = {
         yfactor.DIODE_FIELD: xr.DataArray(diode_on, dims=[]).expand_dims({'capture': 1})
     }
@@ -311,14 +307,12 @@ def _flush_model_captures(path):
         the calibration spec of the runner
     """
     captures = (make_calibration_capture(sample_rate=MCR, host_resample=False),)
-    cal = ss.specs.ManualYFactorSpec(enr=YFACTOR_ENR_DB, ambient_temperature=290.0)
     source = CalSourceCls(array_backend='numpy')
     sink_spec = ss.specs.Sink(path=str(path))
     runner = make_calibration_runner(
         captures=captures,
         loops=FLUSH_LOOPS,
         source=source,
-        calibration=cal,
         sink=sink_spec,
     )
     start = pd.Timestamp('2026-09-15T00:00:00')
@@ -332,7 +326,6 @@ def _flush_model_captures(path):
         data,
         yfactor.calibration_fields(runner.spec, runner.sweep),
         yfactor.corrections_path(runner.sweep, None),
-        yfactor_spec(),
     )
     return runner.spec
 

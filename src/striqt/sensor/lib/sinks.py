@@ -632,7 +632,9 @@ class ZarrCaptureSink(ZarrSinkBase):
             self._push(name, result)
             self._update_attrs(name, _body_attrs(delayed))
 
-        coords = compute.datasets.build_capture_coords(dd.capture, dd.extra_coords)
+        coords = compute.datasets.build_capture_coords(
+            dd.capture, dd.extra_coords, self._sweep.port_info
+        )
         if coords is not None:
             for name in self._coord_names:
                 self._push(name, self._encoders[name](coords[name].values))

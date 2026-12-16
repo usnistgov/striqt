@@ -18,9 +18,14 @@ captures:
 
 adjust_captures: !include "../sites/*.yaml"
 
+port_info:
+  - &diode
+    kind: noise_diode
+    enr: 20.9 # dB
+    ambient_temperature: 294.5389 # K
+  - *diode
+
 calibration:
-  enr: 20.9
-  ambient_temperature: 294.5389
   detector_period: 0.01
 
 sink:

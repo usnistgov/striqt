@@ -41,6 +41,7 @@ SectionKind = Literal[
 _OPAQUE_SECTIONS = frozenset({
     'adjust_captures',
     'site_captures',
+    'site_port_info',
     'plot_hint',
     'mock_source',
 })

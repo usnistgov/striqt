@@ -243,7 +243,7 @@ def test_site_captures_are_not_expanded_before_a_source_selects_an_entry():
         S.loop_captures(sweep)
     assert info.value.path == ('.site_captures',)
 
-    resolved = ss.specs.action.resolve_site_captures(sweep, RADIO_ID, None)
+    resolved = ss.specs.action.resolve_site(sweep, RADIO_ID, None)
     assert S.loop_captures(resolved) == (make_capture(),)
 
 

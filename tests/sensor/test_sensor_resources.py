@@ -344,6 +344,31 @@ def test_unresolved_site_captures_raise_on_entry_and_open_nothing(
     assert not isinstance(isolated_lookup._obj[sweep.source], BaseException)
 
 
+def test_open_selects_the_site_port_info_of_the_source(monkeypatch):
+    patch_identify(monkeypatch, ('a1b2', 'radio03'))
+    here = (ss.specs.AntennaInfo(name='Omni'),)
+    there = (ss.specs.AntennaInfo(name='Panel'),)
+    sweep = tone_sweep(OFFSETS, site_port_info={'radio03': here, 'elsewhere': there})
+
+    with ss.open_resources(sweep, None, test_only=True) as res:
+        for name in ('action_spec', 'sweep_spec'):
+            assert res[name].port_info == here
+            assert res[name].site_port_info == {}
+
+
+def test_site_port_info_without_an_identified_source_raises_on_entry(monkeypatch):
+    patch_identify(monkeypatch, None)
+    info = (ss.specs.AntennaInfo(name='Omni'),)
+    sweep = tone_sweep(OFFSETS, site_port_info={'radio03': info})
+
+    with (
+        pytest.raises(SpecValidationError, match='SingleToneSource') as raised,
+        ss.open_resources(sweep, None, test_only=True),
+    ):
+        pass
+    assert raised.value.path == ('.site_port_info',)
+
+
 # %% callbacks (bundle)
 
 

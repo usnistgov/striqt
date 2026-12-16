@@ -9,7 +9,7 @@ corrections beside the capture fields.
 
 from __future__ import annotations as __
 
-from collections.abc import Generator, Iterable, Sequence
+from collections.abc import Generator, Iterable, Mapping, Sequence
 from pathlib import Path
 from typing import TYPE_CHECKING, Any, Generic
 
@@ -30,6 +30,9 @@ if TYPE_CHECKING:
     from ..typing import PromptCallback
 
 DIODE_FIELD = 'noise_diode_enabled'
+# the capture coordinates set by a `NoiseDiodeInfo` entry of `port_info`
+ENR_FIELD = 'noise_diode_enr'
+AMBIENT_FIELD = 'noise_diode_ambient_temperature'
 
 
 def calibration_analysis(
@@ -85,7 +88,7 @@ def _limit_nyquist_bandwidth(data: xr.DataArray) -> xr.DataArray:
 
 
 def compute_y_factor_corrections(
-    dataset: xr.Dataset, calibration: specs.ManualYFactorSpec, Tref: float = 290.0
+    dataset: xr.Dataset, Tref: float = 290.0
 ) -> xr.Dataset:
     """return the noise figure (dB) and power correction (mW/FS) at each calibration grid point.
 
@@ -93,29 +96,34 @@ def compute_y_factor_corrections(
     ``time_elapsed`` before the Y-factor is formed. An infinite `analysis_bandwidth`
     is replaced by `backend_sample_rate` as the noise bandwidth of `power_correction`.
 
-    The noise temperature of the source with the diode off is
-    `calibration.ambient_temperature`. The noise temperature with the diode on
-    exceeds that temperature by `Tref` times the linear `calibration.enr` (Agilent
-    AN 57-2 eq. 4-15). The effective input noise temperature is computed from the 2
-    source temperatures and the Y-factor. The noise figure is that temperature
-    referred to `Tref` (Arthur 1974 eqs. 74 to 80).
+    The noise temperature of the source with the diode off is the
+    `noise_diode_ambient_temperature` coordinate. The noise temperature with the
+    diode on exceeds that temperature by `Tref` times the linear `noise_diode_enr`
+    coordinate (Agilent AN 57-2 eq. 4-15). The effective input noise temperature is
+    computed from the 2 source temperatures and the Y-factor. The noise figure (dB)
+    is computed from the ratio of that temperature to `Tref` (Arthur 1974 eqs. 74 to
+    80).
 
     Args:
         dataset: the collected captures, with the calibration fields and
             ``noise_diode_enabled`` as dimensions, the variable
             `channel_power_time_series` (dB, ``rms`` and ``peak`` detectors over
-            ``time_elapsed``), and the coordinates `analysis_bandwidth` (Hz) and
-            `backend_sample_rate` (S/s)
-        calibration: the excess noise ratio (dB) of the noise diode and the physical
-            temperature (K) of the noise source
+            ``time_elapsed``), and the coordinates `analysis_bandwidth` (Hz),
+            `backend_sample_rate` (S/s), `noise_diode_enr` (dB), and
+            `noise_diode_ambient_temperature` (K)
         Tref: the reference temperature (K) of the ENR and the noise figure
 
     Returns:
         a dataset over the calibration fields with `noise_figure` (dB),
         `temperature` (K), `power_correction` (mW per full-scale power unit), `p_on`
         and `p_off` (power with the diode on and off, in full-scale units), and the
-        diagnostics `papr_on` and `papr_off` (dB); the attrs `ambient_temperature` and `reference_temperature` (K) are
-        `calibration.ambient_temperature` and `Tref`
+        diagnostics `papr_on` and `papr_off` (dB); the attr `reference_temperature`
+        (K) is `Tref`, and the attr `ambient_temperature` (K) is set when
+        `noise_diode_ambient_temperature` has one finite value
+
+    Raises:
+        KeyError: if `dataset` lacks the `noise_diode_enr` coordinate or the
+            `noise_diode_ambient_temperature` coordinate
 
     References:
         Agilent Technologies, "Noise Figure Measurement Accuracy: The Y-Factor
@@ -127,8 +135,9 @@ def compute_y_factor_corrections(
     from scipy.constants import Boltzmann
 
     k = Boltzmann * 1000  # W/K -> mW/K
-    enr = 10 ** (calibration.enr / 10.0)
-    Tc = calibration.ambient_temperature
+    diode_on = dataset.sel({DIODE_FIELD: True}, drop=True)
+    enr = 10 ** (diode_on.coords[ENR_FIELD].reset_coords(drop=True) / 10.0)
+    Tc = diode_on.coords[AMBIENT_FIELD].reset_coords(drop=True)
     Th = Tref * enr + Tc
 
     pvt = dataset.channel_power_time_series.drop_vars('capture_index')
@@ -163,6 +172,11 @@ def compute_y_factor_corrections(
     # FS: the full-scale power unit of the uncalibrated detector, 0 dBFS
     power_correction.attrs = {'units': 'mW/FS'}
 
+    attrs = {'reference_temperature': float(Tref)}
+    ambient = np.unique(Tc.values[np.isfinite(Tc.values)])
+    if ambient.size == 1:
+        attrs['ambient_temperature'] = float(ambient[0])
+
     return xr.Dataset(
         {
             'temperature': Te,
@@ -173,7 +187,7 @@ def compute_y_factor_corrections(
             'papr_on': papr.sel(noise_diode_enabled=True, drop=True),
             'papr_off': papr.sel(noise_diode_enabled=False, drop=True),
         },
-        attrs={'ambient_temperature': float(Tc), 'reference_temperature': float(Tref)},
+        attrs=attrs,
     )
 
 
@@ -191,21 +205,19 @@ def save_yfactor_corrections(
     data: Sequence[xr.Dataset],
     calibration_fields: Sequence[str],
     path: Path,
-    calibration: specs.ManualYFactorSpec,
 ) -> xr.Dataset:
     """write the Y-factor corrections computed from the collected captures to `path`.
 
-    The corrections computed by `compute_y_factor_corrections` with `calibration` are
-    written to `path` as netCDF with a ``calibration_fields`` attr. A summary for each
-    `port` is printed to stdout.
+    The corrections computed by `compute_y_factor_corrections` are written to `path`
+    as netCDF with a ``calibration_fields`` attr. A summary for each `port` is
+    printed to stdout.
 
     Args:
-        data: one dataset per capture
+        data: one dataset per capture, with the `noise_diode_enr` (dB) and
+            `noise_diode_ambient_temperature` (K) capture coordinates
         calibration_fields: the capture coordinates and data variables that index
             the corrections
         path: the netCDF output path; missing parent directories are created
-        calibration: the spec with the `enr` (dB) and `ambient_temperature` (K) from
-            which the corrections are computed
 
     Returns:
         the dataset returned by `compute_y_factor_corrections`, with one dimension
@@ -216,7 +228,8 @@ def save_yfactor_corrections(
         KeyError: if a calibration field is neither a coordinate nor a data variable
             of the collected datasets, or is one of ``sweep_start_time``,
             ``start_time``, ``delay``, ``host_resample``, ``duration``, and
-            ``sample_rate``
+            ``sample_rate``, or if the datasets lack the `noise_diode_enr`
+            coordinate or the `noise_diode_ambient_temperature` coordinate
     """
     fields = list(calibration_fields)
 
@@ -234,7 +247,7 @@ def save_yfactor_corrections(
     by_field = capture_data.unstack(compute.CAPTURE_DIM)
     by_field[DIODE_FIELD] = by_field[DIODE_FIELD].astype('bool')
 
-    corrections = compute_y_factor_corrections(by_field, calibration)
+    corrections = compute_y_factor_corrections(by_field)
     corrections = corrections.assign_attrs(calibration_fields=fields)
 
     io.save_calibration(path, corrections)
@@ -258,7 +271,8 @@ def build_calibration_sweep(
 ) -> specs.Sweep[SS, SP, SC, SA]:
     """return the `Sweep` derived from a `ManualYFactorCalibration`.
 
-    The `Sweep` is the `derive_sweep` of `spec` with 3 fields replaced. The sink is
+    The `Sweep` is the return value of `derive_sweep` for `spec` with 3 fields
+    replaced. The sink is
     `spec.sink` converted by `ZarrSink.from_spec`, and the analysis is the return
     value of `calibration_analysis`. The options are `reuse_iq`, `loop_only_nyquist`,
     and `skip_warmup`, each set to True.
@@ -268,9 +282,11 @@ def build_calibration_sweep(
 
     Raises:
         TypeError: if the class of `spec` is not bound to a sensor
-        SpecValidationError: if `calibration_analysis` rejects `spec`, or if the
-            `sweep_cls` rejects the derived sweep
+        SpecValidationError: if `calibration_analysis` rejects `spec`, if
+            `spec.port_info` has no `NoiseDiodeInfo` entry for a port returned by
+            `calibration_ports`, or if `derive_sweep` rejects `spec`
     """
+    diode_enrs(spec)
     return core.derive_sweep(
         spec,
         sink=specs.ZarrSink.from_spec(spec.sink),
@@ -297,6 +313,31 @@ def calibration_ports(
         if capture.port not in ports:
             ports.append(capture.port)
     return tuple(ports)
+
+
+def diode_enrs(
+    spec: specs.ManualYFactorCalibration[Any, Any, Any, Any],
+) -> dict[int, float]:
+    """return the ENR (dB) of the noise diode at each port index returned by `calibration_ports`.
+
+    Raises:
+        SpecValidationError: at ``$.port_info``, if `spec.port_info` has no
+            `NoiseDiodeInfo` entry at the index of a port returned by
+            `calibration_ports`
+    """
+    enrs: dict[int, float] = {}
+    for ports in calibration_ports(spec):
+        for port in specs.captures.ensure_tuple(ports):
+            info = spec.port_info[port] if port < len(spec.port_info) else None
+            if not isinstance(info, specs.NoiseDiodeInfo):
+                raise SpecValidationError(
+                    f'Expected a `noise_diode` entry at index {port}, since the '
+                    f'calibration reads the excess noise ratio and the ambient '
+                    f'temperature of port {port} from that entry',
+                    ('.port_info',),
+                )
+            enrs[port] = info.enr
+    return enrs
 
 
 def calibration_passes(
@@ -358,22 +399,26 @@ def corrections_path(
     return Path(path)
 
 
-def confirm_enr(enr: float, prompt: PromptCallback | None = None) -> None:
-    """block on a prompt until the operator confirms the noise diode ENR `enr` (dB).
+def confirm_enr(
+    enrs: Mapping[int, float], prompt: PromptCallback | None = None
+) -> None:
+    """block on a prompt until the operator confirms the ENR of each noise diode.
 
     The prompt repeats until the answer is ``y`` or ``n``.
 
     Args:
-        enr: the excess noise ratio (dB) named in the prompt text
+        enrs: the excess noise ratio (dB) named in the prompt text for each port
+            index
         prompt: hook called with the prompt text, returning the operator's answer;
-            None reads one line from stdin through `blocking_input`
+            None selects `blocking_input`, which reads one line from stdin
 
     Raises:
         RuntimeError: if the operator answers ``n``
     """
     if prompt is None:
         prompt = sa.util.blocking_input
-    text = f'Confirm that the noise diode ENR is {enr} dB (y/n): '
+    listed = ', '.join(f'{enr} dB at port {port}' for port, enr in enrs.items())
+    text = f'Confirm that the noise diode ENR is {listed} (y/n): '
     while True:
         response = prompt(text)
         if response.lower() == 'y':
@@ -469,7 +514,7 @@ class ManualYFactorRunner(Generic[SS, SP, SC, SA, PS, PC]):
             raise ValueError('a calibration acquires its own capture passes')
 
         prompt = prompt_hook(resources)
-        confirm_enr(self.spec.calibration.enr, prompt)
+        confirm_enr(diode_enrs(self.spec), prompt)
 
         source_id = resources['source'].source_id
         sweeps = {
@@ -507,5 +552,4 @@ class ManualYFactorRunner(Generic[SS, SP, SC, SA, PS, PC]):
             sink.pop(),
             calibration_fields(self.spec, self.sweep),
             corrections_path(self.sweep, resources['format_path']),
-            self.spec.calibration,
         )

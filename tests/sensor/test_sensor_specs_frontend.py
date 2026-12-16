@@ -80,9 +80,9 @@ def test_description_is_set_only_when_it_differs_from_standard_name():
     assert capture['host_resample'].standard_name is None
     assert capture['host_resample'].description is None
 
-    cal = by_name(schema.struct_schema(ss.specs.ManualYFactorSpec).fields)
-    assert cal['enr'].standard_name == 'Excess noise ratio'
-    assert cal['enr'].description.startswith('Excess noise ratio: ')
+    diode = by_name(schema.struct_schema(ss.specs.NoiseDiodeInfo).fields)
+    assert diode['enr'].standard_name == 'Excess noise ratio'
+    assert diode['enr'].description.startswith('Excess noise ratio: ')
 
 
 def test_downstream_optional_per_port_string():
@@ -266,3 +266,11 @@ def test_schema_json_round_trips():
     assert [s['name'] for s in j['sections']] == list(
         sa.specs.helpers.field_names(ss.specs.Sweep)
     )
+
+
+def test_port_info_is_a_tagged_list_beside_a_read_only_site_port_info():
+    secs = sections(ss.specs.Sweep)
+    assert secs['port_info'].kind == 'tagged_list'
+    assert not secs['port_info'].read_only
+    assert secs['site_port_info'].kind == 'opaque'
+    assert secs['site_port_info'].read_only

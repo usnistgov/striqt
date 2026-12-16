@@ -26,9 +26,14 @@ captures:
     sample_rate: 62.5e6
     analysis_bandwidth: 40e6
 
+port_info:
+  - &diode
+    kind: noise_diode
+    enr: 20.9 # dB
+    ambient_temperature: 294.5 # K
+  - *diode
+
 calibration:
-  enr: 20.9
-  ambient_temperature: 294.5
   detector_period: 0.01
   implied_loops:
     - port

@@ -188,6 +188,18 @@ def check_site_captures(ds, written, stored):
     assert ds.antenna_name.values.tolist() == ['Omni', '1x32']
     assert set(ds.radio_name.values) == {'radio02'}
 
+    assert set(written.site_port_info) == {RADIO_ID, 'bench-jetson'}
+    assert stored.port_info == written.site_port_info[RADIO_ID]
+    assert not stored.site_port_info
+    assert ds.port.values.tolist() == [0, 1]
+    assert ds.port_kind.values.tolist() == ['measurement'] * 2
+    assert ds.measurement_name.values.tolist() == [
+        'tone generator',
+        'reference generator',
+    ]
+    assert ds.measurement_model.values.tolist() == ['SG-1', '']
+    assert ds.measurement_model.attrs == {'standard_name': 'Connected device model'}
+
 
 # %% the CLI entry point
 
@@ -207,7 +219,7 @@ def test_cli_run(name, tmp_path, monkeypatch, subtests):
 
     written = ss.read_yaml_spec(path, output_path=str(out_path))
     # the stored spec has the `site_captures` entry for the source as `captures`
-    spec = ss.specs.action.resolve_site_captures(written, RADIO_ID, None)
+    spec = ss.specs.action.resolve_site(written, RADIO_ID, None)
     stored = ss.read_zarr_spec(out_path, extension_root=path.parent)
     assert stored == spec
     ds = sa.load(out_path)

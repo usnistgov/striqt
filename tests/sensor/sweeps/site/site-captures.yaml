@@ -20,6 +20,17 @@ source: !include [../fragments/source/tone.yaml, ../fragments/source/tone_unsync
 
 site_captures: !include "../site_captures/*.yaml"
 
+# the device cabled to each receiver port, by the keys of site_captures
+site_port_info:
+  48b02d17a587:
+    - kind: measurement
+      name: tone generator
+      model: SG-1
+    - kind: measurement
+      name: reference generator
+  bench-jetson:
+    - null
+
 loops:
   - kind: repeat
     count: 1

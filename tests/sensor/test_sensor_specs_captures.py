@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import math
 from typing import Union
 
 import pytest
@@ -149,3 +150,46 @@ def test_capture_type_of_a_bound_sweep():
 
 def test_capture_type_of_an_unbound_sweep():
     assert C.get_capture_type(_UnboundSweep) is ss.specs.SingleToneCapture
+
+
+# %% port_info_coords, port_info_values
+
+ANTENNA = ss.specs.AntennaInfo(name='Omni', polarization='Vertical')
+DEVICE = ss.specs.MeasurementInfo(name='generator', model='SG-1')
+DIODE = ss.specs.NoiseDiodeInfo(enr=14.8, ambient_temperature=294.5)
+
+
+def test_port_info_coords_follow_the_entry_classes_in_order_of_first_use():
+    names = [c.name for c in C.port_info_coords((DEVICE, None, ANTENNA, DEVICE))]
+    assert names == [
+        'port_kind',
+        'measurement_name',
+        'measurement_model',
+        'antenna_name',
+        'antenna_model',
+        'antenna_polarization',
+    ]
+
+
+@pytest.mark.parametrize('port_info', [(), (None, None)], ids=['empty', 'all null'])
+def test_port_info_without_a_description_sets_no_coordinate(port_info):
+    assert C.port_info_coords(port_info) == ()
+    assert C.port_info_values(port_info, (0, 1)) == {}
+
+
+def test_port_info_coord_attrs_are_the_meta_of_the_field():
+    coords = {c.name: c for c in C.port_info_coords((DIODE, DEVICE))}
+    assert coords['noise_diode_enr'].attrs['units'] == 'dB'
+    assert coords['noise_diode_ambient_temperature'].attrs['units'] == 'K'
+    assert coords['measurement_model'].attrs == {
+        'standard_name': 'Connected device model'
+    }
+
+
+def test_port_info_values_are_indexed_by_port_and_filled_elsewhere():
+    values = C.port_info_values((ANTENNA, None, DIODE), (2, 0, 1, 3))
+    assert values['port_kind'] == ['noise_diode', 'antenna', '', '']
+    assert values['antenna_name'] == ['', 'Omni', '', '']
+    assert values['antenna_polarization'] == ['', 'Vertical', '', '']
+    assert values['noise_diode_enr'][0] == 14.8
+    assert all(math.isnan(v) for v in values['noise_diode_enr'][1:])

@@ -182,6 +182,52 @@ def test_build_capture_coords_splits_tuple_fields_per_port():
     assert coords['capture_index'].values.tolist() == [7, 7]
 
 
+PORT_INFO = (
+    ss.specs.AntennaInfo(name='Omni', polarization='Vertical'),
+    ss.specs.MeasurementInfo(name='generator', model='SG-1'),
+)
+
+
+def test_build_capture_coords_looks_up_port_info_at_the_port_of_each_entry():
+    capture = two_port_captures()[0].replace(port=(1, 0))
+    coords = datasets.build_capture_coords(
+        capture, ss.specs.AcquisitionInfo(), PORT_INFO
+    )
+    assert coords['port'].values.tolist() == [1, 0]
+    assert coords['port_kind'].values.tolist() == ['measurement', 'antenna']
+    assert coords['antenna_name'].values.tolist() == ['', 'Omni']
+    assert coords['measurement_model'].values.tolist() == ['SG-1', '']
+    assert coords['antenna_name'].attrs == {'standard_name': 'Antenna name'}
+
+
+def test_build_capture_coords_has_no_port_coordinate_without_port_info():
+    coords = datasets.build_capture_coords(
+        two_port_captures()[0], ss.specs.AcquisitionInfo()
+    )
+    assert not {'port_kind', 'antenna_name'} & set(coords)
+
+
+def test_from_delayed_and_the_sweep_template_carry_the_port_info_coordinates():
+    sweep = preset_sweep(
+        'single_tone',
+        two_port_captures(),
+        analysis=IQ_ONLY,
+        loops=LOOPS,
+        port_info=PORT_INFO,
+    )
+    (ds, *_) = [compute.from_delayed(dd) for dd in delayed_results(sweep)]
+    assert ds.antenna_name.dims == ('capture',)
+    assert ds.antenna_name.values.tolist() == ['Omni', '']
+    assert ds.measurement_name.values.tolist() == ['', 'generator']
+
+    template, *_ = datasets.sweep_template(
+        sweep, '', ss.specs.AcquisitionInfo, attrs={}, power_units='mW'
+    )
+    assert template.sizes['capture'] == 0
+    assert set(ds.coords) == set(template.coords)
+    assert template.measurement_name.dtype.kind == 'U'
+
+
 def test_build_capture_coords_carries_burst_and_burst_index():
     """`burst` is a capture field and `burst_index` an acquisition info field, so both
     are ``capture`` coordinates. The ``standard_name`` attr of `burst` is the `Meta`

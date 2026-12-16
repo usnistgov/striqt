@@ -589,6 +589,35 @@ def _path_of_loc(loc: tuple[Any, ...], data: Any) -> tuple[str, ...]:
     return tuple(path)
 
 
+def _ends_with_tag(loc: tuple[Any, ...], data: Any) -> bool:
+    """return whether the last part of `loc` is the tag of a discriminated union member.
+
+    A part is a tag when 2 conditions hold for the object in `data` at the earlier
+    parts of `loc`. The part is a string equal to a value in the object. Further,
+    the part is not a key or a field of the object.
+    """
+    node = data
+    for part in loc[:-1]:
+        if isinstance(node, Mapping) and part in node:
+            node = node[part]
+        elif isinstance(node, pydantic.BaseModel) and part in type(node).model_fields:
+            node = getattr(node, part)
+        elif (
+            isinstance(node, (list, tuple))
+            and isinstance(part, int)
+            and part < len(node)
+        ):
+            node = node[part]
+    last = loc[-1] if loc else None
+    if not isinstance(last, str):
+        return False
+    if isinstance(node, pydantic.BaseModel):
+        node = {name: getattr(node, name) for name in type(node).model_fields}
+    if not isinstance(node, Mapping) or last in node:
+        return False
+    return any(isinstance(v, str) and v == last for v in node.values())
+
+
 def from_pydantic(ex: pydantic.ValidationError, data: Any) -> SpecValidationError:
     """convert the failures in `ex` to a `SpecValidationError`.
 
@@ -607,6 +636,8 @@ def from_pydantic(ex: pydantic.ValidationError, data: Any) -> SpecValidationErro
         path = _path_of_loc(error['loc'], data)
         original = error.get('ctx', {}).get('error')
         if isinstance(original, SpecValidationError):
+            if _ends_with_tag(error['loc'], data):
+                path = path[:-1]
             converted.extend(e.prepend(*path) for e in original.errors)
             continue
         kind = error['type']

@@ -258,22 +258,31 @@ def make_calibration_capture(**kws):
     return CalCaptureCls(**kws)
 
 
+def noise_diode_ports(count=2, enr_dB=None, ambient=290.0) -> tuple:
+    """return `count` equal `NoiseDiodeInfo` entries"""
+    if enr_dB is None:
+        enr_dB = YFACTOR_ENR_DB
+    diode = ss.specs.NoiseDiodeInfo(enr=enr_dB, ambient_temperature=ambient)
+    return count * (diode,)
+
+
 def make_calibration_sweep_kws(
-    captures=None, loops=(), source=None, calibration=None, **kws
+    captures=None, loops=(), source=None, calibration=None, port_info=None, **kws
 ) -> dict:
     if captures is None:
         captures = (make_calibration_capture(),)
     if source is None:
         source = CalSourceCls()
     if calibration is None:
-        calibration = ss.specs.ManualYFactorSpec(
-            enr=YFACTOR_ENR_DB, ambient_temperature=290.0
-        )
+        calibration = ss.specs.ManualYFactorSpec()
+    if port_info is None:
+        port_info = noise_diode_ports()
     return {
         'source': source,
         'captures': captures,
         'loops': loops,
         'calibration': calibration,
+        'port_info': port_info,
         **kws,
     }
 
@@ -337,10 +346,6 @@ def noise_figure_lookup(nf_dB, port, center_frequency) -> float:
     return value
 
 
-def yfactor_spec(enr_dB=YFACTOR_ENR_DB, ambient=T_REF) -> ss.specs.ManualYFactorSpec:
-    return ss.specs.ManualYFactorSpec(enr=enr_dB, ambient_temperature=ambient)
-
-
 def yfactor_rms_power(
     gain_dB,
     nf_dB,
@@ -380,14 +385,19 @@ def make_yfactor_dataset(
     ambient=T_REF,
     papr_dB=10.0,
     time_count=4,
+    diode_ambient=None,
     **gain_kws,
 ):
-    """return a calibration dataset with one dimension per key of `grid` plus
-    `noise_diode_enabled`.
+    """return a calibration dataset indexed by the keys of `grid` and `noise_diode_enabled`.
 
-    The `channel_power_time_series` variable (dBFS) is constant over `time_count`
-    bins at the receiver model power for `enr_dB`, with the peak detector `papr_dB`
-    above the rms detector.
+    Args:
+        enr_dB: the `noise_diode_enr` coordinate (dB), a number or a `DataArray`
+            over dimensions of `grid`
+        diode_ambient: the `noise_diode_ambient_temperature` coordinate (K); None
+            selects `ambient`
+        papr_dB: the ratio (dB) of the power from the ``peak`` detector to the
+            power from the ``rms`` detector
+        time_count: the number of `time_elapsed` values
     """
     import xarray as xr
 
@@ -404,12 +414,15 @@ def make_yfactor_dataset(
     nf = _noise_figure_grid(grid, nf_dB).broadcast_like(template)
     bandwidth = bandwidth.broadcast_like(template)
     diode_on = fields.noise_diode_enabled.broadcast_like(template)
+    model_enr_dB = enr_dB
+    if isinstance(enr_dB, xr.DataArray):
+        model_enr_dB = enr_dB.broadcast_like(template).transpose(*template.dims)
     rms_power = yfactor_rms_power(
         gain,
         nf,
         bandwidth,
         diode_on=diode_on,
-        enr_dB=enr_dB,
+        enr_dB=model_enr_dB,
         ambient=ambient,
         **gain_kws,
     )
@@ -422,9 +435,14 @@ def make_yfactor_dataset(
     pvt.attrs = {'units': 'dBFS'}
     capture_index = template.copy(data=np.arange(template.size).reshape(template.shape))
 
-    return xr.Dataset({
+    if diode_ambient is None:
+        diode_ambient = ambient
+    ds = xr.Dataset({
         'channel_power_time_series': pvt.assign_coords(capture_index=capture_index),
     })
+    return ds.assign_coords(
+        noise_diode_enr=enr_dB, noise_diode_ambient_temperature=diode_ambient
+    )
 
 
 def expected_yfactor(grid=YFACTOR_GRID, nf_dB=YFACTOR_NF_DB, *, T0=T_REF, **gain_kws):
@@ -475,9 +493,8 @@ def save_yfactor_calibration(
     from striqt.sensor.lib import io
     from striqt.sensor.lib.actions import yfactor
 
-    spec = yfactor_spec(kws.get('enr_dB', YFACTOR_ENR_DB), kws.get('ambient', T_REF))
     corrections = yfactor.compute_y_factor_corrections(
-        make_yfactor_dataset(grid, nf_dB, **kws), spec
+        make_yfactor_dataset(grid, nf_dB, **kws)
     )
     io.save_calibration(path, corrections)
     return str(path)

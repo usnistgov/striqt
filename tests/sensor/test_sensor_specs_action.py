@@ -22,6 +22,7 @@ from sweep_strategies import (
     air_sweep,
     as_sweep,
     make_capture,
+    make_capture_kws,
     make_cellular_capture,
     make_cellular_sweep,
     make_sweep,
@@ -383,7 +384,7 @@ def test_file_sources_skip_the_resampler_design_but_not_the_filter():
 def test_in_tree_sweeps_still_load(path):
     spec = ss.read_yaml_spec(path)
     for key in getattr(spec, 'site_captures', None) or (None,):
-        sweep = as_sweep(ss.specs.action.resolve_site_captures(spec, key, None))
+        sweep = as_sweep(ss.specs.action.resolve_site(spec, key, None))
         assert len(ss.specs.sequencing.loop_captures(sweep)) > 0
 
 
@@ -393,7 +394,7 @@ def test_downstream_sweep_still_loads():
     assert len(ss.specs.sequencing.loop_captures(as_sweep(sweep))) > 0
 
 
-# %% resolve_site_captures
+# %% resolve_site
 
 SOURCE_ID = '48b02d17a587'
 SOURCE_NAME = 'radio-03'
@@ -432,7 +433,7 @@ def test_the_entry_is_selected_by_the_id_and_then_by_the_name(
     entries = {SOURCE_ID: BY_ID, SOURCE_NAME: BY_NAME}
     sweep = make_sweep(site_captures={key: entries[key] for key in keys})
 
-    resolved = ss.specs.action.resolve_site_captures(sweep, source_id, source_name)
+    resolved = ss.specs.action.resolve_site(sweep, source_id, source_name)
 
     assert resolved.captures == expected
     assert resolved.site_captures == {}
@@ -448,7 +449,7 @@ def test_a_source_without_an_entry_is_rejected_at_site_captures(source_id, sourc
     sweep = make_sweep(site_captures={SOURCE_ID: BY_ID, SOURCE_NAME: BY_NAME})
 
     with pytest.raises(SpecValidationError) as info:
-        ss.specs.action.resolve_site_captures(sweep, source_id, source_name)
+        ss.specs.action.resolve_site(sweep, source_id, source_name)
 
     assert info.value.path == ('.site_captures',)
     assert sa.specs.helpers.pointers_of(info.value) == ('/site_captures', [])
@@ -456,10 +457,10 @@ def test_a_source_without_an_entry_is_rejected_at_site_captures(source_id, sourc
 
 def test_a_spec_without_site_captures_is_returned_unchanged():
     sweep = make_sweep(captures=BY_ID)
-    assert ss.specs.action.resolve_site_captures(sweep, SOURCE_ID, None) is sweep
+    assert ss.specs.action.resolve_site(sweep, SOURCE_ID, None) is sweep
 
     no_plan = ss.specs.ActionSpec(source=SOURCE)
-    assert ss.specs.action.resolve_site_captures(no_plan, SOURCE_ID, None) is no_plan
+    assert ss.specs.action.resolve_site(no_plan, SOURCE_ID, None) is no_plan
 
 
 def test_the_loops_of_the_spec_expand_over_the_selected_entry():
@@ -468,7 +469,7 @@ def test_the_loops_of_the_spec_expand_over_the_selected_entry():
         loops=(ss.specs.List(field='frequency_offset', values=(-1e5, 1e5)),),
     )
 
-    resolved = ss.specs.action.resolve_site_captures(sweep, None, SOURCE_NAME)
+    resolved = ss.specs.action.resolve_site(sweep, None, SOURCE_NAME)
 
     expanded = ss.specs.sequencing.loop_captures(resolved)
     assert [(c.port, c.frequency_offset) for c in expanded] == [(1, -1e5), (1, 1e5)]
@@ -507,7 +508,7 @@ def test_a_failure_under_captures_is_relocated_to_the_deployment_key(
     error, path, locations
 ):
     wrapped = SpecValidationError('first', (), (), (error,))
-    relocated = ss.specs.action._at_site_captures(wrapped, 'radio-03')
+    relocated = ss.specs.action._at_site_entry(wrapped, 'site_captures', 'radio-03')
 
     assert (relocated.message, relocated.path) == ('first', ())
     (other,) = relocated.others
@@ -526,3 +527,108 @@ def test_null_sink_clears_the_path_and_keeps_the_rest_of_the_spec():
     assert nulled.sink.path is None
     assert nulled.sink.store == 'zip'
     assert nulled.replace(sink=spec.sink) == spec
+
+
+# %% _validate_port_info
+
+ANTENNAS = (ss.specs.AntennaInfo(name='Omni'), ss.specs.AntennaInfo(name='Panel'))
+
+
+@pytest.mark.parametrize(
+    ('ports', 'count', 'accepted'),
+    [
+        ((0,), 0, True),
+        ((0,), 1, True),
+        ((0, 1), 2, True),
+        ((1,), 1, False),
+        (((0, 1),), 1, False),
+        (((1, 0),), 2, True),
+    ],
+)
+def test_port_info_has_an_entry_at_each_port_index_of_the_captures(
+    ports, count, accepted
+):
+    kws = {
+        'captures': tuple(make_capture(port=p) for p in ports),
+        'port_info': (ANTENNAS * 2)[:count],
+    }
+    if accepted:
+        make_sweep(**kws)
+        return
+    largest = max(max(ss.specs.captures.ensure_tuple(p)) for p in ports)
+    match = re.escape(f'$.port_info: Expected at least {largest + 1} entries')
+    with pytest.raises(SpecValidationError, match=match) as info:
+        make_sweep(**kws)
+    assert info.value.locations == ('.captures[0]',)
+
+
+def test_port_info_is_checked_at_the_ports_of_a_loop():
+    loops = (ss.specs.List(field='port', values=(0, 2)),)
+    with pytest.raises(SpecValidationError, match='at least 3 entries'):
+        make_sweep(captures=(make_capture(),), loops=loops, port_info=ANTENNAS)
+
+
+class _AntennaCapture(type(make_capture())):
+    antenna_name: str = ''
+
+
+def test_a_port_coordinate_named_like_a_capture_field_is_rejected():
+    captures = (_AntennaCapture(**make_capture_kws()),)
+    match = re.escape('$.port_info: Object sets the port coordinate `antenna_name`')
+    with pytest.raises(SpecValidationError, match=match):
+        ss.specs.Sweep(source=SOURCE, captures=captures, port_info=ANTENNAS)
+    diode = ss.specs.NoiseDiodeInfo(enr=15.0, ambient_temperature=290.0)
+    ss.specs.Sweep(source=SOURCE, captures=captures, port_info=(diode,))
+
+
+# %% resolve_site with site_port_info
+
+ELSEWHERE_INFO = (ss.specs.MeasurementInfo(name='generator'),)
+
+
+@pytest.mark.parametrize(
+    ('source_id', 'source_name', 'expected'),
+    [
+        (SOURCE_ID, SOURCE_NAME, ANTENNAS),
+        ('ffff', SOURCE_NAME, ELSEWHERE_INFO),
+        (None, SOURCE_NAME, ELSEWHERE_INFO),
+    ],
+    ids=['id first', 'name', 'name only'],
+)
+def test_the_site_port_info_entry_of_the_source_becomes_port_info(
+    source_id, source_name, expected
+):
+    sweep = make_sweep(
+        captures=BY_ID,
+        site_port_info={SOURCE_NAME: ELSEWHERE_INFO, SOURCE_ID: ANTENNAS},
+    )
+    resolved = ss.specs.action.resolve_site(sweep, source_id, source_name)
+    assert resolved.port_info == expected
+    assert resolved.site_port_info == {}
+    assert resolved.captures == BY_ID
+    assert not ss.specs.action.has_site_entries(resolved)
+
+
+def test_site_captures_and_site_port_info_are_selected_by_separate_keys():
+    sweep = make_sweep(
+        site_captures={SOURCE_ID: BY_ID},
+        site_port_info={SOURCE_NAME: ANTENNAS},
+    )
+    resolved = ss.specs.action.resolve_site(sweep, SOURCE_ID, SOURCE_NAME)
+    assert (resolved.captures, resolved.port_info) == (BY_ID, ANTENNAS)
+
+
+def test_a_source_without_a_site_port_info_entry_is_rejected():
+    sweep = make_sweep(
+        site_captures={SOURCE_ID: BY_ID}, site_port_info={SOURCE_NAME: ANTENNAS}
+    )
+    with pytest.raises(SpecValidationError) as info:
+        ss.specs.action.resolve_site(sweep, SOURCE_ID, 'radio-04')
+    assert info.value.path == ('.site_port_info',)
+
+
+def test_a_spec_with_site_port_info_is_not_expanded_or_derived():
+    sweep = make_sweep(captures=BY_ID, site_port_info={SOURCE_ID: ANTENNAS})
+    with pytest.raises(SpecValidationError) as info:
+        ss.specs.sequencing.loop_captures(sweep)
+    assert info.value.path == ('.site_port_info',)

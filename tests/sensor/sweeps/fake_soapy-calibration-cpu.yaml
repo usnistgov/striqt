@@ -15,9 +15,15 @@ source:
   adc_overload_limit: -1
 
 calibration:
-  enr: 20.87
-  ambient_temperature: 290.0
   detector_period: 1e-3
+
+# the noise diode moved to each port in turn
+port_info:
+  - &diode
+    kind: noise_diode
+    enr: 20.87 # dB
+    ambient_temperature: 290.0 # K
+  - *diode
 
 captures:
   - port: 0

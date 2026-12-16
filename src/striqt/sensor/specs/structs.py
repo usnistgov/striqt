@@ -712,6 +712,54 @@ LoopSpec = Annotated[
 ]
 
 
+# %% Port specs
+
+
+class PortInfoBase(SpecBase):
+    """the base of the entries in the ``port_info`` block of a `CapturePlan`.
+
+    An entry describes the device connected to one receiver port. The fields of a
+    subclass are stored as capture coordinates.
+    """
+
+    __tag_field__: ClassVar[Optional[str]] = 'kind'
+
+    kind: str
+
+
+class AntennaInfo(PortInfoBase):
+    """the description of a receiver port connected to an antenna"""
+
+    kind: Literal['antenna'] = 'antenna'
+    name: Annotated[str, Meta('Antenna name')] = ''
+    model: Annotated[str, Meta('Antenna model')] = ''
+    polarization: Annotated[str, Meta('Antenna polarization')] = ''
+
+
+class MeasurementInfo(PortInfoBase):
+    """the description of a receiver port cabled to a device under test or a test instrument"""
+
+    kind: Literal['measurement'] = 'measurement'
+    name: Annotated[str, Meta('Connected device name')] = ''
+    model: Annotated[str, Meta('Connected device model')] = ''
+
+
+class NoiseDiodeInfo(PortInfoBase):
+    """the description of a receiver port connected to a noise diode during a Y-factor calibration"""
+
+    kind: Literal['noise_diode'] = 'noise_diode'
+    enr: types.ENR
+    ambient_temperature: types.AmbientTemperature
+    name: Annotated[str, Meta('Noise diode name')] = ''
+    model: Annotated[str, Meta('Noise diode model')] = ''
+
+
+PortInfo = Annotated[
+    Union[AntennaInfo, MeasurementInfo, NoiseDiodeInfo], Field(discriminator='kind')
+]
+PortInfoList = tuple[Optional[PortInfo], ...]
+
+
 # %% Peripheral specs
 class Peripherals(SpecBase):
     """the base of the ``peripherals`` block of an action spec, with no fields of its own"""
@@ -729,8 +777,6 @@ class ManualYFactorSpec(Peripherals):
     bound spec with more than one duration is rejected.
     """
 
-    enr: types.ENR
-    ambient_temperature: types.AmbientTemperature
     implied_loops: types.ImpliedLoops = ()
     detector_period: Optional[types.DetectorPeriod] = None
 
@@ -883,6 +929,19 @@ SITE_CAPTURES_META = Meta(
 )
 
 
+PORT_INFO_META = Meta(
+    'Port descriptions',
+    description=(
+        'The device connected to each receiver port, in the order of the port index; '
+        '`null` for a port without a description'
+    ),
+)
+SITE_PORT_INFO_META = Meta(
+    'Port descriptions by source id or source name; the list for the open source '
+    'replaces `port_info`'
+)
+
+
 class CapturePlan(ActionSpec[SS, SP, SA], Generic[SS, SP, SC, SA]):
     """the spec of an action that runs a sequence of captures expanded from loops.
 
@@ -891,7 +950,8 @@ class CapturePlan(ActionSpec[SS, SP, SA], Generic[SS, SP, SC, SA]):
     2 loops over the same field, and a loop over a field that the `captures` entries
     set to different values.
 
-    Construction rejects a spec that sets both `captures` and `site_captures`.
+    Construction rejects a spec that sets both `captures` and `site_captures`, and
+    a spec that sets both `port_info` and `site_port_info`.
     """
 
     captures: tuple[SC, ...] = ()
@@ -899,14 +959,18 @@ class CapturePlan(ActionSpec[SS, SP, SA], Generic[SS, SP, SC, SA]):
         Field(default_factory=frozendict)
     )
     loops: tuple[LoopSpec, ...] = ()
+    port_info: Annotated[PortInfoList, PORT_INFO_META] = ()
+    site_port_info: Annotated[frozendict[str, PortInfoList], SITE_PORT_INFO_META] = (
+        Field(default_factory=frozendict)
+    )
 
     @model_validator(mode='after')
     def _validate_capture_plan(self) -> Self:
         from . import action
 
         action._validate_loops(self.loops)
-        if self.site_captures:
-            action._validate_site_captures(self)
+        if action.has_site_entries(self):
+            action._validate_site_entries(self)
         else:
             action._validate_loop_capture_collisions(self.loops, self.captures)
         return self
@@ -932,7 +996,7 @@ class Sweep(CapturePlan[SS, SP, SC, SA]):
     def _validate_sweep(self) -> Self:
         from . import action
 
-        if self.site_captures:
+        if action.has_site_entries(self):
             return self
         group = action.analysis_group_type(self)
         if not isinstance(self.analysis, group):
@@ -951,17 +1015,18 @@ class ManualYFactorCalibration(CapturePlan[SS, SP, SC, SA]):
 
     More than one capture is accepted only when `calibration.implied_loops` is not
     empty. A spec is rejected when `source.calibration` is not None or a capture has
-    `burst` other than 1. A bound spec is rejected when the runner cannot derive the
-    calibration sweep.
+    `burst` other than 1. A bound spec is rejected when `port_info` lacks a
+    `NoiseDiodeInfo` entry for a calibrated port, or when the calibration sweep
+    cannot be derived from the spec.
     """
 
-    calibration: ManualYFactorSpec
+    calibration: ManualYFactorSpec = ManualYFactorSpec()
 
     @model_validator(mode='after')
     def _validate_manual_y_factor_calibration(self) -> Self:
         from . import action
 
-        if self.site_captures:
+        if action.has_site_entries(self):
             return self
         if len(self.captures) > 1 and not self.calibration.implied_loops:
             raise SpecValidationError(
@@ -1014,7 +1079,7 @@ class Cellular5GNRSweep(CapturePlan[SS, SP, SC, SA]):
     def _validate_cellular5_g_n_r_sweep(self) -> Self:
         from . import action
 
-        if self.site_captures:
+        if action.has_site_entries(self):
             return self
         if self.subcarrier_spacing not in SUPPORTED_SUBCARRIER_SPACINGS:
             raise SpecValidationError(
