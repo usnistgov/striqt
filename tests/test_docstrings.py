@@ -27,6 +27,7 @@ def scan() -> dict[str, str]:
                 f'{finding.rule} ({finding.text})'
                 for finding in prose_lint.lint(item, public=public)
                 if finding.severity == prose_lint.ERROR
+                and finding.rule not in prose_lint.CHANGED_PROSE_ONLY
             }
             if rules:
                 hits[f'{rel}:{item.start} {item.qualname}'] = '; '.join(sorted(rules))

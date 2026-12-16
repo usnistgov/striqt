@@ -31,7 +31,8 @@ spec.loader.exec_module(bench)
 
 # `STUB` reads the prompt of the gate on stdin and answers every sentence as
 # `STUB_MODE` selects. For the mode `once`, `STUB` returns `fail` verdicts in the first
-# run for the text of an item, and `pass` verdicts in each later run.
+# run for the text of an item, and `pass` verdicts in each later run. For the mode
+# `marked`, `STUB` returns a `fail` verdict for each sentence that contains "rejected".
 STUB = """
 import hashlib, json, os, sys
 prompt = sys.stdin.read()
@@ -50,14 +51,16 @@ if mode == 'crash-or-stall':
         time.sleep(60)
     sys.exit(3)
 verdicts = []
+lines = prompt.split('sentences:', 1)[1].split('flags:', 1)[0].strip().splitlines()
 for entry in listing:
     for k in range(entry['sentences']):
         if mode == 'missing' and k == 0:
             continue
+        failed = mode == 'fail' or (mode == 'marked' and 'rejected' in lines[k])
         verdicts.append({
             'item': entry['item'], 'sentence': k,
-            'verdict': 'fail' if mode == 'fail' else 'pass',
-            'rule': 'noun' if mode == 'fail' else 'none',
+            'verdict': 'fail' if failed else 'pass',
+            'rule': 'noun' if failed else 'none',
             'evidence': '' if mode == 'empty' else 'the gain is `x.gain`, m.py:3',
         })
 open(os.environ['STUB_LOG'], 'a').write(f'run {len(listing)}\\n')
@@ -289,6 +292,59 @@ def test_one_rejection_denies_the_commit_without_the_confirm_run(repo, monkeypat
     stage(repo, 'return 1.')
     assert 'noun' in hook(repo)
     assert reviews(repo) == 1
+
+
+def test_an_accepted_sentence_is_not_judged_in_a_later_review(repo, monkeypatch):
+    monkeypatch.setenv('STUB_MODE', 'marked')
+    stage(repo, 'return 1.\n\n    The value is rejected.\n')
+    assert '[1] "The value is rejected."' in hook(repo)
+    assert reviews(repo) == 2
+
+    monkeypatch.setenv('STUB_MODE', 'fail')
+    stage(repo, 'return 1.\n\n    The value is an int.\n')
+    reason = hook(repo)
+    assert '[1] "The value is an int."' in reason
+    assert '[0]' not in reason
+    records = (repo / 'claude-outputs' / 'prose-gate').glob('*.md')
+    assert any('- **pass** [cached] return 1.' in r.read_text() for r in records)
+
+
+def test_an_item_of_accepted_sentences_has_no_reviewer_run(repo, monkeypatch):
+    stage(repo, 'return 1.\n\n    The value is an int.\n')
+    assert hook(repo) is None
+    monkeypatch.setenv('STUB_MODE', 'fail')
+    stage(repo, 'return 1.')
+    assert hook(repo) is None
+    assert reviews(repo) == 1
+
+
+def test_a_sentence_after_a_changed_sentence_is_judged_again(repo, monkeypatch):
+    stage(repo, 'return 1.\n\n    The value is an int.\n')
+    assert hook(repo) is None
+    monkeypatch.setenv('STUB_MODE', 'marked')
+    stage(repo, 'return 2.\n\n    The value is an int.\n')
+    assert hook(repo) is None
+    assert reviews(repo) == 2
+    prompt_marks = prose_gate.prompt_for(
+        [0],
+        [prose_gate_item('m.py', 2, 'return 1.\n\nThe value is an int.')],
+        {0: ['return 1.', 'The value is an int.']},
+        {0: []},
+        '',
+        pinned={0: {0}},
+    )
+    assert '  0. [accepted] return 1.' in prompt_marks
+    assert '  1. The value is an int.' in prompt_marks
+    assert '"accepted": [0]' in prompt_marks
+
+
+def test_the_sentence_cache_is_not_read_when_switched_off(repo, monkeypatch):
+    stage(repo, 'return 1.\n\n    The value is an int.\n')
+    assert hook(repo) is None
+    monkeypatch.setenv('STRIQT_PROSE_GATE_SENTENCE_CACHE', 'off')
+    monkeypatch.setenv('STUB_MODE', 'fail')
+    stage(repo, 'return 1.\n\n    The value is a float.\n')
+    assert '[0] "return 1."' in hook(repo)
 
 
 def test_confirmed_keeps_a_rejection_that_the_second_run_repeats():
@@ -644,12 +700,12 @@ def test_review_stops_the_other_reviewer_runs_when_one_run_fails(
 def test_cache_key_differs_by_model_and_by_effort():
     item = prose_gate_item('m.py', 2, 'return 1.')
     keys = {
-        prose_gate.cache_key(item, b'rules', model, effort)
+        prose_gate.cache_key(item, 'rules', model, effort)
         for model in ('opus', 'sonnet')
         for effort in (None, 'low', 'high')
     }
     assert len(keys) == 6
-    assert prose_gate.cache_key(item, b'rules', 'opus', None) in keys
+    assert prose_gate.cache_key(item, 'rules', 'opus', None) in keys
 
 
 def prose_gate_item(path: str, line: int, text: str = ''):
