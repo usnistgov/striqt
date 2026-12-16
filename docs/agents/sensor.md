@@ -677,8 +677,11 @@ A reader tests `'port' in ds.dims`, because a store of a multi-port sweep with o
   other than a faceted dimension. `label_by_coord` reads the label fields of one
   selected capture from the coordinates along `port` and the scalar coordinates.
 
-A `data.query` plot option that names `port` does not apply to a dataset with a `port`
-dimension, since the query runs along `capture`.
+`figures/util.py:query_captures` runs the `data.query` plot option of `plot-capture`
+along `port` when every variable named in the query has only the `port` dimension, and
+along `capture` when no named variable has the `port` dimension. The function raises
+`ValueError` for a query that names variables along both dimensions
+(`snr == 60 and port == 1`), or a variable with the dims `(capture, port)`.
 
 ### Timestamps and the trigger strobe
 

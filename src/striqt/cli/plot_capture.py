@@ -148,7 +148,7 @@ def load_data(zarr_path: str, opts: sf.specs.PlotOptions, index=True) -> xr.Data
     )
 
     if opts.data.query is not None:
-        dataset = dataset.query({'capture': opts.data.query})
+        dataset = sf.util.query_captures(dataset, opts.data.query)
 
     if index:
         idx_coords = sf.util.guess_index_coords(dataset, opts) + [opts.plotter.col]
