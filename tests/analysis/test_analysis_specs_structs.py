@@ -97,6 +97,26 @@ class TestCapture:
         assert excinfo.value.path == path
 
 
+# %% CellularContext
+
+
+def test_cellular_context_field_order() -> None:
+    # the field order sets the key order of `to_dict` and the hash of a context
+    expected = (
+        'center_frequency',
+        'trigger_strobe',
+        'ssb_frequency_offset',
+        'ssb_case',
+        'guard_bandwidth_lower',
+        'guard_bandwidth_upper',
+        'frame_slots',
+        'special_symbols',
+    )
+    assert S.helpers.field_names(S.CellularContext) == expected
+    assert tuple(S.CellularContext().to_dict()) == expected
+    assert S.helpers.field_names(S.CellChannelFields) == expected[2:]
+
+
 # %% Cellular 5G NR SSB correlators
 
 

@@ -48,8 +48,8 @@ def _declared_capture_type(
 ) -> type[structs.SensorCapture]:
     if plan_cls.sensor is not None:
         return plan_cls.schema.capture
-    fields = {f.name: f for f in sa.specs.helpers.spec_fields(plan_cls)}
-    return get_args(fields['captures'].type)[0]
+    hints = sa.specs.helpers.get_capture_field_types(plan_cls)
+    return get_args(hints['captures'])[0]
 
 
 @dataclasses.dataclass(frozen=True)

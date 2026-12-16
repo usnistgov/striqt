@@ -378,12 +378,8 @@ def get_dtype_scale(transport_dtype: specs.types.TransportDType) -> float:
 
 # the IQ acquired for a `CellCapture` does not depend on the 6 channel fields
 _CELL_CHANNEL_DEFAULTS: dict[str, typing.Any] = {
-    'ssb_frequency_offset': 0,
-    'ssb_case': 'auto',
-    'guard_bandwidth_lower': 0,
-    'guard_bandwidth_upper': 0,
-    'frame_slots': None,
-    'special_symbols': None,
+    field.name: field.default
+    for field in sa.specs.helpers.spec_fields(specs.CellChannelFields)
 }
 
 

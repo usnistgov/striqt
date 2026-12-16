@@ -185,10 +185,7 @@ class VirtualSource(SourceBackend[SS, SC]):
     ) -> tuple[int, int]:
         assert self._capture is not None
 
-        if not isinstance(self._capture.port, tuple):
-            ports = (self._capture.port,)
-        else:
-            ports = self._capture.port
+        ports = specs.captures.ensure_tuple(self._capture.port)
 
         start_index = self._samples_elapsed - self._overlaps[0]
 

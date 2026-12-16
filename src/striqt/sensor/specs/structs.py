@@ -29,6 +29,7 @@ from striqt.analysis.specs import (
     BuiltinAnalyses,
     BuiltinTriggers,
     Capture,
+    CellChannelFields,
     Cellular5GNRAnalysis,
     CellularContext,
     RadioContext,
@@ -128,17 +129,6 @@ class FileCapture(SensorCapture):
         if self.backend_sample_rate is not None:
             raise TypeError('backend_sample_rate is fixed by the file source')
         return self
-
-
-class CellChannelFields(SpecBase):
-    """the fields of a capture that describe one 5G NR channel."""
-
-    ssb_frequency_offset: types.CellSSBFrequencyOffset = 0
-    ssb_case: types.CellSSBCase = 'auto'
-    guard_bandwidth_lower: types.CellGuardBandwidthLower = 0
-    guard_bandwidth_upper: types.CellGuardBandwidthUpper = 0
-    frame_slots: types.CellularFrame = None
-    special_symbols: types.CellularSpecialSymbols = None
 
 
 class CellCapture(CellChannelFields, SoapyCapture):
@@ -343,15 +333,12 @@ def cellular_context(
         trigger_strobe: the period (in s) of the trigger strobe of the source; None
             when the source has no strobe
     """
+    channel = {
+        name: getattr(capture, name)
+        for name in sa.specs.helpers.field_names(CellChannelFields)
+    }
     return CellularContext(
-        center_frequency=center_frequency,
-        trigger_strobe=trigger_strobe,
-        ssb_frequency_offset=capture.ssb_frequency_offset,
-        ssb_case=capture.ssb_case,
-        guard_bandwidth_lower=capture.guard_bandwidth_lower,
-        guard_bandwidth_upper=capture.guard_bandwidth_upper,
-        frame_slots=capture.frame_slots,
-        special_symbols=capture.special_symbols,
+        center_frequency=center_frequency, trigger_strobe=trigger_strobe, **channel
     )
 
 
@@ -849,8 +836,8 @@ def _require_group_fields(
         TypeError: if `group` lacks one of `names`, or declares the field with a spec
             type other than that of the `BuiltinAnalyses` field
     """
-    fields = {f.name: f.type for f in sa.specs.helpers.spec_fields(group)}
-    builtin = {f.name: f.type for f in sa.specs.helpers.spec_fields(BuiltinAnalyses)}
+    fields = sa.specs.helpers.get_capture_field_types(group)
+    builtin = sa.specs.helpers.get_capture_field_types(BuiltinAnalyses)
     for name in names:
         if name not in fields:
             raise TypeError(

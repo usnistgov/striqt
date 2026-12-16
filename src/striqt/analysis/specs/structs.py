@@ -14,8 +14,6 @@ import striqt.waveform as sw
 
 from . import helpers, types
 
-_NoneType = type(None)
-
 
 class SpecBase(pydantic.BaseModel):
     """the base of every spec class.
@@ -156,8 +154,8 @@ class RadioContext(SpecBase):
     trigger_strobe: Union[types.TriggerStrobe, None] = None
 
 
-class CellularContext(RadioContext):
-    """the radio settings and the cellular channel parameters of an acquisition."""
+class CellChannelFields(SpecBase):
+    """the fields that describe one 5G NR channel."""
 
     ssb_frequency_offset: types.CellSSBFrequencyOffset = 0
     ssb_case: types.CellSSBCase = 'auto'
@@ -165,6 +163,10 @@ class CellularContext(RadioContext):
     guard_bandwidth_upper: types.CellGuardBandwidthUpper = 0
     frame_slots: types.CellularFrame = None
     special_symbols: types.CellularSpecialSymbols = None
+
+
+class CellularContext(CellChannelFields, RadioContext):
+    """the radio settings and the cellular channel parameters of an acquisition."""
 
 
 class AnalysisFilter(SpecBase):
