@@ -72,7 +72,6 @@ consequence. No Tier A item is open. A not-planned item has no priority.
 | --- | --- | --- | --- | --- |
 | 82 | `ZarrIQSource.get_resampler` lets the design pick a rate the file cannot supply | High | C | design |
 | 23 | A second extensions directory with the same module name is never imported | High | C | design |
-| 92 | `design_oafilter` gives a rect window a hop of 0 samples | High | C | design decision |
 | 93 | `design_cola_resampler` rounds the LO offset for the window argument but returns `'hann'` | High | C | small |
 
 ## Tier C: Python API only, dead code, or GPU-latent
@@ -111,25 +110,6 @@ consequence. No Tier A item is open. A not-planned item has no priority.
 - **Impact.** The CLIs read one spec per process. Notebook and test sessions
   that load two sites are affected.
 - **Fix.** Needs a registry replace-or-namespace policy first. Design decision.
-
-### 92. `design_oafilter` gives a rect window a hop of 0 samples
-
-`tests/waveform/test_waveform_fourier_filters.py::TestFilterDesign::test_rect_window_filters_without_overlap`
-
-- **Mechanism.** `fourier/filters.py` `design_oafilter` returns `overlap_scale=1`
-  and `noverlap=nfft_out` for `window='rect'` and `window=None`, so the input hop
-  `nfft - round(nfft * overlap_scale)` is 0 and the hop check of the axis length
-  raises `ZeroDivisionError`.
-- **Why the test is right.** A rect window sums to a constant at every hop that
-  divides the block, including the whole block (overlap 0), so the overlap-add
-  filter is defined for it; the other windows in the same table (`hann` 1/2,
-  `blackman` 2/3, `blackmanharris` 4/5) run.
-- **Impact.** Python API only as far as the audit established: the in-tree sweeps
-  and the resampler defaults select `hann` or `blackman`, and no spec field was
-  found that reaches `oafilter` with a rect window.
-- **Fix.** Return `overlap_scale=0` for the rect window, so the hop is the whole
-  block. Which overlap the filter should use for a rect window is a design
-  decision (0 is the COLA minimum; a larger overlap trades time for leakage).
 
 ### 93. `design_cola_resampler` rounds the LO offset for the window argument but returns `'hann'`
 

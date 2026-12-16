@@ -7,6 +7,7 @@ from __future__ import annotations
 
 import numpy as np
 import pytest
+from conftest import gaussian_iq
 from hypothesis import given, settings, strategies as st
 from numeric_checks import (
     FIR_LEAKAGE,
@@ -26,7 +27,7 @@ from waveform_strategies import (
     tiled_tone,
 )
 
-from striqt.waveform.lib.fourier.fft import fftfreq
+from striqt.waveform.lib.fourier.fft import fft_tolerance_rms, fftfreq
 from striqt.waveform.lib.fourier.filters import (
     _fir_lowpass_fft,
     design_fir_lpf,
@@ -52,15 +53,22 @@ class TestFilterDesign:
         assert scale == pytest.approx(noverlap / nfft_out)
         assert_cola_at_hop(window, nfft_out, noverlap / nfft_out)
 
-    @pytest.mark.xfail(
-        strict=True,
-        raises=ZeroDivisionError,
-        reason='design_oafilter returns overlap_scale=1 and noverlap=nfft_out for a '
-        'rect window, so oafilter passes stft a hop of 0 samples',
-    )
+    @pytest.mark.parametrize('window', ['rect', None])
+    def test_design_oafilter_rect_window_has_no_overlap(self, window):
+        nfft = 120
+        design = design_oafilter(
+            40 * nfft, window=window, nfft_out=nfft, nfft=nfft, extend=False
+        )
+        assert design == (nfft, 0, 0, 0)
+        assert assert_cola_at_hop(window, nfft, 0) == nfft
+
+        # 1000 samples pad by 80 to 9 hops of 120
+        pad = design_oafilter(
+            1000, window=window, nfft_out=nfft, nfft=nfft, extend=True
+        )[3]
+        assert pad == 80
+
     def test_rect_window_filters_without_overlap(self):
-        """a rect window satisfies COLA at a hop of the whole block, so the filter
-        runs and passes a bin-centered in-band tone at unit level"""
         fs = 1e6
         nfft = 256
         t = np.arange(40 * nfft) / fs
@@ -69,7 +77,11 @@ class TestFilterDesign:
         y = oafilter(x, fs=fs, nfft=nfft, window='rect', passband=(-fs / 8, fs / 8))
 
         assert y.shape == x.shape
-        assert_close(np.abs(y[nfft:-nfft]), 1.0, rtol=level_tolerance_dB(np.float32))
+        # the tone completes 4 whole cycles in each block, so the power of the tone
+        # is in DFT bin 4 only. The output then differs from `x` by the roundoff of
+        # the 2 transforms.
+        sigma = fft_tolerance_rms(np.complex64, [nfft, nfft], n_elementwise=2)
+        assert_close(y, x, sigma=sigma)
 
     @pytest.mark.parametrize(
         'size, kws, exc',
@@ -79,6 +91,7 @@ class TestFilterDesign:
             (1000, {'window': 'hann'}, ValueError),
             (1230, {'window': 'blackman', 'nfft_out': 123}, ValueError),
             (1200, {'window': 'rect', 'nfft': 125}, ValueError),
+            (1000, {'window': 'rect'}, ValueError),
         ],
         ids=[
             'unsupported_window',
@@ -86,6 +99,7 @@ class TestFilterDesign:
             'size_off_hop',
             'odd_nfft_out',
             'odd_nfft',
+            'rect_size_off_hop',
         ],
     )
     def test_design_oafilter_errors(self, size, kws, exc):
@@ -239,6 +253,36 @@ class TestOafilter:
             yi = interior(row, self.NFFT)
             assert_tone_level(yi)
             assert abs(tone_frequency(yi, self.FS) - f0) <= self.FS / yi.size
+
+    def test_rect_rejects_out_of_band_bin_centered_tone(self):
+        y = self._oafilter(self._tone(100 * self.FS / self.NFFT), window='rect')
+        # the tone completes 100 whole cycles in each block, so the power of the
+        # tone is in DFT bin 100 only. The output is then the roundoff of the 2
+        # transforms.
+        sigma = fft_tolerance_rms(y.dtype, [self.NFFT, self.NFFT], n_elementwise=2)
+        assert_close(y, np.zeros_like(y), sigma=sigma, scale=1.0)
+
+    def test_rect_downsample_shifts_the_passband_center_to_0_hz(self):
+        nfft_out = self.NFFT // 4
+        x = self._tone(40 * self.FS / self.NFFT)
+        y = self._oafilter(
+            x, window='rect', nfft_out=nfft_out, passband=(self.FS / 8, self.FS / 4)
+        )
+
+        # the passband center is DFT bin 48, so the tone at DFT bin 40 moves to DFT
+        # bin -8 in each output block. The tone completes whole cycles in each
+        # block, so the phase at each block start stays 0.
+        fs_out = self.FS * nfft_out / self.NFFT
+        expected = tiled_tone(fs_out, -8 * self.FS / self.NFFT, x.size // 4)
+        assert y.dtype == x.dtype
+        sigma = fft_tolerance_rms(y.dtype, [self.NFFT, nfft_out], n_elementwise=2)
+        assert_close(y, expected, sigma=sigma)
+
+    def test_none_window_selects_rect(self):
+        x = gaussian_iq(self.NFFT * self.NSEG)
+        assert_array_equal(
+            self._oafilter(x, window=None), self._oafilter(x, window='rect')
+        )
 
 
 # %% numpy vs cupy
