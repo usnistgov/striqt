@@ -341,20 +341,20 @@ def analysis_labels(analysis: sa.specs.AnalysisGroup) -> dict[str, str]:
         or the field name in title case with spaces for underscores when no
         measurement is registered under the field name
     """
-    titles = {
-        info.name: str(info.attrs.get('long_name', info.attrs['standard_name']))
-        for info in sa_register.registry.measurements.values()
-    }
+    registered = sa_register.measurements_by_name()
     labels: dict[str, str] = {}
     for name in sa.specs.helpers.enabled_specs(analysis):
-        fallback = name.replace('_', ' ').title()
-        labels[name] = titles.get(name, fallback)
+        info = registered.get(name)
+        if info is None:
+            labels[name] = name.replace('_', ' ').title()
+        else:
+            labels[name] = str(info.attrs.get('long_name', info.attrs['standard_name']))
     return labels
 
 
 def _as_groups(groups: dict[type, list[FieldValue]]) -> tuple[FieldGroup, ...]:
     return tuple(
-        FieldGroup(f'{cls.__module__}.{cls.__qualname__}', tuple(fields))
+        FieldGroup(sa.specs.helpers.qualname(cls), tuple(fields))
         for cls, fields in groups.items()
     )
 

@@ -688,10 +688,7 @@ def package_analysis(
             assert isinstance(res, DelayedDataArray)
             xarrays[name] = res.compute().to_xarray(expand_dims)
 
-        attrs = capture.to_dict()
-        if isinstance(capture, specs.FilteredCapture):
-            attrs['analysis_filter'] = capture.analysis_filter.to_dict()
-        ret = xr.Dataset(xarrays, attrs=attrs)
+        ret = xr.Dataset(xarrays, attrs=capture.to_dict())
 
     return ret
 

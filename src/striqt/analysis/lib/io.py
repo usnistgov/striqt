@@ -8,7 +8,7 @@ import re
 import typing
 import warnings
 from collections import defaultdict
-from collections.abc import Mapping
+from collections.abc import Hashable, Mapping
 from pathlib import Path
 
 from . import dataarrays, register, util
@@ -876,6 +876,14 @@ def _choose_chunk_sizes(
     return chunks
 
 
+def _is_compressible(
+    name: Hashable, info_map: dict[str, register.AnalysisInfo]
+) -> bool:
+    """return True when `name` is a registered measurement with compressible output."""
+    meas_info = info_map.get(name)
+    return meas_info is not None and meas_info.hooks.compressible
+
+
 def _build_encodings_zarr_v3(data, compression=True):
     # zarr 3 modules, absent from the zarr 2 stubs
     codec_pipeline: typing.Any = importlib.import_module('zarr.core.codec_pipeline')
@@ -888,16 +896,13 @@ def _build_encodings_zarr_v3(data, compression=True):
         compressors = None
 
     encodings = defaultdict(dict)
-    info_map = {info.name: info for info in register.registry.measurements.values()}
+    info_map = register.measurements_by_name()
 
     for name, var in data.variables.items():
-        meas_info = info_map.get(name, None)
         if compression is True and 'mantissa_bits' in var.attrs:
             encodings[name].update(bitshuffle_encoding())
-        elif (
-            meas_info is None
-            or not meas_info.hooks.compressible
-            or issubclass(var.dtype.type, np.str_)
+        elif not _is_compressible(name, info_map) or issubclass(
+            var.dtype.type, np.str_
         ):
             encodings[name]['compressors'] = None
         else:
@@ -915,13 +920,12 @@ def _build_encodings_zarr_v2(data, compression=True):
         compressor = None
 
     encodings = defaultdict(dict)
-    info_map = {info.name: info for info in register.registry.measurements.values()}
+    info_map = register.measurements_by_name()
 
     for name in data.data_vars:
-        meas_info = info_map.get(name, None)
         if compression is True and 'mantissa_bits' in data[name].attrs:
             encodings[name].update(bitshuffle_encoding())
-        elif meas_info is None or not meas_info.hooks.compressible:
+        elif not _is_compressible(name, info_map):
             encodings[name]['compressor'] = None
         else:
             encodings[name]['compressor'] = compressor

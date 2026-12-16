@@ -57,9 +57,9 @@ def _in_submodule(obj: Any, *parts: str) -> bool:
 
 
 def _is_measurement(name: str, obj: Any) -> bool:
-    from striqt.analysis.lib.register import registry
+    from striqt.analysis.lib.register import spec_type_of
 
-    return any(info.func is obj for info in registry.measurements.values())
+    return spec_type_of(obj) is not None
 
 
 def _is_acquisition_spec(name: str, obj: Any) -> bool:
