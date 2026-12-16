@@ -574,6 +574,8 @@ def lint(item: Item, *, public: bool = True) -> list[Finding]:
                 add('entry-clauses', FLAG, f'{name}: {entry}')
             elif len(entry) > 200:
                 add('entry-length', FLAG, f'{name}: {entry}')
+            if _restates_name(name, entry):
+                add('restates-parameter', ERROR, f'{name}: {entry}')
         returned = returns_entry(prose)
         if returned is not None and (
             len(sentences(returned)) > 1
@@ -585,7 +587,7 @@ def lint(item: Item, *, public: bool = True) -> list[Finding]:
     if item.kind == 'attribute':
         if prose.count(';') > 1:
             add('entry-semicolons', ERROR, prose)
-        if _restates_field(item):
+        if _restates_name(item.field, prose):
             add('restates-field', ERROR, prose)
 
     for sentence in sentences(prose):
@@ -651,13 +653,12 @@ def _summary_findings(item: Item) -> list[Finding]:
     return found
 
 
-def _restates_field(item: Item) -> bool:
-    tokens = {t for t in re.split(r'[^a-z0-9]+', item.field.lower()) if t}
+def _restates_name(name: str, prose: str) -> bool:
+    """return whether `prose` has a word other than a stopword, and each such word is a word of `name`."""
+    tokens = {t for t in re.split(r'[^a-z0-9]+', name.lower()) if t}
     tokens |= {t.rstrip('s') for t in tokens}
     words = [
-        w
-        for w in re.split(r'[^a-z0-9]+', prose_of(item.text).lower())
-        if w and w not in _STOPWORDS
+        w for w in re.split(r'[^a-z0-9]+', prose.lower()) if w and w not in _STOPWORDS
     ]
     return bool(words) and all(w in tokens or w.rstrip('s') in tokens for w in words)
 

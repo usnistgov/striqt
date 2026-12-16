@@ -198,6 +198,121 @@ class TestBinnedMean:
         assert_close(first, last.T, atol=arrays.mean_atol(x, 4))
 
 
+# %% centered_pair_sum
+def centered_pair_weights(n: int) -> np.ndarray:
+    # row i contains the weights of the input elements in output i: 1 for the center
+    # element at index 2i + (n/2) % 2, and 1/2 for each circular neighbor
+    weights = np.zeros((n // 2, n))
+    for i in range(n // 2):
+        center = 2 * i + (n // 2) % 2
+        weights[i, center] = 1
+        weights[i, (center - 1) % n] = 0.5
+        weights[i, (center + 1) % n] = 0.5
+    return weights
+
+
+class TestCenteredPairSum:
+    # the first center is index 0 for the length 8 (n/2 even), but index 1 for the
+    # length 10 (n/2 odd)
+    SIZES = (8, 10)
+
+    @pytest.mark.parametrize('n', SIZES)
+    def test_sum_along_the_axis_equals_the_sum_of_the_input(self, xp, n):
+        x = gaussian_iq((5, n), dtype=np.float32) ** 2
+
+        result = arrays.centered_pair_sum(as_xp(xp, x), axis=1)
+
+        assert result.dtype == np.float32
+        assert result.shape == (5, n // 2)
+        assert_close(
+            to_numpy(result).sum(axis=1),
+            x.sum(axis=1, dtype=np.float64),
+            rtol=arrays.accum_rtol(np.float32, 2 * n),
+        )
+
+    @pytest.mark.parametrize('n', SIZES)
+    def test_impulse_at_each_index_has_the_weights_of_the_definition(self, xp, n):
+        # row j of the identity is an impulse at index j. Each weight is exact in
+        # float32
+        impulses = np.eye(n, dtype=np.float32)
+
+        result = to_numpy(arrays.centered_pair_sum(as_xp(xp, impulses), axis=1))
+
+        assert_array_equal(result, centered_pair_weights(n).T)
+
+    @pytest.mark.parametrize('n', SIZES)
+    def test_middle_index_is_a_center_for_either_parity_of_the_half_length(self, xp, n):
+        x = np.zeros(n, dtype=np.float32)
+        x[n // 2] = 1
+
+        result = to_numpy(arrays.centered_pair_sum(as_xp(xp, x)))
+
+        expected = np.zeros(n // 2)
+        expected[n // 4] = 1
+        assert_array_equal(result, expected)
+
+    def test_impulse_between_2_centers_is_halved_into_the_adjacent_sums(self, xp):
+        x = np.zeros(8, dtype=np.float32)
+        x[3] = 1
+
+        result = to_numpy(arrays.centered_pair_sum(as_xp(xp, x)))
+
+        assert_array_equal(result, [0, 0.5, 0.5, 0])
+
+    def test_first_and_last_elements_are_adjacent(self, xp):
+        # the lowest center in the 8-element array is index 0, while the highest
+        # center in the 10-element array is index 9
+        low = np.zeros(8, dtype=np.float32)
+        low[7] = 1
+        high = np.zeros(10, dtype=np.float32)
+        high[0] = 1
+
+        result_low = to_numpy(arrays.centered_pair_sum(as_xp(xp, low)))
+        result_high = to_numpy(arrays.centered_pair_sum(as_xp(xp, high)))
+
+        assert_array_equal(result_low, [0.5, 0, 0, 0.5])
+        assert_array_equal(result_high, [0.5, 0, 0, 0, 0.5])
+
+    def test_nan_elements_are_excluded_and_the_weights_rescaled(self, xp):
+        x = np.array([1, 2, 3, 4, 5, 6, 7, 8], dtype=np.float32)
+        x[[1, 3, 4, 5]] = np.nan
+
+        result = to_numpy(arrays.centered_pair_sum(as_xp(xp, x)))
+
+        # the centers are 1, 3, nan, and 7. Each output is 2 times the weighted sum
+        # of the elements that are not nan, divided by the sum of those weights:
+        # - output 0: 1 and half of the 8 at the circular neighbor, over 3/2
+        # - output 1: 3, over 1
+        # - output 2: nan, because the center and both neighbors are nan
+        # - output 3: 7 and half of 8, over 3/2
+        expected = np.array([2 * 5 / 1.5, 6, np.nan, 2 * 11 / 1.5])
+        assert result.dtype == np.float32
+        assert_array_equal(np.isnan(result), np.isnan(expected))
+        assert_close(result, expected, rtol=4 * arrays.unit_roundoff(np.float32))
+
+    @pytest.mark.parametrize('n', [1, 7])
+    def test_odd_length_is_rejected(self, xp, n):
+        with pytest.raises(ValueError):
+            arrays.centered_pair_sum(
+                as_xp(xp, np.zeros((2, n), dtype=np.float32)), axis=1
+            )
+
+    @pytest.mark.parametrize('axis', [0, 1, -1])
+    def test_axis_selects_the_summed_dimension(self, xp, axis):
+        x = gaussian_iq((4, 6, 8), dtype=np.float32) ** 2
+
+        result = to_numpy(arrays.centered_pair_sum(as_xp(xp, x), axis=axis))
+
+        n = x.shape[axis]
+        ref = np.moveaxis(
+            np.moveaxis(x, axis, -1).astype(np.float64) @ centered_pair_weights(n).T,
+            -1,
+            axis,
+        )
+        assert result.shape == ref.shape
+        assert_close(result, ref, rtol=4 * arrays.unit_roundoff(np.float32))
+
+
 class TestNonnegativeQuantile:
     Q = (0.0, 0.5, 0.9, 0.95, 0.99, 1.0)
 

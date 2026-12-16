@@ -33,6 +33,7 @@ from waveform_strategies import (
     phy_5g,
     pss_setup,
     silent_block,
+    standard_symbol_starts,
     sync_params,
     tiled_tone,
 )
@@ -382,6 +383,39 @@ class TestCorrelateSyncSequence:
         energy = reference_power(bodies[n_id2]).sum()
         assert mag.max() == pytest.approx(scale * energy, rel=1e-3)
 
+    @pytest.mark.parametrize(
+        'scs, fs, symbol_indexes',
+        [
+            (15e3, FS, 'a'),
+            (15e3, 2 * FS, 'a'),
+            (30e3, 4 * FS, 'c'),
+            (60e3, FS, (2, 8, 30)),
+        ],
+        ids=['15kHz-case_a', '15kHz-case_a-15.36MSps', '30kHz-30.72MSps', '60kHz'],
+    )
+    def test_peak_is_at_the_delay_of_every_candidate(self, scs, fs, symbol_indexes):
+        # each candidate PSS is written at the position of its OFDM symbol in the
+        # 3GPP TS 38.211 §5.3.1 layout, with a delay of its own. The candidates of
+        # Case A are OFDM symbols {2, 8} + 14n (3GPP TS 38.213 §4.1), on both sides
+        # of the long cyclic prefix at OFDM symbol 7 of each 15 kHz subframe
+        params = sync_params(scs, fs, symbol_indexes=symbol_indexes)
+        if symbol_indexes == 'a':
+            assert params.symbol_indexes == [2, 8, 16, 22, 30, 36, 44, 50]
+        pss = sync_5gnr.pss_5g_nr(fs, scs)
+        nfft = round(fs / scs)
+        body = pss[1, -nfft:]
+        count = max(params.symbol_indexes) + 1
+        starts, cp_sizes = standard_symbol_starts(scs, fs, count)
+
+        iq = silent_block(params)
+        delays = [11 + 7 * beam for beam in range(len(params.symbol_indexes))]
+        for symbol, delay in zip(params.symbol_indexes, delays):
+            wave = np.concatenate([body[-cp_sizes[symbol] :], body])
+            iq[0, starts[symbol] + delay :][: wave.size] = wave
+
+        R = sync_5gnr.correlate_sync_sequence(iq, pss, params=params)
+        assert_array_equal(np.abs(R[0, 1, 0]).argmax(axis=-1), delays)
+
     def test_sync_block_index(self):
         params, phy, pss, bodies = pss_setup()
         iq = silent_block(params, n_blocks=3)
@@ -669,7 +703,7 @@ def test_pieces_match_the_rolled_and_trimmed_index_map(params):
     rolled = np.empty(params.corr_size, dtype=int)
     rolled[:head] = y[offs : offs + head]
     rolled[head:] = y[: params.corr_size - head]
-    excess = params.cp_offsets[params.symbol_indexes[0] % 14]
+    excess = params.cp_offsets[params.symbol_indexes[0] % len(params.cp_offsets)]
     trimmed = rolled.reshape(params.slot_count, -1)[:, excess:].reshape(-1)
 
     for symbol, window in zip(params.symbol_indexes, pieces):

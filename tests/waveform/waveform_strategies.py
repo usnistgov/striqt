@@ -43,12 +43,42 @@ def sync_params(scs=30e3, fs=FS, **kws):
     return sync_5gnr.pss_params(sample_rate=fs, subcarrier_spacing=scs, **kws)
 
 
+def standard_cp_sizes(scs, fs):
+    """return the normal cyclic-prefix size (in samples) of each OFDM symbol of one
+    1 ms subframe at the subcarrier spacing `scs` (Hz) and the sample rate `fs` (S/s).
+
+    The size is ``144 * kappa * 2**-mu`` periods of ``T_c``, plus ``16 * kappa`` at
+    OFDM symbols 0 and ``7 * 2**mu`` (3GPP TS 38.211 §5.3.1). ``kappa * T_c`` is
+    1/30.72e6 s (§4.1)."""
+    ratio = round(scs / 15e3)
+    normal = 144 * fs / 30.72e6 / ratio
+    extra = 16 * fs / 30.72e6
+    assert normal == round(normal) and extra == round(extra)
+    sizes = np.full(14 * ratio, round(normal))
+    sizes[[0, 7 * ratio]] += round(extra)
+    return sizes
+
+
+def standard_symbol_starts(scs, fs, count):
+    """return the cyclic-prefix start indexes and the cyclic-prefix sizes (in
+    samples) for the first `count` OFDM symbols in a radio frame laid out by
+    `standard_cp_sizes`."""
+    sizes = standard_cp_sizes(scs, fs)
+    sizes = np.tile(sizes, -(-count // sizes.size))[:count]
+    starts = np.cumsum(sizes + round(fs / scs)) - sizes - round(fs / scs)
+    return starts, sizes
+
+
 def embed_symbol(iq, phy, body, symbol_index, delay, port=0, scale=1.0):
-    """write `body` with the cyclic prefix of `symbol_index` into `iq` at the nominal
-    position of that symbol in the frame structure, offset by `delay` samples, and
-    return the start index."""
-    slot, symbol = divmod(symbol_index, phy.FFT_PER_SLOT)
-    start = slot * phy.contiguous_size + phy.cp_start_idx[symbol] + delay
+    """write `body` and its cyclic prefix into `iq` and return the index of the first
+    sample written.
+
+    Args:
+        symbol_index: the index of the OFDM symbol from the start of the radio frame
+        delay: the time offset (in samples) from the nominal start of the OFDM symbol
+    """
+    subframe, symbol = divmod(symbol_index, len(phy.cp_sizes))
+    start = subframe * phy.contiguous_size + phy.cp_start_idx[symbol] + delay
     ncp = int(phy.cp_sizes[symbol])
     wave = scale * np.concatenate([body[-ncp:], body])
     iq[port, start : start + wave.size] = wave

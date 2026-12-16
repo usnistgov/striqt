@@ -179,7 +179,11 @@ shim is `striqt.waveform.fourier`.
   allocated once at the full chunk shape. `correlate_sync_sequence` cuts the spans
   from a whole-frame record and calls the core.
 
-The tests validate the synchronization path at 30 kHz subcarrier spacing only. The
-cyclic prefix model at 15 kHz and 60 kHz is known wrong. The defect is recorded as
-strict xfails in `tests/waveform/test_waveform_comms_phy_3gpp.py`, and a fix changes
-the shape of `Phy3GPP.cp_sizes`.
+`Phy3GPP` models one 1 ms subframe: `cp_sizes` and `cp_start_idx` have `14 * 2**mu`
+entries from `subframe_cp_sizes`, with the long cyclic prefix at OFDM symbols 0 and
+`7 * 2**mu` (3GPP TS 38.211 §5.3.1), and `contiguous_size` is the sample count of
+1 ms. `index_cyclic_prefix` takes slot indexes in the radio frame and OFDM symbol
+indexes in the slot. The synchronization path removes the excess cyclic prefix
+once per half subframe, so the period of `SyncParams.cp_offsets` is `7 * 2**mu`
+OFDM symbols. The tests validate the layout at 15, 30, and 60 kHz and the PSS lags
+at 15 kHz (Case A) and 30 kHz (Case C).

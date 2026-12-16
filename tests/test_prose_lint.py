@@ -94,6 +94,21 @@ def test_attribute_docstring_that_restates_the_field(field, text, restates):
     assert ('restates-field' in found) is restates
 
 
+@pytest.mark.parametrize(
+    ('entry', 'restates'),
+    [
+        ('loops: the loops', True),
+        ('sample_rate: the sample rate', True),
+        ('loops: the loops of the sweep, in declaration order', False),
+        ('fs: sample rate (in S/s) of `x`', False),
+    ],
+)
+def test_args_entry_that_restates_the_parameter(entry, restates):
+    text = f'return x.\n\n    Args:\n        {entry}\n'
+    found = rules(docstring(text), ERROR)
+    assert ('restates-parameter' in found) is restates
+
+
 def test_a_coordinate_docstring_is_exempt_from_the_summary_rules():
     text = 'baseband frequencies of the bins\n\n    Returns:\n        Hz\n'
     assert rules(docstring(text, 'coordinate'), ERROR) == set()

@@ -64,131 +64,19 @@ Every xfail reason was found to be accurate.
 
 Priority is the joint ranking of the planned items: A before B before C before
 D, and within a tier High confidence before Medium, then by severity of the
-consequence. Item 95 is the open Tier A item. A not-planned item has no priority.
+consequence. No Tier A item is open. A not-planned item has no priority.
 
 ## Summary table
 
 | # | Defect | Confidence | Impact | Fix |
 | --- | --- | --- | --- | --- |
-| 95 | `cellular_5g_ssb_spectrogram` labels each subcarrier a quarter subcarrier low and cuts the band one subcarrier high | Medium | A | design decision |
-| 94 | `cellular_5g_sss_correlation` labels 1008 SSS templates with the 3-value PSS coordinate | High | B | design decision |
-| 6 | `Phy3GPP` cyclic-prefix layout is wrong at 15 kHz and 60 kHz | High | B (spec default) | moderate |
 | 65 | `stft(noverlap=0)` is scaled by `1/nfft` relative to the overlapped path | High | B | design |
 | 82 | `ZarrIQSource.get_resampler` lets the design pick a rate the file cannot supply | High | C | design |
 | 23 | A second extensions directory with the same module name is never imported | High | C | design |
 | 92 | `design_oafilter` gives a rect window a hop of 0 samples | High | C | design decision |
 | 93 | `design_cola_resampler` rounds the LO offset for the window argument but returns `'hann'` | High | C | small |
 
-## Tier A: wrong output for an in-tree site sweep
-
-### 95. `cellular_5g_ssb_spectrogram` labels each subcarrier a quarter subcarrier low and cuts the band one subcarrier high
-
-`tests/analysis/test_analysis_measurements_cellular.py::TestCellular5GSSBSpectrogram::test_tone_at_a_subcarrier_center_peaks_at_its_frequency`
-and
-`tests/analysis/test_analysis_measurements_cellular.py::TestCellular5GSSBSpectrogram::test_band_holds_the_subcarriers_about_the_ssb_frequency_offset`
-
-- **Mechanism.** The STFT has one DFT bin per half subcarrier, so a subcarrier
-  center is on every second bin. `binned_mean(count=2, fft=True)`
-  (`waveform/lib/arrays.py:243`) places the bin at 0 Hz at offset 1 in its block,
-  so each block sums the bin at a subcarrier center `k * subcarrier_spacing` with
-  the bin half a subcarrier below it (`measurements/spectrum.py:260`). The block
-  spans `k * subcarrier_spacing - 3/4 * subcarrier_spacing` to
-  `k * subcarrier_spacing + 1/4 * subcarrier_spacing`. The coordinate
-  (`measurements/cellular.py:590`) is the mean frequency of the same 2 bins,
-  `k * subcarrier_spacing - subcarrier_spacing / 4`, which is the center of the
-  summed band and 7.5 kHz below the subcarrier center at 30 kHz spacing. Further,
-  the validator requires the STFT size to be a multiple of 28, so the count `M` of
-  subcarriers across the capture is even, and `binned_mean` then drops the DFT
-  bins at both ends and returns `M - 1` blocks. `truncate_freqs` slices the data
-  (`measurements/cellular.py:810`) and the coordinate (`:591`) with the indexes of
-  an `M`-bin grid, so both are one subcarrier above the requested band: a band of
-  4 subcarriers holds the subcarriers -1 through 2 about `ssb_frequency_offset`,
-  where `slice_freqs` selects -2 through 1. Reproduced: a tone at 30 kHz peaks at
-  the coordinate 22.5 kHz, and a tone at 15 kHz peaks in the same pixel.
-- **Why the test is right.** The coordinate docstring states "baseband frequency
-  of each subcarrier", and the measurement docstring states that the band is
-  centered at `radio.ssb_frequency_offset`. The body requests the `slice_freqs`
-  band of the `M`-bin grid, which for an even count holds one more subcarrier
-  below the center than above. Medium confidence: which 2 half-subcarrier bins a
-  subcarrier is summed from is a convention, and the code documents none.
-- **Impact.** `tests/sensor/sweeps/site/site-cellular-ssb.yaml` and
-  `air7101b-cellular.yaml` enable the measurement. Every frequency label is a
-  quarter subcarrier low, the power summed for a subcarrier excludes the half
-  subcarrier above its center, and a band sized to the 240 subcarriers of an SSB
-  (3GPP TS 38.211 §7.4.3.1) is one subcarrier above the requested band. The plain spectrogram has the same arithmetic for
-  an even count of bins per `integration_bandwidth`
-  (`measurements/spectrum.py:292`), where the coordinate is the center of the
-  summed band and the docstring names no subcarrier grid.
-- **Fix.** Decide the bins summed for a subcarrier: the 2 bins from the
-  subcarrier center up, with the block edges on the `M`-bin grid, or a 3-bin sum
-  centered on the subcarrier with half weight on the outer bins. Then label each
-  block with its subcarrier center, and slice a binned axis of `M` blocks. Design
-  decision.
-
 ## Tier B: reachable from plausible YAML or a spec default
-
-### 94. `cellular_5g_sss_correlation` labels 1008 SSS templates with the 3-value PSS coordinate
-
-`tests/analysis/test_analysis_measurements_cellular.py::test_sss_correlation_labels_each_of_the_1008_templates`
-
-- **Mechanism.** `cellular_5g_sss_correlation` is registered with
-  `_SSB_CORRELATION_COORDS` (`measurements/cellular.py:147`, `:520`), the list of
-  the PSS correlator, in which the first factory is `cellular_cell_id2` with the
-  values 0, 1, and 2 (`:83`). `sss_5g_nr` (`waveform/lib/comms/sync_5gnr.py:265`)
-  returns 1008 templates, so the body returns an array of shape
-  `(port, 1008, block, beam, lag)` and `build_dataarray` raises `ValueError` for
-  the 3-value coordinate. The call with `as_xarray=False` returns. Reproduced.
-- **Why the test is right.** The SSS has one sequence for each of the 1008
-  physical cell IDs, 336 cell ID groups for each of 3 sectors (3GPP TS 38.211
-  §7.4.2.3), and the body correlates against all of them. The test asserts only
-  the count of labels, not a coordinate name.
-- **Impact.** A sweep with `cellular_5g_sss_correlation` in `analysis:` fails at
-  the first capture. No in-tree sweep enables the measurement, and the
-  registry contract test omits the correlators.
-- **Fix.** Decide the coordinate of the template axis: one physical cell ID
-  coordinate of 1008 values, or the `cellular_cell_id2` dimension with a second
-  dimension for the 336 cell ID groups, which reshapes the output. Design
-  decision; the plotter `figures/data_vars.py` reads `cellular_cell_id2` from the
-  PSS output only.
-
-
-### 6. `Phy3GPP` cyclic-prefix layout is wrong at 15 kHz and 60 kHz
-
-`tests/waveform/test_waveform_comms_phy_3gpp.py::TestPhy3GPP::test_subframe_cp_layout[15kHz]`,
-`[60kHz]` (tiles `cp_sizes` over a 1 ms subframe, asserts the TS 38.211 5.3.1
-rule directly, and asserts that the slots tile the 10 ms frame); and
-`tests/waveform/test_waveform_comms_phy_3gpp.py::TestPhy3GPP::test_lte_and_5g_agree_at_15khz`
-(one sample rate, 15.36 MS/s). The
-layout table draws the marks from the module's `scs_cp_layout` builder
-
-- **Mechanism.** `comms/phy_3gpp.py:176` adds the extra `16κ` CP samples once per 14
-  symbols. TS 38.211 §5.3.1 adds them at `l = 0` and `l = 7·2^μ` of each 1 ms
-  subframe: twice per slot at 15 kHz, once per slot at 30 kHz, once every
-  other slot at 60 kHz. `contiguous_size` (`comms/core.py:75`) and the slot grid
-  `contiguous_size * slot` (`comms/phy_3gpp.py:69`) inherit the error, while
-  `frame_size` (`comms/phy_3gpp.py:50`) is computed correctly from the sample rate. The
-  library's own `LTE_MIN_CP_SIZES` table (`comms/phy_3gpp.py:133`) has the two long CPs
-  per 14 symbols that the 5G path lacks.
-- **Why the test is right.** The class docstring says the 5G model equals LTE
-  at 15 kHz and cites TS 38.211; the LTE table in the same file disagrees with
-  the 5G computation at 15 kHz.
-- **Impact.** At 15.36 MS/s the slot grid is short by 8 samples per slot at
-  15 kHz (normal CP is 72 samples, so slot 9 of 10 is fully misaligned) and
-  long by 4 per slot at 60 kHz (CP is 18, so slots 5 to 39 are misaligned). The
-  error resets each frame, so the cyclic autocorrelation is degraded rather
-  than destroyed. `Phy3GPP` is built only by `cellular_cyclic_autocorrelation`,
-  whose `subcarrier_spacings` default is `(15e3, 30e3, 60e3)`
-  (`analysis/specs/structs.py:280`), and `doc/reference-sweep.yaml` lists all
-  three. Every in-tree sweep that enables the measurement overrides to 30 kHz
-  only, and the site sweeps do not enable it, so the exposure is the default.
-- **Fix.** Make `cp_sizes` subframe-aware; the shape of `cp_sizes` and
-  `contiguous_size` change, and `_get_3gpp_index_cyclic_prefix` must follow.
-  Fixing it will also make `correlate_sync_sequence` raise "same excess CP"
-  for Case A at 15 kHz, because symbols 2 and 8 then straddle `l = 7`;
-  `pss_params` returns `cp_offsets=[4]*14` where the standard gives
-  `[4]*7 + [8]*7`, so that path needs a design decision too. Moderate. A
-  related inconsistency not covered by an xfail: `generation='4G'` at 30 or
-  60 kHz scales the LTE table and gives 40/36 instead of 44/36.
 
 ### 65. `stft(noverlap=0)` is scaled by `1/nfft` relative to the overlapped path
 
@@ -290,11 +178,20 @@ layout table draws the marks from the module's `scs_cp_layout` builder
 
 ## Observations without an xfail
 
+- **`cellular_resource_power_histogram` sums each subcarrier from 2 DFT bins on one
+  side.** With `average_rbs` False, the resource grid sums the DFT bin at a
+  subcarrier center with the DFT bin half a subcarrier below it
+  (`binned_mean(count=2, fft=True)` in `measurements/spectrum.py`), and the
+  lowest subcarrier of an even count is dropped. The output has no frequency
+  coordinate, so no label is wrong. `cellular_5g_ssb_spectrogram` sums the
+  center DFT bin with half of each adjacent DFT bin (`sw.centered_pair_sum`).
+  The guard-band test pins the 9 of 10 bins. Nothing else pinned.
+
 - **`cyclic_sample_lag` does not read `generation`.** The coordinate factory
   (`analysis/measurements/cellular.py`) builds its frame model with the `'4G'`
   default, while the validator and the body pass `spec.generation`. The lag
   count is the FFT size plus the normal cyclic prefix, which is `9 * nfft / 128`
-  under both generations wherever the `'5G'` model is defined. The coordinate
+  under both generations. The coordinate
   agreed with the data in 267 runs through `as_xarray=True` over 7 sample rates,
   both generations, and 11 `subcarrier_spacings` values. Nothing pinned.
 

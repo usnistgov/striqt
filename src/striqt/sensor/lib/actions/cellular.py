@@ -71,14 +71,13 @@ def check_frame_slots(spec: specs.Cellular5GNRSweep[Any, Any, Any, Any]) -> None
 SSB_CASE_MEASUREMENTS = (
     'cellular_5g_pss_correlation',
     'cellular_5g_pss_sync',
-    'cellular_5g_sss_correlation',
 )
 
 
 def ssb_case_specs(
     spec: specs.Cellular5GNRSweep[Any, Any, Any, Any],
 ) -> list[Any]:
-    """return the spec of each PSS or SSS measurement that runs for `spec`.
+    """return the spec of each PSS measurement that runs for `spec`.
 
     Returns:
         a list with the spec of each measurement named in `SSB_CASE_MEASUREMENTS`

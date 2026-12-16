@@ -370,7 +370,7 @@ class Cellular5GNRSSBSpectrogram(Cellular5GNRSSBSpectrogramSettings):
 
 
 class SSBCorrelationSettings(Analysis):
-    """the fields shared by the 5G NR PSS and SSS correlation and sync keyword blocks,
+    """the fields shared by the 5G NR PSS correlation and PSS sync keyword blocks,
     other than `subcarrier_spacing`, `sample_rate`, and `max_lag_symbols`.
     """
 
@@ -385,7 +385,7 @@ def _check_whole_sample_delay(delay: float, sample_rate: float) -> None:
 
 
 class Cellular5GNRSSBCorrelatorSettings(SSBCorrelationSettings):
-    """the fields of the PSS and SSS correlators other than `subcarrier_spacing`,
+    """the fields of the PSS correlator other than `subcarrier_spacing`,
     `sample_rate`, and `max_lag_symbols`.
     """
 
@@ -411,21 +411,9 @@ class Cellular5GNRPSSCorrelator(_Cellular5GNRSSBBlockCorrelator):
     when that count is None.
     """
 
-    # `Cellular5GNRSSSCorrelator` has the same fields, but the registry requires a
-    # unique spec type for each measurement
-
-
-class Cellular5GNRSSSCorrelator(_Cellular5GNRSSBBlockCorrelator):
-    """the keyword block of `cellular_5g_sss_correlation`.
-
-    ``delay * sample_rate`` must be a whole number. The output holds one block per
-    `discovery_periodicity` in the capture up to `max_block_count`, or every block
-    when that count is None.
-    """
-
 
 class Cellular5GNRSSBSyncSettings(SSBCorrelationSettings):
-    """the fields of the PSS and SSS sync other than `subcarrier_spacing`, `sample_rate`,
+    """the fields of the PSS sync other than `subcarrier_spacing`, `sample_rate`,
     `max_lag_symbols`, and `window_fill`.
     """
 
@@ -607,7 +595,6 @@ class BuiltinAnalyses(AnalysisGroup):
     spectrogram_ratio_histogram: Optional[SpectrogramHistogramRatio] = None
     cellular_5g_pss_sync: Optional[Cellular5GNPSSSync] = None
     cellular_5g_pss_correlation: Optional[Cellular5GNRPSSCorrelator] = None
-    cellular_5g_sss_correlation: Optional[Cellular5GNRSSSCorrelator] = None
     cellular_5g_ssb_spectrogram: Optional[Cellular5GNRSSBSpectrogram] = None
     cellular_cyclic_autocorrelation: Optional[CellularCyclicAutocorrelator] = None
     cellular_resource_power_histogram: Optional[CellularResourcePowerHistogram] = None

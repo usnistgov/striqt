@@ -9,7 +9,7 @@ import pytest
 from conftest import as_xp, gaussian_iq, iq_waveforms
 from hypothesis import example, given, strategies as st
 from numeric_checks import assert_close, reference_power
-from waveform_strategies import phy_5g
+from waveform_strategies import FS, SCS_5G, khz_id, phy_5g, standard_cp_sizes
 
 from striqt.waveform.lib.comms import cp
 from striqt.waveform.lib.comms.phy_3gpp import Phy3GPP
@@ -22,27 +22,25 @@ def corr_atol_for(x: np.ndarray, n_inds: int, norm: bool) -> float:
     return cp.corr_atol(x.dtype, n_inds, norm, scale=scale)
 
 
-def ofdm_slots(phy: Phy3GPP, n_slots: int) -> np.ndarray:
-    """return `n_slots` contiguous slots of unit-power QPSK OFDM symbols with cyclic
-    prefixes."""
+def ofdm_frame(scs: float, fs: float) -> np.ndarray:
+    """return one 10 ms radio frame of unit-power QPSK OFDM symbols, with the cyclic
+    prefix sizes from `standard_cp_sizes` in each subframe."""
     rng = np.random.default_rng(0)
-    nfft = int(phy.nfft)
+    nfft = round(fs / scs)
     qpsk = np.array([1 + 1j, 1 - 1j, -1 + 1j, -1 - 1j]) / np.sqrt(2)
 
     parts = []
-    for _ in range(n_slots):
-        for ncp in phy.cp_sizes:
-            body = np.fft.ifft(rng.choice(qpsk, size=nfft)) * np.sqrt(nfft)
-            parts += [body[-int(ncp) :], body]
+    for ncp in np.tile(standard_cp_sizes(scs, fs), 10):
+        body = np.fft.ifft(rng.choice(qpsk, size=nfft)) * np.sqrt(nfft)
+        parts += [body[-int(ncp) :], body]
     return np.concatenate(parts).astype(np.complex64)
 
 
-def cp_case() -> tuple[Phy3GPP, np.ndarray, np.ndarray]:
-    """return (phy, waveform, cyclic prefix indexes) for every slot of a radio frame
-    at a subcarrier spacing of 30 kHz."""
-    phy = phy_5g(30e3)
-    n_slots = phy.SCS_TO_SLOTS_PER_FRAME[30e3]
-    return phy, ofdm_slots(phy, n_slots), phy.index_cyclic_prefix(slots='all')
+def cp_case(scs: float = 30e3) -> tuple[Phy3GPP, np.ndarray, np.ndarray]:
+    """return the phy, the waveform of one radio frame, and the cyclic prefix indexes
+    of every slot, at the subcarrier spacing `scs` (Hz) and the sample rate `FS`."""
+    phy = phy_5g(scs)
+    return phy, ofdm_frame(scs, FS), phy.index_cyclic_prefix(slots='all')
 
 
 def corr_reference(inds, x, nfft, ncp, norm):
@@ -165,14 +163,17 @@ class TestCorrelateCyclicShift:
     """cyclic prefix correlation on a synthetic OFDM waveform at the 3GPP cyclic
     prefix indexes"""
 
-    def test_normalized_correlation_peaks_at_zero_lag(self):
-        phy, x, inds = cp_case()
-        ncp = int(phy.cp_sizes[1])
+    @pytest.mark.parametrize('scs', SCS_5G, ids=khz_id)
+    def test_normalized_correlation_peaks_at_zero_lag(self, scs):
+        phy, x, inds = cp_case(scs)
+        ncp = int(phy.cp_sizes.min())
 
         R = np.abs(cp.correlate_cyclic_shift(inds, x, phy.nfft, norm=True))
         assert R.shape == (phy.nfft + ncp,)
 
-        # the cyclic prefix is an exact copy of the symbol tail
+        # each cyclic prefix sample equals the sample `nfft` later in the radio frame
+        # with the layout of 3GPP TS 38.211 §5.3.1, so the normalized correlation at
+        # lag 0 is 1
         assert R[0] == pytest.approx(1, abs=corr_atol_for(x, inds.size, norm=True))
 
         # partial overlap decays linearly over the prefix length. The remaining
