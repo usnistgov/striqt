@@ -428,6 +428,28 @@ def test_convert_spec_cached_drops_sensor_only_fields():
     assert projected.sample_rate == pytest.approx(1e6)
 
 
+# %% convert_spec
+
+
+def test_convert_spec_sets_an_override_in_place_of_the_copied_value() -> None:
+    capture = ss.specs.SoapyCapture(
+        port=0, center_frequency=3.5e9, gain=10.0, duration=1e-3, sample_rate=1e6
+    )
+    projected = sa.specs.helpers.convert_spec(capture, sa.specs.Capture, duration=2e-3)
+    assert projected == sa.specs.Capture(duration=2e-3, sample_rate=1e6)
+    from_map = sa.specs.helpers.convert_spec(
+        {'duration': 1e-3, 'sample_rate': 1e6}, sa.specs.Capture, duration=2e-3
+    )
+    assert from_map == projected
+
+
+def test_convert_spec_with_an_override_copies_a_spec_of_the_same_type() -> None:
+    capture = sa.specs.Capture(duration=1e-3, sample_rate=1e6)
+    changed = sa.specs.Capture.from_spec(capture, duration=2e-3)
+    assert changed == capture.replace(duration=2e-3)
+    assert capture.duration == pytest.approx(1e-3)
+
+
 # %% lru_cache_on_converted
 
 

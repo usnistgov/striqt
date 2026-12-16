@@ -221,6 +221,11 @@ def split_capture_ports(capture: SC) -> list[SC]:
     return [capture.replace(**remap) for remap in remaps]
 
 
+def port_count(capture: structs.SensorCapture) -> int:
+    """return the number of receiver ports named by the `port` field of `capture`."""
+    return len(ensure_tuple(capture.port))
+
+
 def ensure_tuple(obj: _T | tuple[_T, ...], size: int | None = None) -> tuple[_T, ...]:
     if isinstance(obj, tuple):
         if size is not None and len(obj) == 1:

@@ -948,24 +948,31 @@ def convert(obj: Any, type_: Any) -> Any:
         raise from_pydantic(ex, obj) from None
 
 
-def convert_spec(other: Any, type: type[_T]) -> _T:
+def convert_spec(other: Any, type: type[_T], **overrides: Any) -> _T:
     """return `other` converted to an instance of `type`.
 
     The return value is selected by 3 cases:
 
-    - ``type(other)`` is `type`: `other`
+    - ``type(other)`` is `type` and `overrides` is empty: `other`
     - `other` is a mapping: `type` constructed from the items of `other`
     - any other object: `type` constructed from the attributes of `other` with the
       names of the fields of `type`
+
+    Args:
+        other: the spec or the mapping with the values to convert
+        type: the spec class of the return value
+        **overrides: values of the fields of `type`, keyed by field name; a field
+            named in both `other` and `overrides` is set to the value in `overrides`
     """
-    if other.__class__ is type:
+    if other.__class__ is type and not overrides:
         return other
     if isinstance(other, Mapping):
-        return cast(Any, type)(**other)
+        return cast(Any, type)(**{**other, **overrides})
     fields = cast(Any, type).model_fields
-    return cast(Any, type)(**{
-        k: getattr(other, k) for k in fields if hasattr(other, k)
-    })
+    copied = {
+        k: getattr(other, k) for k in fields if k not in overrides and hasattr(other, k)
+    }
+    return cast(Any, type)(**copied, **overrides)
 
 
 # %% field type introspection

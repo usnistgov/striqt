@@ -128,8 +128,8 @@ class SpecBase(pydantic.BaseModel):
         return cls(**d)
 
     @classmethod
-    def from_spec(cls, other: SpecBase) -> Self:
-        return helpers.convert_spec(other, type=cls)
+    def from_spec(cls, other: SpecBase, **overrides: typing.Any) -> Self:
+        return helpers.convert_spec(other, cls, **overrides)
 
 
 class Capture(SpecBase):
