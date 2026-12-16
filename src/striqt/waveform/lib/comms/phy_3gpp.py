@@ -15,6 +15,11 @@ from ..arrays import array_namespace, isroundmod
 from ..util import np
 from .core import PhyOFDM, _index_or_all
 
+if typing.TYPE_CHECKING:
+    from types import ModuleType
+
+    from ..typing import Array
+
 
 def slot_period(subcarrier_spacing: float) -> float:
     """return the duration (in s) of one 3GPP slot at `subcarrier_spacing`.
@@ -142,6 +147,52 @@ def nr_sample_rate(
     return math.ceil(needed / step) * step
 
 
+def subframe_cp_sizes(subcarrier_spacing: float, sample_rate: float) -> list[int]:
+    """return the cyclic-prefix size (in samples) of each OFDM symbol of a 1 ms subframe.
+
+    The first OFDM symbol of each half of the subframe has the long cyclic prefix
+    (3GPP TS 38.211 §5.3.1).
+
+    Args:
+        subcarrier_spacing: 15e3 times a power of 2 (Hz)
+        sample_rate: the sample rate (S/s) of the waveform, rounded to 1 S/s
+
+    Returns:
+        ``14 * subcarrier_spacing / 15e3`` sizes (in samples), in the order of the OFDM
+        symbols from the start of the subframe
+
+    Raises:
+        ValueError: if `subcarrier_spacing` is not 15 kHz times a power of 2, or if a
+            cyclic prefix at `sample_rate` is not a whole number of at least 2 samples
+
+    References:
+        3GPP TS 38.211, "NR; Physical channels and modulation," §5.3.1.
+        https://www.3gpp.org/DynaReport/38211.htm
+    """
+    ratio = Fraction(round(subcarrier_spacing), 15000)
+    if ratio.denominator != 1 or ratio.numerator & (ratio.numerator - 1) != 0:
+        raise ValueError(
+            f'subcarrier_spacing {subcarrier_spacing!r} is not 15 kHz times a power '
+            'of 2'
+        )
+    half_subframe = 7 * ratio.numerator
+
+    # the product of kappa and T_c is 1/30.72e6 s (3GPP TS 38.211 §4.1)
+    kappa_tc = Fraction(64, 480_000 * 4096) * round(sample_rate)
+    normal = 144 * kappa_tc / ratio
+    sizes = [normal] * (2 * half_subframe)
+    sizes[0] += 16 * kappa_tc
+    sizes[half_subframe] += 16 * kappa_tc
+
+    if any(size.denominator != 1 or size < 2 for size in sizes):
+        raise ValueError(
+            f'sample_rate {sample_rate!r} with subcarrier_spacing '
+            f'{subcarrier_spacing!r} produces a cyclic prefix that is not a whole '
+            'number of at least 2 samples'
+        )
+    return [size.numerator for size in sizes]
+
+
 @util.lru_cache(4)
 def get_3gpp_phy(
     channel_bandwidth: float,
@@ -160,40 +211,33 @@ def _get_3gpp_index_cyclic_prefix(
     frames: tuple[int, ...] = (0,),
     symbols: tuple[int, ...] | typing.Literal['all'] = 'all',
     slots: tuple[int, ...] | typing.Literal['all'] = 'all',
-):
-    """return the cyclic-prefix sample indices of `phy` in the selected frames, slots, and symbols.
+) -> Array:
+    """return the sample indices that span the normal cyclic-prefix size from the start of each selected OFDM symbol.
 
     Raises:
         ValueError: if `symbols` or `slots` is neither ``'all'`` nor a sequence of
-            indices within one slot or frame
+            indices within one slot or radio frame
     """
     xp = array_namespace(phy.cp_sizes)
 
-    frames = xp.array(frames)
     frame_size = round(phy.sample_rate * 10e-3)
+    slots_per_frame = phy.SCS_TO_SLOTS_PER_FRAME[phy.subcarrier_spacing]
 
-    slot_inds = _index_or_all(
-        slots,
-        '"slots" argument',
-        size=phy.SCS_TO_SLOTS_PER_FRAME[phy.subcarrier_spacing],
-        xp=xp,
-    )
+    slot_inds = _index_or_all(slots, '"slots" argument', size=slots_per_frame, xp=xp)
     symbol_inds = _index_or_all(
         symbols, '"symbols" argument', size=phy.FFT_PER_SLOT, xp=xp
     )
 
-    grid = [
-        phy.cp_start_idx[symbol_inds],
-        phy.contiguous_size * slot_inds,
-        frames * frame_size,
-        xp.ogrid[0 : phy.cp_sizes[1]],
-    ]
+    # the long cyclic prefix recurs once per half subframe and not once per slot, so
+    # the start of each OFDM symbol is read from a table over one radio frame
+    subframes = xp.arange(slots_per_frame // phy.slots_per_subframe)
+    starts = phy.contiguous_size * subframes[:, xp.newaxis] + phy.cp_start_idx
+    starts = starts.reshape(slots_per_frame, phy.FFT_PER_SLOT)
+    starts = starts[slot_inds][:, symbol_inds].T
 
-    inds, *offsets = xp.meshgrid(*grid, indexing='ij', copy=False)
-
-    inds = inds.copy()
-    for offset in offsets:
-        inds += offset
+    frame_starts = xp.array(frames) * frame_size
+    prefix = xp.arange(int(phy.cp_sizes.min()))
+    inds = starts[:, :, xp.newaxis, xp.newaxis] + frame_starts[:, xp.newaxis] + prefix
 
     # the squeeze follows the sum so that a single nonzero frame, slot, or symbol
     # selection keeps its offset
@@ -201,14 +245,16 @@ def _get_3gpp_index_cyclic_prefix(
 
 
 class Phy3GPP(PhyOFDM):
-    """an OFDM frame model of one 3GPP slot: FFT size, sample rate, and cyclic prefixes.
+    """the OFDM symbol layout of a 3GPP radio frame: the FFT size, the sample rate, and the cyclic-prefix sizes of one 1 ms subframe.
 
-    ``generation='4G'`` selects the LTE normal cyclic prefix at 15 kHz subcarrier
-    spacing. ``generation='5G'`` scales the 5G NR cyclic prefix (3GPP TS 38.211
-    §5.3.1) to `subcarrier_spacing`, with the longer first prefix in every slot.
+    The cyclic-prefix sizes are the normal cyclic prefix of 5G NR at
+    `subcarrier_spacing` (3GPP TS 38.211 §5.3.1) under both values of `generation`.
+    Construction requires a `sample_rate` at which each cyclic prefix is a whole
+    number of samples.
 
     References:
-        3GPP TS 38.211, "NR; Physical channels and modulation".
+        3GPP TS 38.211, "NR; Physical channels and modulation," §5.3.1.
+        https://www.3gpp.org/DynaReport/38211.htm
     """
 
     # a slot is 15 FFT periods: 14 FFTs and cyclic prefixes that sum to 1 FFT period
@@ -240,10 +286,6 @@ class Phy3GPP(PhyOFDM):
         100e6: 153.6e6,
     }
 
-    # the sizes (in samples) of the 14 cyclic prefixes of one 15 kHz slot at FFT size
-    # 128 (3GPP TS 38.211 §5.3.1). The sizes scale with the FFT size
-    LTE_MIN_CP_SIZES = (10, 9, 9, 9, 9, 9, 9, 10, 9, 9, 9, 9, 9, 9)
-
     SCS_TO_SLOTS_PER_FRAME: typing.ClassVar[dict[float, int]] = {
         15e3: 10,
         30e3: 20,
@@ -253,14 +295,17 @@ class Phy3GPP(PhyOFDM):
     # FR1 only: 120 kHz and above (FR2) are not modeled
     SUBCARRIER_SPACINGS: typing.ClassVar[set[float]] = {15e3, 30e3, 60e3}
 
+    slots_per_subframe: int
+    """the number of slots in one 1 ms subframe, ``subcarrier_spacing / 15e3``"""
+
     def __init__(
         self,
         channel_bandwidth: float,
-        subcarrier_spacing=15e3,
+        subcarrier_spacing: float = 15e3,
         generation: typing.Literal['4G', '5G'] = '4G',
-        sample_rate=None,
-        xp=None,
-    ):
+        sample_rate: float | None = None,
+        xp: ModuleType | None = None,
+    ) -> None:
         if xp is None:
             xp = np
 
@@ -280,39 +325,18 @@ class Phy3GPP(PhyOFDM):
         if nfft in self.FFT_SIZE_TO_SUBCARRIERS:
             self.subcarriers = self.FFT_SIZE_TO_SUBCARRIERS[nfft]
 
-        if generation.upper() == '4G':
-            cp_sizes = nfft * xp.array(self.LTE_MIN_CP_SIZES, dtype=int) // 128
-            if int(cp_sizes.min()) < 2:
-                raise ValueError(
-                    f'sample_rate {sample_rate!r} with subcarrier_spacing '
-                    f'{subcarrier_spacing!r} produces a cyclic prefix shorter than '
-                    '2 samples'
-                )
-        elif generation.upper() == '5G':
-            Tc = Fraction(1, 4096 * 480) * 1000  # T_c of 3GPP TS 38.211 §4.1, in µs
-            kappa = 64
-            fs_MHz = Fraction(round(sample_rate), 1_000_000)
-
-            scs_norm = Fraction(round(subcarrier_spacing), 15000)
-            Tcp_us = [kappa * Tc * (144 / scs_norm) + 16 * kappa * Tc] + 13 * [
-                kappa * Tc * (144 / scs_norm)
-            ]
-            cp_fractions = [T * fs_MHz for T in Tcp_us]
-            if any(cp.denominator != 1 for cp in cp_fractions):
-                raise ValueError(
-                    f'sample_rate {sample_rate!r} with subcarrier_spacing '
-                    f'{subcarrier_spacing!r} produces non-integer cyclic prefixes'
-                )
-            cp_sizes = xp.array([cp.numerator for cp in cp_fractions], dtype=int)
-        else:
+        if generation.upper() not in {'4G', '5G'}:
             raise ValueError('generation must be "4G" or "5G"')
+
+        sizes = subframe_cp_sizes(subcarrier_spacing, sample_rate)
+        self.slots_per_subframe = len(sizes) // self.FFT_PER_SLOT
 
         super().__init__(
             channel_bandwidth=channel_bandwidth,
             nfft=nfft,
             sample_rate=sample_rate,
             frame_duration=10e-3,
-            cp_sizes=cp_sizes,
+            cp_sizes=xp.array(sizes, dtype=int),
         )
 
     def index_cyclic_prefix(
@@ -321,22 +345,24 @@ class Phy3GPP(PhyOFDM):
         frames: tuple[int, ...] = (0,),
         symbols: tuple[int, ...] | typing.Literal['all'] = 'all',
         slots: tuple[int, ...] | typing.Literal['all'] = 'all',
-    ):
-        """return the sample indices of the cyclic prefixes in the selected frames, slots, and symbols.
+    ) -> Array:
+        """return the sample indices of the cyclic prefixes in the selected radio frames, slots, and OFDM symbols.
 
         Args:
-            frames: the 10 ms frame numbers, counted from the start of the waveform
-            symbols: the symbol numbers within each slot, or ``'all'``
-            slots: the slot numbers within each frame, or ``'all'``
+            frames: the 10 ms radio frame numbers, counted from the start of the
+                waveform
+            symbols: the OFDM symbol numbers within each slot, or ``'all'``
+            slots: the slot numbers within each radio frame, or ``'all'``
 
         Returns:
-            integer indices of shape ``(symbol, slot, frame, prefix sample)`` with
-            singleton axes removed, in the array namespace of `cp_sizes`; the last
-            axis has the length of the shortest cyclic prefix
+            integer indices of shape ``(OFDM symbol, slot, radio frame, prefix
+            sample)`` with singleton axes removed, in the array namespace of
+            `cp_sizes`; the last axis starts at the first sample of the cyclic prefix
+            and has the length of the shortest cyclic prefix
 
         Raises:
             ValueError: if `symbols` or `slots` is neither ``'all'`` nor a sequence of
-                indices within one slot or frame
+                indices within one slot or radio frame
         """
         return _get_3gpp_index_cyclic_prefix(
             self, frames=frames, symbols=symbols, slots=slots

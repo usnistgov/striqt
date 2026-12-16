@@ -204,8 +204,8 @@ def test_autocorrelation_guards_a_waveform_shorter_than_its_capture():
 
 
 def test_autocorrelation_rejects_a_1_sample_cyclic_prefix():
-    # the FFT size is 0.96e6 / 60e3 = 16 samples, so the LTE normal cyclic prefix
-    # (9/128 of the FFT size, rounded down) is 1 sample
+    # the FFT size is 0.96e6 / 60e3 = 16 samples, so the normal cyclic prefix
+    # (9/128 of the FFT size) is 1.125 samples
     cap = capture(9600, sample_rate=0.96e6)
     spec = sa.specs.CellularCyclicAutocorrelator(
         subcarrier_spacings=(60e3,), generation='4G'
@@ -277,14 +277,14 @@ def ssb_of(duration, frequency=None, ssb_frequency_offset=0.0, **kwargs):
 
 
 def ssb_tone_level_dB() -> float:
-    """return the level (dB) in one subcarrier of a tone at the subcarrier center.
+    """return the power (dB) summed for one subcarrier from a unit tone at the
+    subcarrier center.
 
-    The STFT window is a boxcar of L = `SSB_WINDOW_FILL` * nfft samples zero-padded
-    to nfft. The ENBW of the window is nfft/L DFT bins, so the DFT bin of the tone is
-    at 10*log10(L/nfft). The Dirichlet kernel of the window is not zero on the 2
-    adjacent DFT bins. The power in each adjacent DFT bin is sinc(L/nfft)**2 of the
-    power in the DFT bin of the tone, so the 2 DFT bins at half weight add
-    sinc(L/nfft)**2 of that power to the subcarrier.
+    The STFT taper is a boxcar of L = `SSB_WINDOW_FILL` * nfft samples zero-padded
+    to nfft, so the power in the DFT bin at the tone frequency is L/nfft. The power
+    in each adjacent DFT bin is sinc(L/nfft)**2 times that power. The power
+    summed for the subcarrier includes half of the power in each adjacent DFT bin,
+    so the sum is L/nfft * (1 + sinc(L/nfft)**2).
     """
     nfft = round(2 * SSB_SPECTROGRAM_FS / SSB_SPECTROGRAM_SCS)
     L = round(SSB_WINDOW_FILL * nfft)
@@ -300,8 +300,8 @@ class TestCellular5GSSBSpectrogram:
         assert da.sizes['cellular_ssb_symbol_index'] == SSB_SYMBOLS
         assert list(da.cellular_ssb_symbol_index.values) == list(range(SSB_SYMBOLS))
 
-        # the frequency axis has one value per subcarrier, truncated to the SSB
-        # sample rate around ssb_frequency_offset
+        # the frequency axis has one value for each subcarrier in the band of width
+        # `sample_rate`
         freqs = da.cellular_ssb_baseband_frequency.values
         assert freqs.size == round(SSB_SPECTROGRAM_SAMPLE_RATE / SSB_SPECTROGRAM_SCS)
         assert_close(np.diff(freqs), SSB_SPECTROGRAM_SCS, rtol=RTOL_FLOAT64)
@@ -385,10 +385,10 @@ class TestCellular5GSSBSpectrogram:
         )
 
     def test_subcarriers_across_the_capture_sum_to_the_power_of_the_tone(self):
-        # each IQ sample of the tone has unit power, so by the Parseval relation the
-        # DFT bins of each boxcar window sum to 1 at any tone frequency. The weights
-        # of the subcarrier sums add to 1 on each DFT bin, so the subcarriers across
-        # the whole capture sample rate sum to 0 dB. 37 kHz is off the DFT bin grid
+        # the power summed over the DFT bins of one boxcar DFT window is 0 dB for a
+        # unit tone at any frequency (Parseval relation). Each DFT bin has a total
+        # weight of 1 in the subcarrier sums, so the power summed over the
+        # subcarriers in the band of width `capture.sample_rate` is also 0 dB.
         duration = SSB_SPECTROGRAM_PERIODICITY
         full_band = {'sample_rate': SSB_SPECTROGRAM_FS}
         da = ssb_of(duration, frequency=37e3, **full_band)
@@ -479,9 +479,8 @@ def test_pss_correlation_noise_bandwidth_is_one_subcarrier():
 
 
 def test_ssb_spectrogram_white_noise_reads_one_subcarrier():
-    # each subcarrier sums half-subcarrier DFT bins with a total weight of 2, so the
-    # mean for white noise is N0 * subcarrier_spacing. The `resolution_bandwidth`
-    # attr is that of the boxcar over the `window_fill` samples
+    # the weights of the 3 DFT bins summed for one subcarrier total 2, so the mean
+    # power in one subcarrier for white noise is N0 * subcarrier_spacing
     periods = 10
     da = ssb_of(periods * SSB_SPECTROGRAM_PERIODICITY)
 

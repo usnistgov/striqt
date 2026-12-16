@@ -1035,8 +1035,7 @@ class ManualYFactorCalibration(CapturePlan[SS, SP, SC, SA]):
         )
 
 
-# the cyclic prefix model is validated at 30 kHz only (strict xfails in
-# tests/waveform/test_waveform_comms_phy_3gpp.py cover 15 and 60 kHz)
+# the cellular sweep is verified on hardware only at a subcarrier spacing of 30 kHz
 SUPPORTED_SUBCARRIER_SPACINGS = frozenset({30e3})
 
 

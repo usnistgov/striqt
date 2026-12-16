@@ -393,10 +393,13 @@ def pss_params(
             )
 
     slot_count = ceil((symbol_indexes[-1] + max_lag_symbols + 1) / 14)
+    # a half subframe is 2 slots at 60 kHz, so the slot count is rounded up to whole
+    # half subframes
+    half_subframe_slots = max(1, round(subcarrier_spacing / 15e3) // 2)
+    slot_count = ceil(slot_count / half_subframe_slots) * half_subframe_slots
     slot_duration = slot_period(subcarrier_spacing)
     duration = slot_count * slot_duration
     corr_size = round(duration * sample_rate)
-    short_symbol_size = round(slot_duration * sample_rate) // 14
 
     if isroundmod(discovery_periodicity, 10e-3):
         frames_per_sync = round(discovery_periodicity / 10e-3)
@@ -410,7 +413,13 @@ def pss_params(
         generation='5G',
     )
     min_cp_size = min(phy.cp_sizes)
-    cp_offsets = list(np.cumsum([n - min_cp_size for n in phy.cp_sizes]))
+    short_symbol_size = phy.nfft + int(min_cp_size)
+    # the excess cyclic-prefix size over `min_cp_size` repeats in each half subframe,
+    # because each half subframe begins with one long cyclic prefix (3GPP TS 38.211
+    # §5.3.1)
+    half_subframe = len(phy.cp_sizes) // 2
+    excess = [n - min_cp_size for n in phy.cp_sizes[:half_subframe]]
+    cp_offsets = list(np.cumsum(excess))
     lag_count = short_symbol_size * max_lag_symbols
 
     return SyncParams(
@@ -462,14 +471,22 @@ def sss_params(
     )
 
 
+def _half_subframe_size(params: SyncParams) -> int:
+    """return the number of samples in one half subframe at the sample rate of `params`."""
+    period = len(params.cp_offsets)
+    return period * params.short_symbol_size + int(max(params.cp_offsets))
+
+
 def sync_frame_count(sample_count: int, params: SyncParams) -> int:
-    """count the 10 ms frames in a synchronization block of `sample_count` samples.
+    """count the 10 ms radio frames in a synchronization block of `sample_count` samples.
 
     Raises:
-        ValueError: if `sample_count` is not a whole, nonzero number of frames of
-            ``params.frame_size`` samples; if the correlation span ``params.corr_size``
-            exceeds a frame; or if trimming the excess cyclic prefix of each slot from
-            that span leaves fewer than ``params.lag_count`` correlation samples
+        ValueError: if `sample_count` is zero or is not a whole number of radio
+            frames of ``params.frame_size`` samples
+        ValueError: if the correlation span ``params.corr_size`` exceeds a radio frame
+        ValueError: if trimming the excess cyclic prefix of each half subframe from
+            the correlation span leaves fewer than ``params.lag_count`` correlation
+            samples
     """
     frame_count, remainder = divmod(sample_count, params.frame_size)
     if remainder != 0 or frame_count == 0:
@@ -489,10 +506,11 @@ def sync_frame_count(sample_count: int, params: SyncParams) -> int:
             f'{span} does not fit in a 10 ms frame ({params.frame_size} samples)'
         )
 
-    # `correlate_sync_spans` splits the span into slots and trims the excess cyclic
-    # prefix of each slot before the lag search
-    per_slot = params.corr_size // params.slot_count - max(params.cp_offsets)
-    available = params.slot_count * per_slot
+    # `correlate_sync_spans` splits the span into half subframes and trims the excess
+    # cyclic prefix of each half subframe before the lag search
+    half_subframe = _half_subframe_size(params)
+    trimmed = half_subframe - int(max(params.cp_offsets))
+    available = params.corr_size // half_subframe * trimmed
     if available < params.lag_count:
         raise ValueError(
             f'{span} leaves {available} correlation samples, fewer than the '
@@ -656,13 +674,15 @@ util._caches[_sync_template_spectra] = _sync_template_spectra
 def _lag_window_pieces(
     params: SyncParams, head: int, offs: int
 ) -> list[list[tuple[slice, slice]]]:
-    """return the slice pairs that copy each lag window out of the inverse FFT.
+    """return the slice pairs that index each lag window in the inverse FFT.
 
-    The correlation of one span is the full linear convolution rolled by ``-offs`` and
-    cut to ``params.corr_size``, with the excess cyclic-prefix samples of each slot
-    removed. A lag window starts at ``symbol * params.short_symbol_size`` in that
-    trimmed sequence and runs for ``params.lag_count`` lags. A window is split into
-    pieces at each slot boundary and at the roll boundary within the window.
+    The correlation of one synchronization block is the full linear convolution
+    rolled by ``-offs`` and cut to ``params.corr_size``, with the excess
+    cyclic-prefix samples of each half subframe removed. The lag window for an
+    entry ``i`` of ``params.symbol_indexes`` starts at
+    ``i * params.short_symbol_size`` in the correlation and runs for
+    ``params.lag_count`` lags. A lag window is split into pieces at each
+    half-subframe boundary and at the roll boundary within the lag window.
 
     Args:
         params: the synchronization parameters from `pss_params` or `sss_params`
@@ -676,18 +696,20 @@ def _lag_window_pieces(
         axis of the inverse FFT
 
     Raises:
-        ValueError: if ``params.corr_size`` is not a multiple of ``params.slot_count``,
-            or if a lag window ends past the trimmed sequence
+        ValueError: if ``params.corr_size`` is not a whole number of half subframes,
+            or if a lag window ends past the correlation
     """
-    per_slot, rem = divmod(params.corr_size, params.slot_count)
+    half_subframe = _half_subframe_size(params)
+    count, rem = divmod(params.corr_size, half_subframe)
     if rem != 0:
         raise ValueError(
-            f'corr_size {params.corr_size} is not a multiple of the slot_count '
-            f'{params.slot_count}'
+            f'corr_size {params.corr_size} is not a multiple of the half subframe '
+            f'({half_subframe} samples)'
         )
-    excess = int(params.cp_offsets[params.symbol_indexes[0] % 14])
-    trimmed = per_slot - excess
-    span = params.slot_count * trimmed
+    period = len(params.cp_offsets)
+    excess = int(params.cp_offsets[params.symbol_indexes[0] % period])
+    trimmed = half_subframe - excess
+    span = count * trimmed
 
     pieces = []
     for sym in params.symbol_indexes:
@@ -703,7 +725,7 @@ def _lag_window_pieces(
         while t < t1:
             k, i = divmod(t, trimmed)
             n = min(t1, (k + 1) * trimmed) - t
-            r = k * per_slot + excess + i
+            r = k * half_subframe + excess + i
             if r < head:
                 n = min(n, head - r)
                 src0 = offs + r
@@ -725,17 +747,16 @@ def correlate_sync_spans(
     """correlate the span of each synchronization block against synchronization templates.
 
     The correlation is a linear convolution by FFT. The template spectra are memoized
-    on the identity of `sync_seq` in a process-wide cache that `clear_caches`
-    empties.
+    on the identity of `sync_seq` in a process-wide cache emptied by `clear_caches`.
 
     Args:
-        spans: the waveform of shape ``(port, sync block, corr_size)`` at
-            ``params.sample_rate``, as `get_5g_ssb_spans` returns
+        spans: the waveform returned by `get_5g_ssb_spans`, with shape
+            ``(port, sync block, corr_size)`` at ``params.sample_rate``
         sync_seq: the templates of shape ``(cell id, sample)`` from `pss_5g_nr` or
             `sss_5g_nr` at the same sample rate
         params: the synchronization parameters from `pss_params` or `sss_params`
-        max_chunk_bytes: the size (in bytes) of the product buffer, which bounds the
-            number of cell IDs correlated at once
+        max_chunk_bytes: the largest size (in bytes) of the product buffer; a
+            smaller value correlates fewer cell IDs at once
 
     Returns:
         complex64 correlation of shape ``(port, cell id, sync block, beam, lag)``
@@ -744,10 +765,10 @@ def correlate_sync_spans(
 
     Raises:
         ValueError: if the last axis of `spans` is not ``params.corr_size``, if
-            the symbols in ``params.symbol_indexes`` do not share one excess
-            cyclic-prefix length, if ``params.corr_size`` is not a multiple of
-            ``params.slot_count``, or if a lag window ends past the correlation
-            samples that remain after the excess cyclic prefix is removed
+            the OFDM symbols in ``params.symbol_indexes`` do not have the same excess
+            cyclic-prefix length, if ``params.corr_size`` is not a whole number of
+            half subframes, or if a lag window ends past the correlation samples
+            that remain after the excess cyclic prefix is removed
     """
     xp = array_namespace(spans)
 
@@ -757,7 +778,8 @@ def correlate_sync_spans(
             f'spans hold {corr_size} samples, not the corr_size {params.corr_size} '
             'of params'
         )
-    excess_cp = [params.cp_offsets[i % 14] for i in params.symbol_indexes]
+    period = len(params.cp_offsets)
+    excess_cp = [params.cp_offsets[i % period] for i in params.symbol_indexes]
     if len(set(excess_cp)) != 1:
         raise ValueError('expect all 5G sync symbols to have the same excess CP')
 

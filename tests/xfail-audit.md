@@ -70,7 +70,6 @@ consequence. No Tier A item is open. A not-planned item has no priority.
 
 | # | Defect | Confidence | Impact | Fix |
 | --- | --- | --- | --- | --- |
-| 6 | `Phy3GPP` cyclic-prefix layout is wrong at 15 kHz and 60 kHz | High | B (spec default) | moderate |
 | 65 | `stft(noverlap=0)` is scaled by `1/nfft` relative to the overlapped path | High | B | design |
 | 82 | `ZarrIQSource.get_resampler` lets the design pick a rate the file cannot supply | High | C | design |
 | 23 | A second extensions directory with the same module name is never imported | High | C | design |
@@ -78,44 +77,6 @@ consequence. No Tier A item is open. A not-planned item has no priority.
 | 93 | `design_cola_resampler` rounds the LO offset for the window argument but returns `'hann'` | High | C | small |
 
 ## Tier B: reachable from plausible YAML or a spec default
-
-### 6. `Phy3GPP` cyclic-prefix layout is wrong at 15 kHz and 60 kHz
-
-`tests/waveform/test_waveform_comms_phy_3gpp.py::TestPhy3GPP::test_subframe_cp_layout[15kHz]`,
-`[60kHz]` (tiles `cp_sizes` over a 1 ms subframe, asserts the TS 38.211 5.3.1
-rule directly, and asserts that the slots tile the 10 ms frame); and
-`tests/waveform/test_waveform_comms_phy_3gpp.py::TestPhy3GPP::test_lte_and_5g_agree_at_15khz`
-(one sample rate, 15.36 MS/s). The
-layout table draws the marks from the module's `scs_cp_layout` builder
-
-- **Mechanism.** `comms/phy_3gpp.py:176` adds the extra `16κ` CP samples once per 14
-  symbols. TS 38.211 §5.3.1 adds them at `l = 0` and `l = 7·2^μ` of each 1 ms
-  subframe: twice per slot at 15 kHz, once per slot at 30 kHz, once every
-  other slot at 60 kHz. `contiguous_size` (`comms/core.py:75`) and the slot grid
-  `contiguous_size * slot` (`comms/phy_3gpp.py:69`) inherit the error, while
-  `frame_size` (`comms/phy_3gpp.py:50`) is computed correctly from the sample rate. The
-  library's own `LTE_MIN_CP_SIZES` table (`comms/phy_3gpp.py:133`) has the two long CPs
-  per 14 symbols that the 5G path lacks.
-- **Why the test is right.** The class docstring says the 5G model equals LTE
-  at 15 kHz and cites TS 38.211; the LTE table in the same file disagrees with
-  the 5G computation at 15 kHz.
-- **Impact.** At 15.36 MS/s the slot grid is short by 8 samples per slot at
-  15 kHz (normal CP is 72 samples, so slot 9 of 10 is fully misaligned) and
-  long by 4 per slot at 60 kHz (CP is 18, so slots 5 to 39 are misaligned). The
-  error resets each frame, so the cyclic autocorrelation is degraded rather
-  than destroyed. `Phy3GPP` is built only by `cellular_cyclic_autocorrelation`,
-  whose `subcarrier_spacings` default is `(15e3, 30e3, 60e3)`
-  (`analysis/specs/structs.py:280`), and `doc/reference-sweep.yaml` lists all
-  three. Every in-tree sweep that enables the measurement overrides to 30 kHz
-  only, and the site sweeps do not enable it, so the exposure is the default.
-- **Fix.** Make `cp_sizes` subframe-aware; the shape of `cp_sizes` and
-  `contiguous_size` change, and `_get_3gpp_index_cyclic_prefix` must follow.
-  Fixing it will also make `correlate_sync_sequence` raise "same excess CP"
-  for Case A at 15 kHz, because symbols 2 and 8 then straddle `l = 7`;
-  `pss_params` returns `cp_offsets=[4]*14` where the standard gives
-  `[4]*7 + [8]*7`, so that path needs a design decision too. Moderate. A
-  related inconsistency not covered by an xfail: `generation='4G'` at 30 or
-  60 kHz scales the LTE table and gives 40/36 instead of 44/36.
 
 ### 65. `stft(noverlap=0)` is scaled by `1/nfft` relative to the overlapped path
 
@@ -230,7 +191,7 @@ layout table draws the marks from the module's `scs_cp_layout` builder
   (`analysis/measurements/cellular.py`) builds its frame model with the `'4G'`
   default, while the validator and the body pass `spec.generation`. The lag
   count is the FFT size plus the normal cyclic prefix, which is `9 * nfft / 128`
-  under both generations wherever the `'5G'` model is defined. The coordinate
+  under both generations. The coordinate
   agreed with the data in 267 runs through `as_xarray=True` over 7 sample rates,
   both generations, and 11 `subcarrier_spacings` values. Nothing pinned.
 

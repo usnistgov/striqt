@@ -79,11 +79,11 @@ def build_waveform(
     x = x.astype(np.complex64) * np.complex64(scale)
 
     symbol = params.symbol_indexes[EMBED_BEAM]
-    slot, symbol_in_slot = divmod(symbol, phy.FFT_PER_SLOT)
-    ncp = int(phy.cp_sizes[symbol_in_slot])
+    subframe, symbol_in_subframe = divmod(symbol, len(phy.cp_sizes))
+    ncp = int(phy.cp_sizes[symbol_in_subframe])
     start = (
-        slot * int(phy.contiguous_size)
-        + int(phy.cp_start_idx[symbol_in_slot])
+        subframe * int(phy.contiguous_size)
+        + int(phy.cp_start_idx[symbol_in_subframe])
         + EMBED_DELAY
     )
     expected = []
@@ -131,7 +131,8 @@ def op_roll_slice(R: Array, params: sw.comms_5gnr.SyncParams, xp: Any) -> Array:
 
 
 def op_reshape_per_slot(R: Array, params: sw.comms_5gnr.SyncParams, xp: Any) -> Array:
-    excess_cp = int(params.cp_offsets[params.symbol_indexes[0] % 14])
+    period = len(params.cp_offsets)
+    excess_cp = int(params.cp_offsets[params.symbol_indexes[0] % period])
     return R.reshape(R.shape[:-1] + (params.slot_count, -1))[..., excess_cp:]
 
 
