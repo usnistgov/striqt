@@ -249,8 +249,16 @@ field set. The spec in that field then wins over the sweep analysis.
   `get_5g_ssb_spans`, `_ssb_correlator_cache` on `correlate_5g_sync(kind=)`, and
   `_ssb_sync_cache` on `choose_sync_offsets(kind=)`. The 2 correlations register the
   first 2 caches and the 2 sync detectors register all 3. Caches are scoped by
-  `cache_context(capture)` (`analysis/lib/register.py`), which the sensor wraps
-  around each capture.
+  `cache_context(capture)` (`analysis/lib/register.py`). The sensor enters the
+  context around each capture, and `evaluate_by_spec` enters the context around the
+  measurements of one call. The context nests: the caches are cleared at the exit
+  of the outermost context, and a nested context with no callback keeps the callback
+  of the enclosing context.
+- **`AnalysisInfo.evaluate`.** Each registration has an entry point called as
+  `evaluate(iq, capture, spec, as_xarray, radio)` with a validated spec.
+  `evaluate_by_spec` and `Trigger` call the entry point, so the keywords of the
+  spec are validated only in a call of the measurement wrapper. The measurement
+  function receives `**spec.to_dict()` from both.
 - **`hooks=` (`MeasurementHooks`).** `register.measurement` records one
   `MeasurementHooks` object on `AnalysisInfo.hooks`. The object holds the 3 steps of a
   measurement outside the measurement function:
@@ -353,6 +361,10 @@ field set. The spec in that field then wins over the sweep analysis.
     `cellular_ssb_lag`, and `cellular_ssb_baseband_frequency`.
 
   A function cached with `lru_cache_on_converted` takes the context as a positional
-  argument, which the cache hashes. Every function of `(capture, spec)` receives the
-  `specs.Capture` projection of the capture, which has the fields `duration`,
-  `sample_rate`, and `analysis_bandwidth`.
+  argument, which the cache hashes, and receives the `specs.Capture` projection of
+  the capture, which has the fields `duration`, `sample_rate`, and
+  `analysis_bandwidth`. A coordinate factory is cached only when the body takes
+  longer than a cached call (about 0.8 µs), and a factory with a result that
+  depends on a few values is cached on those values
+  (`cellular_ssb_baseband_frequency`), so captures that differ in another field
+  share an entry.
