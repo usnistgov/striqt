@@ -100,6 +100,25 @@ def test_raw_and_delayed_results_are_the_registered_arrays(iq: np.ndarray) -> No
         assert np.array_equal(dispatched[name], expected)
 
 
+def test_block_each_false_returns_the_results_of_block_each_true(
+    iq: np.ndarray,
+) -> None:
+    each, deferred = (
+        sa.dataarrays.evaluate_by_spec(
+            iq,
+            GROUP,
+            CAPTURE,
+            sa.EvaluationOptions(as_xarray='delayed', block_each=block_each),
+        )
+        for block_each in (True, False)
+    )
+
+    assert list(deferred) == list(each)
+    for name in each:
+        assert isinstance(deferred[name], DelayedDataArray)
+        assert np.array_equal(deferred[name].result, each[name].result)
+
+
 def test_evaluate_by_spec_hands_the_acquisition_to_the_measurement() -> None:
     """the body of a measurement run on an `AcquiredIQ` receives the array returned by
     `preprocess` for the preferences registered with the measurement."""

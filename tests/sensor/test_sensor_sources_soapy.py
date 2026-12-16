@@ -393,8 +393,9 @@ class TestHardwareTimeSync:
         monkeypatch.setattr(soapy.time, 'time', lambda: 1000.3)
         sync = soapy.HardwareTimeSync('external')
 
-        result = sync.to_external_pps(soapy_device)
+        result = sync(soapy_device)
 
+        assert result == sync.last_sync_time
         assert result % 10**9 == 0
         assert result > 1000.3e9
         assert soapy_device.pps_time_set_ns == result
