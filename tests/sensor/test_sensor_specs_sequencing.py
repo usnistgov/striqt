@@ -388,6 +388,64 @@ def test_range_loop_on_an_int_field_rejects_fractions():
         make_site_sweep(cls=SurveySweepCls, loops=loops)
 
 
+# %% port_values, sweep_ports
+
+
+def expanded_ports(sweep) -> tuple[int, ...]:
+    ports = {
+        port
+        for capture in ss.specs.sequencing.loop_captures(sweep)
+        for port in ss.specs.captures.ensure_tuple(capture.port)
+    }
+    return tuple(sorted(ports))
+
+
+@pytest.mark.parametrize(
+    'captures, loops, values, ports',
+    [
+        ((make_capture(port=2), make_capture(port=0)), (), (2, 0), (0, 2)),
+        (
+            (make_capture(port=1), make_capture(port=1, frequency_offset=1e6)),
+            (),
+            (1,),
+            (1,),
+        ),
+        (
+            (make_capture(port=3),),
+            (ss.specs.List(field='port', values=(1, 0)),),
+            (1, 0),
+            (0, 1),
+        ),
+        (
+            (make_capture(port=0),),
+            (ss.specs.List(field='frequency_offset', values=(0.0, 1e6, 2e6)),),
+            (0,),
+            (0,),
+        ),
+        ((), (), (), ()),
+    ],
+    ids=['captures', 'repeated port', 'port loop', 'other loop', 'empty'],
+)
+def test_the_ports_of_a_sweep_are_read_without_expansion(
+    captures, loops, values, ports
+):
+    sweep = make_sweep(captures=captures, loops=loops)
+
+    assert ss.specs.sequencing.port_values(sweep) == values
+    assert ss.specs.sequencing.sweep_ports(sweep) == ports
+    assert ports == expanded_ports(sweep)
+
+
+def test_sweep_ports_keeps_the_port_of_a_capture_removed_by_loop_only_nyquist():
+    sweep = make_sweep(
+        captures=(make_capture(port=0), make_capture(port=1, analysis_bandwidth=5e6)),
+        options=ss.specs.SweepOptions(loop_only_nyquist=True),
+    )
+
+    assert expanded_ports(sweep) == (0,)
+    assert ss.specs.sequencing.sweep_ports(sweep) == (0, 1)
+
+
 # %% repeat_captures
 
 

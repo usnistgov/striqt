@@ -304,15 +304,7 @@ def calibration_ports(
     spec: specs.ManualYFactorCalibration[Any, Any, Any, Any],
 ) -> tuple[Any, ...]:
     """return the ports to calibrate in the order of the `port` loop or the captures."""
-    for loop in spec.loops:
-        if _is_port_loop(loop):
-            return tuple(loop.get_points())
-
-    ports: list[Any] = []
-    for capture in spec.captures:
-        if capture.port not in ports:
-            ports.append(capture.port)
-    return tuple(ports)
+    return specs.sequencing.port_values(spec)
 
 
 def diode_enrs(

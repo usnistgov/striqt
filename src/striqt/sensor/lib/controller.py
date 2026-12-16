@@ -361,15 +361,6 @@ class ControllerConfig:
     signal_trigger: sa.Trigger | None = None
 
 
-def sweep_ports(spec: specs.Sweep[Any, Any, Any, Any]) -> set[int]:
-    """return the receiver port indexes named by the expanded captures of `spec`."""
-    return {
-        port
-        for capture in specs.sequencing.loop_captures(spec)
-        for port in specs.captures.ensure_tuple(capture.port)
-    }
-
-
 def _resolve_trigger(
     source: specs.Source, analysis: specs.AnalysisGroup | None
 ) -> sa.Trigger | None:
@@ -541,7 +532,7 @@ class Controller(Generic[SS, SP, SC, SA, PS, PC]):
 
         # the stream is opened on every receiver port in the captures of the sweep,
         # because `setupStream` takes seconds on some devices
-        ports = sweep_ports(spec) | set(more_rx_ports)
+        ports = {*specs.sequencing.sweep_ports(spec), *more_rx_ports}
         init_rx_ports = tuple(sorted(ports)) if ports else None
 
         config = ControllerConfig(

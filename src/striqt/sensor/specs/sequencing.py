@@ -256,6 +256,47 @@ def located_captures(
         )
 
 
+def port_values(plan: structs.CapturePlan[Any, Any, Any, Any]) -> tuple[Any, ...]:
+    """return the `port` values set by the loops or the captures of `plan`.
+
+    For a plan with a loop over `port`, the values are the points of that loop, in
+    loop order. Otherwise, the values are the distinct `port` values of the entries
+    of `plan.captures`, in the order of first appearance.
+
+    Returns:
+        the `port` values, each a port index or a tuple of port indexes
+    """
+    for loop in plan.loops:
+        if loop.field == 'port':
+            return tuple(loop.get_points())
+
+    ports: list[Any] = []
+    for capture in plan.captures:
+        if capture.port not in ports:
+            ports.append(capture.port)
+    return tuple(ports)
+
+
+def sweep_ports(
+    plan: structs.CapturePlan[Any, Any, Any, Any],
+) -> tuple[int, ...]:
+    """return the receiver port indexes named by the captures of `plan`.
+
+    The indexes are read from `port_values`, so the port of a capture removed by the
+    `loop_only_nyquist` filter is included.
+
+    Returns:
+        the distinct port indexes in ascending order
+    """
+    ports = {
+        int(port)
+        for value in port_values(plan)
+        if value is not None
+        for port in captures.ensure_tuple(value)
+    }
+    return tuple(sorted(ports))
+
+
 def _expand_plan(
     plan: structs.CapturePlan[Any, Any, SC, Any],
     source_id: types.SourceID | None,

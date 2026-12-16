@@ -59,33 +59,25 @@ def derive_warmup_sweep(
 ) -> specs.Sweep[specs.NoSource, specs.NoPeripherals, SC, SA]:
     """return the warmup `Sweep` for `sweep_spec`.
 
-    The result is an instance of the sweep class of the `warmup_binding` for the
-    controller of `sweep_spec`. The source is a `NoSource` with ``max(port) + 1`` ports
-    over every port that a capture or a `port` loop names, the `master_clock_rate` and
-    `signal_trigger` of `sweep_spec.source`, and no `trigger_strobe`. The captures are
-    the first `count` captures of the loop expansion of `sweep_spec`, each with `burst`
-    1, and the loops are empty. `analysis` is copied. `sink` is copied with `path` None.
+    The source is a `NoSource` with ``max(port) + 1`` ports over the ports returned
+    by `specs.sequencing.sweep_ports`, the `master_clock_rate` and `signal_trigger` of
+    `sweep_spec.source`, and no `trigger_strobe`. The captures are the first `count`
+    captures expanded from `sweep_spec`, each with `burst` 1. The loops are empty.
+    `analysis` is copied. `sink` is copied with `path` None.
 
     Args:
         sweep_spec: the sweep to run after the warmup
         count: the number of expanded captures to keep
+
+    Returns:
+        an instance of the sweep class bound by `warmup_binding` for the controller
+        class of `sweep_spec`
     """
     # the binding registry has no key for the class of a sweep built by an action
     binding = warmup_binding(type(sweep_spec).controller)
 
-    ports: list[Any] = [c.port for c in sweep_spec.captures]
-    max_rx_ports = 0
-    for loop in sweep_spec.loops:
-        if loop.field == 'port':
-            ports.extend(loop.get_points())
-    for port in ports:
-        if port is None:
-            continue
-        if isinstance(port, tuple):
-            n = max(port) + 1
-        else:
-            n = port + 1
-        max_rx_ports = max(max_rx_ports, n)
+    ports = specs.sequencing.sweep_ports(sweep_spec)
+    max_rx_ports = max(ports) + 1 if ports else 0
 
     source = binding.schema.source(
         num_rx_ports=max_rx_ports,

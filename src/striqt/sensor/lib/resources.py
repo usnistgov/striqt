@@ -470,7 +470,7 @@ def _open(conn: ConnectionManager[SS, SP, SC, SA, PS, PC]) -> None:
         )
         sweep = early.sweep
         more_rx_ports = tuple(
-            sorted({p for o in others for p in controller.sweep_ports(o.sweep)})
+            sorted({p for o in others for p in specs.sequencing.sweep_ports(o.sweep)})
         )
     except BaseException:
         conn.close()
