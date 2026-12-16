@@ -20,6 +20,7 @@ from sweep_strategies import (
 
 import striqt.sensor as ss
 from striqt.cli import sensor_sweep
+from striqt.cli._spec import read_spec_or_exit
 from striqt.cli.sensor_sweep import log_overloads, log_spectrogram_snr
 
 AIR = ss.bindings.air7101b
@@ -80,6 +81,22 @@ def test_log_spectrogram_snr_is_silent_for_another_cache(calibration_nc, caplog)
             spectrogram_result(shape=(2, 4, 8)),
         )
     assert caplog.records == []
+
+
+# %% _spec.read_spec_or_exit
+
+
+def test_read_spec_or_exit_returns_the_spec_of_read_spec(synthetic_spec_path):
+    assert read_spec_or_exit(synthetic_spec_path) == ss.read_spec(synthetic_spec_path)
+
+    spec = read_spec_or_exit(synthetic_spec_path, output_path='elsewhere/run')
+    assert spec == ss.read_spec(synthetic_spec_path, output_path='elsewhere/run')
+    assert spec.sink.path == 'elsewhere/run'
+
+
+def test_read_spec_or_exit_raises_a_click_exception_for_another_suffix(tmp_path):
+    with pytest.raises(click.ClickException):
+        read_spec_or_exit(tmp_path / 'spec.txt')
 
 
 # %% run

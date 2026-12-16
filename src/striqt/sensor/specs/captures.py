@@ -48,8 +48,8 @@ def _declared_capture_type(
 ) -> type[structs.SensorCapture]:
     if plan_cls.sensor is not None:
         return plan_cls.schema.capture
-    fields = {f.name: f for f in sa.specs.helpers.spec_fields(plan_cls)}
-    return get_args(fields['captures'].type)[0]
+    hints = sa.specs.helpers.get_capture_field_types(plan_cls)
+    return get_args(hints['captures'])[0]
 
 
 @dataclasses.dataclass(frozen=True)
@@ -219,6 +219,11 @@ def split_capture_ports(capture: SC) -> list[SC]:
             remap[field] = value
 
     return [capture.replace(**remap) for remap in remaps]
+
+
+def port_count(capture: structs.SensorCapture) -> int:
+    """return the number of receiver ports named by the `port` field of `capture`."""
+    return len(ensure_tuple(capture.port))
 
 
 def ensure_tuple(obj: _T | tuple[_T, ...], size: int | None = None) -> tuple[_T, ...]:

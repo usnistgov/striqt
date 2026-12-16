@@ -33,14 +33,14 @@ def validate_action(spec: structs.ActionSpec[Any, Any, Any]) -> None:
     if type(spec).sweep_cls is None:
         return
     try:
-        from ..lib.actions.registry import registry
+        from ..lib.actions.registry import runner_for
     except ImportError:
         return
     try:
-        runner_cls = registry.lookup(spec)
+        runner = runner_for(spec)
     except TypeError:
         return
-    _ = runner_cls(spec).sweep
+    _ = runner.sweep
 
 
 def _sites(
@@ -200,6 +200,14 @@ def null_sink(
 ) -> structs.ActionSpec[Any, Any, Any]:
     """return `spec` with ``sink.path`` None, so that a run of the spec writes no store."""
     return spec.replace(sink=spec.sink.replace(path=None))
+
+
+def restore_sink(
+    resolved: structs.ActionSpec[Any, Any, Any],
+    original: structs.ActionSpec[Any, Any, Any],
+) -> structs.ActionSpec[Any, Any, Any]:
+    """return `resolved` with the `sink` of `original`, e.g., after a run of ``null_sink(original)``."""
+    return resolved.replace(sink=original.sink)
 
 
 def analysis_group_type(
@@ -502,7 +510,7 @@ def _validate_sweep_analysis(
             located by the `sweep.captures` entry and the loop point of the capture
     """
 
-    if len(sweep.analysis.to_dict()) == 0:
+    if not sa.specs.helpers.enabled_specs(sweep.analysis):
         return
 
     seen = set()

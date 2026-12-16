@@ -84,13 +84,7 @@ def lookup_power_correction(
         ValueError: if the center frequency of a port is outside the calibrated
             range, or no calibrated row remains for the port
     """
-    if cal_data is None:
-        return None
-    elif isinstance(cal_data, (str, Path)):
-        corrections = io.read_calibration(cal_data, format_path)
-    else:
-        raise TypeError('invalid cal_data input type')
-
+    corrections = _read_corrections(cal_data, format_path)
     if corrections is None:
         return None
 
@@ -155,13 +149,7 @@ def lookup_system_noise_power(
     if xp is None:
         xp = np
 
-    if cal_data is None:
-        return None
-    elif isinstance(cal_data, (str, Path)):
-        corrections = io.read_calibration(cal_data, format_path)
-    else:
-        raise TypeError('invalid cal_data input type')
-
+    corrections = _read_corrections(cal_data, format_path)
     if corrections is None:
         return None
 
@@ -186,6 +174,17 @@ def lookup_system_noise_power(
         attrs['units'] = 'dBm'
         attrs['noise_bandwidth'] = float(B)
     return xr.DataArray(data=noise_psd, dims=CAPTURE_DIM, attrs=attrs)
+
+
+def _read_corrections(
+    cal_data: str | Path | None, format_path: specs.paths.PathFormatter | None
+) -> xr.Dataset | None:
+    """return the calibration dataset read from the path `cal_data`, or None when `cal_data` is None."""
+    if cal_data is None:
+        return None
+    if not isinstance(cal_data, (str, Path)):
+        raise TypeError('invalid cal_data input type')
+    return io.read_calibration(cal_data, format_path)
 
 
 def _summarize_calibration_field(

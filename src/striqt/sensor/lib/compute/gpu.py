@@ -16,7 +16,7 @@ def sweep_touches_gpu(sweep: specs.Sweep) -> bool:
     the return value is False only when 4 conditions hold:
 
     - ``sweep.source.calibration`` is None;
-    - `iq_waveform` is the 1 key in ``sweep.analysis.to_dict()``;
+    - `iq_waveform` is the 1 measurement enabled in ``sweep.analysis``;
     - `host_resample` is false and `analysis_bandwidth` is not finite in every
       entry of `sweep.captures`;
     - the points of every loop include neither True for `host_resample` nor a
@@ -29,8 +29,8 @@ def sweep_touches_gpu(sweep: specs.Sweep) -> bool:
     if sweep.source.calibration is not None:
         return True
 
-    analysis_dict = sweep.analysis.to_dict()
-    if tuple(analysis_dict.keys()) != (sa.measurements.iq_waveform.__name__,):
+    enabled = sa.specs.helpers.enabled_specs(sweep.analysis)
+    if tuple(enabled) != (sa.measurements.iq_waveform.__name__,):
         # iq_waveform is the one measurement that runs no GPU kernel
         return True
 

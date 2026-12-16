@@ -3,7 +3,7 @@
 from __future__ import annotations as __
 
 from fractions import Fraction
-from typing import Any, TypeVar
+from typing import Any, Literal, TypeVar
 
 from . import structs
 
@@ -14,6 +14,9 @@ _TA = TypeVar('_TA', bound=structs.Analysis)
 # window, so one hop is one symbol with its cyclic prefix
 SYMBOL_FRACTIONAL_OVERLAP = Fraction(13, 28)
 SYMBOL_WINDOW_FILL = Fraction(15, 28)
+# an extended cyclic prefix slot has 12 symbols (3GPP TS 38.211 §4.3.2)
+EXTENDED_SYMBOL_FRACTIONAL_OVERLAP = Fraction(3, 8)
+EXTENDED_SYMBOL_WINDOW_FILL = Fraction(5, 8)
 FRAME_PERIOD = 10e-3
 SYMBOLS_PER_SLOT = 14
 
@@ -38,16 +41,37 @@ def _build(
     """
     if settings is None:
         return None
-    return spec_type.from_dict({**settings.to_dict(), **derived})
+    return spec_type.from_spec(settings, **derived)
 
 
-def _stft_fields(
-    subcarrier_spacing: float, integration_bandwidth: float
+def symbol_stft_fields(
+    subcarrier_spacing: float,
+    integration_bandwidth: float,
+    cyclic_prefix: Literal['normal', 'extended'] = 'normal',
 ) -> dict[str, Any]:
+    """return the `Spectrogram` fields of an STFT with one hop per OFDM symbol.
+
+    Args:
+        subcarrier_spacing: the subcarrier spacing (Hz) of the channel
+        integration_bandwidth: the bandwidth (Hz) of each output frequency bin
+        cyclic_prefix: ``'normal'`` selects the 14-symbol slot and ``'extended'`` the
+            12-symbol slot
+
+    Returns:
+        a dict with the keys ``'frequency_resolution'`` (Hz, half of
+        `subcarrier_spacing`), ``'fractional_overlap'``, ``'window_fill'``, and
+        ``'integration_bandwidth'`` (Hz)
+    """
+    if cyclic_prefix == 'normal':
+        fractional_overlap = SYMBOL_FRACTIONAL_OVERLAP
+        window_fill = SYMBOL_WINDOW_FILL
+    else:
+        fractional_overlap = EXTENDED_SYMBOL_FRACTIONAL_OVERLAP
+        window_fill = EXTENDED_SYMBOL_WINDOW_FILL
     return {
         'frequency_resolution': subcarrier_spacing / 2,
-        'fractional_overlap': SYMBOL_FRACTIONAL_OVERLAP,
-        'window_fill': SYMBOL_WINDOW_FILL,
+        'fractional_overlap': fractional_overlap,
+        'window_fill': window_fill,
         'integration_bandwidth': integration_bandwidth,
     }
 
@@ -85,12 +109,14 @@ def cellular_analyses(
     return structs.BuiltinAnalyses(
         # a resource block is 12 subcarriers (3GPP TS 38.211 §4.4.4.1)
         spectrogram=_build(
-            structs.Spectrogram, settings.spectrogram, **_stft_fields(scs, 12 * scs)
+            structs.Spectrogram,
+            settings.spectrogram,
+            **symbol_stft_fields(scs, 12 * scs),
         ),
         power_spectral_density=_build(
             structs.PowerSpectralDensity,
             settings.power_spectral_density,
-            **_stft_fields(scs, scs),
+            **symbol_stft_fields(scs, scs),
         ),
         cellular_resource_power_histogram=_build(
             structs.CellularResourcePowerHistogram,

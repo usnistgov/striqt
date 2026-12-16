@@ -890,23 +890,72 @@ def group_tolerances(
     return _analysis_group_tolerances(capture, analysis, array_backend, input_error)
 
 
+def enabled_measurements(
+    group: specs.AnalysisGroup, *, registered_only: bool = False
+) -> Generator[tuple[str, specs.Analysis, AnalysisInfo], None, None]:
+    """iterate over the measurements enabled in `group`.
+
+    An enabled spec with a type that has no fields is omitted.
+
+    Args:
+        group: each field that is not None enables one measurement
+        registered_only: True omits a spec with an unregistered type; False raises
+            `KeyError` for that spec
+
+    Yields:
+        the field name, the spec, and the registration of each enabled measurement,
+        in the field order of `group`; iteration ends after the last enabled field
+
+    Raises:
+        KeyError: when `registered_only` is False and the type of an enabled spec
+            is not registered
+    """
+    for name, spec in specs.helpers.enabled_specs(group).items():
+        if not specs.helpers.field_names(spec):
+            # `dataarrays.evaluate_by_spec` does not run a measurement with no
+            # parameters set
+            continue
+        if registered_only and type(spec) not in registry.measurements:
+            continue
+        yield name, spec, registry.measurements[type(spec)]
+
+
+def measurements_by_name() -> dict[str, AnalysisInfo]:
+    """return the registration of each measurement, keyed by measurement name.
+
+    Returns:
+        a dict built from the registry at each call, in registration order
+    """
+    return {info.name: info for info in registry.measurements.values()}
+
+
+def spec_type_of(func: Any) -> type[specs.Analysis] | None:
+    """return the spec type registered with the measurement wrapper `func`.
+
+    Args:
+        func: the object compared by identity with each registered wrapper
+
+    Returns:
+        the spec type, or None when `func` is not a registered measurement wrapper
+    """
+    for spec_type, info in registry.measurements.items():
+        if info.func is func:
+            return spec_type
+    return None
+
+
 @specs.helpers.lru_cache_on_converted(specs.Capture, maxsize=1024)
 def _validate_analysis_group(
     capture: specs.Capture,
     analysis: specs.AnalysisGroup,
     radio: specs.RadioContext | None,
 ) -> None:
-    for name, kwargs in analysis.to_dict().items():
-        if not kwargs:
-            # `dataarrays.evaluate_by_spec` does not run a measurement with no
-            # parameters set
-            continue
-        info = registry.measurements[type(getattr(analysis, name))]
+    for name, spec, info in enabled_measurements(analysis):
         with specs.helpers.validation_path('.analysis', f'.{name}'):
             context = radio
             if info.radio_context is not None:
                 context = as_radio_context(radio, info.radio_context)
-            _call_validator(info, capture, getattr(analysis, name), context)
+            _call_validator(info, capture, spec, context)
 
 
 @specs.helpers.lru_cache_on_converted(specs.Capture, maxsize=1024)
@@ -917,17 +966,12 @@ def _analysis_group_tolerances(
     input_error: float,
 ) -> dict[str, specs.Tolerance]:
     result: dict[str, specs.Tolerance] = {}
-    for name, kwargs in analysis.to_dict().items():
-        if not kwargs:
-            # `dataarrays.evaluate_by_spec` does not run a measurement with no
-            # parameters set
-            continue
-        info = registry.measurements[type(getattr(analysis, name))]
+    for _, spec, info in enabled_measurements(analysis):
         if info.tolerance is None:
             continue
         result[info.name] = info.tolerance(
             capture,
-            getattr(analysis, name),
+            spec,
             array_backend=array_backend,
             input_error=input_error,
         )
@@ -1277,12 +1321,6 @@ def _dtype_name(dtype: DTypeLike) -> str:
     return getattr(dtype, '__name__', str(dtype))
 
 
-def _has_power_form(units: str) -> bool:
-    from striqt.waveform.lib import units as _units
-
-    return _units.has_power_form(units)
-
-
 def _units_docstring(units: str | None) -> str | None:
     """return the docstring text of `units`, the calibrated unit for a power form."""
     from striqt.waveform.lib import units as _units
@@ -1349,11 +1387,13 @@ def _attrs_docstring(info: AnalysisInfo) -> str:
     with the calibrated unit in parentheses. A literal `units` is written as given.
     Any other registered attr is written as the value of the attr.
     """
+    from striqt.waveform.lib import units as _units
+
     entries = []
     for key, value in info.attrs.items():
         if key in ('standard_name', 'long_name'):
             continue
-        if key == 'units' and _has_power_form(value):
+        if key == 'units' and _units.has_power_form(value):
             text = f'power units based on acquisition ({_units_docstring(value)})'
         elif key == 'units':
             text = _units_docstring(value)

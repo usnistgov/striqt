@@ -703,7 +703,7 @@ def sweep_row_count(sweep: specs.Sweep) -> int:
     captures = specs.sequencing.repeat_captures(sweep)
     if port_layout(sweep) is not None:
         return sum(c.burst for c in captures)
-    return sum(len(specs.captures.split_capture_ports(c)) * c.burst for c in captures)
+    return sum(specs.captures.port_count(c) * c.burst for c in captures)
 
 
 def _fill_value(dtype: np.dtype) -> Any:
@@ -749,12 +749,9 @@ def measurement_grids(
     """
     distinct = list(dict.fromkeys(captures))
     radios = [sweep.source.radio_context(capture) for capture in distinct]
-    names = [name for name, kws in sweep.analysis.to_dict().items() if kws]
     grids: dict[str, VariableGrid] = {}
 
-    for name in names:
-        spec = getattr(sweep.analysis, name)
-        info = sa_register.registry.measurements[type(spec)]
+    for name, spec, info in sa_register.enabled_measurements(sweep.analysis):
         per_capture = []
         for capture, radio in zip(distinct, radios):
             coords = sa.dataarrays.measurement_coords(
@@ -977,7 +974,7 @@ def capture_coords_template(
     for capture in captures:
         for name, value in capture.to_dict().items():
             if name in template:
-                known[name].extend(value if isinstance(value, tuple) else [value])
+                known[name].extend(specs.captures.ensure_tuple(value))
     known[SOURCE_ID_NAME].append(source_id)
 
     coords: dict[str, Any] = {}
@@ -1015,12 +1012,9 @@ def rounded_output_encoding(sweep: specs.Sweep) -> dict[str, dict[str, Any]]:
     encoding: dict[str, dict[str, Any]] = {}
     if not specs.structs.has_dynamic_range(sweep.source):
         return encoding
-    for name, kws in sweep.analysis.to_dict().items():
-        if not kws:
-            continue
-        spec = getattr(sweep.analysis, name)
-        info = sa_register.registry.measurements.get(type(spec))
-        if info is not None and info.hooks.rounds_output(spec):
+    enabled = sa_register.enabled_measurements(sweep.analysis, registered_only=True)
+    for name, spec, info in enabled:
+        if info.hooks.rounds_output(spec):
             encoding[name] = sa.lib.io.bitshuffle_encoding()
     return encoding
 
@@ -1103,17 +1097,7 @@ def sweep_template(
     )
     encoding.update(rounded_output_encoding(sweep))
 
-    capture_attrs = drop_conflicts([
-        {
-            **c.to_dict(),
-            **(
-                {'analysis_filter': c.analysis_filter.to_dict()}
-                if isinstance(c, sa.specs.FilteredCapture)
-                else {}
-            ),
-        }
-        for c in captures
-    ])
+    capture_attrs = drop_conflicts([c.to_dict() for c in captures])
     for name in capture_coords:
         capture_attrs.pop(str(name), None)
 

@@ -672,10 +672,7 @@ def _scale_only(
     x = iq.x
     xp = sw.array_namespace(x)
     source_spec = iq.source_spec
-    capture = iq.capture
-
-    if not isinstance(capture, specs.SensorCapture):
-        raise TypeError('iq.capture must be a capture specification')
+    capture = _sensor_capture(iq)
 
     vscale = iq.voltage_scale
     if not isinstance(iq.voltage_scale, (int, float)):
@@ -709,12 +706,9 @@ def _resample(
     """
     x = iq.x
     source_spec = iq.source_spec
-    capture = iq.capture
     fs = iq.resampler['fs_sdr']
     lo_offset = iq.resampler['lo_offset']
-
-    if not isinstance(capture, specs.SensorCapture):
-        raise TypeError('iq.capture must be a capture specification')
+    capture = _sensor_capture(iq)
 
     if not sw.isroundmod(x.shape[1] * capture.sample_rate, fs):
         raise ValueError(
@@ -754,12 +748,9 @@ def _oaresample(
     """
     x = iq.x
     source_spec = iq.source_spec
-    capture = iq.capture
     design = iq.resampler
     fs = design['fs_sdr']
-
-    if not isinstance(capture, specs.SensorCapture):
-        raise TypeError('iq.capture must be a capture specification')
+    capture = _sensor_capture(iq)
 
     lead, tail = _get_oaresample_overlaps(
         capture, source_spec.master_clock_rate, min_overlap

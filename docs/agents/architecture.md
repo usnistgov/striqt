@@ -119,9 +119,11 @@ The remaining fields include every field that a cellular sweep computes from the
 subcarrier spacing. `Cellular5GNRAnalysis` has one optional field per measurement, with the
 settings class as the type. `specs.cellular.cellular_analyses(settings,
 subcarrier_spacing)` (`analysis/specs/cellular.py`) returns a `BuiltinAnalyses`: for
-each enabled entry, `_build` merges the `to_dict` of the settings with the fields
-computed from the subcarrier spacing and constructs the measurement spec with
-`from_dict`.
+each enabled entry, `_build` constructs the measurement spec with `from_spec` from
+the settings and the fields computed from the subcarrier spacing.
+`symbol_stft_fields` returns the STFT fields with one hop per OFDM symbol for the
+spectrogram and PSD entries, and for the spectrogram specs of the SSB and resource
+grid measurements.
 
 ## The measurement registry
 

@@ -262,33 +262,6 @@ def get_5g_ssb_spans(
     )
 
 
-def cellular_stft_window_fractions(
-    cyclic_prefix: Literal['normal', 'extended'],
-) -> tuple[Fraction, Fraction]:
-    """return the (fractional_overlap, window_fill) that hop one STFT window per symbol.
-
-    The fractions hold only at a frequency resolution of half the subcarrier spacing,
-    where one FFT window spans 2 subcarrier periods and a slot spans 15 subcarrier
-    periods (3GPP TS 38.211 §5.3.1).
-
-    Args:
-        cyclic_prefix: ``'normal'`` selects the 14-symbol slot and ``'extended'`` the
-            12-symbol slot
-
-    Returns:
-        2 fractions in (0, 1) that sum to 1: `fractional_overlap`, and `window_fill`
-        as the mean share of one window occupied by one OFDM symbol with the cyclic
-        prefix of that symbol
-    """
-    if cyclic_prefix == 'normal':
-        return (
-            specs.cellular.SYMBOL_FRACTIONAL_OVERLAP,
-            specs.cellular.SYMBOL_WINDOW_FILL,
-        )
-    else:
-        return Fraction(3, 8), Fraction(5, 8)
-
-
 # %% 5G NR PSS and SSS correlation and sync
 _ssb_correlator_cache = register.KwArgCache([CAPTURE_DIM, 'spec', 'kind', 'radio'])
 
@@ -351,7 +324,7 @@ def choose_sync_offsets(
         corr_type = specs.Cellular5GNRPSSCorrelator
     else:
         corr_type = specs.Cellular5GNRSSSCorrelator
-    corr_spec = corr_type.from_spec(spec)
+    corr_spec = specs.helpers.convert_spec_cached(corr_type, spec)
 
     r = correlate_5g_sync(iq, capture=capture, spec=corr_spec, kind=kind, radio=radio)
     params = sync_params(spec, kind, radio)
@@ -427,7 +400,7 @@ def cellular_5g_pss_sync(
     {args}
     """
 
-    spec = specs.Cellular5GNPSSSync(**kwargs)
+    spec = specs.Cellular5GNPSSSync.from_dict(kwargs)
     return _sync_delay(x, capture, spec, 'pss', radio)
 
 
@@ -473,7 +446,7 @@ def cellular_5g_pss_correlation(
     {args}
     """
 
-    spec = specs.Cellular5GNRPSSCorrelator(**kwargs)
+    spec = specs.Cellular5GNRPSSCorrelator.from_dict(kwargs)
     return _sync_correlation(x, capture, spec, 'pss', radio)
 
 
@@ -519,7 +492,7 @@ def cellular_5g_sss_correlation(
     {args}
     """
 
-    spec = specs.Cellular5GNRSSSCorrelator(**kwargs)
+    spec = specs.Cellular5GNRSSSCorrelator.from_dict(kwargs)
     return _sync_correlation(x, capture, spec, 'sss', radio)
 
 
@@ -584,16 +557,12 @@ _SSB_SPECTROGRAM_COORDS = [
 @util.lru_cache()
 def _ssb_spectrogram_spec(spec: specs.Cellular5GNRSSBSpectrogram) -> specs.Spectrogram:
     """return the STFT spec with one bin per half-subcarrier and one hop per symbol"""
-    fractional_overlap, window_fill = cellular_stft_window_fractions('normal')
-
+    scs = spec.subcarrier_spacing
     return specs.Spectrogram(
-        frequency_resolution=spec.subcarrier_spacing / 2,
-        fractional_overlap=fractional_overlap,
-        window_fill=window_fill,
         window=spec.window,
         lo_bandstop=spec.lo_bandstop,
-        integration_bandwidth=spec.subcarrier_spacing,
         trim_stopband=False,
+        **specs.cellular.symbol_stft_fields(scs, scs),
     )
 
 
@@ -741,7 +710,7 @@ def cellular_5g_ssb_spectrogram(
     {args}
     """
 
-    spec = specs.Cellular5GNRSSBSpectrogram(**kwargs)
+    spec = specs.Cellular5GNRSSBSpectrogram.from_dict(kwargs)
     xp = sw.array_namespace(x)
 
     sizing = validated_ssb_spectrogram_sizing(capture, spec, radio)
@@ -1229,11 +1198,7 @@ def cellular_resource_power_bin(
         Hz) of one bin, and the ``'resolution_bandwidth'`` (in Hz) of the window
     """
 
-    bins = power.make_power_bins(
-        power_low=spec.power_low,
-        power_high=spec.power_high,
-        power_resolution=spec.power_resolution,
-    )
+    bins = power.spec_power_bins(spec)
 
     sizing = spectrum.validated_spectrogram_sizing(
         capture, _resource_grid_spectrogram_spec(spec)
@@ -1363,15 +1328,14 @@ def _resource_grid_spectrogram_spec(
     spec: specs.CellularResourcePowerHistogram,
 ) -> specs.Spectrogram:
     """return the STFT spec with one bin per half-subcarrier and one hop per symbol"""
-    fractional_overlap, window_fill = cellular_stft_window_fractions(spec.cyclic_prefix)
-
     return specs.Spectrogram(
         window=spec.window,
-        frequency_resolution=spec.subcarrier_spacing / 2,
-        fractional_overlap=fractional_overlap,
-        window_fill=window_fill,
-        integration_bandwidth=_get_integration_bandwidth(spec),
         lo_bandstop=spec.lo_bandstop,
+        **specs.cellular.symbol_stft_fields(
+            spec.subcarrier_spacing,
+            _get_integration_bandwidth(spec),
+            spec.cyclic_prefix,
+        ),
     )
 
 
@@ -1524,12 +1488,7 @@ def cellular_resource_power_histogram(
         )
 
     masked_spgs = sw.powtodB(masked_spgs, overwrite_x=True)
-    bin_edges = power.make_power_histogram_bin_edges(
-        power_low=spec.power_low,
-        power_high=spec.power_high,
-        power_resolution=spec.power_resolution,
-        xp=xp,
-    )
+    bin_edges = power.spec_power_histogram_bin_edges(spec, xp=xp)
 
     flat_shape = masked_spgs.shape[:2] + (-1,)
     counts, _ = sw.histogram_last_axis(masked_spgs.reshape(flat_shape), bin_edges)

@@ -879,6 +879,45 @@ def test_group_checks_accept_matching_groups_and_reject_the_others(case: str) ->
         assert check() is None
 
 
+# %% measurements_by_name and spec_type_of
+
+
+def test_measurements_by_name_follows_each_registration(
+    isolated_analysis_registry,
+) -> None:
+    before = register.measurements_by_name()
+    assert 'toy' not in before
+
+    registry, _ = build_registry()
+
+    by_name = register.measurements_by_name()
+    assert by_name['toy'] is registry.measurements[ToySpec]
+    assert by_name.keys() - before.keys() == {'toy'}
+    assert 'toy' not in before
+
+
+def test_measurements_by_name_spans_the_registered_measurements() -> None:
+    by_name = register.measurements_by_name()
+    infos = list(register.registry.measurements.values())
+    assert [id(info) for info in by_name.values()] == [id(info) for info in infos]
+    assert all(info.name == name for name, info in by_name.items())
+
+
+def test_spec_type_of_matches_the_wrapper_by_identity(
+    isolated_analysis_registry,
+) -> None:
+    def unregistered(iq, capture, **kwargs):
+        return np.zeros((1, 2), dtype='float32')
+
+    _, toy = build_registry()
+
+    assert register.spec_type_of(toy) is ToySpec
+    assert register.spec_type_of(toy.__wrapped__) is None
+    assert register.spec_type_of(unregistered) is None
+    assert register.spec_type_of('toy') is None
+    assert register.spec_type_of(sa.spectrogram) is sa.specs.Spectrogram
+
+
 # %% KwArgCache
 
 

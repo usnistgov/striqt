@@ -2,7 +2,8 @@ from __future__ import annotations as __
 
 import dataclasses
 import typing
-from typing import Any
+from types import ModuleType
+from typing import Any, Protocol
 
 import striqt.waveform as sw
 
@@ -259,6 +260,45 @@ def make_power_histogram_bin_edges(power_low, power_high, power_resolution, xp=n
     return xp.concatenate((bin_centers[:-1] - power_resolution, top_edge))
 
 
+class _PowerBinSpec(Protocol):
+    @property
+    def power_low(self) -> float: ...
+    @property
+    def power_high(self) -> float: ...
+    @property
+    def power_resolution(self) -> float: ...
+
+
+def spec_power_bins(spec: _PowerBinSpec) -> np.ndarray:
+    """return the `make_power_bins` centers (in dB) for `spec`.
+
+    Args:
+        spec: a spec with the fields `power_low`, `power_high`, and
+            `power_resolution`, in dB
+    """
+    return make_power_bins(
+        power_low=spec.power_low,
+        power_high=spec.power_high,
+        power_resolution=spec.power_resolution,
+    )
+
+
+def spec_power_histogram_bin_edges(spec: _PowerBinSpec, *, xp: ModuleType) -> Array:
+    """return the edges (in dB) of the power histogram intervals set by `spec`.
+
+    Args:
+        spec: a spec with the fields `power_low`, `power_high`, and
+            `power_resolution`, in dB
+        xp: the array namespace of the return value
+    """
+    return make_power_histogram_bin_edges(
+        power_low=spec.power_low,
+        power_high=spec.power_high,
+        power_resolution=spec.power_resolution,
+        xp=xp,
+    )
+
+
 @register.coordinates(
     dtype='float32',
     standard_name='Channel power',
@@ -274,7 +314,7 @@ def channel_power_bin(
     Returns:
         the bin centers and an empty attrs dict
     """
-    bins = make_power_bins(spec.power_low, spec.power_high, spec.power_resolution)
+    bins = spec_power_bins(spec)
     # no noise_bandwidth attr (see channel_power_time_series)
     return bins, {}
 
@@ -315,14 +355,9 @@ def channel_power_histogram(
 
     xp = sw.array_namespace(x)
 
-    bin_edges = make_power_histogram_bin_edges(
-        power_low=spec.power_low,
-        power_high=spec.power_high,
-        power_resolution=spec.power_resolution,
-        xp=xp,
-    )
+    bin_edges = spec_power_histogram_bin_edges(spec, xp=xp)
 
-    pvt_spec = specs.ChannelPowerTimeSeries.from_spec(spec)
+    pvt_spec = specs.helpers.convert_spec_cached(specs.ChannelPowerTimeSeries, spec)
     power_dB = evaluate_channel_power_time_series(
         x,
         capture=capture,

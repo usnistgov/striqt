@@ -58,3 +58,14 @@ class ActionRegistry(dict['type[specs.ActionSpec]', 'type[ActionRunner]']):
 
 
 registry = ActionRegistry()
+
+
+def runner_for(
+    spec: specs.ActionSpec[Any, Any, Any],
+) -> ActionRunner[Any, Any, Any, Any, Any, Any, Any]:
+    """return an instance of the runner class registered for the first registered class in the MRO of ``type(spec)``.
+
+    Raises:
+        TypeError: if no class in the MRO of the type of `spec` is registered
+    """
+    return registry.lookup(spec)(spec)

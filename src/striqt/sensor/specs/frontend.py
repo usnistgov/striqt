@@ -9,7 +9,6 @@ from __future__ import annotations as __
 import dataclasses
 import fractions
 import json
-import math
 import typing
 from typing import Any, Literal, Optional, Union, get_args, get_origin
 
@@ -259,31 +258,11 @@ def _first(metas: tuple[FieldInfo, ...], attr: str) -> Any:
     return None
 
 
-def _first_extra(metas: tuple[FieldInfo, ...], key: str) -> Optional[str]:
-    for meta in metas:
-        value = helpers.meta_extra(meta).get(key)
-        if value is not None:
-            return value
-    return None
-
-
-def _jsonable(value: Any) -> Any:
-    """return `value` with each tuple as a list and each non-finite float as a string."""
-    if isinstance(value, (list, tuple)):
-        return [_jsonable(v) for v in value]
-    if isinstance(value, dict):
-        return {k: _jsonable(v) for k, v in value.items()}
-    if isinstance(value, float) and not math.isfinite(value):
-        # JSON has no literal for inf or nan
-        return str(value)
-    return value
-
-
 def _json_default(value: Any) -> Any:
     if value is None or value is helpers.NODEFAULT:
         return None
     builtins = helpers.to_builtins(value)
-    return _jsonable(builtins)
+    return helpers.to_jsonable(builtins, nonfinite='str')
 
 
 def _raw_default(info: helpers.SpecField) -> Any:
@@ -322,7 +301,8 @@ def _field_schema(
     """
     resolved = resolve_hint(hint)
     shape = _shape(resolved.members, owner)
-    standard_name = _first_extra(resolved.metas, 'standard_name')
+    attrs = helpers.hint_attrs(hint)
+    standard_name = attrs.get('standard_name')
     description = _first(resolved.metas, 'description')
     if description == standard_name:
         description = None
@@ -335,7 +315,7 @@ def _field_schema(
         optional=resolved.optional,
         required=required,
         default=None if required else _json_default(default),
-        units=_first_extra(resolved.metas, 'units'),
+        units=attrs.get('units'),
         standard_name=standard_name,
         description=description,
         ge=_first(resolved.metas, 'ge'),

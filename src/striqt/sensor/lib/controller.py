@@ -390,6 +390,16 @@ def bind_controller(
     return cls
 
 
+def _parameters_doc(spec_cls: type) -> str:
+    """return the ``Parameters:`` docstring section for the fields of `spec_cls`."""
+    descs, types = sa.specs.doc.describe_spec_fields(spec_cls)
+    arg_descs = [
+        f'    - **{n}** (*{t}*): {d}\n'
+        for n, t, d in zip(descs, types.values(), descs.values())
+    ]
+    return '\n\n' + '\n'.join(['Parameters:'] + arg_descs)
+
+
 def _close_backend(backend: SourceBackend[Any, Any]) -> None:
     backend.close()
 
@@ -450,21 +460,11 @@ class Controller(Generic[SS, SP, SC, SA, PS, PC]):
             source_cls.__doc__ or '',
         ))
 
-        descs, types = sa.specs.doc.describe_spec_fields(source_spec)
-        arg_descs = [
-            f'    - **{n}** (*{t}*): {d}\n'
-            for n, t, d in zip(descs, types.values(), descs.values())
-        ]
-        cls.__doc__ += '\n\n' + '\n'.join(['Parameters:'] + arg_descs)
+        cls.__doc__ += _parameters_doc(source_spec)
 
         # document cls.arm()
         capture_spec = cls.schema.capture
-        descs, types = sa.specs.doc.describe_spec_fields(capture_spec)
-        arg_descs = [
-            f'    - **{n}** (*{t}*): {d}\n'
-            for n, t, d in zip(descs, types.values(), descs.values())
-        ]
-        cls.arm.__doc__ = '\n\n' + '\n'.join(['Parameters:'] + arg_descs)
+        cls.arm.__doc__ = _parameters_doc(capture_spec)
         cls.__signature__ = inspect.signature(cls.schema.source)
         sig = inspect.signature(cls.schema.capture).replace(
             return_annotation=cls.schema.capture

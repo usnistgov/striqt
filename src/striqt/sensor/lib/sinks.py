@@ -646,7 +646,7 @@ class ZarrCaptureSink(ZarrSinkBase):
     def _write_rows(
         self, dd: compute.DelayedDataset, extra_data: dict[str, Any]
     ) -> None:
-        ports = len(specs.captures.split_capture_ports(dd.capture))
+        ports = specs.captures.port_count(dd.capture)
         # one acquisition is one ``capture`` entry in a store with a ``port`` dimension
         rows = ports if self._layout is None else 1
         missing = sorted(self._grids.keys() - dd.delayed.keys())

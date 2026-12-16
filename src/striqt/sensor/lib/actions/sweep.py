@@ -36,6 +36,14 @@ class SweepRunner(Generic[SS, SP, SC, SA, PS, PC]):
         """return the `open_capture_sink` of `sweep` and `spec`."""
         return core.open_capture_sink(self.sweep, self.spec, format_path, force=force)
 
+    def acquisition_count(self) -> int:
+        """return the number of acquisitions in one run of `sweep`."""
+        return specs.sequencing.count_acquisitions(self.sweep)
+
+    def capture_index_period(self) -> int:
+        """return the number of captures in one pass of the loops of `sweep`."""
+        return len(specs.sequencing.loop_captures(self.sweep))
+
     def iterate(
         self,
         resources: Resources[SS, SP, SC, SA, PS, PC],

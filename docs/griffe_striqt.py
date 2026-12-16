@@ -28,16 +28,6 @@ def _runtime_object(path: str) -> Any:
         return None
 
 
-def _measurement_spec_type(func: Any) -> type | None:
-    """return the spec type registered for the measurement wrapper `func`, or None."""
-    from striqt.analysis.lib.register import registry
-
-    for spec_type, info in registry.measurements.items():
-        if info.func is func:
-            return spec_type
-    return None
-
-
 def _struct_field_docs(cls: Any) -> tuple[dict[str, str], dict[str, str]]:
     """return the ``(descriptions, types)`` of the fields of a spec class `cls`.
 
@@ -161,10 +151,12 @@ class StriqtRuntimeDocs(griffe.Extension):
         """replace the docstring and parameters of a registered measurement."""
         if isinstance(node, griffe.ObjectNode) or not func.decorators:
             return
+        from striqt.analysis.lib.register import spec_type_of
+
         runtime = _runtime_object(func.path)
         if runtime is None:
             return
-        spec_type = _measurement_spec_type(runtime)
+        spec_type = spec_type_of(runtime)
         if spec_type is None:
             return
 

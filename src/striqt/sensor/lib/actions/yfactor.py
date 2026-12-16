@@ -52,12 +52,7 @@ def calibration_analysis(
     period = spec.calibration.detector_period
 
     if period is None:
-        # a `duration` loop overrides the `duration` of the captures
-        duration_loops = [loop for loop in spec.loops if loop.field == 'duration']
-        if duration_loops:
-            durations = set(duration_loops[0].get_points())
-        else:
-            durations = {c.duration for c in spec.captures}
+        durations = set(specs.sequencing.field_values(spec, 'duration'))
         if len(durations) != 1:
             raise SpecValidationError(
                 'Expected a `detector_period`, since the captures and loops do not '
@@ -262,21 +257,16 @@ def save_yfactor_corrections(
     return corrections
 
 
-def _is_port_loop(loop: specs.LoopSpec) -> bool:
-    return loop.field == 'port'
-
-
 @sa.util.lru_cache()
 def build_calibration_sweep(
     spec: specs.ManualYFactorCalibration[SS, SP, SC, SA],
 ) -> specs.Sweep[SS, SP, SC, SA]:
     """return the `Sweep` derived from a `ManualYFactorCalibration`.
 
-    The `Sweep` is the return value of `derive_sweep` for `spec` with 3 fields
-    replaced. The sink is
-    `spec.sink` converted by `ZarrSink.from_spec`, and the analysis is the return
-    value of `calibration_analysis`. The options are `reuse_iq`, `loop_only_nyquist`,
-    and `skip_warmup`, each set to True.
+    The `Sweep` is the return value of `derive_sweep` for `spec` with 2 fields
+    replaced: the analysis and the options. The analysis is the return value of
+    `calibration_analysis`. The options are `reuse_iq`, `loop_only_nyquist`, and
+    `skip_warmup`, each set to True.
 
     Returns:
         a `Sweep` of the type ``type(spec).sweep_cls``, memoized by `spec`
@@ -290,7 +280,6 @@ def build_calibration_sweep(
     diode_enrs(spec)
     return core.derive_sweep(
         spec,
-        sink=specs.ZarrSink.from_spec(spec.sink),
         analysis=calibration_analysis(spec),
         # reuse_iq shares one acquisition across the analysis_bandwidth points of a
         # radio setting. The diode state is not a capture field, so the runner calls
@@ -348,12 +337,28 @@ def pass_sweep(
     With a `port` loop, every capture is set to `port`. Without one, the captures at
     other ports are dropped.
     """
-    loops = tuple(loop for loop in sweep.loops if not _is_port_loop(loop))
+    loops = tuple(loop for loop in sweep.loops if loop.field != 'port')
     if len(loops) < len(sweep.loops):
         captures = tuple(c.replace(port=port) for c in sweep.captures)
     else:
         captures = tuple(c for c in sweep.captures if c.port == port)
     return sweep.replace(captures=captures, loops=loops)
+
+
+def calibration_acquisition_count(
+    spec: specs.ManualYFactorCalibration[Any, Any, Any, Any],
+) -> int:
+    """return the number of acquisitions in the passes of the calibration `spec`.
+
+    Each capture at each `port` returned by `calibration_ports` is acquired once with
+    the noise diode off and once with the noise diode on.
+    """
+    sweep = build_calibration_sweep(spec)
+    per_state = sum(
+        len(specs.sequencing.loop_captures(pass_sweep(sweep, port)))
+        for port in calibration_ports(spec)
+    )
+    return 2 * per_state
 
 
 def calibration_fields(
@@ -471,6 +476,16 @@ class ManualYFactorRunner(Generic[SS, SP, SC, SA, PS, PC]):
         """
         return MemoryCacheSink(self.sweep)
 
+    def acquisition_count(self) -> int:
+        """return the number of acquisitions in the passes of the calibration `spec`."""
+        return calibration_acquisition_count(self.spec)
+
+    def capture_index_period(self) -> int:
+        """return the number of acquisitions in the passes of the calibration `spec`."""
+        # the indexer numbers the acquisitions of every pass in one sequence, so the
+        # period is the acquisition count
+        return self.acquisition_count()
+
     def iterate(
         self,
         resources: Resources[SS, SP, SC, SA, PS, PC],
@@ -512,10 +527,7 @@ class ManualYFactorRunner(Generic[SS, SP, SC, SA, PS, PC]):
         sweeps = {
             port: pass_sweep(self.sweep, port) for port in calibration_ports(self.spec)
         }
-        count = 2 * sum(
-            len(specs.sequencing.loop_captures(sweep)) for sweep in sweeps.values()
-        )
-        indexer = core.AcquisitionIndexer(count)
+        indexer = core.AcquisitionIndexer(self.capture_index_period())
 
         for port, diode_on in calibration_passes(self.spec):
             switch_diode(port, diode_on, prompt)

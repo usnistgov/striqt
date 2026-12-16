@@ -115,6 +115,16 @@ def test_a_per_port_failure_in_a_sweep_is_located_at_the_capture_field():
     assert info.value.path == ('.captures', '[1]', '.external_lo_frequency')
 
 
+# %% port_count
+
+
+@pytest.mark.parametrize(
+    ('port', 'count'), [(1, 1), ((0,), 1), ((0, 1), 2)], ids=['scalar', 'one', 'two']
+)
+def test_port_count_is_the_number_of_ports_named_by_the_capture(port, count) -> None:
+    assert C.port_count(make_capture(port=port)) == count
+
+
 # %% ensure_tuple
 
 

@@ -15,7 +15,7 @@ from fractions import Fraction
 from typing import Optional
 
 import numpy as np
-from sweep_strategies import SOURCE, make_capture
+from sweep_strategies import SOURCE, make_capture, rebound
 
 import striqt.analysis as sa
 import striqt.sensor as ss
@@ -504,9 +504,12 @@ def toy_rows_sweep(durations, *, twin_rate=None, sink=None):
         toy_rows: Optional[ToyRows] = None
         toy_twin: Optional[ToyTwin] = None
 
-    tone = ss.bindings.single_tone
-    ctrl = ss.bindings.bind_sensor(
-        'toy_rows', tone.sensor, dataclasses.replace(tone.schema, analysis=ToyAnalyses)
+    ctrl = rebound(
+        ss.bindings.single_tone,
+        'toy_rows',
+        register=True,
+        module=__name__,
+        analysis=ToyAnalyses,
     )
     twin = None if twin_rate is None else ToyTwin(rate=twin_rate)
     return ctrl.sensor.sweep_spec_cls(
