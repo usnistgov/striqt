@@ -107,6 +107,22 @@ def single_frequency_nc(tmp_path, clear_function_caches):
     return save_yfactor_calibration(tmp_path / 'one.nc', grid)
 
 
+def test_a_saved_calibration_replaces_the_cached_read_and_lookup(calibration_nc):
+    saved = ss.read_calibration(calibration_nc)
+    before = _lookup_pc(calibration_nc, soapy_capture())
+
+    # twice the power correction is 3.01 dB
+    ss.lib.io.save_calibration(
+        calibration_nc, saved.assign(power_correction=2 * saved.power_correction)
+    )
+
+    after = _lookup_pc(calibration_nc, soapy_capture())
+    assert float(ss.read_calibration(calibration_nc).power_correction.max()) == (
+        2 * float(saved.power_correction.max())
+    )
+    np.testing.assert_allclose(after, 2 * np.asarray(before), rtol=1e-6)
+
+
 def test_read_calibration_does_not_depend_on_the_open_file(calibration_nc):
     saved = ss.read_calibration(calibration_nc)
     Path(calibration_nc).write_bytes(b'')
