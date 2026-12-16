@@ -63,8 +63,7 @@ class PortInfoCoord:
     field: str
     """the name of the `port_info` entry field with the coordinate value at a port"""
     attrs: dict[str, Any]
-    """the `standard_name` attr of the coordinate, and the `units` attr of a
-    coordinate with units"""
+    """with coordinate `standard_name` and optional `units`"""
     fill: Any
     """the value for a port with no entry, a None field, or an entry of another kind"""
 
