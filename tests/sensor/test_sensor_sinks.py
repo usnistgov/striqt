@@ -418,6 +418,37 @@ def test_zarr_capture_sink_writes_extra_data_variables(tmp_path):
     assert stored.temperature_source.values.tolist() == ['cpu', 'gpu', 'board']
 
 
+@pytest.mark.parametrize(
+    ('present', 'temperature', 'state'),
+    [
+        ((False, True, True), [np.nan, 21.0, 22.0], ['', 'b', 'c']),
+        ((True, False, True), [20.0, np.nan, 22.0], ['a', '', 'c']),
+        ((False, False, True), [np.nan, np.nan, 22.0], ['', '', 'c']),
+    ],
+    ids=['first_missing', 'middle_missing', 'only_last'],
+)
+def test_zarr_capture_sink_fills_the_rows_of_an_acquisition_without_extra_data(
+    tmp_path, present, temperature, state
+):
+    # an acquisition has no peripheral keys after a failed peripheral read
+    unsunk = tone_sweep((1e6, 2e6, 3e6))
+    results = [dd for dd in run_to_store(unsunk) if dd is not None]
+    values = [
+        {'temperature': 20.0 + i, 'state': 'abc'[i]} if has else {}
+        for i, has in enumerate(present)
+    ]
+
+    sweep = unsunk.replace(sink=ss.specs.ZarrSink(path=str(tmp_path / 'gap.zarr')))
+    with ss.open_resources(unsunk, None), ss.sinks.ZarrCaptureSink(sweep) as sink:
+        for dd, extra_data in zip(results, values):
+            sink.append(dataclasses.replace(dd, extra_data=extra_data))
+
+    stored = sa.load(sweep.sink.path)
+    assert stored.capture_index.values.tolist() == [0, 1, 2]
+    np.testing.assert_array_equal(stored.temperature.values, temperature)
+    assert stored.state.values.tolist() == state
+
+
 def test_zarr_capture_sink_rejects_a_dataset_missing_an_allocated_variable(tmp_path):
     """the store is allocated from the whole analysis group of the sweep. A
     `select_analysis` hook that drops a measurement fails at the first write."""

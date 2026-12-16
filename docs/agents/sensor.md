@@ -610,7 +610,10 @@ the first rule when the source has a calibration file.
 
 Each `append` writes the arrays of the
 `DelayedDataset` into the chunks it completes (`ZarrSink.max_chunk_bytes` bounds a
-chunk), and queues the rest. `ZarrCaptureSink._update_attrs` merges only the attrs
+chunk), and queues the rest. An `extra_data` variable is allocated at the first
+acquisition that has the key, and `_push_extra_data` queues the fill value (NaN, NaT,
+an empty string, or 0) at each acquisition without the key, e.g., after a failed
+peripheral read, so the values of the variable stay at the rows of their acquisitions. `ZarrCaptureSink._update_attrs` merges only the attrs
 that the measurement body returns (`_body_attrs`, with a power-form `units`
 resolved) into the attrs written at open, and removes a key with a value that differs
 between 2 captures or from the value written at open. Store metadata is staged in memory by

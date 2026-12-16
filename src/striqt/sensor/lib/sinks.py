@@ -410,6 +410,7 @@ class ZarrCaptureSink(ZarrSinkBase):
         self._regions: dict[str, list[tuple[slice, ...]]] = {}
         self._queues: dict[str, _RowQueue] = {}
         self._next_row: dict[str, int] = {}
+        self._extra_fill: dict[str, np.ndarray] = {}
         self._dropped_attrs: dict[str, set[str]] = {}
         self._root_attrs: dict[str, Any] = {}
         self._flush_each = True
@@ -550,7 +551,11 @@ class ZarrCaptureSink(ZarrSinkBase):
             array.attrs.update(changes)
 
     def _add_extra_data(self, extra: dict[str, xr.DataArray]):
-        """allocate the `extra_data` variables not yet in the store."""
+        """allocate the `extra_data` variables not yet in the store.
+
+        An allocated variable has the fill value in each row that precedes the
+        allocation: NaN (float and complex), NaT (datetime), an empty string, or 0.
+        """
         new = {k: v for k, v in extra.items() if k not in self._arrays}
         if not new:
             return
@@ -564,7 +569,40 @@ class ZarrCaptureSink(ZarrSinkBase):
             if enc:
                 encoding[name] = enc
             template[name] = var.isel({compute.CAPTURE_DIM: slice(0, 0)}).astype(dtype)
+            fill = '' if dtype.kind in 'US' else compute.datasets._fill_value(dtype)
+            self._extra_fill[name] = encoder(
+                np.full((1, *var.shape[1:]), fill, dtype=dtype)
+            )
         self._allocate(template, encoding)
+        if self._row > 0:
+            for name in new:
+                self._push(name, np.repeat(self._extra_fill[name], self._row, axis=0))
+
+    def _push_extra_data(self, extra: dict[str, xr.DataArray], rows: int) -> None:
+        """queue `rows` rows of each `extra_data` variable in the store.
+
+        The fill value is queued for a variable that is not in `extra`, and for a
+        variable without an entry along ``capture``. A variable with 1 entry along
+        ``capture`` is repeated for each row.
+
+        Raises:
+            ValueError: if a variable in `extra` has a number of entries along
+                ``capture`` other than 0, 1, or `rows`
+        """
+        for name, fill in self._extra_fill.items():
+            var = extra.get(name)
+            if var is None or var.sizes[compute.CAPTURE_DIM] == 0:
+                self._push(name, np.repeat(fill, rows, axis=0))
+                continue
+            values = self._encoders[name](var.values)
+            if values.shape[0] == 1:
+                values = np.repeat(values, rows, axis=0)
+            elif values.shape[0] != rows:
+                raise ValueError(
+                    f'extra data {name!r} has {values.shape[0]} entries along '
+                    f'`capture` for {rows} rows'
+                )
+            self._push(name, values)
 
     def _flush(self):
         if self._flush_each:
@@ -637,11 +675,9 @@ class ZarrCaptureSink(ZarrSinkBase):
             for name in self._coord_names:
                 self._push(name, self._encoders[name](coords[name].values))
 
-        if extra_data:
-            extra = compute.datasets.extra_data_arrays(extra_data, ports)
-            self._add_extra_data(extra)
-            for name, var in extra.items():
-                self._push(name, self._encoders[name](var.values))
+        extra = compute.datasets.extra_data_arrays(extra_data, ports)
+        self._add_extra_data(extra)
+        self._push_extra_data(extra, ports)
 
         self._row += ports
         self.acquisitions_elapsed += 1
