@@ -43,15 +43,16 @@ Action specs form a data-only chain in `specs/structs.py`:
 
 - `ActionSpec`: `description`, `source`, `peripherals`, `extensions`, and `sink`. The
   `sink` is a `Sink` with `path`, `log_path`, and `log_level`.
-- `CapturePlan` subclasses `ActionSpec` and adds `captures`, `site_captures`, and
-  `loops`. Construction rejects a `Repeat` loop that is not the outermost loop, 2 loops
+- `CapturePlan` subclasses `ActionSpec` and adds `captures`, `site_captures`,
+  `loops`, `port_info`, and `site_port_info` (see "Port descriptions" below). Construction rejects a `Repeat` loop that is not the outermost loop, 2 loops
   over the same field, and a loop over a field that the `captures` entries set to
   different values. A spec sets `captures` or `site_captures`, not both (see
   "Capture lists by source" below).
 - `Sweep`, a subclass of `CapturePlan`: adds `plot_hint`, `analysis`, and `options`,
   and narrows `sink` to `ZarrSink`, which adds the zarr store fields. `validate_sweep`
   checks a `Sweep`.
-- `ManualYFactorCalibration`, a subclass of `CapturePlan`: adds `calibration`.
+- `ManualYFactorCalibration`, a subclass of `CapturePlan`: adds `calibration`, and
+  requires a `NoiseDiodeInfo` entry in `port_info` for each calibrated port.
 
 `specs/sequencing.py` expands the `loops` of a `CapturePlan` over its `captures`
 through 3 public functions and the private `_expand_plan`:
@@ -194,7 +195,7 @@ of the spec widened to a `ZarrSink`. `iterate` then runs the passes:
    corrections with `compute_y_factor_corrections`, and writes the netCDF.
 
 The Y-factor math is in `actions/yfactor.py`: the diode-off source temperature is
-`calibration.ambient_temperature`, the diode-on temperature exceeds that temperature by
+the `noise_diode_ambient_temperature` coordinate of the port, the diode-on temperature exceeds that temperature by
 290 K times the linear ENR, and the noise figure is referred to 290 K. The lookups that measurement sweeps use
 are in `lib/compute/cal_lookups.py`. There is no calibration peripheral, derived capture
 class, or toggle loop.
@@ -231,8 +232,9 @@ return early for the spec itself. `specs/sequencing.py:_expand_plan` raises
 `SpecValidationError` at `.site_captures` for a spec with an entry, so a caller of
 `loop_captures`, `plan_choices`, or `count_acquisitions` passes a resolved spec.
 
-`specs.action.resolve_site_captures(spec, source_id, source_name)` returns the
-resolved spec: a copy with one entry as `captures` and an empty `site_captures`.
+`specs.action.resolve_site(spec, source_id, source_name)` returns the resolved
+spec: a copy with one entry as `captures` and an empty `site_captures`. The same
+call resolves `site_port_info` (see "Port descriptions" below).
 The entry is selected by 2 rules, in order:
 
 1. the entry with the key `source_id`;
@@ -274,6 +276,50 @@ An `adjust_captures` block sets fields on each expanded capture by source id, an
 set a field from the value of another field (a remap). `site_captures` selects a
 capture list and sets no field, so each field value is written in each capture of an
 entry.
+
+### Port descriptions
+
+`CapturePlan.port_info` is a tuple with one entry per receiver port, indexed by the
+port index, which is the value of `capture.port` and not the position in a `port`
+tuple. An entry is None or a member of the `PortInfo` union, which is tagged by
+`kind` as `LoopSpec` is:
+
+- `AntennaInfo` (`antenna`): `name`, `model`, `polarization`, and `index`.
+- `MeasurementInfo` (`measurement`), for a port cabled to a device under test or a
+  test instrument: `name`, `model`, and `path_loss` (dB).
+- `NoiseDiodeInfo` (`noise_diode`): `enr` (dB), `ambient_temperature` (K), `name`,
+  and `model`.
+
+An empty `port_info` sets no coordinate. Otherwise `validate_sweep` requires an
+entry (or `null`) at each port index of the expanded captures. The port count of the
+hardware is not checked, because the device information is not read before the
+source opens.
+
+`specs/captures.py:port_info_coords(port_info)` returns the capture coordinates of a
+`port_info`: `port_kind`, and one coordinate named `<kind>_<field>` for each field of
+each entry class in `port_info` (`antenna_name`, `noise_diode_enr`). A row takes the
+value from the entry at the `port` of the row. The row takes the fill value (an empty
+string, `nan`, or -1 for `antenna_index`) when the entry is None, has another `kind`,
+or has None in the field. `validate_sweep` rejects a `port_info` with a coordinate
+named like a field of the capture type, so a capture type with an `antenna_name`
+field does not take an `AntennaInfo`. `compute/datasets.py` adds the coordinates in
+`build_capture_coords` and `capture_coords_template`, so `from_delayed` and the zarr
+sink store the same set along `capture`.
+
+`site_port_info` maps a source id or a source name to a `port_info` tuple, as
+`site_captures` does for `captures`. A spec sets `port_info` or `site_port_info`, not
+both. `resolve_site` selects the entry of each of the 2 fields by the same 2 rules,
+and raises `SpecValidationError` at `.site_port_info` when the field has entries and
+no key for the source. Construction validates a copy of the spec for each key of
+`site_captures`, with the `site_port_info` entry with the same key when present, or
+for each key of `site_port_info` in a spec without `site_captures`. A failure in an
+entry is located at `.site_port_info['key']`. The editor shows `port_info` as a
+tagged list and `site_port_info` as a read-only section.
+
+The Y-factor action reads the ENR and the ambient temperature from the
+`noise_diode_enr` and `noise_diode_ambient_temperature` coordinates of the collected
+captures, so each port may have a different noise diode. The `calibration` block has
+only `implied_loops` and `detector_period`.
 
 ## The cellular sweep
 
