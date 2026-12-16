@@ -72,7 +72,6 @@ consequence. No Tier A item is open. A not-planned item has no priority.
 | --- | --- | --- | --- | --- |
 | 82 | `ZarrIQSource.get_resampler` lets the design pick a rate the file cannot supply | High | C | design |
 | 23 | A second extensions directory with the same module name is never imported | High | C | design |
-| 93 | `design_cola_resampler` rounds the LO offset for the window argument but returns `'hann'` | High | C | small |
 
 ## Tier C: Python API only, dead code, or GPU-latent
 
@@ -110,33 +109,6 @@ consequence. No Tier A item is open. A not-planned item has no priority.
 - **Impact.** The CLIs read one spec per process. Notebook and test sessions
   that load two sites are affected.
 - **Fix.** Needs a registry replace-or-namespace policy first. Design decision.
-
-### 93. `design_cola_resampler` rounds the LO offset for the window argument but returns `'hann'`
-
-`tests/waveform/test_waveform_fourier_resamplers.py::TestColaResamplerDesign::test_default_window_design_is_accepted_by_oaresample`
-
-- **Mechanism.** `fourier/resamplers.py` `design_cola_resampler` takes the frames
-  per hop from `_COLA_WINDOW_SIZE_DIVISOR[window]`, 1 for the default
-  `window=None`, rounds the LO bin count up to a multiple of it, and returns
-  `window=window or 'hann'`. `oaresample` reads the frames per hop of the window
-  it is given, 2 for `'hann'`, and raises `ValueError` for an odd bin offset. A
-  shifted design made with the default window carries an odd `lo_offset` in 68
-  of 240 rate, bandwidth, and shift combinations searched at the default
-  `min_fft_size`; `design_cola_resampler(122.88e6, 30.72e6, bw=5e6,
-  shift='left', min_fft_size=31)` gives 3 bins.
-- **Why the test is right.** The `oaresample` docstring requires
-  `frequency_shift` to be a multiple of ``fs / down`` times the frames per hop of
-  `window`, and the `design_cola_resampler` docstring states that `lo_offset` is
-  rounded to a multiple of the frames per hop of the window; a design with a
-  `window` and an `lo_offset` that disagree satisfies neither. The same call
-  with `window='hann'` rounds to 4 bins and runs.
-- **Impact.** Python API only. `design_resampler`
-  (`sensor/lib/compute/corrections.py`) passes `window='hann'`, and
-  `design_fir_resampler` designs without a shift, so no sweep reaches the path.
-  The failure is a `ValueError` before any compute, not wrong samples.
-- **Fix.** Round `lo_offset` with the divisor of the returned window, or return
-  `window=None` once item 92 lets `oaresample` accept it. Small, once the
-  intended default window is decided.
 
 ## Observations without an xfail
 

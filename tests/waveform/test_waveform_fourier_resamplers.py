@@ -6,6 +6,7 @@ resampler on tones, on numpy and cupy.
 from __future__ import annotations
 
 import functools
+import math
 from fractions import Fraction
 
 import numpy as np
@@ -164,17 +165,7 @@ class TestColaResamplerDesign:
         assert fs_sdr == pytest.approx(125e6)
         assert_allclose(fir['down'] / fir['up'], 125e6 / 107.52e6)
 
-    @pytest.mark.xfail(
-        strict=True,
-        reason='design_cola_resampler rounds lo_offset to the frames per hop of the '
-        'window argument (1 for the default None) but returns window="hann" (2), so a '
-        'shifted default-window design can carry an odd bin offset that oaresample '
-        'rejects for the hann window',
-    )
     def test_default_window_design_is_accepted_by_oaresample(self):
-        """`oaresample` accepts the ``window`` and ``lo_offset`` of a shifted design
-        made with the default window: the offset is a whole number of ``fs_sdr / nfft``
-        bins and a multiple of the frames per hop of the returned window."""
         # the half band of 2.5 MHz spans 2.93 bins of 853.3 kHz at 40.96 MS/s with
         # 48-point blocks, so rounding up to whole bins alone gives 3, an odd count
         design = design_cola_resampler(
@@ -192,6 +183,33 @@ class TestColaResamplerDesign:
             frequency_shift=design['lo_offset'],
         )
         assert y.shape == (1, 2 * design['nfft_out'])
+
+    @pytest.mark.parametrize('shift', ['left', None], ids=['shifted', 'unshifted'])
+    def test_default_window_design_equals_the_hann_design(self, shift):
+        kws = {'bw': 5e6, 'shift': shift, 'min_fft_size': 31}
+        design = design_cola_resampler(122.88e6, 30.72e6, **kws)
+        assert design == design_cola_resampler(122.88e6, 30.72e6, window='hann', **kws)
+
+    # the frames per hop of a taper is the block size divided by its COLA hop: the
+    # hop is the whole block for rect, 1/2 of the block for hann, 1/3 for blackman,
+    # and 1/5 for blackmanharris
+    @pytest.mark.parametrize(
+        'window, frames_per_hop',
+        [(None, 2), ('rect', 1), ('hann', 2), ('blackman', 3), ('blackmanharris', 5)],
+    )
+    def test_lo_offset_is_a_multiple_of_the_frames_per_hop(
+        self, window, frames_per_hop
+    ):
+        bw = 5e6
+        design = design_cola_resampler(
+            122.88e6, 30.72e6, bw=bw, shift='left', window=window, min_fft_size=31
+        )
+
+        # `expected` is the LO frequency offset at or below the low edge of the
+        # passband, at the multiple of `step` nearest 0
+        step = frames_per_hop * Fraction(design['fs_sdr']) / design['nfft']
+        expected = -math.ceil(Fraction(bw) / 2 / step) * step
+        assert design['lo_offset'] == pytest.approx(float(expected), rel=1e-12)
 
     @pytest.mark.parametrize(
         'kws',
@@ -366,6 +384,20 @@ class TestOaresample:
         assert_tone_level(yi)
         f_err = abs(tone_frequency(yi[0], 2 * self.FS) - 0.05e6)
         assert f_err <= 2 * self.FS / yi.shape[1]
+
+    def test_rect_window_downsamples_a_tone_without_overlap(self):
+        up, down = self.NFFT // 2, self.NFFT
+        fs_out = self.FS * up / down
+        f0 = 4 * self.FS / self.NFFT
+        x = tiled_tone(self.FS, f0, self.COUNT, 1)
+
+        y = oaresample(x, up, down, self.FS, window='rect', axis=1)
+
+        # each block holds 4 whole cycles of the tone at either rate, so the blocks
+        # of the output join into the unit tone at `f0` sampled at `fs_out`
+        expected = tiled_tone(fs_out, f0, self.COUNT * up // down, 1)
+        sigma = fft_tolerance_rms(x.dtype, [down, up], n_elementwise=5)
+        assert_close(y, expected, sigma=sigma)
 
     def test_out_is_x_under_overwrite_x(self, xp):
         """with ``out=x`` under `overwrite_x`, the filtered downsample is written into
