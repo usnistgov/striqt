@@ -221,7 +221,7 @@ def select_displayed(
     of `analysis`.
     """
     name = session.selected_variable
-    if name not in analysis.to_dict():
+    if name not in sa.specs.helpers.enabled_specs(analysis):
         return analysis
     return sa.specs.helpers.narrow_analysis_group(analysis, [name])
 

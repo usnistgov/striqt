@@ -346,9 +346,7 @@ def analysis_labels(analysis: sa.specs.AnalysisGroup) -> dict[str, str]:
         for info in sa_register.registry.measurements.values()
     }
     labels: dict[str, str] = {}
-    for name in sa.specs.helpers.field_names(analysis):
-        if getattr(analysis, name) is None:
-            continue
+    for name in sa.specs.helpers.enabled_specs(analysis):
         fallback = name.replace('_', ' ').title()
         labels[name] = titles.get(name, fallback)
     return labels

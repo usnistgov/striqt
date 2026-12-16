@@ -301,7 +301,7 @@ class SoapySource(Source):
         if trigger is None:
             pass
         elif isinstance(trigger, BuiltinTriggers):
-            if len(trigger.to_dict()) != 1:
+            if len(sa.specs.helpers.enabled_specs(trigger)) != 1:
                 raise ValueError('signal_trigger must enable exactly one trigger')
         elif trigger not in registry.signal_trigger:
             registered = {k for k in registry.signal_trigger if isinstance(k, str)}

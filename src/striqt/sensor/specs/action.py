@@ -502,7 +502,7 @@ def _validate_sweep_analysis(
             located by the `sweep.captures` entry and the loop point of the capture
     """
 
-    if len(sweep.analysis.to_dict()) == 0:
+    if not sa.specs.helpers.enabled_specs(sweep.analysis):
         return
 
     seen = set()

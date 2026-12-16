@@ -749,12 +749,9 @@ def measurement_grids(
     """
     distinct = list(dict.fromkeys(captures))
     radios = [sweep.source.radio_context(capture) for capture in distinct]
-    names = [name for name, kws in sweep.analysis.to_dict().items() if kws]
     grids: dict[str, VariableGrid] = {}
 
-    for name in names:
-        spec = getattr(sweep.analysis, name)
-        info = sa_register.registry.measurements[type(spec)]
+    for name, spec, info in sa_register.enabled_measurements(sweep.analysis):
         per_capture = []
         for capture, radio in zip(distinct, radios):
             coords = sa.dataarrays.measurement_coords(
@@ -1015,12 +1012,9 @@ def rounded_output_encoding(sweep: specs.Sweep) -> dict[str, dict[str, Any]]:
     encoding: dict[str, dict[str, Any]] = {}
     if not specs.structs.has_dynamic_range(sweep.source):
         return encoding
-    for name, kws in sweep.analysis.to_dict().items():
-        if not kws:
-            continue
-        spec = getattr(sweep.analysis, name)
-        info = sa_register.registry.measurements.get(type(spec))
-        if info is not None and info.hooks.rounds_output(spec):
+    enabled = sa_register.enabled_measurements(sweep.analysis, registered_only=True)
+    for name, spec, info in enabled:
+        if info.hooks.rounds_output(spec):
             encoding[name] = sa.lib.io.bitshuffle_encoding()
     return encoding
 

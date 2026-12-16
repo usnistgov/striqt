@@ -678,6 +678,17 @@ def validation_path(*parts: str) -> Generator[None, None, None]:
         raise SpecValidationError(str(ex), parts) from ex
 
 
+def enabled_specs(group: structs.AnalysisGroup) -> dict[str, structs.Analysis]:
+    """return the specs of the enabled measurements of `group`.
+
+    Returns:
+        the value of each field of `group` that is not None, keyed by field name
+        in declaration order
+    """
+    specs = {name: getattr(group, name) for name in field_names(group)}
+    return {name: spec for name, spec in specs.items() if spec is not None}
+
+
 def narrow_analysis_group(group: _G, names: Iterable[str]) -> _G:
     """return a copy of `group` with only the measurements in `names` enabled.
 
@@ -692,12 +703,11 @@ def narrow_analysis_group(group: _G, names: Iterable[str]) -> _G:
     Raises:
         KeyError: if a name in `names` is not an enabled field of `group`
     """
-    enabled = group.to_dict()
+    enabled = enabled_specs(group)
     missing = [name for name in names if name not in enabled]
     if missing:
         raise KeyError(f'{missing!r} are not enabled fields of {type(group).__name__}')
-    kept = {name: enabled[name] for name in names}
-    return type(group).from_dict(kept)
+    return type(group)(**{name: enabled[name] for name in names})
 
 
 @util.lru_cache(4096)

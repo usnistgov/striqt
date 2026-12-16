@@ -670,6 +670,19 @@ THREE_MEASUREMENTS = sa.specs.BuiltinAnalyses.from_dict({
 })
 
 
+def test_enabled_specs_returns_the_set_fields_in_declaration_order() -> None:
+    enabled = sa.specs.helpers.enabled_specs(THREE_MEASUREMENTS)
+    declared = sa.specs.helpers.field_names(THREE_MEASUREMENTS)
+    assert list(enabled) == [name for name in declared if name in enabled]
+    assert set(enabled) == {
+        'iq_waveform',
+        'power_spectral_density',
+        'channel_power_time_series',
+    }
+    for name, spec in enabled.items():
+        assert spec is getattr(THREE_MEASUREMENTS, name)
+
+
 @pytest.mark.parametrize(
     'names',
     [

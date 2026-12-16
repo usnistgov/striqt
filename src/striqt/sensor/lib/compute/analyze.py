@@ -42,15 +42,12 @@ def get_trigger_from_spec(
 @sa.util.lru_cache()
 def _get_signal_trigger_name(setup: specs.Source) -> str | None:
     if isinstance(setup.signal_trigger, specs.AnalysisGroup):
-        analysis = setup.signal_trigger
-        meas = {
-            name: meas for name, meas in analysis.to_dict().items() if meas is not None
-        }
+        meas = sa.specs.helpers.enabled_specs(setup.signal_trigger)
         if len(meas) != 1:
             raise ValueError(
                 'specify exactly one trigger for an explicit signal_trigger'
             )
-        return next(iter(meas.keys()))
+        return next(iter(meas))
     elif isinstance(setup.signal_trigger, str):
         return setup.signal_trigger
     else:

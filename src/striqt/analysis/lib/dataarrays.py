@@ -637,32 +637,25 @@ def evaluate_by_spec(
             the ``(capture, spec)`` combination
     """
 
-    spec_dict: dict[str, dict[str, typing.Any]]
     results: dict[str, DelayedDataArray] | dict[str, Array]
 
     if not isinstance(spec, specs.AnalysisGroup):
         raise TypeError('invalid analysis spec argument')
 
-    spec_dict = spec.to_dict()
     results = {}
     as_xarray = 'delayed' if options.as_xarray else False
 
     if sw.is_cupy_array(_raw_array(iq)):
         tuning.configure_cupy()
 
-    for name in spec_dict:
-        meas = register.registry.measurements[type(getattr(spec, name))]
-
+    for name, meas_spec, meas in register.enabled_measurements(spec):
         with util.stage(name):
-            func_kws = spec_dict[name]
-            if not func_kws:
-                continue
             ret = meas.func(
                 iq,
                 capture=capture,
                 as_xarray=as_xarray,
                 radio=options.radio,
-                **func_kws,
+                **meas_spec.to_dict(),
             )
 
             if not as_xarray:
