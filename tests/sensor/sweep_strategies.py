@@ -4,7 +4,7 @@ from __future__ import annotations
 
 import dataclasses
 import functools
-from typing import ClassVar, Optional
+from typing import Any, ClassVar, Optional
 
 import numpy as np
 import pydantic
@@ -76,19 +76,39 @@ class QuickAnalyses(sa.specs.AnalysisGroup):
     channel_power_time_series: Optional[sa.specs.ChannelPowerTimeSeries] = None
 
 
+def rebound(
+    origin: type[ss.lib.controller.Controller],
+    name: str,
+    *,
+    register: bool = False,
+    module: str = __name__,
+    **schema_changes: Any,
+) -> type[ss.lib.controller.Controller]:
+    """return a controller class that binds the sensor of `origin`, with the schema
+    fields named in `schema_changes` replaced.
+
+    Args:
+        origin: the bound controller class that supplies the sensor and the schema
+        name: the binding key given to `bind_sensor`
+        register: if True, the binding is registered under `name`
+        module: the `__module__` of the returned class
+        **schema_changes: values of `Schema` fields, keyed by field name
+    """
+    schema = dataclasses.replace(origin.schema, **schema_changes)
+    return ss.bindings.bind_sensor(
+        name, origin.sensor, schema, register=register, module=module
+    )
+
+
 @functools.lru_cache
 def quick_binding(action=ss.specs.Sweep) -> type[ss.lib.controller.Controller]:
     """return the `single_tone` sensor bound for `action` over `QuickAnalyses`,
     unregistered."""
-    schema = dataclasses.replace(
-        ss.bindings.single_tone.schema, action=action, analysis=QuickAnalyses
-    )
-    return ss.bindings.bind_sensor(
+    return rebound(
+        ss.bindings.single_tone,
         f'quick_{action.__name__}',
-        ss.bindings.single_tone.sensor,
-        schema,
-        register=False,
-        module=__name__,
+        action=action,
+        analysis=QuickAnalyses,
     )
 
 
@@ -550,7 +570,7 @@ def make_cellular_capture(capture_cls=None, **kws):
 def make_cellular_sweep_kws(captures=None, loops=(), source=SOURCE, **kws) -> dict:
     if captures is None:
         captures = (make_cellular_capture(),)
-    source = cellular_sweep_cls().schema.source.from_dict(source.to_dict())
+    source = cellular_sweep_cls().schema.source.from_spec(source)
     return {
         'source': source,
         'captures': tuple(captures),
@@ -591,10 +611,7 @@ def restricted_cellular_binding() -> type[ss.lib.controller.Controller]:
 
 @functools.lru_cache
 def _restricted_cellular_binding(origin):
-    schema = dataclasses.replace(origin.schema, analysis=CellularAnalyses)
-    return ss.bindings.bind_sensor(
-        'cellular_restricted', origin.sensor, schema, register=False, module=__name__
-    )
+    return rebound(origin, 'cellular_restricted', analysis=CellularAnalyses)
 
 
 # %% air7101b sweeps and delayed datasets
