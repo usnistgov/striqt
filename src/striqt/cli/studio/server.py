@@ -120,11 +120,9 @@ def run_message(session: StudioSession) -> dict[str, Any]:
     run = session.run
     opened = session.open
     path = None if opened is None else opened.sink_path
-    adjustments = {} if opened is None else opened.adjustments
     message: dict[str, Any] = {
         'sink_path': path,
         'exists': path is not None and Path(path).exists(),
-        'adjustments': {k: list(v) for k, v in adjustments.items()},
     }
     if run is not None:
         message.update({
@@ -213,10 +211,9 @@ def spec_message(session: StudioSession) -> dict[str, Any]:
 
 
 def json_tree(node: Any) -> Any:
-    """return `node` with every mapping key that is not a string replaced by `str(key)`.
+    """return a copy of `node` with string keys in each dict and a list for each tuple.
 
-    A sequence-valued YAML key (``[0, 1]: 0`` in an `adjust_captures` lookup) is a
-    tuple in the merged tree and ``'(0, 1)'`` in the provenance pointers.
+    A dict key that is not a string is replaced by `str(key)`.
     """
     if isinstance(node, dict):
         return {

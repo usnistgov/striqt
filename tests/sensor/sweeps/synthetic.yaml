@@ -1,5 +1,5 @@
 # A small sweep over the synthetic single-tone source that exercises the sweep
-# schema: inline source and captures, every loop kind, a capture remap, YAML
+# schema: inline source and captures, every loop kind, YAML
 # anchors and merge keys in the analysis block, and a Fraction-valued field.
 # Field reference: doc/reference/schema.rst
 
@@ -21,7 +21,7 @@ captures:
     sample_rate: 6.144e6
     duration: 2e-3
     analysis_bandwidth: 5e6
-    frequency_offset: -1e6
+    frequency_offset: 1e6
     snr: 80
     external_lo_frequency: [10.0e9, 10.5e9] # one per port
 
@@ -36,14 +36,6 @@ loops:
     start: 60
     stop: 80
     step: 20
-
-adjust_captures:
-  defaults:
-    frequency_offset:
-      key: snr
-      lookup:
-        60: -1e6
-        80: 1e6
 
 analysis:
   iq_waveform: {}

@@ -1,9 +1,5 @@
 """striqt.sensor.specs.sequencing: sweep expansion and the capture descriptions derived
 from it.
-
-The site-shaped cases use the extension binding in ``sweeps/src/extensions.py`` and
-the override files in ``sweeps/sites*``. Those files have the shape of the downstream
-sensor configuration.
 """
 
 from __future__ import annotations

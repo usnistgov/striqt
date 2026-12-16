@@ -121,10 +121,8 @@ class OpenSpec:
     """the capture entries and loop values available for selection"""
     varying_fields: frozenset[str]
     """the capture fields that differ between the ``captures:`` entries of the spec,
-    or between the ports of one entry; a field varied by a loop or an adjustment
-    alone is not included"""
-    adjustments: dict[str, tuple[Any, ...]]
-    """the unique values of each adjusted capture field, from `list_capture_adjustments`"""
+    or between the ports of one entry; a field varied only by a loop is not
+    included"""
     sink_path: Optional[str]
     """the resolved output path of a run, or None when the spec writes nothing"""
     available_variables: tuple[str, ...]
@@ -369,7 +367,7 @@ def configure(
 
     # the loop selectors show the looped values, so the table lists the fields that
     # differ between the entries themselves
-    entries = actions.legacy.without_adjustments(sweep).replace(loops=())
+    entries = sweep.replace(loops=())
     # `serve_spec` opens the resources with a None sink path, so `action_spec` is a
     # copy of the action spec of the open resources with the sink of `spec`
     action_spec = resources['action_spec'].replace(sink=spec.sink)
@@ -379,7 +377,6 @@ def configure(
         source_id=source_id,
         choices=sequencing.plan_choices(sweep, source_id),
         varying_fields=summary.varying_fields(entries, source_id),
-        adjustments=actions.legacy.list_capture_adjustments(sweep, source_id),
         sink_path=actions.core.output_path(action_spec, resources['format_path']),
         available_variables=available,
         variable_labels={name: labels[name] for name in available},

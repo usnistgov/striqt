@@ -1,4 +1,4 @@
-// the Run tab: the output path, the adjustments table, Start/Stop, progress, the
+// the Run tab: the output path, Start/Stop, progress, the
 // live plot, the log console, and the operator prompt dialog
 
 import { Plot } from './plot.js';
@@ -52,11 +52,6 @@ export function init(app) {
                     ${LEVELS.map(l => `<option value="${l}"${l === 'INFO' ? ' selected' : ''}>${l}</option>`).join('')}
                 </select>
             </div>
-            <div class="run-block run-adjustments">
-                <h2 class="panel-heading">capture adjustments</h2>
-                <div class="run-adjustments-body"></div>
-                <p class="note run-note">Start confirms these values</p>
-            </div>
             <button type="button" class="button run-start" disabled>Start</button>
             <p class="note run-hint"></p>
             <div class="run-block run-progress" hidden>
@@ -95,7 +90,6 @@ export function init(app) {
     const overwriteLabel = q('.run-checkbox');
     const overwriteBox = q('.run-overwrite');
     const levelSelect = q('#run-log-level');
-    const adjustmentsBody = q('.run-adjustments-body');
     const startButton = q('.run-start');
     const hint = q('.run-hint');
     const progress = q('.run-progress');
@@ -127,7 +121,6 @@ export function init(app) {
         state = msg;
         renderHeading(msg);
         renderOutput(msg.run);
-        renderAdjustments(msg.run.adjustments);
         renderProgress(msg);
         updateButton();
         renderPrompt(msg.prompt);
@@ -157,25 +150,6 @@ export function init(app) {
         if (!run.exists) {
             overwriteBox.checked = false;
         }
-    }
-
-    function renderAdjustments(adjustments) {
-        adjustmentsBody.innerHTML = '';
-        const fields = Object.keys(adjustments || {});
-        if (fields.length === 0) {
-            adjustmentsBody.appendChild(el('p', 'placeholder', 'no capture adjustments'));
-            return;
-        }
-        const table = el('table', 'coords-table');
-        const tbody = el('tbody');
-        for (const field of fields) {
-            const row = el('tr');
-            row.appendChild(el('td', 'coord-name', field));
-            row.appendChild(el('td', 'coord-value', adjustments[field].map(String).join(', ')));
-            tbody.appendChild(row);
-        }
-        table.appendChild(tbody);
-        adjustmentsBody.appendChild(table);
     }
 
     function isRunning() {

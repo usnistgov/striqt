@@ -235,16 +235,6 @@ def test_spec_message_of_a_site_sweep_encodes_with_relative_paths():
         message['files'].index('../fragments/source/tone.yaml'),
         message['files'].index('../fragments/source/tone_unsync.yaml'),
     ]
-    # a sequence-valued lookup key arrives as text
-    lookups = message['tree']['adjust_captures']
-    keys = {
-        key
-        for block in lookups.values()
-        for remap in block.values()
-        if isinstance(remap, dict)
-        for key in remap.get('lookup', {})
-    }
-    assert all(isinstance(key, str) for key in keys)
 
 
 def test_spec_and_schema_messages_of_a_sweep_with_site_captures():

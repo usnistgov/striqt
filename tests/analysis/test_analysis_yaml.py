@@ -220,7 +220,13 @@ def changed_lines(before: list[str], after: list[str]) -> list[int]:
 
 
 @pytest.mark.parametrize(
-    'name', ['site/site-cpu.yaml', 'synthetic.yaml', 'site/site-survey.yaml']
+    'name',
+    [
+        'site/site-cpu.yaml',
+        'synthetic.yaml',
+        'site/site-survey.yaml',
+        'site/site-captures.yaml',
+    ],
 )
 def test_provenance_tree_equals_the_pyyaml_decode(name):
     """the merged tree resolves includes, merge keys, and scalars (``3750e6`` as a
@@ -234,7 +240,6 @@ def test_provenance_origin_names_the_file_that_set_each_key(sweeps_copy):
     tone = sweeps_copy / 'fragments' / 'source' / 'tone.yaml'
     tone_unsync = sweeps_copy / 'fragments' / 'source' / 'tone_unsync.yaml'
     captures = sweeps_copy / 'fragments' / 'captures' / 'tone.yaml'
-    sites = tuple(sorted((sweeps_copy / 'sites').glob('*.yaml')))
 
     prov = load_provenance(site)
 
@@ -244,16 +249,23 @@ def test_provenance_origin_names_the_file_that_set_each_key(sweeps_copy):
     assert prov.origin['/source/master_clock_rate'] == (tone, '/master_clock_rate')
     assert prov.origin['/captures/0'] == (captures, '/0')
     assert prov.origin['/captures/0/gain'] == (captures, '/0/gain')
-    assert prov.origin['/adjust_captures/defaults'] == (
-        sweeps_copy / 'sites' / 'global.yaml',
-        '/defaults',
-    )
     assert prov.regions['/source'] == (tone, tone_unsync)
-    assert prov.regions['/adjust_captures'] == sites
     assert prov.regions['/captures'] == (captures,)
     assert next(iter(prov.files)) == site
-    assert {tone, tone_unsync, captures, *sites} <= set(prov.files)
+    assert {tone, tone_unsync, captures} <= set(prov.files)
     assert all(p.is_absolute() for p in prov.files)
+
+
+def test_provenance_of_a_glob_include_names_each_matched_file(sweeps_copy):
+    site = sweeps_copy / 'site' / 'site-captures.yaml'
+    radio02 = sweeps_copy / 'site_captures' / 'radio02.yaml'
+    matched = tuple(sorted((sweeps_copy / 'site_captures').glob('*.yaml')))
+
+    prov = load_provenance(site)
+
+    assert prov.origin['/site_captures/48b02d17a587'] == (radio02, '/48b02d17a587')
+    assert prov.regions['/site_captures'] == matched
+    assert set(matched) <= set(prov.files)
 
 
 def test_provenance_resolves_merge_keys_in_the_owning_file(sweeps_copy):

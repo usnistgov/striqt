@@ -163,17 +163,11 @@ def mean_psd(ds, row):
 
 
 def check_site(ds):
-    # sites/global.yaml and sites/radio02.yaml keyed on the RADIO_ID of extensions.py
     assert set(ds.source_id.values) == {RADIO_ID}
-    assert set(ds.site_name.values) == {'WAPA-north'}
-    assert set(ds.radio_name.values) == {'radio02'}
-    assert set(ds.channel_name.values) == {'3750 MHz'}
-    assert ds.antenna_name.values.tolist() == ['Omni', '1x32']
-    assert ds.antenna_polarization.values.tolist() == ['Vertical', 'Linear +45']
-    assert ds.antenna_model.values.tolist() == ['OmniModel', 'PanelModel']
+    assert set(ds.center_frequency.values) == {3750e6}
+    assert set(ds.gain.values) == {-10.0}
+    assert ds.antenna_polarization.values.tolist() == ['V', 'H']
     assert ds.antenna_index.values.tolist() == [0, 1]
-    assert set(ds.gain.values) == {0.0}
-    assert set(ds.mast_height.values) == {1.7}
 
 
 def check_site_captures(ds, written, stored):
@@ -306,47 +300,6 @@ def test_check_sweep_formats_the_default_sink_path(write_yaml, monkeypatch, caps
     formatted = formatted_sink_path(capsys.readouterr().out)
     assert formatted.startswith(path.stem + '-')
     assert '{' not in formatted
-
-
-def test_check_sweep_lists_the_looped_field_over_its_adjustment(
-    write_yaml, monkeypatch, capsys
-):
-    """the coordinates block follows `loop_captures`. A field that is both looped and
-    adjusted lists the loop values in loop order. An adjusted field outside every loop
-    lists the adjusted value."""
-    path = write_yaml(
-        'looped-and-adjusted.yaml',
-        """
-        sensor_binding: single_tone
-        source:
-          master_clock_rate: 125e6
-          num_rx_ports: 1
-          array_backend: numpy
-        captures:
-          - port: 0
-            sample_rate: 6.144e6
-            duration: 1e-3
-            analysis_bandwidth: 5e6
-        loops:
-          - kind: list
-            field: host_resample
-            values: [true, false]
-        adjust_captures:
-          defaults:
-            host_resample: false
-            snr: 5.0
-        analysis:
-          iq_waveform: {}
-        sink:
-          path: out.zarr.zip
-        """,
-    )
-
-    check_sweep.run(str(path))
-
-    out = capsys.readouterr().out
-    assert "'host_resample': (True, False)" in out
-    assert "'snr': (5.0,)" in out
 
 
 SINK_SPEC = """

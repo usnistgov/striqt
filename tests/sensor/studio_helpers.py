@@ -40,7 +40,6 @@ def open_spec(sweep, **overrides) -> session.OpenSpec:
         'source_id': '',
         'choices': sequencing.plan_choices(sweep, None),
         'varying_fields': frozenset(),
-        'adjustments': {},
         'sink_path': None,
         'available_variables': (),
         'variable_labels': {},

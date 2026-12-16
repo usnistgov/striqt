@@ -9,7 +9,7 @@ from __future__ import annotations as __
 import dataclasses
 import math
 import numbers
-from collections.abc import Mapping, Sequence
+from collections.abc import Sequence
 from typing import Any, cast
 
 import striqt.analysis as sa
@@ -199,25 +199,16 @@ def spectrogram_snr(
     return tuple(entries)
 
 
-def describe_spectrogram_snr(
-    entry: SpectrogramSNR,
-    *,
-    rename: Mapping[str, str] | None = None,
-) -> str:
-    """return the one-line description of `entry`.
+def describe_spectrogram_snr(entry: SpectrogramSNR) -> str:
+    """return a line of text with the maximum SNR (dB) and the capture fields of `entry`.
 
-    Args:
-        rename: a mapping from the name of a described capture field to the name of
-            the capture field read in place of that field; None selects an empty
-            mapping
+    The capture fields are `center_frequency`, `port`, and `gain` for a
+    `SoapyCapture`, and `port` otherwise.
     """
     if isinstance(entry.capture, specs.SoapyCapture):
         fields = ('center_frequency', 'port', 'gain')
     else:
         fields = ('port',)
-
-    if rename is not None:
-        fields = tuple(rename.get(name, name) for name in fields)
 
     snr_desc = f'{round(entry.snr_dB)} dB max SNR'
     capture_desc = specs.sequencing.describe_capture(entry.capture, fields=fields)

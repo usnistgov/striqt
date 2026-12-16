@@ -27,7 +27,6 @@ from synthetic_sources import run_in_memory
 import striqt.analysis as sa
 import striqt.sensor as ss
 from striqt.analysis.specs.helpers import SpecValidationError
-from striqt.sensor.lib.actions import legacy
 
 MOCK_MSG = 'no sensor was bound with this name'
 
@@ -76,7 +75,7 @@ def test_yaml_spec_decodes_into_the_tagged_class_of_its_binding(subtests):
         assert isinstance(spec.source, ctrl_cls.schema.source)
     with subtests.test(msg='tagged class'):
         assert cls is ctrl_cls.sensor.sweep_spec_cls
-        assert cls.__mro__[1] is legacy.LegacySweep, 'one bound class, no nesting'
+        assert cls.__mro__[1] is ss.specs.Sweep, 'one bound class, no nesting'
         assert cls.sweep_cls is cls
     with subtests.test(msg='controller and binding'):
         assert ss.lib.bindings.get_controller(spec) is ctrl_cls
@@ -98,6 +97,23 @@ def test_get_controller_resolves_the_sweep_derived_by_an_action():
 
 
 class TestBindSensor:
+    def test_a_schema_without_an_action_binds_a_sweep(self, isolated_bindings):
+        ctrl_cls = ss.bindings.bind_sensor(
+            'default_action_test', tone_sensor(), tone_schema(), register=False
+        )
+        sweep_cls = ctrl_cls.sensor.sweep_spec_cls
+        assert sweep_cls.__mro__[1] is ss.specs.Sweep
+        assert sweep_cls.sweep_cls is sweep_cls
+
+    @pytest.mark.parametrize(
+        'name', ['air7101b_calibration', 'air7201b_calibration', 'air8201b_calibration']
+    )
+    def test_builtin_calibration_binding_derives_from_the_calibration_action(
+        self, name
+    ):
+        cls = getattr(ss.bindings, name).sensor.sweep_spec_cls
+        assert cls.__mro__[1] is ss.specs.ManualYFactorCalibration
+
     def test_schema_action_selects_the_sweep_base(self, isolated_bindings):
         ctrl_cls = ss.bindings.bind_sensor(
             'action_test',
@@ -304,9 +320,7 @@ class TestAnalysisSchema:
         assert field.type is QuickAnalyses
         assert field.default_factory is QuickAnalyses
         default_fields = sa.specs.helpers.field_names(SweepCls)
-        assert sa.specs.helpers.field_names(cls) == tuple(
-            name for name in default_fields if name != 'adjust_captures'
-        )
+        assert sa.specs.helpers.field_names(cls) == default_fields
         assert cls.__mro__.index(ss.specs.Sweep) == 1
 
     def test_measurement_in_the_group_decodes_as_the_group(self):

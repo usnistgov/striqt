@@ -26,7 +26,6 @@ from sweep_strategies import (
 
 import striqt.analysis as sa
 import striqt.sensor as ss
-from striqt.sensor.lib.actions import legacy
 from striqt.sensor.lib.io import _decode_spec_tree
 
 FRAGMENTS = SWEEP_DIR / 'fragments'
@@ -177,6 +176,7 @@ def test_site_sweep_decodes(site_sweep):
         'host_resample': True,
         'backend_sample_rate': None,
         'antenna_polarization': ('V', 'H'),
+        'antenna_index': (0, 1),
     }
     assert {k: getattr(c, k) for k in expected} == expected
     # each field that fragments/captures/tone.yaml leaves out is at the default
@@ -290,21 +290,11 @@ def test_store_backend_is_rejected_for_a_calibration_spec():
 
 # %% read_zarr_spec
 
-Remap = legacy.CaptureRemap
-
 ROUND_TRIP_SWEEPS = {
     'single_port': make_sweep(captures=(make_capture(),)),
-    'tuple_port_list_loop_remap': make_sweep(
+    'tuple_port_list_loop': make_sweep(
         captures=(make_capture(port=(0, 1)),),
         loops=(ss.specs.List(field='frequency_offset', values=(0.0, 2e3)),),
-        adjust_captures={
-            'defaults': {
-                'snr': Remap(
-                    key=('lo_shift', 'frequency_offset'),
-                    lookup={('none', 0.0): 5.0, ('none', 2e3): 7.0},
-                )
-            }
-        },
     ),
     'fraction_analysis': make_sweep(
         captures=(make_capture(),),
@@ -389,6 +379,12 @@ def test_unknown_tree_keys_are_rejected():
     tree = _json_round_trip(ROUND_TRIP_SWEEPS['single_port'])
     with pytest.raises(sa.specs.ValidationError, match='junk'):
         _decode_spec_tree({**tree, 'junk': 1}, SWEEP_DIR)
+
+
+def test_an_adjust_captures_key_is_rejected_as_an_unknown_field():
+    tree = _json_round_trip(ROUND_TRIP_SWEEPS['single_port'])
+    with pytest.raises(sa.specs.ValidationError, match='adjust_captures'):
+        _decode_spec_tree({**tree, 'adjust_captures': {}}, SWEEP_DIR)
 
 
 def test_read_zarr_spec_output_overrides(tmp_path):

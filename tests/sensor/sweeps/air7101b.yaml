@@ -137,27 +137,6 @@ analysis:
     power_low: -50.0
     power_high: 50.0
     power_resolution: 0.1
-# adjust_captures:
-#   defaults:
-#     channel_name:
-#       key: center_frequency
-#       lookup:
-#         3750000000.0: 3750 MHz
-#         3819990000.0: 3820 MHz
-#         3829800000.0: 3830 MHz
-#         3879990000.0: 3880 MHz
-#         3900000000.0: 3900 MHz
-#         3960000000.0: 3960 MHz
-#       required: true
-#       default: null
-#     antenna_index:
-#       key: port
-#       lookup:
-#         0: 0
-#         1: 1
-#       required: true
-#     antenna_name: Unspecified
-#     antenna_polarization: Unspecified
 # extensions:
 #   sink: null
 #   import_path: src
