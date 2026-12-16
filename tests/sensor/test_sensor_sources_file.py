@@ -16,6 +16,8 @@ import pytest
 from numeric_checks import assert_close, to_numpy
 from pytest_lazy_fixtures import lf
 from synthetic_sources import (
+    IQ_ONLY,
+    NO_SINK,
     SCALE_ONLY,
     acquire_corrected,
     filtered,
@@ -164,7 +166,9 @@ def test_zarr_store_without_a_port_dimension_reads_the_same_iq(zarr_iq_file, tmp
         raw = acquire_corrected(ss.bindings.zarr_iq, file_capture(), source=source).raw
         results.append(raw)
     np.testing.assert_array_equal(to_numpy(results[0].x), to_numpy(results[1].x))
-    assert results[0].info == results[1].info
+    # `source_id` is the path of each store
+    assert results[0].info.source_id == str(path)
+    assert results[0].info.replace(source_id=str(zarr_iq_file.path)) == results[1].info
 
 
 def test_zarr_store_with_an_iq_index_coordinate_is_read(zarr_iq_file, tmp_path):
@@ -642,6 +646,42 @@ def test_request_past_end(file, open_source):
             source.get_waveform(8, FILE_SAMPLES - 7, port=0, xp=np)
     finally:
         source.close()
+
+
+# %% package_iq
+
+
+@pytest.mark.parametrize(
+    'file, binding, make_spec, port',
+    [
+        pytest.param(
+            lf('zarr_iq_file'),
+            ss.bindings.zarr_iq,
+            lambda f: zarr_spec(f, capture_index=1),
+            (0, 1),
+            id='zarr',
+        ),
+        pytest.param(lf('mat_file_1row'), ss.bindings.mat_file, mat_spec, 0, id='mat'),
+        pytest.param(lf('tdms_file'), ss.bindings.tdms_file, tdms_spec, 0, id='tdms'),
+    ],
+)
+def test_burst_segments_keep_the_source_id_and_burst_index(
+    file, binding, make_spec, port
+):
+    # the 4 segments are read back to back from the 2 ms file
+    captures = 2 * (file_capture(port=port, burst=2, duration=READ_DURATION / 2),)
+    # the queue sized by `buffers=4` holds the 4 segments, so the acquisition thread
+    # does not drop a segment at a full queue
+    source = make_spec(file).replace(bursts=ss.specs.BurstOptions(buffers=4))
+    sweep = binding.sensor.sweep_spec_cls(
+        source=source, captures=captures, analysis=IQ_ONLY, sink=NO_SINK
+    )
+
+    datasets = run_in_memory(sweep)
+
+    assert [ds.burst_index.values[0] for ds in datasets] == [0, 1, 0, 1]
+    assert [ds.capture_index.values[0] for ds in datasets] == [0, 0, 1, 1]
+    assert {str(ds.source_id.values[0]) for ds in datasets} == {str(file.path)}
 
 
 # %% acquisition_info_cls

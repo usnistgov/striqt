@@ -33,7 +33,33 @@ def _split_preroll(start_index: int, count: int) -> tuple[int, int, int]:
     return fill, max(start_index, 0), count - fill
 
 
-class TDMSSource(base.VirtualSource[specs.TDMSSource, specs.FileCapture]):
+class _FileInfoMixin:
+    """a mixin for a source with radio settings read from a file"""
+
+    _file_info: specs.FileAcquisitionInfo
+
+    def package_iq(
+        self,
+        iq: specs.AcquiredIQ,
+        samples: Array,
+        time_ns: int | None,
+    ) -> specs.AcquiredIQ:
+        """set `iq.info` in place to the radio settings read from the file.
+
+        The `source_id` and `burst_index` of `iq.info` are kept.
+
+        Returns:
+            `iq`
+        """
+        iq.info = self._file_info.replace(
+            source_id=iq.info.source_id, burst_index=iq.info.burst_index
+        )
+        return iq
+
+
+class TDMSSource(
+    _FileInfoMixin, base.VirtualSource[specs.TDMSSource, specs.FileCapture]
+):
     """a source of IQ waveforms from a TDMS file.
 
     Raises:
@@ -45,7 +71,6 @@ class TDMSSource(base.VirtualSource[specs.TDMSSource, specs.FileCapture]):
     acquisition_info_cls: ClassVar[type[specs.AcquisitionInfo]] = (
         specs.FileAcquisitionInfo
     )
-    _file_info: specs.FileAcquisitionInfo
 
     def __init__(self, spec):
         super().__init__(spec)
@@ -110,15 +135,6 @@ class TDMSSource(base.VirtualSource[specs.TDMSSource, specs.FileCapture]):
 
         return (iq * float_dtype.type(scale)).view(dtype)
 
-    def package_iq(
-        self,
-        iq: specs.AcquiredIQ,
-        samples: Array,
-        time_ns: int | None,
-    ) -> specs.AcquiredIQ:
-        iq.info = self._file_info
-        return iq
-
     def get_resampler(self, capture: specs.FileCapture) -> sw.ResamplerDesign:
         from ..compute import design_resampler
 
@@ -132,13 +148,12 @@ class TDMSSource(base.VirtualSource[specs.TDMSSource, specs.FileCapture]):
         pass
 
 
-class MATSource(base.VirtualSource[specs.MATSource, specs.FileCapture]):
+class MATSource(_FileInfoMixin, base.VirtualSource[specs.MATSource, specs.FileCapture]):
     """returns IQ waveforms from a .mat file"""
 
     acquisition_info_cls: ClassVar[type[specs.AcquisitionInfo]] = (
         specs.FileAcquisitionInfo
     )
-    _file_info: specs.FileAcquisitionInfo
     _file_stream: FileStream
 
     def __init__(self, spec):
@@ -213,15 +228,6 @@ class MATSource(base.VirtualSource[specs.MATSource, specs.FileCapture]):
         iq[:, fill:] = ret
         return iq
 
-    def package_iq(
-        self,
-        iq: specs.AcquiredIQ,
-        samples: Array,
-        time_ns: int | None,
-    ) -> specs.AcquiredIQ:
-        iq.info = self._file_info
-        return iq
-
     def get_resampler(self, capture) -> sw.ResamplerDesign:
         from ..compute import design_resampler
 
@@ -232,7 +238,9 @@ class MATSource(base.VirtualSource[specs.MATSource, specs.FileCapture]):
         )
 
 
-class ZarrIQSource(base.VirtualSource[specs.ZarrIQSource, specs.FileCapture]):
+class ZarrIQSource(
+    _FileInfoMixin, base.VirtualSource[specs.ZarrIQSource, specs.FileCapture]
+):
     """a source of IQ samples from the `iq_waveform` variable of a zarr store.
 
     The selection of `spec` leaves one entry per receiver port, along ``capture``
@@ -249,7 +257,6 @@ class ZarrIQSource(base.VirtualSource[specs.ZarrIQSource, specs.FileCapture]):
         specs.FileAcquisitionInfo
     )
     _waveform: xr.DataArray
-    _capture_info: specs.FileAcquisitionInfo
 
     def __init__(self, spec):
         """store `spec`, and load the `iq_waveform` variable from `spec.path`."""
@@ -312,7 +319,7 @@ class ZarrIQSource(base.VirtualSource[specs.ZarrIQSource, specs.FileCapture]):
             # stores that name the port coordinate `channel`
             port = self._read_coord('channel', single=False)
 
-        self._capture_info = specs.FileAcquisitionInfo(
+        self._file_info = specs.FileAcquisitionInfo(
             center_frequency=self._read_coord('center_frequency'),
             gain=self._read_coord('gain', single=False),
             port=port,
@@ -372,15 +379,6 @@ class ZarrIQSource(base.VirtualSource[specs.ZarrIQSource, specs.FileCapture]):
         iq[:, fill:] = xp.asarray(
             self._waveform.data[[port], file_start : file_start + file_count]
         )
-        return iq
-
-    def package_iq(
-        self,
-        iq: specs.AcquiredIQ,
-        samples: Array,
-        time_ns: int | None,
-    ) -> specs.AcquiredIQ:
-        iq.info = self._capture_info
         return iq
 
     @overload
