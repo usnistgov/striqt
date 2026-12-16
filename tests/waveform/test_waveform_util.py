@@ -231,3 +231,16 @@ def test_lazy_import_loads_once_under_concurrent_first_access(monkeypatch, tmp_p
     assert errors == []
     assert seen == [1, 1]
     assert module.LOADS == 1
+
+
+# %% cache_info
+
+
+def test_cache_info_reports_every_registered_cache() -> None:
+    # the import registers the cache of the synchronization template spectra
+    importlib.import_module('striqt.waveform.lib.comms.sync_5gnr')
+
+    info = util.cache_info()
+
+    assert 'striqt.waveform.lib.comms.sync_5gnr.sync_template_spectra' in info
+    assert all(hasattr(entry, 'currsize') for entry in info.values())

@@ -8,7 +8,7 @@ import sys
 import threading
 from pathlib import Path
 from types import ModuleType
-from typing import TYPE_CHECKING, Any, Callable, cast
+from typing import TYPE_CHECKING, Any, Callable, NamedTuple, Optional, cast
 
 _lazy_import_locks = collections.defaultdict(threading.RLock)
 
@@ -354,7 +354,18 @@ def qualified_name(obj: Any) -> str:
     return f'{obj.__module__}.{obj.__name__}'
 
 
+class CacheInfo(NamedTuple):
+    """the counts returned by the `cache_info` of an `lru_cache`"""
+
+    hits: int
+    misses: int
+    maxsize: Optional[int]
+    currsize: int
+
+
 def cache_info() -> dict[str, Any]:
+    """return the `cache_info` of each cache cleared by `clear_caches`, keyed by the
+    module-qualified name of the cached function."""
     return {qualified_name(f): c.cache_info() for f, c in _caches.items()}
 
 

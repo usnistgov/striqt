@@ -609,17 +609,22 @@ class _TemplateSpectra:
 
     MAX_BYTES = 16 * 2**20
     MAX_ENTRIES = 4
+    __name__ = 'sync_template_spectra'
 
     def __init__(self) -> None:
         self._entries: dict[tuple, tuple[Array, Array]] = {}
+        self._hits = 0
+        self._misses = 0
 
     def __call__(self, sync_seq: Array, nfft: int) -> Array:
         xp = array_namespace(sync_seq)
         key = (id(sync_seq), sync_seq.shape, nfft, xp.__name__)
         hit = self._entries.get(key)
         if hit is not None and hit[0] is sync_seq:
+            self._hits += 1
             return hit[1]
 
+        self._misses += 1
         buf = xp.zeros((sync_seq.shape[0], nfft), dtype=sync_seq.dtype)
         buf[:, : sync_seq.shape[1]] = sync_seq
         spectra = fourier.fft.fft(buf, axis=-1, out=buf, overwrite_x=True)
@@ -634,6 +639,14 @@ class _TemplateSpectra:
 
     def cache_clear(self) -> None:
         self._entries.clear()
+        self._hits = 0
+        self._misses = 0
+
+    def cache_info(self) -> util.CacheInfo:
+        """return the hit count, the miss count, the entry limit, and the number of entries."""
+        return util.CacheInfo(
+            self._hits, self._misses, self.MAX_ENTRIES, len(self._entries)
+        )
 
 
 _sync_template_spectra = _TemplateSpectra()
