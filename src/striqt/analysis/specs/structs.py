@@ -142,9 +142,7 @@ class Capture(SpecBase):
 
     @model_validator(mode='after')
     def _check_whole_sample_count(self) -> Self:
-        from ..lib import util
-
-        if not util.isroundmod(self.duration * self.sample_rate, 1):
+        if not sw.arrays.isroundmod(self.duration * self.sample_rate, 1):
             raise ValueError(
                 f'duration {self.duration!r} is not an integer multiple of sample period'
             )

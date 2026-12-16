@@ -16,7 +16,6 @@ import time
 
 import numpy as np
 import pytest
-from hypothesis import given, strategies as st
 
 import striqt.analysis as sa
 import striqt.waveform as sw
@@ -30,25 +29,6 @@ def screen_handlers(name):
         for h in adapter.logger.handlers
         if h is getattr(adapter, '_screen_handler', None)
     ]
-
-
-# %% isroundmod
-class TestIsroundmod:
-    @given(k=st.integers(-1000, 1000), div=st.sampled_from([1, 0.5, 15e3, 1 / 3]))
-    def test_integer_multiples(self, k, div):
-        assert util.isroundmod(k * div, div)
-        assert not util.isroundmod((k + 0.5) * div, div)
-
-    def test_tolerance(self):
-        assert util.isroundmod(1 + 1e-7, 1)
-        assert not util.isroundmod(1 + 1e-5, 1)
-        assert util.isroundmod(1 + 1e-5, 1, atol=1e-4)
-
-    def test_array_input_takes_numpy_path(self):
-        values = np.array([2.0, 2.5, 3.0])
-        result = util.isroundmod(values, 1)
-        assert isinstance(result, np.ndarray)
-        np.testing.assert_array_equal(result, [True, False, True])
 
 
 # %% show_messages
@@ -212,7 +192,7 @@ class TestStage:
             util.enable_nvtx(False)
 
 
-# %% compute_lock
+# %% hold_logger_outputs / blocking_input
 def lock_is_free(lock):
     """return True if another thread can acquire `lock` without blocking."""
     result = []
@@ -229,24 +209,6 @@ def lock_is_free(lock):
     return result[0]
 
 
-class TestComputeLock:
-    def test_locks_without_array(self):
-        assert lock_is_free(util._compute_lock)
-        with util.compute_lock():
-            assert not lock_is_free(util._compute_lock)
-        assert lock_is_free(util._compute_lock)
-
-    def test_numpy_arrays_do_not_lock(self):
-        with util.compute_lock(np.zeros(3)):
-            assert lock_is_free(util._compute_lock)
-
-    def test_cupy_arrays_lock(self, cupy_available):
-        with util.compute_lock(cupy_available.zeros(3)):
-            assert not lock_is_free(util._compute_lock)
-        assert lock_is_free(util._compute_lock)
-
-
-# %% hold_logger_outputs / blocking_input
 class TestHoldLoggerOutputs:
     def test_follows_redirected_stderr(self):
         util.show_messages(logging.INFO, colors=False, logger_names=('analysis',))

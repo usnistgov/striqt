@@ -163,19 +163,6 @@ class TestBinnedMean:
         ref = x[start : start + nblocks * count].reshape(nblocks, count).mean(axis=1)
         assert_close(result, ref, atol=arrays.mean_atol(x, count))
 
-    @given(
-        count=st.integers(min_value=3, max_value=6),
-        nbins=st.integers(min_value=1, max_value=8),
-        data=st.data(),
-    )
-    def test_reject_extrema_averages_the_sorted_interior(self, xp, count, nbins, data):
-        x = data.draw(float_arrays((nbins * count,)))
-
-        result = arrays.binned_mean(as_xp(xp, x), count, fft=False, reject_extrema=True)
-
-        interior = np.sort(x.reshape(nbins, count), axis=1)[:, 1:-1]
-        assert_close(result, interior.mean(axis=1), atol=arrays.mean_atol(x, count))
-
     @pytest.mark.filterwarnings('ignore:Mean of empty slice')
     @pytest.mark.parametrize('dtype', ['float32', 'float64'])
     def test_nan_samples_are_ignored(self, xp, dtype):

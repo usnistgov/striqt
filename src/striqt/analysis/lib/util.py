@@ -42,7 +42,6 @@ if TYPE_CHECKING:
 else:
     from functools import cached_property as cached_property
 
-_compute_lock = threading.RLock()
 _logger_adapters = {}
 
 
@@ -71,18 +70,6 @@ class StriqtLogger(logging.LoggerAdapter):
 
 def get_logger(name_suffix) -> StriqtLogger:
     return _logger_adapters[name_suffix]
-
-
-def isroundmod(value: float, div, atol=1e-6) -> bool:
-    ratio = value / div
-    try:
-        if not math.isfinite(ratio):
-            return False
-        return abs(math.remainder(ratio, 1)) <= atol
-    except TypeError:
-        import numpy as np
-
-        return np.abs(np.rint(ratio) - ratio) <= atol
 
 
 StriqtLogger('analysis')
@@ -359,19 +346,6 @@ class stage:
         wrapper.__code__ = _rename_code(wrapper.__code__, self.name)
         functools.update_wrapper(wrapper, func)
         return cast(Any, wrapper)
-
-
-@contextlib.contextmanager
-def compute_lock(array=None):
-    is_cupy = sw.is_cupy_array(array)
-    get_lock = array is None or is_cupy
-    if get_lock:
-        _compute_lock.acquire()
-    try:
-        yield
-    finally:
-        if get_lock:
-            _compute_lock.release()
 
 
 @contextlib.contextmanager
