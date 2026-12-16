@@ -26,6 +26,7 @@ pixi run -e doc docs-deploy                                       # build, then 
 pixi run -e cupy pytest                                          # GPU path, Jetson only
 pixi run benchmark                                               # pytest-benchmark run of tests/profiling; results committed per host
 pixi run -e test315 prose-gate-tests                             # tests of the commit hook and its lint; a default pytest run does not collect them
+python3 tests/prose_quiz.py                                      # quiz on the recorded verdicts of the commit hook; answers append to claude-outputs/prose-quiz/answers.jsonl, `--summary` tallies them
 pixi run -e test315 pytest --benchmark-only --profile cprofile tests/profiling   # with a .prof per benchmark
 STRIQT_CACHE_DIR=$(mktemp -d) pixi run -e cupy python tests/profiling/pipeline_sync.py --buffers 2  # own disk caches
 ```
@@ -199,7 +200,7 @@ Library defects that need a design decision rather than a local fix are written 
 The map of the test suite (where things are tested, which module owns shared setup, the tolerance models, backend fixtures, pytest extensions, the xfail ledger, and how to verify a test change) is `tests/AGENTS.md`; read that file before working under `tests/`. The judgement calls (what to assert, when a test is redundant, how to record a defect) are in the `writing-tests` skill, which is not tracked in the repository.
 
 - **Message text is not contract.** The text of an exception, a warning, or a log record is not part of the public contract, and a test does not assert it. A test of a rejection asserts the exception type. For a `SpecValidationError`, the test also asserts the `.path` and `.locations` of the error, which locate the rejected field. `match=` is written only where 2 raises of the same type must be told apart, as a field name or an identifier that the message quotes, never a phrase. A test of logging asserts the logger, the level, and the record count. The rendered JSON pointer is asserted in 2 tests (`test_the_pointer_of_a_failure_under_a_mapping_key_ends_with_the_key` in `tests/analysis/test_analysis_specs_helpers.py` and `TestSites::test_a_field_failure_in_an_entry_is_located_by_key_and_index` in `tests/sensor/test_sensor_specs_structs.py`), and no other test repeats it.
-- **The prose gate tests run on request.** `tests/test_prose_gate.py`, `tests/test_prose_gate_bench.py`, and `tests/test_prose_lint.py` are collected only by a run with `--prose-gate` or a run that names one of them; run them after a change to `tests/prose_gate.py`, `tests/prose_lint.py`, or `tests/prose_gate_bench.py`.
+- **The prose gate tests run on request.** `tests/test_prose_gate.py`, `tests/test_prose_gate_bench.py`, `tests/test_prose_lint.py`, and `tests/test_prose_quiz.py` are collected only by a run with `--prose-gate` or a run that names one of them; run them after a change to `tests/prose_gate.py`, `tests/prose_lint.py`, or `tests/prose_gate_bench.py`.
 
 ## Status
 
