@@ -137,10 +137,6 @@ analysis:
     power_low: -50.0
     power_high: 50.0
     power_resolution: 0.1
-# extensions:
-#   sink: null
-#   import_path: src
-#   import_name: extensions
 sink:
   path: outputs/{spec_name}_{start_time}.zarr.zip
   log_path: null

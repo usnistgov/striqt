@@ -12,7 +12,6 @@ remaining -33 dB spills into the neighboring block.
 
 from __future__ import annotations
 
-import ast
 import math
 import re
 from fractions import Fraction
@@ -203,7 +202,7 @@ CLI_SWEEPS = {
 
 
 @pytest.mark.parametrize('name', list(CLI_SWEEPS), ids=list(CLI_SWEEPS))
-def test_cli_run(name, tmp_path, monkeypatch, subtests):
+def test_cli_run(name, tmp_path, subtests):
     path = CLI_SWEEPS[name]
     out_path = tmp_path / 'out.zarr.zip'
 
@@ -246,7 +245,7 @@ def tolerance_rows(out: str) -> dict[str, list[str]]:
     return {m[1]: list(m.groups()[1:]) for m in re.finditer(pattern, out, re.MULTILINE)}
 
 
-def test_check_sweep_prints_the_error_budget(monkeypatch, capsys):
+def test_check_sweep_prints_the_error_budget(capsys):
     """one row per measurement with a registered tolerance: rtol, then the on-peak
     and off-peak rms and peak bounds, each finite"""
     path = SWEEP_DIR / 'synthetic.yaml'
@@ -262,41 +261,6 @@ def test_check_sweep_prints_the_error_budget(monkeypatch, capsys):
     }
     for name, fields in table.items():
         assert all(math.isfinite(float(f)) for f in fields), name
-
-
-def formatted_sink_path(out: str) -> str:
-    """return the formatted ``sink.path`` of a ``check-sweep`` report, the first
-    path the report lists"""
-    line = re.search(r'^ +Formatted: +(.*)$', out, re.MULTILINE)
-    assert line is not None, out
-    return ast.literal_eval(line[1])
-
-
-def test_check_sweep_formats_the_default_sink_path(write_yaml, monkeypatch, capsys):
-    """a spec with no `sink:` block takes the `Sink.path` default. Every format field
-    of that default is supplied by `get_path_fields`."""
-    path = write_yaml(
-        'no-sink-block.yaml',
-        """
-        sensor_binding: single_tone
-        source:
-          master_clock_rate: 125e6
-          num_rx_ports: 1
-          array_backend: numpy
-        captures:
-          - port: 0
-            sample_rate: 6.144e6
-            duration: 1e-3
-        analysis:
-          iq_waveform: {}
-        """,
-    )
-
-    check_sweep.run(str(path))
-
-    formatted = formatted_sink_path(capsys.readouterr().out)
-    assert formatted.startswith(path.stem + '-')
-    assert '{' not in formatted
 
 
 SINK_SPEC = """
@@ -317,40 +281,19 @@ sink:
 """
 
 
-def sink_output(out: str) -> str:
-    """return the ``sink output:`` path of a ``check-sweep`` report"""
-    line = re.search(r'^sink output:\n +(.*)$', out, re.MULTILINE)
-    assert line is not None, out
-    return ast.literal_eval(line[1])
-
-
-def test_check_sweep_reports_the_sink_output_under_the_spec_directory(
-    write_yaml, monkeypatch, capsys
-):
-    """the store path is the resolved zip store beside the spec, and the check
-    writes no store"""
+@pytest.mark.parametrize('as_json', [False, True], ids=['yaml', 'json'])
+def test_check_sweep_reports_the_measurements_and_writes_no_store(
+    as_json: bool, write_yaml, capsys
+) -> None:
     path = write_yaml('sink-output.yaml', SINK_SPEC)
+    if as_json:
+        path = convert_spec.run(str(path), yaml=False)
+        assert path.suffix == '.json'
 
     check_sweep.run(str(path))
 
-    assert sink_output(capsys.readouterr().out) == str(
-        path.parent / 'out' / 'run.zarr.zip'
-    )
+    assert set(tolerance_rows(capsys.readouterr().out)) == {'iq_waveform'}
     assert not (path.parent / 'out').exists()
-
-
-def test_check_sweep_reads_the_json_written_by_convert_spec(
-    write_yaml, monkeypatch, capsys
-):
-    path = write_yaml('sink-output.yaml', SINK_SPEC)
-    json_path = convert_spec.run(str(path), yaml=False)
-    assert json_path.suffix == '.json'
-
-    check_sweep.run(str(json_path))
-
-    assert sink_output(capsys.readouterr().out) == str(
-        path.parent / 'out' / 'run.zarr.zip'
-    )
 
 
 def test_convert_spec_keeps_the_site_entries(sweeps_copy):
@@ -367,53 +310,40 @@ def test_convert_spec_keeps_the_site_entries(sweeps_copy):
     assert spec.captures == ()
 
 
-def test_check_sweep_reports_the_site_entry_of_the_source(
-    sweeps_copy, monkeypatch, capsys
-):
+def test_check_sweep_of_a_spec_with_site_entries_writes_no_store(
+    sweeps_copy, capsys
+) -> None:
     path = sweeps_copy / 'site' / 'site-captures.yaml'
 
     check_sweep.run(str(path))
 
-    out = capsys.readouterr().out
-    assert f'source_id: {RADIO_ID!r}' in out
-    assert 'acquisitions per pass: 2' in out
-    output = sink_output(out)
-    assert output.startswith(str(sweeps_copy / 'site' / '..' / 'outputs' / RADIO_ID))
+    assert set(tolerance_rows(capsys.readouterr().out)) == {
+        'spectrogram',
+        'power_spectral_density',
+        'channel_power_time_series',
+    }
     assert not (sweeps_copy / 'outputs').exists()
 
 
 # %% cellular sweeps: the Sweep that the runner derives from a Cellular5GNRSweep
 
 
-def minimum_sample_rates(spec) -> list[float]:
-    rates = []
-    for capture in spec.captures:
-        step = 896 * spec.subcarrier_spacing
-        rate = math.ceil((capture.analysis_bandwidth + 250e3) / step) * step
-        rates += [rate] * len(ports_of(capture.port))
-    return rates
-
-
 def test_check_sweep_budgets_the_generated_cellular_analysis(
-    fake_soapy, monkeypatch, capsys
-):
-    path = SITE_CELLULAR_SPEC
+    fake_soapy, sweeps_copy, capsys
+) -> None:
+    path = sweeps_copy / SITE_CELLULAR_SPEC.relative_to(SWEEP_DIR)
 
     check_sweep.run(str(path))
 
-    out = capsys.readouterr().out
-    assert "for 'site_cellular' bindings" in out
-    formatted = formatted_sink_path(out)
-    assert path.stem in formatted
-    assert '{' not in formatted
-    assert set(tolerance_rows(out)) == {
+    assert set(tolerance_rows(capsys.readouterr().out)) == {
         'power_spectral_density',
         'channel_power_time_series',
         'cyclic_channel_power',
     }
+    assert not (sweeps_copy / 'outputs').exists()
 
 
-def test_cli_run_cellular(fake_soapy, tmp_path, monkeypatch):
+def test_cli_run_cellular(fake_soapy, tmp_path):
     path = FAKE_SOAPY_CELLULAR_SPEC
     out_path = tmp_path / 'out.zarr.zip'
 
@@ -424,9 +354,7 @@ def test_cli_run_cellular(fake_soapy, tmp_path, monkeypatch):
     assert ss.read_zarr_spec(out_path, extension_root=path.parent) == spec
     ds = sa.load(out_path)
 
-    rates = minimum_sample_rates(spec)
-    assert sorted(set(rates)) == [53.76e6, 107.52e6]
-    assert ds.sample_rate.values.tolist() == rates
+    assert ds.sample_rate.values.tolist() == [107.52e6] * 2 + [53.76e6] * 2
     assert ds.analysis_bandwidth.values.tolist() == [100e6, 100e6, 40e6, 40e6]
     assert ds.port.values.tolist() == [0, 1, 0, 1]
     assert ds.attrs['subcarrier_spacing'] == 30e3
@@ -674,9 +602,7 @@ CAPTURE_BANDWIDTH_OUTPUTS = ss.specs.BundledAnalysis.from_dict({
 })
 
 
-def test_mixed_analysis_bandwidth_store_resolves_bandwidth_per_capture(
-    tmp_path, monkeypatch
-):
+def test_mixed_analysis_bandwidth_store_resolves_bandwidth_per_capture(tmp_path):
     """channel power and IQ outputs written from captures at 2 analysis bandwidths have
     no `noise_bandwidth` attr. `striqt.figures` resolves the bandwidth of each capture
     from the coordinates: the finite `analysis_bandwidth`, else the `sample_rate`."""

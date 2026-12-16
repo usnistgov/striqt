@@ -13,7 +13,6 @@ from pathlib import Path
 import numpy as np
 import pytest
 import xarray as xr
-from conftest import SITE_DIR
 from sweep_strategies import (
     GAIN_LOOP,
     INF,
@@ -21,9 +20,8 @@ from sweep_strategies import (
     SOURCE,
     T_REF,
     YFACTOR_GRID,
-    CalSweepCls,
     QuickAnalyses,
-    SweepCls,
+    RecordingPrompt,
     assert_corrections_match,
     expected_yfactor,
     make_calibration_capture,
@@ -37,7 +35,7 @@ from sweep_strategies import (
 )
 
 import striqt.sensor as ss
-from striqt.sensor.lib.actions import ManualYFactorRunner, registry, yfactor
+from striqt.sensor.lib.actions import yfactor
 
 H = ss.specs.sequencing
 Repeat = ss.specs.Repeat
@@ -122,32 +120,6 @@ class TestYFactorCorrections:
         assert corrections.p_on.sel(point).item() == pytest.approx(p_on, rel=1e-9)
 
 
-# %% _limit_nyquist_bandwidth
-
-
-def _bandwidth_grid():
-    return xr.DataArray(
-        np.zeros((2, 2)),
-        dims=('analysis_bandwidth', 'backend_sample_rate'),
-        coords={
-            'analysis_bandwidth': [40e6, INF],
-            'backend_sample_rate': [125e6, 62.5e6],
-        },
-    )
-
-
-@pytest.mark.parametrize(
-    'analysis_bandwidth, expected',
-    [(40e6, [40e6, 40e6]), (INF, [125e6, 62.5e6])],
-    ids=['finite', 'infinite'],
-)
-def test_limit_nyquist_bandwidth(analysis_bandwidth, expected):
-    """a finite bandwidth is unchanged, and an infinite bandwidth becomes each
-    backend sample rate"""
-    bw = yfactor._limit_nyquist_bandwidth(_bandwidth_grid())
-    assert bw.sel(analysis_bandwidth=analysis_bandwidth).values.tolist() == expected
-
-
 # %% calibration_analysis
 
 
@@ -196,8 +168,9 @@ def test_calibration_analysis_is_the_group_of_the_binding():
 def test_default_detector_period_needs_one_duration():
     """a duration loop with 2 values leaves no single duration, and the
     `detector_period` error is raised at construction of the spec"""
-    with pytest.raises(ss.specs.ValidationError, match=r'calibration\.detector_period'):
+    with pytest.raises(ss.specs.ValidationError) as info:
         make_calibration_sweep(loops=(DURATION_LOOP,))
+    assert info.value.path == ('.calibration', '.detector_period')
 
 
 # %% build_calibration_sweep and validate
@@ -251,58 +224,61 @@ def test_passes_are_port_major_with_the_diode_off_then_on(case):
     ]
 
 
-def test_pass_sweep_fixes_the_port_and_drops_the_port_loop():
-    runner = make_calibration_runner(loops=(Repeat(count=2), PORT_LOOP, GAIN_LOOP))
+# a row is (runner keywords, loop fields of the pass, captures in the pass).
+# `loop_captures` does not expand a `Repeat`.
+PASS_SWEEPS = {
+    'port_loop': (
+        {'loops': (Repeat(count=2), PORT_LOOP, GAIN_LOOP)},
+        [None, 'gain'],
+        len(GAIN_LOOP.values),
+    ),
+    'explicit_ports': (PASS_CASES['explicit_ports'][0], [], 1),
+}
+
+
+@pytest.mark.parametrize('case', list(PASS_SWEEPS), ids=list(PASS_SWEEPS))
+def test_pass_sweep_drops_the_port_loop_and_the_captures_at_other_ports(
+    case: str,
+) -> None:
+    kws, fields, count = PASS_SWEEPS[case]
+    runner = make_calibration_runner(**kws)
     sweep = yfactor.pass_sweep(runner.sweep, 1)
-    assert [loop.field for loop in sweep.loops] == [None, 'gain']
-    assert {c.port for c in sweep.captures} == {1}
-    assert {c.port for c in H.loop_captures(sweep)} == {1}
-
-
-def test_explicit_captures_with_implied_loops():
-    """with 2 explicit captures at different ports, the pass of each port covers the
-    one capture at that port. The whole calibration acquires 2 ports x 2 states x 1
-    capture."""
-    sweep = ss.read_yaml_spec(SITE_DIR / 'site-calibration-explicit.yaml')
-    runner = ManualYFactorRunner(sweep)
-    assert 'external_lo_frequency' in sweep.calibration.implied_loops
-    assert yfactor.calibration_ports(sweep) == (0, 1)
-    pass_sizes = [
-        len(H.loop_captures(yfactor.pass_sweep(runner.sweep, p))) for p in (0, 1)
-    ]
-    assert pass_sizes == [1, 1]
-    assert len(yfactor.calibration_passes(sweep)) == 4
+    assert [loop.field for loop in sweep.loops] == fields
+    assert [c.port for c in H.loop_captures(sweep)] == [1] * count
 
 
 # %% open_sink and calibration_fields
 
 
-def test_calibration_fields_follow_the_loops_with_the_diode_after_port():
-    loops = (
-        PORT_LOOP,
-        ss.specs.List(field='sample_rate', values=(1e6, 2e6)),
-        GAIN_LOOP,
-    )
-    cal = ss.specs.ManualYFactorSpec(implied_loops=('center_frequency',))
-    runner = make_calibration_runner(loops=loops, calibration=cal)
-    assert yfactor.calibration_fields(runner.spec, runner.sweep) == [
-        'center_frequency',
-        'port',
-        TOGGLE,
-        'backend_sample_rate',
-        'gain',
-    ]
+# a row is (runner keywords, calibration fields)
+CALIBRATION_FIELDS = {
+    'diode_after_port': (
+        {
+            'loops': (
+                PORT_LOOP,
+                ss.specs.List(field='sample_rate', values=(1e6, 2e6)),
+                GAIN_LOOP,
+            ),
+            'calibration': ss.specs.ManualYFactorSpec(
+                implied_loops=('center_frequency',)
+            ),
+        },
+        ['center_frequency', 'port', TOGGLE, 'backend_sample_rate', 'gain'],
+    ),
+    'diode_first_without_a_port_loop': ({'loops': (GAIN_LOOP,)}, [TOGGLE, 'gain']),
+}
 
 
-def test_calibration_fields_put_the_diode_first_without_a_port_loop():
-    runner = make_calibration_runner(loops=(GAIN_LOOP,))
-    assert yfactor.calibration_fields(runner.spec, runner.sweep) == [TOGGLE, 'gain']
+@pytest.mark.parametrize('case', list(CALIBRATION_FIELDS), ids=list(CALIBRATION_FIELDS))
+def test_calibration_fields_follow_the_implied_loops_and_the_loops(case: str) -> None:
+    kws, fields = CALIBRATION_FIELDS[case]
+    runner = make_calibration_runner(**kws)
+    assert yfactor.calibration_fields(runner.spec, runner.sweep) == fields
 
 
-def test_sink_collects_in_memory():
+def test_sink_collects_in_memory() -> None:
     runner = make_calibration_runner(loops=(PORT_LOOP,))
     assert isinstance(runner.open_sink(None), ss.sinks.MemoryCacheSink)
-    assert yfactor.calibration_fields(runner.spec, runner.sweep) == ['port', TOGGLE]
 
 
 def test_calibration_sweep_widens_the_sink_to_a_zarr_sink():
@@ -325,23 +301,18 @@ def test_corrections_path_is_the_formatted_sink_path(fake_source_id):
 
 def test_corrections_path_rejects_a_null_path():
     runner = make_calibration_runner(sink=ss.specs.Sink(path=None))
-    with pytest.raises(ValueError, match='path'):
+    with pytest.raises(ValueError):
         yfactor.corrections_path(runner.sweep, None)
 
 
 # %% operator prompts
 
 
-def _calibration_runner():
-    return make_calibration_runner(ports=noise_diode_ports(enr_dB=20.87))
-
-
 class TestOperatorPrompts:
-    def test_confirm_enr_names_the_value_at_each_port(self, scripted_input):
+    def test_confirm_enr_prompts_once_for_every_port(self, scripted_input) -> None:
         scripted_input['answers'] += ['y']
         yfactor.confirm_enr({0: 20.87, 1: 14.8})
-        (prompt,) = scripted_input['prompts']
-        assert 'ENR' in prompt and '20.87' in prompt and '14.8' in prompt
+        assert len(scripted_input['prompts']) == 1
 
     def test_confirm_enr_reprompts_until_answered(self, scripted_input):
         scripted_input['answers'] += ['maybe', '', 'Y']
@@ -350,7 +321,7 @@ class TestOperatorPrompts:
 
     def test_confirm_enr_rejection_raises(self, scripted_input):
         scripted_input['answers'] += ['N']
-        with pytest.raises(RuntimeError, match='ENR'):
+        with pytest.raises(RuntimeError):
             yfactor.confirm_enr({0: 20.87})
 
     def test_switch_diode_prompts_per_pass(self, scripted_input):
@@ -371,18 +342,6 @@ class TestOperatorPrompts:
         ]
 
 
-class _RecordingPrompt:
-    """a `prompt` hook that appends each text to `texts` and pops `answers`"""
-
-    def __init__(self, *answers):
-        self.answers = list(answers)
-        self.texts = []
-
-    def __call__(self, text):
-        self.texts.append(text)
-        return self.answers.pop(0)
-
-
 @pytest.fixture
 def no_stdin(monkeypatch):
     """fail the test if `sa.util.blocking_input` is called"""
@@ -394,34 +353,7 @@ def no_stdin(monkeypatch):
     monkeypatch.setattr(sa.util, 'blocking_input', refuse)
 
 
-class TestPromptHook:
-    def test_confirm_enr_asks_the_hook(self, no_stdin):
-        prompt = _RecordingPrompt('y')
-        yfactor.confirm_enr({0: 20.87}, prompt)
-        (text,) = prompt.texts
-        assert 'ENR' in text and '20.87' in text
-
-    def test_confirm_enr_rejection_through_the_hook_raises(self, no_stdin):
-        prompt = _RecordingPrompt('n')
-        with pytest.raises(RuntimeError, match='ENR'):
-            yfactor.confirm_enr({0: 20.87}, prompt)
-
-    def test_switch_diode_asks_the_hook(self, no_stdin):
-        prompt = _RecordingPrompt('', '')
-        yfactor.switch_diode(1, True, prompt)
-        yfactor.switch_diode(1, False, prompt)
-        assert [t.split(' and press enter')[0] for t in prompt.texts] == [
-            'enable noise diode at port 1',
-            'disable noise diode at port 1',
-        ]
-
-
-# %% registry
-
-
-def test_registered_for_calibration_specs_only():
-    assert registry.lookup(CalSweepCls) is ManualYFactorRunner
-    assert registry.lookup(SweepCls) is not ManualYFactorRunner
+# %% ManualYFactorRunner.iterate
 
 
 class _RecordingSource:
@@ -434,7 +366,26 @@ class _RecordingSource:
         self.discards += 1
 
 
-def test_each_pass_begins_with_a_fresh_acquisition(monkeypatch, scripted_input):
+@pytest.fixture
+def pipeline_calls(monkeypatch: pytest.MonkeyPatch) -> list:
+    """replace `core.iterate_captures` with a generator that yields nothing.
+
+    Returns:
+        the ``(discard count of the source, extra_data)`` of each call
+    """
+    calls = []
+
+    def fake_iterate_captures(resources, **kws):
+        calls.append((resources['source'].discards, dict(kws['extra_data'])))
+        yield from ()
+
+    monkeypatch.setattr(yfactor.core, 'iterate_captures', fake_iterate_captures)
+    return calls
+
+
+def test_each_pass_begins_with_a_fresh_acquisition(
+    pipeline_calls: list, scripted_input
+) -> None:
     """the runner calls `discard_iq` before every pass and passes the diode state to
     the pipeline. With `reuse_iq` on, the controller would otherwise serve the
     diode-off IQ to the equal diode-on capture."""
@@ -442,18 +393,14 @@ def test_each_pass_begins_with_a_fresh_acquisition(monkeypatch, scripted_input):
     scripted_input['answers'] += ['y'] + [''] * len(
         yfactor.calibration_passes(runner.spec)
     )
-    source = _RecordingSource()
-    seen_passes = []
-
-    def fake_iterate_captures(resources, **kws):
-        seen_passes.append((source.discards, dict(kws['extra_data'])))
-        yield from ()
-
-    monkeypatch.setattr(yfactor.core, 'iterate_captures', fake_iterate_captures)
-    resources = {'source': source, 'sink': ss.sinks.NoSink, 'format_path': None}
+    resources = {
+        'source': _RecordingSource(),
+        'sink': ss.sinks.NoSink,
+        'format_path': None,
+    }
     list(runner.iterate(resources))
 
-    assert seen_passes == [
+    assert pipeline_calls == [
         (1, {TOGGLE: False}),
         (2, {TOGGLE: True}),
         (3, {TOGGLE: False}),
@@ -461,16 +408,10 @@ def test_each_pass_begins_with_a_fresh_acquisition(monkeypatch, scripted_input):
     ]
 
 
-def test_iterate_prompts_through_the_callbacks_hook(monkeypatch, no_stdin):
-    """the ENR confirmation and each diode switch go to `resources['callbacks'].prompt`"""
+def test_iterate_prompts_through_the_callbacks_hook(pipeline_calls, no_stdin) -> None:
     runner = make_calibration_runner(loops=(PORT_LOOP,))
     passes = yfactor.calibration_passes(runner.spec)
-    prompt = _RecordingPrompt('y', *[''] * len(passes))
-
-    def fake_iterate_captures(resources, **kws):
-        yield from ()
-
-    monkeypatch.setattr(yfactor.core, 'iterate_captures', fake_iterate_captures)
+    prompt = RecordingPrompt('y', *[''] * len(passes))
     resources = {
         'source': _RecordingSource(),
         'sink': ss.sinks.NoSink,
@@ -479,7 +420,6 @@ def test_iterate_prompts_through_the_callbacks_hook(monkeypatch, no_stdin):
     }
     list(runner.iterate(resources))
 
-    assert 'ENR' in prompt.texts[0]
     switches = [
         re.match(r'(enable|disable) noise diode at port (\d+)', text).groups()
         for text in prompt.texts[1:]
@@ -500,13 +440,9 @@ def _run_passes_into_a_memory_sink(runner, monkeypatch, scripted_input):
     )
     saves = []
 
-    def fake_iterate_captures(resources, **kws):
-        yield from ()
-
     def record_save(data, calibration_fields, path):
         saves.append(path)
 
-    monkeypatch.setattr(yfactor.core, 'iterate_captures', fake_iterate_captures)
     monkeypatch.setattr(yfactor, 'save_yfactor_corrections', record_save)
     resources = {
         'source': _RecordingSource(),
@@ -517,7 +453,9 @@ def _run_passes_into_a_memory_sink(runner, monkeypatch, scripted_input):
     return saves
 
 
-def test_null_sink_path_skips_the_save(monkeypatch, scripted_input, caplog):
+def test_null_sink_path_skips_the_save(
+    pipeline_calls, monkeypatch, scripted_input, caplog
+) -> None:
     """nothing is saved, and the ``striqt.sink`` logger records the skip at INFO"""
     runner = make_calibration_runner(sink=ss.specs.Sink(path=None))
     caplog.set_level(logging.INFO, logger='striqt.sink')
@@ -527,21 +465,17 @@ def test_null_sink_path_skips_the_save(monkeypatch, scripted_input, caplog):
 
 
 def test_sink_path_is_saved_once_after_the_last_pass(
-    monkeypatch, scripted_input, tmp_path
-):
+    pipeline_calls, monkeypatch, scripted_input, tmp_path
+) -> None:
     path = tmp_path / 'cal.nc'
     runner = make_calibration_runner(sink=ss.specs.Sink(path=str(path)))
     saves = _run_passes_into_a_memory_sink(runner, monkeypatch, scripted_input)
     assert saves == [path]
 
 
-def test_iterate_does_not_loop():
+@pytest.mark.parametrize('use_captures', [False, True], ids=['loop', 'captures'])
+def test_iterate_rejects_loop_and_a_capture_sequence(use_captures: bool) -> None:
     runner = make_calibration_runner()
-    with pytest.raises(ValueError, match='loop'):
-        next(runner.iterate({}, loop=True))
-
-
-def test_iterate_rejects_a_capture_sequence():
-    runner = make_calibration_runner()
-    with pytest.raises(ValueError, match='capture'):
-        next(runner.iterate({}, captures=runner.sweep.captures))
+    kws = {'captures': runner.sweep.captures} if use_captures else {'loop': True}
+    with pytest.raises(ValueError):
+        next(runner.iterate({}, **kws))

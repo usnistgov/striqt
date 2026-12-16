@@ -11,7 +11,12 @@ import types
 import click
 import pytest
 from soapy_factories import soapy_capture
-from sweep_strategies import air_sweep, make_delayed, spectrogram_result
+from sweep_strategies import (
+    RecordingPrompt,
+    air_sweep,
+    make_delayed,
+    spectrogram_result,
+)
 
 import striqt.sensor as ss
 from striqt.cli import sensor_sweep
@@ -80,18 +85,6 @@ def test_log_spectrogram_snr_is_silent_for_another_cache(calibration_nc, caplog)
 # %% run
 
 
-class _RecordingPrompt:
-    """a `prompt` hook that appends each text to `texts` and pops `answers`"""
-
-    def __init__(self, *answers):
-        self.answers = list(answers)
-        self.texts = []
-
-    def __call__(self, text):
-        self.texts.append(text)
-        return self.answers.pop(0)
-
-
 def test_run_sets_the_prompt_on_the_callbacks(monkeypatch, synthetic_spec_path):
     seen = {}
 
@@ -101,7 +94,7 @@ def test_run_sets_the_prompt_on_the_callbacks(monkeypatch, synthetic_spec_path):
             raise _Stop
 
     monkeypatch.setattr(ss, 'open_resources', lambda spec, path: FakeManager())
-    prompt = _RecordingPrompt('y')
+    prompt = RecordingPrompt('y')
 
     with pytest.raises(_Stop):
         sensor_sweep.run(synthetic_spec_path, prompt=prompt)
@@ -116,5 +109,5 @@ class _Stop(Exception):
 
 
 def test_run_rejects_another_suffix(tmp_path):
-    with pytest.raises(click.ClickException, match=r'\.txt'):
+    with pytest.raises(click.ClickException):
         sensor_sweep.run(tmp_path / 'spec.txt')

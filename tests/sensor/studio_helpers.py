@@ -3,15 +3,10 @@ session over it"""
 
 from __future__ import annotations
 
+import logging
 import threading
 
-from synthetic_sources import (
-    SPECTROGRAM,
-    TONE_OFFSETS,
-    preset_sweep,
-    run_in_memory,
-    tone_captures,
-)
+from synthetic_sources import SPECTROGRAM, TONE_OFFSETS, preset_sweep, tone_captures
 
 import striqt.sensor as ss
 from striqt.cli.studio import session
@@ -56,21 +51,10 @@ def preview_session(sweep, **overrides) -> session.StudioSession:
     return state
 
 
-def analyzed_dataset():
-    """return the `DelayedDataset` of one spectrogram capture"""
-    sweep = preset_sweep(
-        'single_tone', tone_captures(TONE_OFFSETS[:1]), analysis=SPECTROGRAM
-    )
-    return run_in_memory(sweep, take=1, delayed=True)[0]
-
-
 def recording_events(state, on_data=None):
     """return `SessionEvents` that record each mode change and each dataset of `state`,
     with the lists and the close event the events fill; `on_data` is called after
     each dataset is recorded"""
-    import logging
-    import threading
-
     modes = []
     datasets = []
     closed = threading.Event()

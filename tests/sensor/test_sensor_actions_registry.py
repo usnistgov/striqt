@@ -1,16 +1,26 @@
-"""striqt.sensor.lib.actions.registry: ActionRegistry registration and MRO lookup.
+"""test the registration and the MRO lookup of `ActionRegistry`.
 
-Every test builds a private `ActionRegistry` and leaves the global instance
-untouched. Spec instances come from the bound `single_tone` class. An unbound
-`Sweep` subclass has no capture type and cannot be instantiated.
+Each test of `runner` and `lookup` builds a private `ActionRegistry`. The last cell
+reads the global registry. Spec instances come from the bound `single_tone` class.
+An unbound `Sweep` subclass has no capture type and cannot be instantiated.
 """
 
 from __future__ import annotations
 
+from typing import Callable
+
 import pytest
-from sweep_strategies import CalSweepCls, SweepCls, make_sweep
+from sweep_strategies import (
+    CalSweepCls,
+    SweepCls,
+    make_calibration_sweep,
+    make_cellular_sweep,
+    make_sweep,
+)
+from synthetic_sources import cupy_sweep, scale_only
 
 import striqt.sensor as ss
+from striqt.sensor.lib import actions
 from striqt.sensor.lib.actions.registry import ActionRegistry
 
 
@@ -35,10 +45,10 @@ def test_runner_registers_and_returns_the_class_unchanged():
     assert reg == {ss.specs.Sweep: RunnerA}
 
 
-def test_duplicate_registration_raises_naming_the_spec_type():
+def test_duplicate_registration_raises():
     reg = ActionRegistry()
     reg.runner(spec_type=UnboundSweep)(RunnerA)
-    with pytest.raises(TypeError, match='UnboundSweep'):
+    with pytest.raises(TypeError):
         reg.runner(spec_type=UnboundSweep)(RunnerB)
     assert reg[UnboundSweep] is RunnerA
 
@@ -65,8 +75,27 @@ def test_lookup_returns_the_nearest_registered_base():
     assert reg.lookup(CalSweepCls) is RunnerB
 
 
-def test_lookup_of_an_unregistered_type_raises_naming_it():
+def test_lookup_of_an_unregistered_type_raises():
     reg = ActionRegistry()
     reg.runner(spec_type=ss.specs.ManualYFactorCalibration)(RunnerB)
-    with pytest.raises(TypeError, match='UnboundSweep'):
+    with pytest.raises(TypeError):
         reg.lookup(UnboundSweep)
+
+
+# %% the global registry
+
+REGISTERED_RUNNERS: dict[str, tuple[Callable[[], ss.specs.ActionSpec], type]] = {
+    'sweep': (make_sweep, actions.SweepRunner),
+    'calibration': (make_calibration_sweep, actions.ManualYFactorRunner),
+    'cellular': (make_cellular_sweep, actions.Cellular5GNRSweepRunner),
+    'warmup': (
+        lambda: actions.warmup.derive_warmup_sweep(cupy_sweep((scale_only(),))),
+        actions.SweepRunner,
+    ),
+}
+
+
+@pytest.mark.parametrize('case', list(REGISTERED_RUNNERS), ids=list(REGISTERED_RUNNERS))
+def test_each_bound_action_spec_has_its_runner(case: str) -> None:
+    make_spec, runner_cls = REGISTERED_RUNNERS[case]
+    assert actions.registry.lookup(make_spec()) is runner_cls

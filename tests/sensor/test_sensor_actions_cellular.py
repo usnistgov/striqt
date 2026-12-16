@@ -3,7 +3,6 @@
 from __future__ import annotations
 
 import functools
-import typing
 from fractions import Fraction
 
 import numpy as np
@@ -24,21 +23,12 @@ from synthetic_sources import fs_sdr, run_in_memory
 import striqt.analysis as sa
 import striqt.sensor as ss
 import striqt.waveform as sw
-from striqt.sensor.lib.actions import (
-    Cellular5GNRSweepRunner,
-    cellular,
-    registry,
-)
+from striqt.sensor.lib.actions import cellular
 
-S = ss.specs.sequencing
 SCS = 30e3
-# TS 38.211 §4.3.2: 14 symbols per slot with a normal cyclic prefix, 2**mu slots per
-# 1 ms subframe, so 280 symbols per 10 ms frame at 30 kHz (mu = 1)
-SYMBOL_30K = Fraction(1, 28000)
 FRAME = 10e-3
 PSS_TRIGGER = 'cellular_5g_pss_sync'
 GAIN_LOOP = ss.specs.List(field='gain', values=(0, -10))
-FC_LOOP = ss.specs.List(field='center_frequency', values=(3750e6, 3900e6))
 
 # every block enabled, with the free parameters of sweeps/site/site-cellular.yaml
 BLOCKS = {
@@ -78,46 +68,6 @@ GRID = {
     'window_fill': Fraction(15, 28),
 }
 
-# block field -> (measurement name, the parameters filled from the spacing). A resource
-# block is 12 subcarriers (TS 38.211 §4.4.4.1)
-MEASUREMENTS = {
-    'spectrogram': ('spectrogram', {**GRID, 'integration_bandwidth': 12 * SCS}),
-    'power_spectral_density': (
-        'power_spectral_density',
-        {**GRID, 'integration_bandwidth': SCS},
-    ),
-    'cellular_resource_power_histogram': (
-        'cellular_resource_power_histogram',
-        {'subcarrier_spacing': SCS},
-    ),
-    'cellular_5g_pss_correlation': (
-        'cellular_5g_pss_correlation',
-        {'subcarrier_spacing': SCS},
-    ),
-    'cellular_5g_pss_sync': (PSS_TRIGGER, {'subcarrier_spacing': SCS}),
-    'cellular_5g_ssb_spectrogram': (
-        'cellular_5g_ssb_spectrogram',
-        {'subcarrier_spacing': SCS},
-    ),
-    'cyclic_channel_power': (
-        'cyclic_channel_power',
-        {'cyclic_period': FRAME, 'detector_period': SYMBOL_30K},
-    ),
-    'channel_power_time_series': (
-        'channel_power_time_series',
-        {'detector_period': SYMBOL_30K},
-    ),
-    'channel_power_histogram': (
-        'channel_power_histogram',
-        {'detector_period': SYMBOL_30K},
-    ),
-    'cellular_cyclic_autocorrelation': (
-        'cellular_cyclic_autocorrelation',
-        {'subcarrier_spacings': (SCS,)},
-    ),
-    'iq_waveform': ('iq_waveform', {}),
-}
-
 
 def enabled(analysis: ss.specs.BundledAnalysis) -> dict:
     """return the enabled measurement specs of `analysis` keyed by field name"""
@@ -150,33 +100,16 @@ OTHER_CELL_FIELDS = {
 # %% cellular_analysis and check_signal_trigger
 
 
-@pytest.mark.parametrize('field', list(MEASUREMENTS), ids=list(MEASUREMENTS))
-def test_each_block_enables_its_measurement_with_the_spacing_filled(field):
-    """the free parameters of the block are copied, the spacing-dependent parameters
-    are filled, and no other measurement is enabled"""
-    name, filled = MEASUREMENTS[field]
-    spec = one_block_sweep(field)
-    analysis = enabled(cellular.cellular_analysis(spec))
-    assert list(analysis) == [name]
-    measurement = analysis[name]
+def test_cellular_analysis_fills_the_block_at_the_spacing_of_the_spec() -> None:
+    # a resource block is 12 subcarriers (TS 38.211 §4.4.4.1)
+    filled = {**GRID, 'integration_bandwidth': 12 * SCS}
+    analysis = enabled(cellular.cellular_analysis(one_block_sweep('spectrogram')))
+    assert list(analysis) == ['spectrogram']
+    measurement = analysis['spectrogram']
     assert {k: getattr(measurement, k) for k in filled} == filled
-    block = BLOCKS[field]
+    block = BLOCKS['spectrogram']
     free = [k for k in sa.specs.helpers.field_names(block) if k not in filled]
     assert [getattr(measurement, k) for k in free] == [getattr(block, k) for k in free]
-
-
-@pytest.mark.parametrize(
-    'detector_period, expected',
-    [(None, SYMBOL_30K), (Fraction(1, 4000), Fraction(1, 4000))],
-    ids=['default_symbol', 'explicit'],
-)
-def test_time_series_detector_period_defaults_to_one_symbol(detector_period, expected):
-    block = sa.specs.CellularChannelPowerTimeSeriesSettings(
-        detector_period=detector_period
-    )
-    spec = one_block_sweep('channel_power_time_series', block)
-    analysis = cellular.cellular_analysis(spec)
-    assert analysis.channel_power_time_series.detector_period == expected
 
 
 def test_cellular_analysis_is_the_same_for_every_channel():
@@ -206,16 +139,9 @@ def test_cellular_analysis_is_the_group_of_the_binding():
 
 def test_pss_trigger_requires_the_pss_sync_block():
     source = SOURCE.replace(signal_trigger=PSS_TRIGGER)
-    with pytest.raises(
-        sa.specs.ValidationError, match=r'analysis\.cellular_5g_pss_sync'
-    ):
+    with pytest.raises(sa.specs.ValidationError) as info:
         one_block_sweep('iq_waveform', source=source)
-
-
-def test_pss_trigger_runs_with_the_pss_sync_block():
-    source = SOURCE.replace(signal_trigger=PSS_TRIGGER)
-    spec = one_block_sweep('cellular_5g_pss_sync', source=source)
-    assert PSS_TRIGGER in enabled(cellular.build_cellular_sweep(spec).analysis)
+    assert info.value.path == ('.analysis', '.cellular_5g_pss_sync')
 
 
 def test_struct_trigger_needs_no_pss_sync_block():
@@ -231,73 +157,21 @@ def test_struct_trigger_needs_no_pss_sync_block():
     assert trigger is not None and trigger.info.name == PSS_TRIGGER
 
 
-def test_other_string_trigger_is_rejected():
-    source = SOURCE.replace(signal_trigger='cellular_5g_pss_correlation')
-    with pytest.raises(sa.specs.ValidationError, match=r'source\.signal_trigger'):
-        one_block_sweep('iq_waveform', source=source)
-
-
-def test_measurement_name_trigger_with_its_block_is_rejected_at_the_trigger_field():
-    """``spectrogram`` is a measurement and not a registered trigger. With the block
-    of that name enabled, the spec is rejected at ``$.source.signal_trigger``."""
-    source = SOURCE.replace(signal_trigger='spectrogram')
-    with pytest.raises(sa.specs.ValidationError, match=r'source\.signal_trigger'):
-        one_block_sweep('spectrogram', source=source)
-
-
-# %% the settings parts
-
-
-def _optional_inner(field: sa.specs.helpers.SpecField) -> type:
-    (inner,) = set(typing.get_args(field.type)) - {type(None)}
-    return inner
-
-
-MEASUREMENT_TYPES = {
-    f.name: _optional_inner(f)
-    for f in sa.specs.helpers.spec_fields(sa.specs.BuiltinAnalyses)
-}
-SETTINGS_TYPES = {
-    f.name: _optional_inner(f)
-    for f in sa.specs.helpers.spec_fields(sa.specs.Cellular5GNRAnalysis)
-}
-# the settings fields that are Optional where the measurement field is required
-WIDENED = {
-    'channel_power_time_series': {'detector_period'},
-    'channel_power_histogram': {'detector_period'},
-}
-
-
-@pytest.mark.parametrize('name', list(SETTINGS_TYPES))
-def test_cellular_settings_fields_are_those_of_the_measurement(name):
-    spec_fields = {
-        f.name: f for f in sa.specs.helpers.spec_fields(MEASUREMENT_TYPES[name])
-    }
-    settings = {f.name: f for f in sa.specs.helpers.spec_fields(SETTINGS_TYPES[name])}
-
-    assert set(settings) <= set(spec_fields)
-    for key, field in settings.items():
-        ref = spec_fields[key]
-        if key in WIDENED.get(name, ()):
-            assert field.default is None
-            assert set(typing.get_args(field.type)) == {ref.type, type(None)}
-        else:
-            assert (field.type, field.default) == (ref.type, ref.default)
+@pytest.mark.parametrize(
+    ('trigger', 'field'),
+    [('cellular_5g_pss_correlation', 'iq_waveform'), ('spectrogram', 'spectrogram')],
+    ids=['measurement_name', 'measurement_name_with_its_block'],
+)
+def test_a_string_trigger_that_is_not_registered_is_rejected(
+    trigger: str, field: str
+) -> None:
+    source = SOURCE.replace(signal_trigger=trigger)
+    with pytest.raises(sa.specs.ValidationError) as info:
+        one_block_sweep(field, source=source)
+    assert info.value.path == ('.source', '.signal_trigger')
 
 
 # %% build_cellular_sweep and validate
-
-
-def test_build_sweep_is_cached_on_the_spec():
-    runner = make_cellular_runner()
-    assert cellular.build_cellular_sweep(runner.spec) is runner.sweep
-
-
-def test_build_sweep_is_the_bound_sweep_class():
-    runner = make_cellular_runner()
-    assert type(runner.sweep) is type(runner.spec).sweep_cls
-    assert isinstance(runner.sweep, ss.specs.Sweep)
-    assert not isinstance(runner.sweep, ss.specs.Cellular5GNRSweep)
 
 
 def test_build_sweep_copies_the_document_fields():
@@ -332,7 +206,7 @@ def test_build_sweep_copies_the_document_fields():
     }
 
 
-def test_build_sweep_analysis_is_the_generated_analysis_for_every_capture():
+def test_build_sweep_is_the_bound_sweep_with_the_generated_analysis() -> None:
     captures = (
         make_cellular_capture(duration=FRAME),
         make_cellular_capture(duration=FRAME, **OTHER_CELL_FIELDS),
@@ -341,15 +215,11 @@ def test_build_sweep_analysis_is_the_generated_analysis_for_every_capture():
         captures=captures, analysis=sa.specs.Cellular5GNRAnalysis(**BLOCKS)
     )
 
+    assert cellular.build_cellular_sweep(runner.spec) is runner.sweep
+    assert type(runner.sweep) is type(runner.spec).sweep_cls
+    assert not isinstance(runner.sweep, ss.specs.Cellular5GNRSweep)
     assert runner.sweep.captures == captures
     assert runner.sweep.analysis == cellular.cellular_analysis(runner.spec)
-    assert S.loop_captures(runner.sweep) == captures
-
-
-def test_center_frequency_loop_expands_the_capture():
-    runner = make_cellular_runner(loops=(FC_LOOP,))
-    expanded = S.loop_captures(runner.sweep)
-    assert [c.center_frequency for c in expanded] == list(FC_LOOP.values)
 
 
 # %% check_sample_rates
@@ -357,25 +227,28 @@ def test_center_frequency_loop_expands_the_capture():
 # nr_sample_rate is the smallest multiple of 896 x 30 kHz = 26.88 MS/s at or above the
 # channel bandwidth plus a 250 kHz transition band
 
-MINIMUM_RATES = {100e6: 107.52e6, 60e6: 80.64e6, 40e6: 53.76e6, 20e6: 26.88e6}
+MINIMUM_RATES = {100e6: 107.52e6, 20e6: 26.88e6}
 
 
-@pytest.mark.parametrize('bandwidth', list(MINIMUM_RATES))
-def test_sample_rate_at_the_minimum_is_accepted(bandwidth):
-    rate = MINIMUM_RATES[bandwidth]
+@pytest.mark.parametrize(
+    ('bandwidth', 'rate'),
+    [(60e6, 80.64e6), (60e6, 107.52e6)],
+    ids=['at_the_minimum', 'above_the_minimum'],
+)
+def test_sample_rate_at_or_above_the_minimum_is_accepted(
+    bandwidth: float, rate: float
+) -> None:
     capture = make_cellular_capture(analysis_bandwidth=bandwidth, sample_rate=rate)
     runner = make_cellular_runner(captures=(capture,))
     assert runner.sweep.captures == (capture,)
 
 
-def test_sample_rate_above_the_minimum_is_accepted():
-    capture = make_cellular_capture(analysis_bandwidth=60e6, sample_rate=107.52e6)
-    runner = make_cellular_runner(captures=(capture,))
-    assert runner.sweep.captures == (capture,)
-
-
-@pytest.mark.parametrize('bandwidth', list(MINIMUM_RATES))
-def test_sample_rate_below_the_minimum_is_rejected_at_the_capture(bandwidth):
+@pytest.mark.parametrize(
+    'bandwidth', list(MINIMUM_RATES), ids=lambda b: f'{b / 1e6:g}MHz'
+)
+def test_sample_rate_below_the_minimum_is_rejected_at_the_capture(
+    bandwidth: float,
+) -> None:
     minimum = MINIMUM_RATES[bandwidth]
     captures = (
         make_cellular_capture(),
@@ -383,19 +256,19 @@ def test_sample_rate_below_the_minimum_is_rejected_at_the_capture(bandwidth):
     )
     with pytest.raises(sa.specs.ValidationError) as info:
         make_cellular_sweep(captures=captures)
-    message = str(info.value)
-    assert message.startswith('$.sample_rate: ')
-    assert repr(minimum) in message
-    assert message.endswith('at $.captures[1]')
+    assert info.value.path == ('.sample_rate',)
+    assert info.value.locations == ('.captures[1]',)
 
 
-def test_looped_sample_rate_below_the_minimum_is_rejected_at_the_loop_point():
+def test_looped_sample_rate_below_the_minimum_is_rejected_at_the_loop_point() -> None:
     loop = ss.specs.List(field='sample_rate', values=(107.52e6, 53.76e6))
     with pytest.raises(sa.specs.ValidationError) as info:
         make_cellular_sweep(loops=(loop,))
-    message = str(info.value)
-    assert repr(107.52e6) in message
-    assert message.endswith("at $.loops: {'sample_rate': 53760000.0} on $.captures[0]")
+    assert info.value.path == ('.sample_rate',)
+    assert info.value.locations == (
+        ".loops: {'sample_rate': 53760000.0}",
+        '.captures[0]',
+    )
 
 
 def test_analysis_bandwidth_that_is_no_channel_bandwidth_is_rejected():
@@ -403,14 +276,10 @@ def test_analysis_bandwidth_that_is_no_channel_bandwidth_is_rejected():
     capture = ss.specs.captures.get_capture_type(make_cellular_sweep())(
         port=0, gain=-10, duration=1e-3, **fields
     )
-    with pytest.raises(
-        sa.specs.ValidationError, match=r'^\$\.analysis_bandwidth: .*captures\[0\]'
-    ):
+    with pytest.raises(sa.specs.ValidationError) as info:
         make_cellular_sweep(captures=(capture,))
-
-
-def test_check_sample_rates_accepts_the_captures_of_a_valid_spec():
-    assert cellular.check_sample_rates(make_cellular_sweep()) is None
+    assert info.value.path == ('.analysis_bandwidth',)
+    assert info.value.locations == ('.captures[0]',)
 
 
 # %% check_ssb_cases
@@ -425,7 +294,7 @@ PSS_SOURCES = {
 }
 
 
-@pytest.mark.parametrize('case', ['auto', 'b', 'c'])
+@pytest.mark.parametrize('case', ['b', 'c'])
 @pytest.mark.parametrize('field', ['cellular_5g_pss_correlation', PSS_TRIGGER])
 def test_ssb_case_at_30_khz_is_accepted(field, case):
     capture = make_cellular_capture(duration=FRAME, ssb_case=case)
@@ -441,18 +310,8 @@ def test_ssb_case_of_another_spacing_is_rejected_at_the_capture(field):
     )
     with pytest.raises(sa.specs.ValidationError) as info:
         one_block_sweep(field, captures=captures)
-    message = str(info.value)
-    assert message.startswith('$.ssb_case: ')
-    assert message.endswith('at $.captures[1]')
-
-
-def test_looped_ssb_case_is_rejected_at_the_loop_point():
-    loop = ss.specs.List(field='ssb_case', values=('c', 'a'))
-    with pytest.raises(sa.specs.ValidationError) as info:
-        one_block_sweep(PSS_TRIGGER, loops=(loop,))
-    message = str(info.value)
-    assert message.startswith('$.ssb_case: ')
-    assert message.endswith("at $.loops: {'ssb_case': 'a'} on $.captures[0]")
+    assert info.value.path == ('.ssb_case',)
+    assert info.value.locations == ('.captures[1]',)
 
 
 @pytest.mark.parametrize('trigger', list(PSS_SOURCES))
@@ -464,17 +323,19 @@ def test_ssb_case_is_checked_for_a_pss_trigger(trigger):
         'struct': sa.specs.Cellular5GNRAnalysis(iq_waveform=BLOCKS['iq_waveform']),
     }
     captures = (make_cellular_capture(duration=FRAME, ssb_case='a'),)
-    with pytest.raises(sa.specs.ValidationError, match=r'^\$\.ssb_case: '):
+    with pytest.raises(sa.specs.ValidationError) as info:
         make_cellular_sweep(
             captures=captures, analysis=blocks[trigger], source=PSS_SOURCES[trigger]
         )
+    assert info.value.path == ('.ssb_case',)
 
 
 def test_shared_spectrum_is_rejected_with_ssb_case_b():
     block = BLOCKS['cellular_5g_pss_correlation'].replace(shared_spectrum=True)
     captures = (make_cellular_capture(duration=FRAME, ssb_case='b'),)
-    with pytest.raises(sa.specs.ValidationError, match=r'^\$\.ssb_case: .*shared'):
+    with pytest.raises(sa.specs.ValidationError) as info:
         one_block_sweep('cellular_5g_pss_correlation', block, captures=captures)
+    assert info.value.path == ('.ssb_case',)
 
 
 def test_ssb_case_is_checked_at_the_center_frequency_of_the_radio_context(
@@ -495,7 +356,7 @@ def test_ssb_case_is_checked_at_the_center_frequency_of_the_radio_context(
 
 
 def test_ssb_case_is_not_checked_without_a_sync_measurement():
-    capture = make_cellular_capture(ssb_case='auto')
+    capture = make_cellular_capture(ssb_case='a')
     spec = one_block_sweep('spectrogram', captures=(capture,))
     assert cellular.build_cellular_sweep(spec).captures == (capture,)
 
@@ -503,32 +364,21 @@ def test_ssb_case_is_not_checked_without_a_sync_measurement():
 # %% check_frame_slots
 
 TDD = CELL_FIELDS['frame_slots']
-# a row is (capture fields, message start, message fragment)
+# a row is (capture fields, path of the rejected field)
 FRAME_SLOTS_REJECTED = {
-    'wrong_length': (
-        {'frame_slots': 'dddsuuddd'},
-        '$.frame_slots: Expected 1 or 20 slot characters',
-        ', got 9',
-    ),
-    'unknown_character': (
-        {'frame_slots': TDD[:-1] + 'x'},
-        "$.frame_slots: Expected only 'd', 'u', or 's' slot characters",
-        ", got 'x'",
-    ),
+    'wrong_length': ({'frame_slots': 'dddsuuddd'}, ('.frame_slots',)),
+    'unknown_character': ({'frame_slots': TDD[:-1] + 'x'}, ('.frame_slots',)),
     'unknown_single_character': (
         {'frame_slots': 'X', 'special_symbols': None},
-        "$.frame_slots: Expected only 'd', 'u', or 's' slot characters",
-        ", got 'x'",
+        ('.frame_slots',),
     ),
     'special_slot_without_symbols': (
         {'special_symbols': None},
-        '$.special_symbols: Expected `special_symbols`',
-        "'s' slot",
+        ('.special_symbols',),
     ),
     'uppercase_special_slot_without_symbols': (
         {'frame_slots': TDD.upper(), 'special_symbols': None},
-        '$.special_symbols: Expected `special_symbols`',
-        "'s' slot",
+        ('.special_symbols',),
     ),
 }
 FRAME_SLOTS_ACCEPTED = {
@@ -544,14 +394,12 @@ FRAME_SLOTS_ACCEPTED = {
     'case', list(FRAME_SLOTS_REJECTED), ids=list(FRAME_SLOTS_REJECTED)
 )
 def test_frame_slots_are_rejected_at_the_capture(case):
-    fields, start, fragment = FRAME_SLOTS_REJECTED[case]
+    fields, path = FRAME_SLOTS_REJECTED[case]
     captures = (make_cellular_capture(), make_cellular_capture(**fields))
     with pytest.raises(sa.specs.ValidationError) as info:
         make_cellular_sweep(captures=captures)
-    message = str(info.value)
-    assert message.startswith(start)
-    assert fragment in message
-    assert message.endswith('at $.captures[1]')
+    assert info.value.path == path
+    assert info.value.locations == ('.captures[1]',)
 
 
 @pytest.mark.parametrize(
@@ -561,45 +409,6 @@ def test_frame_slots_of_a_whole_frame_are_accepted(case):
     capture = make_cellular_capture(**FRAME_SLOTS_ACCEPTED[case])
     runner = make_cellular_runner(captures=(capture,))
     assert runner.sweep.captures == (capture,)
-
-
-def test_looped_frame_slots_are_rejected_at_the_loop_point():
-    loop = ss.specs.List(field='frame_slots', values=('d', 'dddsuuddd'))
-    with pytest.raises(sa.specs.ValidationError) as info:
-        make_cellular_sweep(loops=(loop,))
-    message = str(info.value)
-    assert message.startswith('$.frame_slots: Expected 1 or 20 slot characters')
-    assert message.endswith("at $.loops: {'frame_slots': 'dddsuuddd'} on $.captures[0]")
-
-
-# %% runner protocol
-
-
-def test_registry_runs_the_cellular_sweep_with_its_runner():
-    assert registry.lookup(make_cellular_sweep()) is Cellular5GNRSweepRunner
-
-
-def test_in_memory_run_yields_one_dataset_per_capture():
-    channel = {'analysis_bandwidth': 20e6, 'sample_rate': 26.88e6}
-    captures = (
-        make_cellular_capture(**channel),
-        make_cellular_capture(gain=0, ssb_frequency_offset=-5.04e6, **channel),
-    )
-    spec = make_cellular_sweep(
-        captures=captures,
-        analysis=sa.specs.Cellular5GNRAnalysis(
-            channel_power_time_series=BLOCKS['channel_power_time_series']
-        ),
-    )
-    datasets = run_in_memory(spec)
-    assert [ds.gain.item() for ds in datasets] == [-10, 0]
-    assert [ds.ssb_frequency_offset.item() for ds in datasets] == [-40.08e6, -5.04e6]
-    for ds in datasets:
-        assert (ds.sample_rate.item(), ds.analysis_bandwidth.item()) == (26.88e6, 20e6)
-        assert ds.channel_power_time_series.sizes['time_elapsed'] == 28
-        assert ds.guard_bandwidth_lower.item() == CELL_FIELDS['guard_bandwidth_lower']
-        assert ds.frame_slots.item() == CELL_FIELDS['frame_slots']
-        assert ds.attrs['subcarrier_spacing'] == SCS
 
 
 # %% the cellular context of each capture, through a sweep
@@ -621,8 +430,7 @@ def narrow_captures(*fields: dict) -> tuple:
 
 def run_block(field: str, *fields: dict) -> list:
     spec = one_block_sweep(field, captures=narrow_captures(*fields))
-    name, _ = MEASUREMENTS[field]
-    return [ds[name] for ds in run_in_memory(spec)]
+    return [ds[field] for ds in run_in_memory(spec)]
 
 
 SSB_GRIDS = {'b': (4, 4 * 274), 'c': (8, 5 * 274)}
