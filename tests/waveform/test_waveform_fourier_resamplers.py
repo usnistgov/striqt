@@ -130,6 +130,11 @@ class TestColaResamplerDesign:
         assert_allclose((hi + lo) / 2, design['lo_offset'])
         sign = {'left': -1, 'right': 1}.get(shift, 0)
         assert np.sign(design['lo_offset']) == sign
+        if sign:
+            # the passband of a shifted design has the LO at 0 Hz at its edge or
+            # outside it, and lies inside the Nyquist band at the sample rate of the radio
+            assert abs(design['lo_offset']) >= bw / 2
+            assert abs(design['lo_offset']) + bw / 2 <= design['fs_sdr'] / 2
         # a shift of `bins` bins rotates the phase by bins * hop / nfft cycles per
         # hop, which must be whole to keep consecutive STFT frames in phase
         bins = round(design['lo_offset'] / (design['fs_sdr'] / design['nfft']))

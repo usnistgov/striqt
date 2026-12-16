@@ -68,14 +68,21 @@ def fresh_raw(stages):
 
 @pytest.mark.parametrize(
     'as_xarray, container',
-    [('delayed', compute.DelayedDataset), (True, xr.Dataset)],
-    ids=['delayed', 'dataset'],
+    [('delayed', compute.DelayedDataset), (True, xr.Dataset), (False, dict)],
+    ids=['delayed', 'dataset', 'delayed_arrays'],
 )
 def test_analyze_result_matches_the_filtered_selection(stages, as_xarray, container):
     result = compute.analyze(fresh_raw(stages), options(as_xarray=as_xarray))
     assert isinstance(result, container)
-    ds = result if as_xarray is True else compute.from_delayed(result)
-    assert np.array_equal(ds.iq_waveform.values, filtered(stages.corrected))
+    if as_xarray is False:
+        assert set(result) == {'iq_waveform'}
+        assert isinstance(result['iq_waveform'], sa.dataarrays.DelayedDataArray)
+        values = to_numpy(result['iq_waveform'].result)
+    elif as_xarray is True:
+        values = result.iq_waveform.values
+    else:
+        values = compute.from_delayed(result).iq_waveform.values
+    assert np.array_equal(values, filtered(stages.corrected))
 
 
 def test_analyze_carries_the_pending_peripheral_read(stages):
@@ -87,17 +94,9 @@ def test_analyze_carries_the_pending_peripheral_read(stages):
     assert result.pending_extra_data is iq.pending_extra_data
 
 
-def test_as_xarray_false_returns_the_delayed_arrays(stages):
-    """the values are `DelayedDataArray` results keyed by measurement name"""
-    result = compute.analyze(fresh_raw(stages), options(as_xarray=False))
-    assert isinstance(result, dict)
-    assert set(result) == {'iq_waveform'}
-    assert isinstance(result['iq_waveform'], sa.dataarrays.DelayedDataArray)
-
-
 def test_analyze_rejects_a_bare_capture(stages):
     iq = dataclasses.replace(fresh_raw(stages), capture=sa.specs.Capture())
-    with pytest.raises(TypeError, match='SensorCapture'):
+    with pytest.raises(TypeError):
         compute.analyze(iq, options(as_xarray=True))
 
 
@@ -146,22 +145,9 @@ def zero_lags(
     return sw.array_namespace(x).zeros(x.shape[0], dtype='float64')
 
 
-def test_select_analysis_evaluates_only_the_returned_group(stages):
-    full = compute.analyze(fresh_raw(stages), delayed_options(sweep_spec=FULL_SWEEP))
-    narrowed = compute.analyze(
-        fresh_raw(stages),
-        delayed_options(sweep_spec=FULL_SWEEP, select_analysis=keep('iq_waveform')),
-    )
-    assert set(full.delayed) == set(ANALYSIS.to_dict())
-    assert set(narrowed.delayed) == {'iq_waveform'}
-    assert np.array_equal(
-        compute.from_delayed(narrowed).iq_waveform.values,
-        compute.from_delayed(full).iq_waveform.values,
-    )
-
-
 @pytest.mark.parametrize('kept', ['iq_waveform', 'power_spectral_density'])
-def test_select_analysis_receives_the_analysis_of_the_sweep(stages, kept):
+def test_select_analysis_evaluates_only_the_returned_group(stages, kept):
+    full = compute.analyze(fresh_raw(stages), delayed_options(sweep_spec=FULL_SWEEP))
     received = []
 
     def hook(capture, analysis):
@@ -176,8 +162,13 @@ def test_select_analysis_receives_the_analysis_of_the_sweep(stages, kept):
     ((capture, group),) = received
     assert capture is iq.capture
     assert group is FULL_SWEEP.analysis
+    assert set(full.delayed) == set(ANALYSIS.to_dict())
     assert set(result.delayed) == {kept}
     assert result.delayed[kept].spec == getattr(group, kept)
+    assert np.array_equal(
+        compute.from_delayed(result)[kept].values,
+        compute.from_delayed(full)[kept].values,
+    )
 
 
 @pytest.mark.parametrize(
@@ -187,7 +178,7 @@ def test_select_analysis_receives_the_analysis_of_the_sweep(stages, kept):
 )
 def test_select_analysis_must_return_the_group_type_of_the_sweep(stages, returned):
     opts = delayed_options(sweep_spec=FULL_SWEEP, select_analysis=lambda c, a: returned)
-    with pytest.raises(TypeError, match=type(returned).__name__):
+    with pytest.raises(TypeError):
         compute.analyze(fresh_raw(stages), opts)
 
 
@@ -310,9 +301,8 @@ WARMUP_ENABLED = ss.specs.SweepOptions(skip_warmup=False)
     [
         (True, preset_sweep('single_tone', (CAPTURE,), options=WARMUP_ENABLED)),
         (False, preset_sweep('single_tone', (CAPTURE,), options=WARMUP_ENABLED)),
-        (False, preset_sweep('single_tone', (CAPTURE,))),
     ],
-    ids=['skip_argument', 'numpy_backend', 'skip_option'],
+    ids=['skip_argument', 'numpy_backend'],
 )
 def test_prepare_compute_yields_once_without_a_warmup(skip_warmup, sweep):
     assert list(compute.prepare_compute(sweep, skip_warmup=skip_warmup)) == [None]

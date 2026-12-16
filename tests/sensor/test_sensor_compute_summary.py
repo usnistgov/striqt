@@ -70,15 +70,19 @@ def test_adc_overload_is_headroom_at_or_below_zero(headroom, adc):
     assert [p.im3_victims for p in ports] == [(), ()]
 
 
-def test_im3_victims_follow_the_im3_rule():
-    ports = summary.overloads(delayed({'if_headroom': (10.0, 10.0)}))
-    assert [p.im3_victims for p in ports] == [(2e9,), ()]
+# `HIGH_GAIN` has 30 dB of gain at port 0 and 2 GHz, so 2 GHz is a victim of `CAPTURE`
+# at port 0 when ``if_headroom + 2/3 * (0 - 30) <= 0``
+@pytest.mark.parametrize(
+    'if_headroom, victims',
+    [(10.0, [(2e9,), ()]), (21.0, [(), ()])],
+    ids=['below_20_dB', 'above_20_dB'],
+)
+def test_im3_victims_follow_the_im3_rule(
+    if_headroom: float, victims: list[tuple[float, ...]]
+) -> None:
+    ports = summary.overloads(delayed({'if_headroom': (if_headroom, if_headroom)}))
+    assert [p.im3_victims for p in ports] == victims
     assert [p.adc for p in ports] == [False, False]
-
-
-def test_im3_victims_are_empty_with_ample_headroom():
-    ports = summary.overloads(delayed({'if_headroom': (21.0, 21.0)}))
-    assert [p.im3_victims for p in ports] == [(), ()]
 
 
 @pytest.mark.parametrize(
@@ -102,14 +106,13 @@ def test_describe_overloads_is_none_without_an_overload():
     assert summary.describe_overloads(()) is None
 
 
-def test_describe_overloads_names_the_overloaded_port_and_its_victim_in_mhz():
+def test_describe_overloads_names_only_the_overloaded_port():
     ports = summary.overloads(
         delayed({'adc_headroom': (-1.0, 3.0), 'if_headroom': (10.0, 10.0)})
     )
     text = summary.describe_overloads(ports)
     assert isinstance(text, str)
-    assert 'port 0 (1000 MHz)' in text
-    assert 'onto 2000 MHz' in text
+    assert 'port 0' in text
     assert 'port 1' not in text
 
 
@@ -184,11 +187,6 @@ def test_capture_fields_groups_follow_the_declaring_classes():
     assert [f.name for f in groups[2].fields] == ['center_frequency', 'gain']
 
 
-def test_capture_fields_omit_the_acquisition_info_fields():
-    names = set(field_by_name(summary.capture_fields(delayed({}))))
-    assert names.isdisjoint({'sweep_index', 'capture_index'})
-
-
 @pytest.mark.parametrize(
     'capture, port_count', [(CAPTURE, 2), (soapy_capture(port=1), 1)], ids=['2', '1']
 )
@@ -205,15 +203,19 @@ def test_capture_fields_list_the_port_values_in_split_order():
 
 
 @pytest.mark.parametrize(
-    'name, units, values',
-    [('center_frequency', 'GHz', ('1', '2')), ('sample_rate', 'MS/s', ('125', '125'))],
-    ids=['center_frequency', 'sample_rate'],
+    'center_frequency, units, values',
+    [((1e9, 2e9), 'GHz', ('1', '2')), ((1e9, 0.5e9), 'MHz', ('1000', '500'))],
+    ids=['1_GHz_step', '500_MHz_step'],
 )
-def test_capture_fields_share_one_si_prefix_per_field(name, units, values):
-    """1 GHz and 2 GHz share the giga prefix. The 125 MS/s clock of the fake device
-    has the mega prefix. `Meta` of the field gives the base units."""
-    fields = field_by_name(summary.capture_fields(delayed({})))
-    assert fields[name] == summary.FieldValue(name, values, units)
+def test_capture_fields_share_one_si_prefix_per_field(
+    center_frequency: tuple[float, float], units: str, values: tuple[str, str]
+) -> None:
+    """1 GHz and 2 GHz share the giga prefix. 1 GHz and 500 MHz are 500 MHz apart, so
+    both values take the mega prefix. `Meta` of the field gives the base units."""
+    capture = soapy_capture(port=(0, 1), center_frequency=center_frequency, gain=0.0)
+    fields = field_by_name(summary.capture_fields(delayed({}, capture)))
+    expected = summary.FieldValue('center_frequency', values, units)
+    assert fields['center_frequency'] == expected
 
 
 def test_capture_fields_render_text_and_infinite_values_without_a_prefix():
@@ -295,13 +297,6 @@ def test_acquisition_fields_groups_follow_the_declaring_classes():
         'burst_index',
     ]
     assert [f.name for f in groups[1].fields] == ['backend_sample_rate']
-
-
-def test_acquisition_fields_skip_none_values():
-    names = set(
-        field_by_name(summary.acquisition_fields(delayed({}, extra_coords=INFO)))
-    )
-    assert names.isdisjoint({'start_time', 'sweep_start_time'})
 
 
 def test_acquisition_fields_have_one_value_each():

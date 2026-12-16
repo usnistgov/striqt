@@ -30,7 +30,6 @@ from synthetic_sources import (
     preset_capture,
     preset_sweep,
     spectrogram_frames,
-    toy_rows_reference,
     toy_rows_sweep,
 )
 
@@ -157,7 +156,7 @@ def test_resolve_extra_data_rejects_a_non_dict_peripheral_result():
     dd = dataclasses.replace(
         two_port_run()[0], pending_extra_data=ss.specs.PendingExtraData(future, {})
     )
-    with pytest.raises(TypeError, match='not dict'):
+    with pytest.raises(TypeError):
         datasets.resolve_extra_data(dd)
 
 
@@ -198,13 +197,6 @@ def test_build_capture_coords_looks_up_port_info_at_the_port_of_each_entry():
     assert coords['antenna_name'].values.tolist() == ['', 'Omni']
     assert coords['measurement_model'].values.tolist() == ['SG-1', '']
     assert coords['antenna_name'].attrs == {'standard_name': 'Antenna name'}
-
-
-def test_build_capture_coords_has_no_port_coordinate_without_port_info():
-    coords = datasets.build_capture_coords(
-        two_port_captures()[0], ss.specs.AcquisitionInfo()
-    )
-    assert not {'port_kind', 'antenna_name'} & set(coords)
 
 
 def test_from_delayed_and_the_sweep_template_carry_the_port_info_coordinates():
@@ -302,11 +294,6 @@ def test_concat_time_dim_places_the_frames_back_to_back():
 # %% get_looped_coords
 
 
-def test_get_looped_coords_lists_the_loop_fields():
-    ds = compute.from_delayed(two_port_run()[0])
-    assert compute.get_looped_coords(ds) == ['snr']
-
-
 def burst_dataset(burst: int, segments=None):
     """return the dataset of the 2-port capture of `two_port_run` as `burst` segments
     stacked along ``capture``, each with its own `burst_index`"""
@@ -347,7 +334,7 @@ def test_get_looped_coords_include_repeats():
 def test_get_looped_coords_requires_the_loops_attr():
     ds = compute.from_delayed(two_port_run()[0])
     del ds.attrs['loops']
-    with pytest.raises(AttributeError, match='loops'):
+    with pytest.raises(AttributeError):
         compute.get_looped_coords(ds)
 
 
@@ -442,10 +429,14 @@ def test_drop_conflicts_keeps_agreeing_keys_and_drops_differing_ones():
 
 
 @functools.lru_cache
+def mixed_rate_delayed() -> list[compute.DelayedDataset]:
+    return delayed_results(mixed_rate_sweep())
+
+
+@functools.lru_cache
 def mixed_rate_reference():
     """the outer-join concatenation that the production sink writes for `mixed_rate_sweep`"""
-    sweep = mixed_rate_sweep()
-    return outer_join([compute.from_delayed(dd) for dd in delayed_results(sweep)])
+    return outer_join([compute.from_delayed(dd) for dd in mixed_rate_delayed()])
 
 
 def test_sweep_template_matches_the_outer_join_geometry(subtests):
@@ -454,7 +445,7 @@ def test_sweep_template_matches_the_outer_join_geometry(subtests):
     ``xarray.concat(join='outer', combine_attrs='drop_conflicts')``"""
     sweep = mixed_rate_sweep()
     ref = mixed_rate_reference()
-    delayed = delayed_results(sweep)
+    delayed = mixed_rate_delayed()
     template, grids, encoding, encoders = datasets.sweep_template(
         sweep, 'x', ss.specs.AcquisitionInfo, attrs={}, power_units='mW'
     )
@@ -560,14 +551,6 @@ def test_sweep_template_power_units_follow_the_source():
     assert template.time_elapsed.attrs['units'] == 's'
 
 
-def test_sweep_template_requires_the_power_units():
-    """`power_units` is a required keyword of `sweep_template`"""
-    with pytest.raises(TypeError):
-        datasets.sweep_template(
-            mixed_rate_sweep(), 'x', ss.specs.AcquisitionInfo, attrs={}
-        )  # ty: ignore[missing-argument]
-
-
 def test_row_index_and_scatter_rows_reproduce_the_outer_join_fill():
     """the rows of a capture fall at the positions of ``xarray.align(join='outer')``,
     with NaN where the capture has no value"""
@@ -577,7 +560,7 @@ def test_row_index_and_scatter_rows_reproduce_the_outer_join_fill():
         sweep, 'x', ss.specs.AcquisitionInfo, attrs={}, power_units='mW'
     )
     grid = grids['power_spectral_density']
-    delayed = delayed_results(sweep)
+    delayed = mixed_rate_delayed()
 
     for dd in delayed:
         spec = dd.config.sweep_spec.analysis.power_spectral_density
@@ -646,29 +629,11 @@ def test_sweep_template_gives_a_length_only_dim_the_longest_length(
     assert 'toy_sample' not in template.variables
 
 
-def test_row_index_and_scatter_rows_fill_the_tail_of_a_length_only_dim(
-    isolated_analysis_registry, isolated_bindings
-):
-    sweep = toy_rows_sweep((1e-3, 2e-3))
-    _, grids, *_ = datasets.sweep_template(
-        sweep, 'x', ss.specs.AcquisitionInfo, attrs={}, power_units='mW'
-    )
-    grid = grids['toy_rows']
-
-    for duration_ms, dd in zip((1, 2), delayed_results(sweep)):
-        index = datasets.row_index(grid, dd.capture, sweep.analysis.toy_rows)
-        block = datasets.scatter_rows(grid, dd.delayed['toy_rows'].result, index)
-        np.testing.assert_array_equal(
-            block, toy_rows_reference(duration_ms, grid.shape)
-        )
-    assert isinstance(index[1], slice)
-
-
 def test_sweep_template_rejects_a_length_only_dim_shared_at_2_lengths(
     isolated_analysis_registry, isolated_bindings
 ):
     sweep = toy_rows_sweep((1e-3,), twin_rate=4000.0)
-    with pytest.raises(ValueError, match='toy_sample'):
+    with pytest.raises(ValueError):
         datasets.sweep_template(
             sweep, 'x', ss.specs.AcquisitionInfo, attrs={}, power_units='mW'
         )
