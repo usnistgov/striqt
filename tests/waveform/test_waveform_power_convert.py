@@ -382,6 +382,27 @@ class TestArrayLikeHandling:
         assert isinstance(result, result_type)
         assert_close(result, 10 * np.log10(value), **log_conversion_tol(np.float64, 10))
 
+    @pytest.mark.parametrize(
+        'func, factor', LOG_CONVERSIONS, ids=['powtodB', 'envtodB']
+    )
+    @pytest.mark.parametrize(
+        'scalar_type',
+        [np.float16, np.float32, np.int32, np.uint8],
+        ids=['float16', 'float32', 'int32', 'uint8'],
+    )
+    def test_numpy_scalar_input_returns_a_float(self, func, factor, scalar_type):
+        # a numpy scalar other than float64 is not a Python float, and has no
+        # `__array_namespace__` in numpy 2.0
+        result = func(scalar_type(4))
+        assert isinstance(result, float)
+        tol = log_conversion_tol(np.float32, factor)
+        assert_close(result, factor * np.log10(4.0), **tol)
+
+    def test_numpy_scalar_input_to_dBtopow_returns_a_float(self):
+        result = dBtopow(np.float32(10))
+        assert isinstance(result, float)
+        assert_close(result, 10.0, rtol=pow_conversion_rtol(np.float32, 10))
+
     def test_python_int_input(self):
         assert isinstance(dBtopow(10), float)
         assert_close(dBtopow(10), 10.0, rtol=pow_conversion_rtol(np.float64, 10))
