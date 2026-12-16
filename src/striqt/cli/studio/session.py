@@ -716,6 +716,8 @@ def revert_edits(session: StudioSession, section: str) -> list[Any]:
     Raises:
         KeyError: if `section` is a key of neither tree
     """
+    import jsonpointer
+
     from striqt.analysis.lib import yaml as spec_yaml
     from striqt.analysis.lib.yaml import YAMLEdit
 
@@ -725,7 +727,7 @@ def revert_edits(session: StudioSession, section: str) -> list[Any]:
     applied = session.applied_tree
     if section not in current and section not in applied:
         raise KeyError(section)
-    pointer = spec_yaml.json_pointer([section])
+    pointer = jsonpointer.JsonPointer.from_parts([section]).path
     if section not in applied:
         return [YAMLEdit(pointer, 'delete', None)]
     if section not in current:

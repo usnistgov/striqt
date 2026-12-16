@@ -20,6 +20,8 @@ import typing
 from collections.abc import Sequence
 from pathlib import Path
 
+import jsonpointer
+
 from .. import specs
 from . import util
 
@@ -249,27 +251,6 @@ def yaml_flow_text(value: typing.Any) -> str:
     return text.strip().removesuffix('\n...').strip()
 
 
-# %% JSON pointers (RFC 6901)
-
-
-def escape_pointer_token(token: str) -> str:
-    """return `token` with ``~`` written as ``~0`` and ``/`` as ``~1``"""
-    return token.replace('~', '~0').replace('/', '~1')
-
-
-def unescape_pointer_token(token: str) -> str:
-    """return `token` with ``~1`` read as ``/`` and ``~0`` as ``~``"""
-    return token.replace('~1', '/').replace('~0', '~')
-
-
-def json_pointer(parts: Sequence[typing.Any]) -> str:
-    """return the JSON pointer of the path `parts`, one escaped `str` token per part.
-
-    An empty `parts` gives the empty pointer, which names the whole document.
-    """
-    return ''.join(f'/{escape_pointer_token(str(part))}' for part in parts)
-
-
 # %% provenance
 
 
@@ -446,12 +427,12 @@ def tree_edits(
     """
     if isinstance(current, dict) and isinstance(target, dict):
         edits = [
-            YAMLEdit(pointer + json_pointer([key]), 'delete', None)
+            YAMLEdit(f'{pointer}/{jsonpointer.escape(str(key))}', 'delete', None)
             for key in current
             if key not in target
         ]
         for key, value in target.items():
-            child = pointer + json_pointer([key])
+            child = f'{pointer}/{jsonpointer.escape(str(key))}'
             if key not in current:
                 edits.append(YAMLEdit(child, 'set', yaml_flow_text(value)))
             else:
@@ -464,7 +445,7 @@ def tree_edits(
     ):
         edits = []
         for i, (a, b) in enumerate(zip(current, target)):
-            edits.extend(tree_edits(a, b, pointer + json_pointer([i])))
+            edits.extend(tree_edits(a, b, f'{pointer}/{i}'))
         return edits
     if current == target and type(current) is type(target):
         return []
@@ -504,7 +485,7 @@ def _convert_node(
     if isinstance(node, comments.CommentedMap):
         mapping: dict[typing.Any, typing.Any] = {}
         for key, value in node.items():
-            child = f'{pointer}/{escape_pointer_token(_key_token(key))}'
+            child = f'{pointer}/{jsonpointer.escape(_key_token(key))}'
             load.origin[child] = (source.path, child)
             mapping[_plain_key(key)] = _convert_node(
                 value, child, source, load, files, rt
@@ -555,7 +536,7 @@ def _convert_include(
     elif isinstance(result, dict):
         for sub in loads:
             for key in sub.tree:
-                token = escape_pointer_token(_key_token(key))
+                token = jsonpointer.escape(_key_token(key))
                 _adopt_subtree(load, sub, f'/{token}', f'{pointer}/{token}')
     else:
         offset = 0
@@ -631,7 +612,7 @@ def _split_pointer(pointer: str) -> tuple[str, str]:
     if not pointer.startswith('/'):
         raise KeyError(pointer)
     parent, _, token = pointer.rpartition('/')
-    return parent, unescape_pointer_token(token)
+    return parent, jsonpointer.unescape(token)
 
 
 def _mapping_key(node: typing.Any, token: str) -> typing.Any:
@@ -665,8 +646,8 @@ def _child_node(node: typing.Any, token: str) -> typing.Any:
 def _resolve_pointer(doc: typing.Any, pointer: str) -> typing.Any:
     """return the node of the round-trip document `doc` at the JSON pointer"""
     node = doc
-    for token in pointer.split('/')[1:]:
-        node = _child_node(node, unescape_pointer_token(token))
+    for token in jsonpointer.JsonPointer(pointer).parts:
+        node = _child_node(node, token)
     return node
 
 
