@@ -208,7 +208,6 @@ def binned_mean(
     *,
     axis=0,
     truncate=True,
-    reject_extrema=False,
     fft=True,
 ) -> Array:
     """return the mean of `x` over consecutive blocks of `count` elements along `axis`.
@@ -221,8 +220,6 @@ def binned_mean(
         axis: the axis of `x` to average
         truncate: True drops the elements at the ends of `axis` that fall outside the
             blocks; False requires ``x.shape[axis]`` to be a multiple of `count`
-        reject_extrema: True excludes the smallest and the largest element in each
-            block from the mean, with NaN sorted as the largest
         fft: True places index ``x.shape[axis] // 2`` at offset ``count // 2`` in a
             block; False starts the first block at index 0
 
@@ -261,9 +258,6 @@ def binned_mean(
 
     x = axis_to_blocks(x, count, axis=axis)
     stat_axis = axis + 1 if axis >= 0 else axis
-    if reject_extrema:
-        x = xp.sort(x, axis=stat_axis)
-        x = axis_slice(x, 1, -1, axis=stat_axis)
 
     blocks_last = stat_axis in (-1, x.ndim - 1)
     if (

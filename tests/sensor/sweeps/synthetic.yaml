@@ -1,7 +1,6 @@
 # A small sweep over the synthetic single-tone source that exercises the sweep
 # schema: inline source and captures, every loop kind, YAML
 # anchors and merge keys in the analysis block, and a Fraction-valued field.
-# Field reference: doc/reference/schema.rst
 
 sensor_binding: single_tone
 

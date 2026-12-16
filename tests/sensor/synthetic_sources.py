@@ -44,9 +44,6 @@ SIGNAL_KWS = {
     'dirac_delta': ('time', 'power'),
 }
 
-# the 4 signal paths of the conditioning stages. Measured overlaps from SOURCE: 3125/3125,
-# 50/50, 512/512 and 4608/4608 at fs_sdr 6.25e6, 6.25e6, 15.36e6 and 7.68e6.
-# Both durations are multiples of the 1/8000 s detector period.
 RESAMPLE_FILTER = {
     'port': (0, 1),
     'sample_rate': 6.144e6,
@@ -81,9 +78,6 @@ PRESETS = {
 }
 ONE_PORT = {**SCALE_ONLY, 'port': 0}
 
-# an lo_shift design from the 125 MHz clock: fs_sdr 11.364 MS/s, 18750 samples per
-# port; lo_offset 1.6618 MHz (914 bins of 6250/4224-point FFTs) on the default path
-# and 1.6618 MHz (3656 bins of 25000/16896-point FFTs) on the oaresample path
 LO_SHIFT_CAPTURE = {
     'port': (0, 1),
     'sample_rate': 7.68e6,
@@ -193,11 +187,11 @@ def expected_raw(
     source=SOURCE,
     *,
     overlaps=None,
-    burst_index: int = 0,
     xp=np,
 ):
-    """return the acquisition buffer ``[lead overlap | source_count | tail overlap]`` as
-    one generator call at `fs_sdr`.
+    """return the acquisition buffer ``[lead overlap | source_count | tail overlap]``,
+    computed by one call of the generator of `binding` at the sample rate returned by
+    `fs_sdr`.
 
     Args:
         binding: a key of `BINDINGS`
@@ -205,12 +199,10 @@ def expected_raw(
         source: the function source spec
         overlaps: the (lead, tail) overlap sample counts at `fs_sdr`; `None` selects
             the correction overlaps of `capture` under `source`
-        burst_index: the burst segment, starting ``burst_index * source_count``
-            samples after segment 0
         xp: the array namespace of the result
 
     Returns:
-        the generator from index ``burst_index * source_count - lead``, shape
+        the samples from index ``-lead``, shape
         ``(ports, lead + source_count + tail)``
     """
     if overlaps is None:
@@ -218,9 +210,8 @@ def expected_raw(
     fs = fs_sdr(capture, source)
     record = source_count(capture, source)
     count = overlaps[0] + record + overlaps[1]
-    start_index = burst_index * record - overlaps[0]
     return generator(
-        binding, capture, sample_rate=fs, start_index=start_index, count=count, xp=xp
+        binding, capture, sample_rate=fs, start_index=-overlaps[0], count=count, xp=xp
     )
 
 
@@ -263,8 +254,6 @@ def acquire_corrected(
     source=SOURCE,
     analysis=None,
     array_backend=None,
-    signal_trigger=None,
-    overwrite_x=False,
 ) -> Stages:
     """acquire `capture` from a fresh controller and attach the conditioning.
 
@@ -274,8 +263,6 @@ def acquire_corrected(
         source: the function source spec
         analysis: the analysis targeted by the controller, or None
         array_backend: replaces that field of `source` when given
-        signal_trigger: attached to `corrected`
-        overwrite_x: attached to `corrected`
     """
     if isinstance(binding, str):
         binding = BINDINGS[binding]
@@ -286,9 +273,7 @@ def acquire_corrected(
         raw = ctrl.acquire()
         overlaps = ss.lib.compute.get_correction_overlaps(capture, source, analysis)
         resampler = dict(ctrl.get_resampler())
-    corrected = ss.lib.compute.attach_corrections(
-        raw, signal_trigger=signal_trigger, overwrite_x=overwrite_x
-    )
+    corrected = ss.lib.compute.attach_corrections(raw)
     return Stages(raw, corrected, overlaps, resampler)
 
 
@@ -326,7 +311,7 @@ def generator(
     return GENERATORS[binding](None, sample_rate, **kws)
 
 
-def expected_corrected(binding: str, capture, *, count=None, xp=np):
+def expected_corrected(binding: str, capture):
     """return the corrected waveform of `capture` under the uniform time origin: the
     generator at `capture.sample_rate` from index 0.
 
@@ -334,15 +319,9 @@ def expected_corrected(binding: str, capture, *, count=None, xp=np):
     """
     if binding == 'noise':
         return None
-    if count is None:
-        count = round(capture.duration * capture.sample_rate)
+    count = round(capture.duration * capture.sample_rate)
     return generator(
-        binding,
-        capture,
-        sample_rate=capture.sample_rate,
-        start_index=0,
-        count=count,
-        xp=xp,
+        binding, capture, sample_rate=capture.sample_rate, start_index=0, count=count
     )
 
 

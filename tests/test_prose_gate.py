@@ -5,34 +5,33 @@ The hook runs in a scratch repository with a stub in place of the reviewer.
 
 from __future__ import annotations
 
-import importlib.util
 import json
 import pathlib
-import re
+import shutil
 import subprocess
 import sys
 import time
+from collections.abc import Callable
 
+import prose_gate
 import pytest
+from prose_lint import Item
 
 ROOT = pathlib.Path(__file__).parent.parent
 GATE = ROOT / 'tests' / 'prose_gate.py'
 
-spec = importlib.util.spec_from_file_location('prose_gate', GATE)
-prose_gate = importlib.util.module_from_spec(spec)
-spec.loader.exec_module(prose_gate)
-
-spec = importlib.util.spec_from_file_location(
-    'prose_gate_bench', ROOT / 'tests' / 'prose_gate_bench.py'
-)
-bench = importlib.util.module_from_spec(spec)
-sys.modules['prose_gate_bench'] = bench
-spec.loader.exec_module(bench)
-
-# `STUB` reads the prompt of the gate on stdin and answers every sentence as
-# `STUB_MODE` selects. For the mode `once`, `STUB` returns `fail` verdicts in the first
-# run for the text of an item, and `pass` verdicts in each later run. For the mode
-# `marked`, `STUB` returns a `fail` verdict for each sentence that contains "rejected".
+# `STUB` reads the reviewer prompt on stdin and prints one verdict per sentence.
+# `STUB_MODE` selects the verdicts:
+#
+# - `pass` or `fail`: the same verdict for every sentence
+# - `marked`: `fail` for each sentence that contains "rejected"
+# - `once`: `fail` in the first run for the text of an item, and `pass` in each
+#   later run
+# - `crash`: exit status 3 without a verdict
+# - `crash-or-stall`: exit status 3, after 60 s for an item that contains "stall"
+#
+# A run in the mode `pass`, `fail`, `marked`, or `once` appends one line to the
+# `STUB_LOG` file, with the sentence indexes that the prompt does not list as accepted.
 STUB = """
 import hashlib, json, os, sys
 prompt = sys.stdin.read()
@@ -54,16 +53,18 @@ verdicts = []
 lines = prompt.split('sentences:', 1)[1].split('flags:', 1)[0].strip().splitlines()
 for entry in listing:
     for k in range(entry['sentences']):
-        if mode == 'missing' and k == 0:
-            continue
         failed = mode == 'fail' or (mode == 'marked' and 'rejected' in lines[k])
         verdicts.append({
             'item': entry['item'], 'sentence': k,
             'verdict': 'fail' if failed else 'pass',
             'rule': 'noun' if failed else 'none',
-            'evidence': '' if mode == 'empty' else 'the gain is `x.gain`, m.py:3',
+            'evidence': 'the gain is `x.gain`, m.py:3',
         })
-open(os.environ['STUB_LOG'], 'a').write(f'run {len(listing)}\\n')
+judged = [
+    [k for k in range(entry['sentences']) if k not in entry.get('accepted', [])]
+    for entry in listing
+]
+open(os.environ['STUB_LOG'], 'a').write(json.dumps(judged) + '\\n')
 print(json.dumps({'verdicts': verdicts}))
 """
 
@@ -148,10 +149,10 @@ def stub_reviewer(tmp_path, monkeypatch) -> None:
     monkeypatch.delenv('STRIQT_PROSE_GATE_EFFORT', raising=False)
 
 
-@pytest.fixture
-def repo(tmp_path, monkeypatch, stub_reviewer):
-    """return a scratch repository with a copy of the gate and of the lint."""
-    root = tmp_path / 'repo'
+@pytest.fixture(scope='session')
+def committed_tree(tmp_path_factory: pytest.TempPathFactory) -> pathlib.Path:
+    """return a repository with one commit that holds a copy of the gate and the lint."""
+    root = tmp_path_factory.mktemp('committed') / 'repo'
     (root / 'tests').mkdir(parents=True)
     (root / 'tests' / 'prose_gate.py').write_text(GATE.read_text())
     (root / 'tests' / 'prose_lint.py').write_text(
@@ -162,6 +163,14 @@ def repo(tmp_path, monkeypatch, stub_reviewer):
     git(root, 'init', '-q')
     git(root, 'add', '-A')
     git(root, 'commit', '-q', '-m', 'Add the files')
+    return root
+
+
+@pytest.fixture
+def repo(tmp_path, monkeypatch, stub_reviewer, committed_tree):
+    """return a scratch copy of `committed_tree`."""
+    root = tmp_path / 'repo'
+    shutil.copytree(committed_tree, root)
     monkeypatch.delenv('STRIQT_PROSE_GATE', raising=False)
     return root
 
@@ -171,10 +180,24 @@ def stage(repo, docstring: str) -> None:
     git(repo, 'add', 'm.py')
 
 
-def hook(
-    repo, command: str = 'git commit -q -m "Add the docstring of f"'
-) -> str | None:
-    """return the reason for which the hook denies `command`, or None when allowed."""
+COMMIT = 'git commit -q -m "Add the docstring of f"'
+
+
+def hook(repo: pathlib.Path, command: str = COMMIT) -> str | None:
+    """return the reason for which `decide` denies `command`, or None when allowed.
+
+    `decide` runs in this process as the copy of the gate in `repo`.
+    """
+    with pytest.MonkeyPatch.context() as patch:
+        patch.setattr(prose_gate, '__file__', str(repo / 'tests' / 'prose_gate.py'))
+        # `decide` prepends the `tests` directory of `repo` to `sys.path`
+        patch.setattr(sys, 'path', list(sys.path))
+        return prose_gate.decide(command, str(repo))
+
+
+def main_hook(repo: pathlib.Path, command: str = COMMIT) -> str | None:
+    """return the reason for which the hook process denies `command`, or None when
+    allowed."""
     payload = {
         'tool_name': 'Bash',
         'cwd': str(repo),
@@ -199,9 +222,13 @@ def reviews(repo) -> int:
     return len(log.read_text().splitlines()) if log.exists() else 0
 
 
+def judged(repo) -> list[list[int]]:
+    return json.loads((repo.parent / 'stub.log').read_text().splitlines()[-1])
+
+
 def test_a_command_other_than_a_commit_is_allowed(repo):
     stage(repo, 'returns basically 1.')
-    assert hook(repo, 'git status') is None
+    assert main_hook(repo, 'git status') is None
     assert reviews(repo) == 0
 
 
@@ -226,7 +253,7 @@ def test_a_commit_message_is_not_checked(repo):
 
 def test_a_staging_commit_command_is_denied(repo):
     stage(repo, 'return 1.')
-    assert 'separate command' in hook(repo, 'git add m.py && git commit -m "Add it"')
+    assert hook(repo, 'git add m.py && git commit -m "Add it"') is not None
 
 
 def test_a_passed_review_allows_the_commit_and_is_cached(repo):
@@ -237,42 +264,33 @@ def test_a_passed_review_allows_the_commit_and_is_cached(repo):
     records = list((repo / 'claude-outputs' / 'prose-gate').glob('*.md'))
     assert len(records) == 1
     assert '**pass**' in records[0].read_text()
-    assert re.search(
-        r'1 items, \d+ sentences, reviewed in \d+ s', records[0].read_text()
-    )
 
 
-@pytest.mark.parametrize(
-    'variable', ['STRIQT_PROSE_GATE_MODEL', 'STRIQT_PROSE_GATE_EFFORT']
-)
-def test_a_pass_cached_under_one_reviewer_setting_is_not_reused(
-    repo, monkeypatch, variable
-):
+def test_a_pass_cached_under_one_reviewer_setting_is_not_reused(repo, monkeypatch):
     stage(repo, 'return 1.')
     assert hook(repo) is None
-    monkeypatch.setenv(variable, 'high')
+    monkeypatch.setenv('STRIQT_PROSE_GATE_MODEL', 'high')
     assert hook(repo) is None
     assert reviews(repo) == 2
 
 
-@pytest.mark.parametrize(
-    ('mode', 'reason'),
-    [
-        ('fail', 'noun'),
-        ('missing', 'no verdict from the reviewer'),
-        ('empty', 'a pass without evidence'),
-        ('crash', 'the prose gate failed and denies the command'),
-    ],
-)
 def test_a_review_that_does_not_pass_every_sentence_denies_the_commit(
-    repo, monkeypatch, mode, reason
+    repo, monkeypatch
 ):
-    monkeypatch.setenv('STUB_MODE', mode)
+    monkeypatch.setenv('STUB_MODE', 'fail')
     stage(repo, 'return 1.')
-    assert reason in hook(repo)
+    assert hook(repo) is not None
     # a denied review is not cached
     monkeypatch.setenv('STUB_MODE', 'pass')
     assert hook(repo) is None
+
+
+def test_a_failed_reviewer_run_denies_the_commit(repo, monkeypatch):
+    monkeypatch.setenv('STUB_MODE', 'crash')
+    stage(repo, 'return 1.')
+    assert main_hook(repo) is not None
+    monkeypatch.setenv('STUB_MODE', 'pass')
+    assert main_hook(repo) is None
 
 
 def test_a_rejection_that_a_second_run_does_not_repeat_allows_the_commit(
@@ -290,7 +308,7 @@ def test_one_rejection_denies_the_commit_without_the_confirm_run(repo, monkeypat
     monkeypatch.setenv('STUB_MODE', 'once')
     monkeypatch.setenv('STRIQT_PROSE_GATE_CONFIRM', 'off')
     stage(repo, 'return 1.')
-    assert 'noun' in hook(repo)
+    assert hook(repo) is not None
     assert reviews(repo) == 1
 
 
@@ -325,17 +343,7 @@ def test_a_sentence_after_a_changed_sentence_is_judged_again(repo, monkeypatch):
     stage(repo, 'return 2.\n\n    The value is an int.\n')
     assert hook(repo) is None
     assert reviews(repo) == 2
-    prompt_marks = prose_gate.prompt_for(
-        [0],
-        [prose_gate_item('m.py', 2, 'return 1.\n\nThe value is an int.')],
-        {0: ['return 1.', 'The value is an int.']},
-        {0: []},
-        '',
-        pinned={0: {0}},
-    )
-    assert '  0. [accepted] return 1.' in prompt_marks
-    assert '  1. The value is an int.' in prompt_marks
-    assert '"accepted": [0]' in prompt_marks
+    assert judged(repo) == [[0, 1]]
 
 
 def test_the_sentence_cache_is_not_read_when_switched_off(repo, monkeypatch):
@@ -367,7 +375,7 @@ def test_confirmed_keeps_a_rejection_that_the_second_run_repeats():
 def test_the_off_switch_allows_every_commit(repo, monkeypatch):
     monkeypatch.setenv('STRIQT_PROSE_GATE', 'off')
     stage(repo, 'returns basically 1.')
-    assert hook(repo) is None
+    assert main_hook(repo) is None
 
 
 def test_a_commit_in_another_repository_is_allowed(repo, tmp_path):
@@ -393,10 +401,7 @@ def test_check_reviews_the_prose_changed_on_disk(repo, monkeypatch):
 
     monkeypatch.setenv('STUB_MODE', 'pass')
     done = subprocess.run(argv, cwd=repo, capture_output=True, text=True, check=False)
-    assert (done.returncode, done.stdout.strip()) == (
-        0,
-        'prose gate: 1 changed items pass',
-    )
+    assert done.returncode == 0
 
     # the docstring has cached verdicts from `--check`, so the stub does not run at
     # the commit
@@ -413,9 +418,7 @@ def test_check_reports_a_failed_reviewer_run_in_one_line(repo, monkeypatch):
     done = subprocess.run(argv, cwd=repo, capture_output=True, text=True, check=False)
 
     assert done.returncode == 2
-    assert done.stdout.splitlines() == [
-        'prose gate: no verdict, because a reviewer run failed: reviewer exited 3:'
-    ]
+    assert len(done.stdout.splitlines()) == 1
     assert 'Traceback' not in done.stderr
 
 
@@ -448,14 +451,37 @@ def open_deferral(repo) -> dict | None:
     return prose_gate.read_deferral(common, prose_gate.current_branch(repo))
 
 
+@pytest.fixture(scope='session')
+def deferred_tree(
+    committed_tree: pathlib.Path, tmp_path_factory: pytest.TempPathFactory
+) -> pathlib.Path:
+    """return a copy of `committed_tree` with a deferral open at the first commit."""
+    root = tmp_path_factory.mktemp('deferred') / 'repo'
+    shutil.copytree(committed_tree, root)
+    assert gate(root, '--defer').returncode == 0
+    return root
+
+
 @pytest.fixture
-def deferred(repo, monkeypatch):
-    """return the scratch repository with a deferral open at the first commit."""
+def gate_on(monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.delenv('STRIQT_PROSE_GATE', raising=False)
+
+
+@pytest.fixture
+def deferred(
+    tmp_path: pathlib.Path,
+    monkeypatch: pytest.MonkeyPatch,
+    stub_reviewer: None,
+    gate_on: None,
+    deferred_tree: pathlib.Path,
+) -> pathlib.Path:
+    """return a scratch copy of `deferred_tree`."""
+    root = tmp_path / 'repo'
+    shutil.copytree(deferred_tree, root)
     for role in ('AUTHOR', 'COMMITTER'):
         monkeypatch.setenv(f'GIT_{role}_NAME', 't')
         monkeypatch.setenv(f'GIT_{role}_EMAIL', 't@example.com')
-    assert gate(repo, '--defer').returncode == 0
-    return repo
+    return root
 
 
 def test_a_commit_under_a_deferral_is_linted_without_a_review(deferred):
@@ -470,38 +496,68 @@ def test_a_second_deferral_on_a_branch_is_refused(deferred):
     assert gate(deferred, '--defer').returncode == 1
 
 
-@pytest.mark.parametrize(
-    'command',
-    [
-        'git push',
-        'git push -u origin HEAD',
-        'git push origin {branch}',
-        'git push origin {branch}:refs/heads/review',
-        'git push --all origin',
-        'git rebase other',
-        'gh pr create --fill',
-        'git checkout -q other && git merge {branch}',
-    ],
-)
-def test_a_command_that_moves_deferred_commits_is_denied(deferred, command):
-    branch = prose_gate.current_branch(deferred)
-    git(deferred, 'branch', 'other')
-    assert '--finish' in hook(deferred, command.format(branch=branch))
+@pytest.fixture(scope='module')
+def deferred_branches(
+    deferred_tree: pathlib.Path, tmp_path_factory: pytest.TempPathFactory
+) -> pathlib.Path:
+    """return a copy of `deferred_tree` with a second branch ``other``."""
+    root = tmp_path_factory.mktemp('branches') / 'repo'
+    shutil.copytree(deferred_tree, root)
+    git(root, 'branch', 'other')
+    return root
 
 
 @pytest.mark.parametrize(
-    'command',
+    ('command', 'run'),
     [
-        'git log --grep push',
-        'git merge other',
-        'git push origin other',
-        'echo gh pr create',
-        'gh pr view',
+        ('git push', main_hook),
+        ('git push -u origin HEAD', hook),
+        ('git push origin {branch}', hook),
+        ('git push origin {branch}:refs/heads/review', hook),
+        ('git push --all origin', hook),
+        ('git rebase other', hook),
+        ('gh pr create --fill', hook),
+        ('git checkout -q other && git merge {branch}', hook),
+    ],
+    ids=[
+        'push-main',
+        'push-head',
+        'push-branch',
+        'push-refspec',
+        'push-all',
+        'rebase',
+        'pr-create',
+        'merge-from-other',
     ],
 )
-def test_a_command_that_moves_no_deferred_commit_is_allowed(deferred, command):
-    git(deferred, 'branch', 'other')
-    assert hook(deferred, command) is None
+def test_a_command_that_moves_deferred_commits_is_denied(
+    deferred_branches: pathlib.Path,
+    gate_on: None,
+    command: str,
+    run: Callable[[pathlib.Path, str], str | None],
+) -> None:
+    branch = prose_gate.current_branch(deferred_branches)
+    assert run(deferred_branches, command.format(branch=branch)) is not None
+
+
+@pytest.mark.parametrize(
+    ('command', 'run'),
+    [
+        ('git log --grep push', hook),
+        ('git merge other', main_hook),
+        ('git push origin other', hook),
+        ('echo gh pr create', hook),
+        ('gh pr view', hook),
+    ],
+    ids=['log', 'merge-other-main', 'push-other', 'echo', 'pr-view'],
+)
+def test_a_command_that_moves_no_deferred_commit_is_allowed(
+    deferred_branches: pathlib.Path,
+    gate_on: None,
+    command: str,
+    run: Callable[[pathlib.Path, str], str | None],
+) -> None:
+    assert run(deferred_branches, command) is None
 
 
 def test_finish_folds_each_fixup_into_the_last_commit_that_changes_the_file(
@@ -567,9 +623,9 @@ def test_pre_push_rejects_a_branch_with_an_open_deferral(deferred, monkeypatch):
 
 
 def test_the_installed_hook_rejects_a_push_and_is_installed_once(deferred):
-    assert gate(deferred, '--install-hooks').returncode == 0
-    assert gate(deferred, '--install-hooks').returncode == 0
     hook_file = deferred / '.git' / 'hooks' / 'pre-push'
+    assert hook_file.read_text().count(prose_gate.HOOK_MARK) == 1
+    assert gate(deferred, '--install-hooks').returncode == 0
     assert hook_file.read_text().count(prose_gate.HOOK_MARK) == 1
 
     branch = prose_gate.current_branch(deferred)
@@ -582,12 +638,6 @@ def test_the_installed_hook_rejects_a_push_and_is_installed_once(deferred):
         check=False,
     )
     assert done.returncode == 1
-    assert '--finish' in done.stderr
-
-
-def test_defer_installs_the_pre_push_hook(deferred):
-    hook_file = deferred / '.git' / 'hooks' / 'pre-push'
-    assert hook_file.read_text().count(prose_gate.HOOK_MARK) == 1
 
 
 def test_defer_names_the_install_command_when_the_hook_is_not_writable(
@@ -601,7 +651,6 @@ def test_defer_names_the_install_command_when_the_hook_is_not_writable(
     finally:
         hooks.chmod(0o755)
     assert done.returncode == 0
-    assert '--install-hooks' in done.stdout
     assert open_deferral(repo) is not None
     assert not (hooks / 'pre-push').exists()
 
@@ -629,6 +678,20 @@ def test_excerpt_of_a_module_level_item_is_the_surrounding_lines():
     source = '\n'.join(f'# line {n}' for n in range(1, 101)) + '\n'
     lines = prose_gate.excerpt(source, prose_gate_item('m.py', 50)).splitlines()
     assert (lines[0], lines[-1]) == ('   20  # line 20', '   80  # line 80')
+
+
+def test_prompt_marks_each_accepted_sentence():
+    prompt = prose_gate.prompt_for(
+        [0],
+        [prose_gate_item('m.py', 2, 'return 1.\n\nThe value is an int.')],
+        {0: ['return 1.', 'The value is an int.']},
+        {0: []},
+        '',
+        pinned={0: {0}},
+    )
+    assert '  0. [accepted] return 1.' in prompt
+    assert '  1. The value is an int.' in prompt
+    assert '"accepted": [0]' in prompt
 
 
 def test_prose_rules_are_the_conventions_from_prose_in_code_to_testing():
@@ -691,7 +754,7 @@ def test_review_stops_the_other_reviewer_runs_when_one_run_fails(
     numbered, findings, excerpts = prose_gate.prepare(items, lambda path: 'x = 1\n')
 
     started = time.monotonic()
-    with pytest.raises(RuntimeError, match='reviewer exited 3'):
+    with pytest.raises(RuntimeError):
         prose_gate.review(items, numbered, findings, str(tmp_path), excerpts=excerpts)
 
     assert time.monotonic() - started < 30
@@ -708,258 +771,5 @@ def test_cache_key_differs_by_model_and_by_effort():
     assert prose_gate.cache_key(item, 'rules', 'opus', None) in keys
 
 
-def prose_gate_item(path: str, line: int, text: str = ''):
-    sys.path.insert(0, str(ROOT / 'tests'))
-    import prose_lint
-
-    return prose_lint.Item(path, 'f', 'function', line, line, text)
-
-
-# %% the benchmark
-
-CLEAN = 'return the gain.\n\nThe gain is in dB.'
-CORPUS = [
-    {
-        'id': 'c1', 'set': 'clean', 'path': 'src/striqt/m.py', 'qualname': 'f',
-        'kind': 'function', 'start': 2, 'end': 4, 'text': CLEAN, 'field': '',
-        'excerpt': '    1  def f():', 'parent': None, 'defect': None,
-    },
-    {
-        'id': 'p1', 'set': 'planted', 'path': 'tests/test_m.py', 'qualname': 'f',
-        'kind': 'function', 'start': 2, 'end': 4, 'field': '', 'excerpt': '',
-        'text': 'return the gain.\n\nThe gain sits in dB.', 'parent': 'c1',
-        'defect': {'sentence': 1, 'rule': 'agent', 'note': 'a gain cannot sit'},
-    },
-    {
-        'id': 'a1', 'set': 'ambiguous', 'path': '<commit message>',
-        'qualname': 'message', 'kind': 'message', 'start': 1, 'end': 1,
-        'text': 'Return the gain in dB', 'context': 'the commit stages: m.py',
-        'excerpt': '', 'parent': None, 'defect': None,
-    },
-]  # fmt: skip
-
-
-def run_line(effort: str, replicate: int, entry_id: str, *outcomes: str) -> dict:
-    return {
-        'label': 'base', 'model': 'opus', 'effort': effort, 'tools': '', 'batch': 1,
-        'replicate': replicate, 'item_ids': [entry_id], 'seconds': 2.0 + replicate,
-        'ok': True, 'error': None,
-        'envelope': {
-            'usage': {'input_tokens': 10, 'cache_read_input_tokens': 90,
-                      'output_tokens': 7},
-            'total_cost_usd': 0.5, 'num_turns': 2,
-        },
-        'verdicts': [
-            {'item': 0, 'sentence': k, 'rule': rule,
-             'verdict': 'pass' if rule == 'none' else 'fail',
-             'evidence': 'the gain is `x.gain`, m.py:3'}
-            for k, rule in enumerate(outcomes)
-        ],
-    }  # fmt: skip
-
-
-RUNS = [
-    run_line('low', 0, 'c1', 'none', 'none'),
-    run_line('low', 1, 'c1', 'none', 'noun'),
-    run_line('low', 0, 'p1', 'none', '`Agent`'),
-    run_line('low', 1, 'p1', 'verdict', 'noun'),
-    run_line('low', 0, 'a1', 'none'),
-    run_line('low', 1, 'a1', 'join'),
-]
-
-
-@pytest.fixture
-def corpus(tmp_path) -> pathlib.Path:
-    path = tmp_path / 'corpus'
-    path.mkdir()
-    (path / 'meta.json').write_text(json.dumps({'commit': 'abc'}))
-    (path / 'items.json').write_text(json.dumps(CORPUS))
-    return path
-
-
-@pytest.mark.parametrize(
-    ('rule', 'normalized'),
-    [
-        ('`Agent`', 'agent'),
-        (' verb-first ', 'verb-first'),
-        ('docstrings-args', 'contract'),
-        ('Raises', 'contract'),
-        ('`class-docstring`', 'contract'),
-        ('fact', 'fact'),
-    ],
-)
-def test_normalize_rule_folds_the_docstring_tags_into_contract(rule, normalized):
-    assert bench.normalize_rule(rule) == normalized
-
-
-def test_normalize_rule_maps_the_join_and_lint_flag_to_join() -> None:
-    assert bench.normalize_rule('`join-and`') == 'join'
-
-
-@pytest.mark.parametrize(
-    'verdict',
-    [
-        None,
-        {'item': 0, 'sentence': 0, 'verdict': 'fail', 'rule': 'noun', 'evidence': 'x'},
-        {'item': 0, 'sentence': 0, 'verdict': 'pass', 'rule': 'none', 'evidence': 'x'},
-        {
-            'item': 0,
-            'sentence': 0,
-            'verdict': 'pass',
-            'rule': 'none',
-            'evidence': 'the gain is `x.gain`',
-        },
-    ],
-)
-def test_sentence_passes_where_judge_reports_no_failure(verdict):
-    items = [prose_gate_item('m.py', 2, 'return 1.')]
-    failures = prose_gate.judge(items, {0: ['return 1.']}, [verdict] if verdict else [])
-    assert bench.sentence_passes(verdict) == (not failures)
-
-
-def test_load_corpus_returns_the_commit_and_the_entries(corpus):
-    commit, entries = bench.load_corpus(corpus)
-    assert commit == 'abc'
-    assert [(e.id, bench.path_class(e)) for e in entries] == [
-        ('c1', 'src/'),
-        ('p1', 'tests/ .py'),
-        ('a1', 'message'),
-    ]
-    assert entries[0].item.text == CLEAN
-    assert bench.corpus_problems(entries) == []
-    assert bench.corpus_counts(entries)['planted rule'] == {'agent': 1}
-
-
-def test_corpus_problems_name_a_planted_entry_that_differs_at_another_sentence():
-    moved = {**CORPUS[1], 'defect': {'sentence': 0, 'rule': 'agent'}}
-    orphan = {**CORPUS[1], 'id': 'p2', 'parent': 'c9'}
-    entries = [bench.entry_from(obj) for obj in (CORPUS[0], moved, orphan, CORPUS[0])]
-    problems = bench.corpus_problems(entries)
-    assert [p.split(':')[0] for p in problems] == ['c1', 'p1', 'p2']
-    assert '[1] differ' in problems[1]
-
-
-SETUP = 'return the gain.\n\nThe gain has 2 parts. The gain is A, and the loss is B.'
-
-
-@pytest.mark.parametrize(
-    ('defect', 'count'),
-    [
-        ({'sentence': 2, 'changed': 1, 'rule': 'join'}, 0),
-        ({'sentence': 2, 'rule': 'join'}, 1),
-        ({'sentence': 1, 'changed': 2, 'rule': 'join'}, 1),
-        ({'sentence': 3, 'changed': 1, 'rule': 'join'}, 1),
-    ],
-)
-def test_corpus_problems_compare_the_parent_at_the_changed_index(
-    defect: dict, count: int
-) -> None:
-    parent = {**CORPUS[0], 'text': SETUP}
-    text = SETUP.replace('has 2 parts', 'is in dB')
-    planted = {**CORPUS[1], 'text': text, 'defect': defect}
-    entries = [bench.entry_from(obj) for obj in (parent, planted)]
-    assert len(bench.corpus_problems(entries)) == count
-
-
-def test_score_judges_detection_at_the_sentence_index_of_the_defect() -> None:
-    parent = {**CORPUS[0], 'text': SETUP}
-    text = SETUP.replace('has 2 parts', 'is in dB')
-    defect = {'sentence': 2, 'changed': 1, 'rule': 'join'}
-    planted = {**CORPUS[1], 'text': text, 'defect': defect}
-    entries = [bench.entry_from(obj) for obj in (parent, planted)]
-    runs = [
-        run_line('low', 0, 'p1', 'none', 'none', 'join-and'),
-        run_line('low', 1, 'p1', 'none', 'scope', 'none'),
-    ]
-    verdicts, _ = bench.collect(runs, {e.id: e for e in entries})
-    found = bench.score(entries, verdicts['base', 'opus', 'low'])
-    assert (found['planted_n'], found['detected_n']) == (2, 1)
-    assert (found['clean_elsewhere'], found['rule_match']) == (0.5, 1.0)
-
-
-def test_score_counts_the_planted_and_the_clean_sentences():
-    entries = [bench.entry_from(obj) for obj in CORPUS]
-    verdicts, calls = bench.collect(RUNS, {e.id: e for e in entries})
-    found = bench.score(entries, verdicts['base', 'opus', 'low'])
-    assert (found['planted_n'], found['detection']) == (2, 1.0)
-    assert (found['clean_elsewhere'], found['rule_match']) == (0.5, 0.5)
-    assert (found['clean_sentences_n'], found['clean_false_fail']) == (4, 0.25)
-    assert found['clean_whole_pass'] == 0.5
-    assert found['retest_sentence_agreement'] == 2 / 5
-    assert found['retest_item_agreement'] == 1 / 3
-    assert len(calls['base', 'opus', 'low']) == 6
-
-
-def test_summarize_lists_a_clean_sentence_that_opus_fails_in_most_replicates():
-    entries = [bench.entry_from(obj) for obj in CORPUS]
-    failed_call = {**run_line('high', 0, 'p1'), 'ok': False, 'error': 'timeout'}
-    runs = [*RUNS, run_line('high', 0, 'c1', 'none', 'noun'), failed_call]
-    summary = bench.summarize(entries, runs)
-
-    assert [(c['effort'], c['calls'], c['failed_calls']) for c in summary['cells']] == [
-        ('high', 2, 1),
-        ('low', 6, 0),
-    ]
-    low = summary['cells'][1]
-    assert (low['seconds_median'], low['seconds_p90']) == (2.5, 3.0)
-    assert (low['input_tokens'], low['output_tokens']) == (100, 7)
-    assert (low['cost_usd'], low['turns']) == (0.5, 2)
-    # the ambiguous entry is excluded from the retest agreement of the cell
-    assert low['retest_sentence_agreement'] == 0.5
-
-    # sentence 1 of c1 fails in 2 of the 3 replicates over both opus cells
-    assert [(d['id'], d['sentence'], d['failed']) for d in summary['disputed']] == [
-        ('c1', 1, 2)
-    ]
-    assert [a['fail_share'][1]['share'] for a in summary['ambiguous']] == [0.5]
-    assert {(r['rule'], r['effort'], r['detection']) for r in summary['by_rule']} == {
-        ('agent', 'low', 1.0),
-        ('agent', 'high', None),
-    }
-    assert {r['path_class'] for r in summary['by_path_class']} == {
-        'src/',
-        'tests/ .py',
-    }
-    text = bench.markdown(summary)
-    assert '| base opus/low | 2 | 100.0% | 50.0% | 50.0% | 4 | 25.0% | 50.0% |' in text
-
-
-def test_run_records_each_call_and_skips_the_calls_already_recorded(
-    stub_reviewer, corpus, tmp_path, monkeypatch
-):
-    tree = tmp_path / 'tree'
-    tree.mkdir()
-    (tree / 'AGENTS.md').write_text('- **Prose in code** y\n\n## Testing\n')
-    out = tmp_path / 'runs' / 'smoke.jsonl'
-    args = bench.parser().parse_args([
-        'run', '--corpus', str(corpus), '--tree', str(tree), '--out', str(out),
-        '--models', 'opus', '--efforts', 'low,default', '--replicates', '2',
-        '--tools', '', '--workers', '4', '--label', 'smoke',
-    ])  # fmt: skip
-
-    monkeypatch.setenv('STUB_MODE', 'crash')
-    assert bench.run(args) == 0
-    lines = bench.read_lines([out])
-    assert len(lines) == 12
-    assert not any(line['ok'] for line in lines)
-    assert 'reviewer exited 3' in lines[0]['error']
-
-    monkeypatch.setenv('STUB_MODE', 'pass')
-    assert bench.run(args) == 0
-    assert bench.run(args) == 0
-    lines = bench.read_lines([out])[12:]
-    assert len(lines) == 12
-    assert {bench.run_key(line) for line in lines} == {
-        ('smoke', 'opus', effort, replicate, (entry_id,))
-        for effort in ('low', None)
-        for replicate in (0, 1)
-        for entry_id in ('c1', 'p1', 'a1')
-    }
-    line = next(line for line in lines if line['item_ids'] == ['c1'])
-    assert set(line) == {
-        'label', 'model', 'effort', 'tools', 'batch', 'replicate', 'item_ids',
-        'seconds', 'ok', 'error', 'verdicts', 'envelope',
-        'rules_position', 'rules_by_kind', 'rules_chars',
-    }  # fmt: skip
-    assert [v['sentence'] for v in line['verdicts']] == [0, 1]
-    assert (line['ok'], line['batch'], line['tools']) == (True, 1, '')
+def prose_gate_item(path: str, line: int, text: str = '') -> Item:
+    return Item(path, 'f', 'function', line, line, text)

@@ -557,44 +557,6 @@ def assert_source_released(lookup, sweep):
     assert not isinstance(lookup._get(sweep.source), ss.lib.controller.Controller)
 
 
-# %% Spec construction paths
-
-
-@pytest.fixture(params=('direct', 'from_dict'))
-def construct(request):
-    """return ``build(cls, **kws)``, a spec constructor on the direct or the
-    `from_dict` path."""
-    if request.param == 'direct':
-        return lambda cls, **kws: cls(**kws)
-    return lambda cls, **kws: cls.from_dict(kws)
-
-
-def raises_on_both_paths(cls, exc, match, **kws):
-    """assert that constructing `cls` from `kws` raises `exc` matching `match`, both
-    directly and through `from_dict`.
-
-    `ValidationError` is accepted in place of `exc` on both paths. On the
-    `from_dict` path, nested spec values in `kws` are converted to builtins.
-    """
-    import striqt.analysis as sa
-
-    with pytest.raises((exc, sa.specs.ValidationError), match=match):
-        cls(**kws)
-    with pytest.raises((exc, sa.specs.ValidationError), match=match):
-        cls.from_dict(_spec_kws_to_builtins(kws))
-
-
-def construct_both(cls, **kws):
-    """return the (direct, from_dict) instances of `cls` built from `kws`."""
-    return cls(**kws), cls.from_dict(_spec_kws_to_builtins(kws))
-
-
-def _spec_kws_to_builtins(kws: dict) -> dict:
-    import striqt.analysis as sa
-
-    return sa.specs.helpers.to_builtins(kws)
-
-
 # %% Site-style sweeps: extension module binding
 
 SITE_DIR = SWEEP_DIR / 'site'
@@ -965,14 +927,43 @@ def pytest_addoption(parser):
     group.addoption(
         '--profile-warmup', type=int, default=1, help='untimed rounds before timing'
     )
+    parser.addoption(
+        '--prose-gate',
+        action='store_true',
+        help='collect the tests of the prose gate, the prose lint, and the benchmark '
+        'of the gate (tests/test_prose_*.py)',
+    )
 
 
 def benchmarks_enabled(config) -> bool:
     return bool(config.getoption('benchmark_only', default=False))
 
 
-def pytest_ignore_collect(collection_path: Path, config):
-    """keep `tests/profiling` out of a run without --benchmark-only"""
+PROSE_GATE_TESTS = frozenset(
+    Path(__file__).parent / name
+    for name in (
+        'test_prose_gate.py',
+        'test_prose_gate_bench.py',
+        'test_prose_lint.py',
+    )
+)
+
+
+def prose_gate_tests_enabled(config: pytest.Config) -> bool:
+    """return whether the run has --prose-gate or names one of `PROSE_GATE_TESTS`."""
+    if config.getoption('prose_gate', default=False):
+        return True
+    named = {
+        (config.invocation_params.dir / a.split('::')[0]).resolve() for a in config.args
+    }
+    return not PROSE_GATE_TESTS.isdisjoint(named)
+
+
+def pytest_ignore_collect(collection_path: Path, config: pytest.Config) -> bool | None:
+    """keep `tests/profiling` out of a run without --benchmark-only, and
+    `PROSE_GATE_TESTS` out of a run that neither has --prose-gate nor names one."""
+    if collection_path in PROSE_GATE_TESTS and not prose_gate_tests_enabled(config):
+        return True
     if benchmarks_enabled(config):
         return None
     if PROFILING_DIR in (collection_path, *collection_path.parents):

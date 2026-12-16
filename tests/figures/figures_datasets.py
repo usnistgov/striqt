@@ -9,8 +9,19 @@ Fractions below `MIN_FRACTION` are zero.
 
 from __future__ import annotations
 
+from typing import TYPE_CHECKING, Any, TypeVar
+
 import numpy as np
 import xarray as xr
+
+from striqt.figures import specs
+from striqt.figures.backend import MatplotlibBackend, PlotlyBackend
+
+if TYPE_CHECKING:
+    import plotly.graph_objects as go
+    from xarray.plot import FacetGrid
+
+_TB = TypeVar('_TB', MatplotlibBackend, PlotlyBackend)
 
 SYSTEM_NOISE_DBM_HZ = np.array([-170.0, -170.0, -160.0])
 ANALYSIS_BANDWIDTH = np.array([1e6, np.inf, 1e6])
@@ -210,3 +221,33 @@ def positional_array() -> xr.DataArray:
         name='toy_power',
         attrs={'standard_name': 'Toy power', 'units': 'dBm'},
     )
+
+
+def capture_backend(backend_type: type[_TB], col_wrap: int | None = None) -> _TB:
+    """return a `backend_type` faceted on the `capture` dimension of the synthetic
+    dataset."""
+    opts = specs.SharedPlotOptions(
+        col='capture',
+        col_wrap=col_wrap,
+        col_label_format='{center_frequency}',
+        suptitle_fmt='title',
+    )
+    if backend_type is MatplotlibBackend:
+        return MatplotlibBackend(opts, output_dir=None)
+    return backend_type(opts)
+
+
+def data_axes(grid: FacetGrid) -> list[Any]:
+    """return the visible facet axes of `grid`, in facet order."""
+    return [ax for ax in grid.axs.flat if ax.get_visible()]
+
+
+def axis_refs(i: int) -> tuple[str, str]:
+    """return the ``(xaxis, yaxis)`` trace references of the 0-based facet `i`."""
+    return ('x', 'y') if i == 0 else (f'x{i + 1}', f'y{i + 1}')
+
+
+def facet_traces(fig: go.Figure, i: int) -> list[go.Scattergl]:
+    """return the traces of `fig` on 0-based facet `i`, in draw order."""
+    xaxis, _ = axis_refs(i)
+    return [t for t in fig.data if (t.xaxis or 'x') == xaxis]

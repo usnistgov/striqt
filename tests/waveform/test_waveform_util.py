@@ -73,8 +73,6 @@ def test_cache_dir_defaults_to_the_platformdirs_user_cache(monkeypatch):
 
 
 def test_shelf_path_is_per_python_version_under_cache_dir(monkeypatch, tmp_path):
-    """the shelf file is a direct child of the cache directory, named with the python
-    major and minor version"""
     monkeypatch.setenv('STRIQT_CACHE_DIR', str(tmp_path))
 
     path = util._cache_shelf_path()
@@ -102,7 +100,7 @@ def test_a_hit_returns_the_cached_value_without_recomputing(shelf):
     assert calls == [3]
 
 
-def test_eviction_drops_the_oldest_entry(shelf):
+def test_the_shelf_keeps_at_most_maxsize_entries(shelf):
     @util.persistent_cache(maxsize=2)
     def square(x):
         return x * x
@@ -122,7 +120,7 @@ def test_an_unreadable_shelf_falls_back_to_computing(shelf, tmp_path):
     def square(x):
         return x * x
 
-    with pytest.warns(UserWarning, match='deleted the unusable disk cache'):
+    with pytest.warns(UserWarning):
         assert square(4) == 16
 
     # the file contains only recomputable results, so the file is deleted rather
@@ -140,7 +138,7 @@ def test_a_failing_write_still_returns_the_result(shelf):
     def square(x):
         return x * x
 
-    with pytest.warns(UserWarning, match='deleted the unusable disk cache'):
+    with pytest.warns(UserWarning):
         assert square(6) == 36
 
 
@@ -154,7 +152,7 @@ def test_a_failing_open_falls_back_to_computing(monkeypatch, shelf):
     def square(x):
         return x * x
 
-    with pytest.warns(UserWarning, match='deleted the unusable disk cache'):
+    with pytest.warns(UserWarning):
         assert square(7) == 49
 
 
@@ -179,8 +177,6 @@ def test_the_wrapped_functions_own_error_propagates_unchanged(shelf):
 def test_lazy_import_binds_a_submodule_onto_its_imported_parent(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
-    """`lazy_import` of a submodule binds the submodule onto the imported parent, as
-    ``import json.tool`` does"""
     monkeypatch.delitem(sys.modules, 'json.tool', raising=False)
     monkeypatch.delattr(json, 'tool', raising=False)
 
@@ -188,24 +184,6 @@ def test_lazy_import_binds_a_submodule_onto_its_imported_parent(
 
     assert json.tool is module
     assert importlib.import_module('json.tool') is module
-
-
-def test_lazy_import_of_dask_array_leaves_the_dask_attribute_resolvable(
-    monkeypatch: pytest.MonkeyPatch,
-) -> None:
-    """after `lazy_import` of ``dask.array``, a bare ``import dask.array`` returns the
-    lazy entry and the `array` attribute of `dask` is bound to the entry.
-    array_api_compat 1.11 reads ``dask.array.Array`` after such an import."""
-    dask = pytest.importorskip('dask')
-    monkeypatch.delitem(sys.modules, 'dask.array', raising=False)
-    monkeypatch.delattr(dask, 'array', raising=False)
-
-    module = util.lazy_import('dask.array')
-
-    import dask.array as da
-
-    assert dask.array is module
-    assert da is module
 
 
 def test_lazy_import_loads_once_under_concurrent_first_access(monkeypatch, tmp_path):

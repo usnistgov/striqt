@@ -49,8 +49,8 @@ def tolerance(spec, duration: float = DURATION, **kws) -> sa.specs.Tolerance:
 _SAMPLE_RATES = (1e6, 2e6, 7.68e6, 15.36e6)
 _SSB_SAMPLE_RATE = 7.68e6
 
-# a fractional part of at least 1e-3 samples exceeds the 1e-6 sample tolerance in
-# Capture.__post_init__
+# a fractional part of at least 1e-3 samples exceeds the 1e-6 sample tolerance of the
+# whole-sample checks on a capture duration and a correlator delay
 fractional_parts = st.floats(min_value=1e-3, max_value=1 - 1e-3)
 
 
@@ -130,32 +130,6 @@ CELL_FS = 3.84e6
 CELL_FRAME = round(10e-3 * CELL_FS)
 TDD_20_SLOTS = 'dddsuudddddddsuudddd'
 TDD_10_SLOTS = 'dsuuuuuuuu'
-
-# the SSB spectrogram hops one STFT window per OFDM symbol at a frequency resolution
-# of half the subcarrier spacing, where one window spans 2 subcarrier periods. With the
-# normal cyclic prefix, the 14 symbols of a slot span 15 subcarrier periods (3GPP TS
-# 38.211 §5.3.1: 2048κ2^-μ per symbol, 144κ2^-μ per prefix, 16κ more on 2 symbols per
-# subframe, 30720κ2^-μ per slot), so one symbol with its prefix fills 15/14 of a
-# subcarrier period, or 15/28 of the window
-SSB_WINDOW_FILL = Fraction(15, 28)
-
-# the STFT nfft is sample_rate/(subcarrier_spacing/2) and must be a multiple of 28
-# for the 13/28 overlap and 15/28 window fill to be whole samples. 420 kHz is the
-# smallest such rate, so a whole 20 ms discovery period takes the fewest samples
-SSB_SPECTROGRAM_SCS = 30e3
-SSB_SPECTROGRAM_FS = 420e3
-SSB_SPECTROGRAM_SAMPLE_RATE = 120e3
-SSB_SPECTROGRAM_PERIODICITY = 20e-3
-SSB_SPECTROGRAM_SPEC = sa.specs.Cellular5GNRSSBSpectrogram(
-    subcarrier_spacing=SSB_SPECTROGRAM_SCS,
-    sample_rate=SSB_SPECTROGRAM_SAMPLE_RATE,
-    discovery_periodicity=SSB_SPECTROGRAM_PERIODICITY,
-    window='boxcar',
-)
-
-
-def ssb_spectrogram_capture(duration) -> sa.specs.Capture:
-    return sa.specs.Capture(duration=duration, sample_rate=SSB_SPECTROGRAM_FS)
 
 
 def capture_of(samples: int, sample_rate: float, **kwargs: Any) -> sa.specs.Capture:
@@ -473,9 +447,6 @@ VALIDATOR_DOMAINS = {
     ),
     'cellular_5g_pss_correlation': ssb_correlator_pairs(
         sa.specs.Cellular5GNRPSSCorrelator, **_BLOCKS
-    ),
-    'cellular_5g_sss_correlation': ssb_correlator_pairs(
-        sa.specs.Cellular5GNRSSSCorrelator, **_BLOCKS
     ),
     'cellular_5g_pss_sync': ssb_correlator_pairs(
         sa.specs.Cellular5GNPSSSync, **_SYNC_FIELDS

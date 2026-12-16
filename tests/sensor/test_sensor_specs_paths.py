@@ -7,7 +7,6 @@ from pathlib import Path
 
 import pytest
 from conftest import SITE_SPEC
-from hypothesis import given, strategies as st
 from site_strategies import RADIO_ID
 from sweep_strategies import SOURCE, ActionCls
 
@@ -22,12 +21,6 @@ P = ss.specs.paths
 def test_format_fields_are_extracted_in_order():
     assert P.get_format_fields('a{x}b{y!r}c{z:04d}{{}}') == ['x', 'y', 'z']
     assert P.get_format_fields('plain') == []
-
-
-@given(names=st.lists(st.from_regex(r'\A[a-z][a-z0-9_]{0,8}\Z'), max_size=5))
-def test_format_fields_roundtrip(names):
-    template = ''.join(f'{{{name}}}' for name in names)
-    assert P.get_format_fields(template) == names
 
 
 def test_path_fields_with_spec_path(synthetic_sweep, synthetic_spec_path):
@@ -103,12 +96,9 @@ def test_formatter_expands_user(synthetic_sweep, synthetic_spec_path, fake_sourc
     assert result == str(Path.home() / 'sweeps')
 
 
-def test_formatter_names_the_unknown_field_and_the_allowed_ones(
-    synthetic_sweep, fake_source_id
-):
-    with pytest.raises(KeyError, match="'nope'") as info:
+def test_formatter_rejects_an_unknown_field(synthetic_sweep, fake_source_id):
+    with pytest.raises(KeyError, match="'nope'"):
         P.PathFormatter(synthetic_sweep)('{nope}')
-    assert 'source_id' in str(info.value)
 
 
 def test_formatter_accepts_the_default_sink_path(

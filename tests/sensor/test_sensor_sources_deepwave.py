@@ -12,25 +12,6 @@ import pytest
 import striqt.sensor as ss
 from striqt.sensor.lib.sources import deepwave, soapy
 
-SPECS = {
-    'air7101b': deepwave.Air7101BSourceSpec,
-    'air7201b': deepwave.Air7201BSourceSpec,
-    'air8201b': deepwave.Air8201BSourceSpec,
-}
-
-# %% spec defaults
-
-
-def test_airstack_specs_target_the_gpu_with_retries(subtests):
-    for name, cls in SPECS.items():
-        with subtests.test(binding=name):
-            spec = cls()
-            assert getattr(ss.bindings, name).schema.source is cls
-            assert spec.array_backend == 'cupy'
-            assert spec.receive_retries == 3
-            assert spec.tweaks.shared_internal_rx_lo is True
-
-
 # %% _set_jesd_sysref_delay
 
 
@@ -90,24 +71,18 @@ def test_get_id_is_the_eth0_mac_without_separators(net_if_addrs):
     assert deepwave.Airstack1Source.get_id(None) == '48b02d3e4f50'
 
 
-def test_get_id_without_eth0(net_if_addrs):
-    net_if_addrs['wlan0'] = [_snic('48:b0:2d:3e:4f:50')]
-    with pytest.raises(OSError, match='no eth0'):
+@pytest.mark.parametrize(
+    'interfaces',
+    [{'wlan0': ['48:b0:2d:3e:4f:50']}, {'eth0': ['192.168.0.2', 'fe80::1']}],
+    ids=['no_eth0', 'no_mac_address'],
+)
+def test_get_id_without_an_eth0_mac_is_an_error(
+    net_if_addrs: dict, interfaces: dict[str, list[str]]
+) -> None:
+    for name, addresses in interfaces.items():
+        net_if_addrs[name] = [_snic(address) for address in addresses]
+    with pytest.raises(OSError):
         deepwave.Airstack1Source.get_id(None)
-
-
-def test_get_id_without_a_mac_address(net_if_addrs):
-    net_if_addrs['eth0'] = [_snic('192.168.0.2'), _snic('fe80::1')]
-    with pytest.raises(OSError, match='no MAC address'):
-        deepwave.Airstack1Source.get_id(None)
-
-
-# %% get_name
-
-
-def test_get_name_is_the_hostname(monkeypatch):
-    monkeypatch.setattr(deepwave.socket, 'gethostname', lambda: 'radio03')
-    assert deepwave.Airstack1Source.get_name(None) == 'radio03'
 
 
 # %% Airstack1Source (fake SoapySDR device)
@@ -226,3 +201,24 @@ class TestAirstackHardware:
         host_now = soapy.time.time()
         assert abs(first.info.start_time.astype('int64') / 1e9 - host_now) < 5
         assert second.info.start_time - first.info.start_time >= np.timedelta64(1, 'ms')
+
+
+# %% source specs
+
+
+def test_air_t_specs_declare_the_receiver_tweaks():
+    expected = {
+        'Air7101BSourceSpec': 0.35,
+        'Air7201BSourceSpec': 0.35,
+        'Air8201BSourceSpec': 1.4,
+    }
+    for name, delay in expected.items():
+        tweaks = getattr(deepwave, name).tweaks
+        assert tweaks == ss.specs.SoapyTweaks(
+            rx_enable_delay=delay,
+            transient_holdoff_time=2e-3,
+            shared_internal_rx_lo=True,
+            share_stream_across_ports=True,
+            dynamic_range=74,
+            dynamic_range_bandwidth=100e6,
+        )

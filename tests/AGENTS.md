@@ -14,8 +14,10 @@ repository.
   assert what the measurement adds (spec fields → coordinates, dims, dtype, units, axis order,
   detector and statistic selection, documented edge behavior), not the numerics underneath.
 - **Every measurement's dims and dtype come from one registry-driven contract test**: the
-  last cell of `tests/analysis/test_analysis_register.py` builds `CONTRACT_SPECS` over the
-  registered measurements and asserts `da.dtype == info.dtype` and the full `dims` tuple.
+  contract cell of `tests/analysis/test_analysis_register.py` builds `CONTRACT_SPECS` and
+  asserts `da.dtype == info.dtype` and the full `dims` tuple. A registered measurement is
+  either in `CONTRACT_SPECS` or named in `NO_CONTRACT_SPEC` with the reason, and
+  `test_contract_specs_span_the_registered_measurements` fails otherwise.
   Per-measurement tests assert what it cannot know: coordinate order, sizes, the frequency
   grid, coordinate dtypes.
 - **End-to-end sweeps are covered once**, in `tests/sensor/test_sensor_sweeps.py`: the CLI
@@ -41,9 +43,13 @@ repository.
   docstring checks (sentence-case `long_name`, the `Output:` section, a docstring on
   every coordinate factory) by `tests/test_docstrings.py`, which has no baseline.
 - **The documentation site** is gated by `tests/test_cli_help.py` (every console script
-  carries a description) and `tests/test_gen_api.py` (the `docs/api/**/*.md`
-  pages equal the output of `docs/gen_api.py`, so a public name added to a namespace
-  fails until `pixi run -e doc docs-api` is rerun).
+  carries a description) and `tests/test_gen_api.py` (`docs/gen_api.py` writes every
+  API page that the nav names).
+- **The commit hook and its lint** are tested by `tests/test_prose_gate.py`,
+  `tests/test_prose_lint.py`, and `tests/test_prose_gate_bench.py` (the benchmark
+  harness). The root conftest collects the 3 modules only under `--prose-gate` or when a
+  run names one of them (`pixi run prose-gate-tests`), so the regular suite does not run
+  them.
 - The downstream project's patterns are reproduced by `tests/sensor/sweeps/src/extensions.py`
   and the `site*` sweep directories; the papers the cyclic-power and sync tests derive their
   expectations from are under `_training_material/papers/` (untracked; locate with a search).
@@ -109,10 +115,8 @@ same thing is invisible until the two drift. Look here before writing setup:
   the autouse `restore_logging_state`, and
   `isolated_bindings`/`isolated_analysis_registry` for a test that binds a sensor or
   registers a measurement with the live registries), the array and scalar
-  hypothesis primitives (`float_arrays`, `iq_waveforms`, `scalars`, `bounded_ints`,
-  `finite_floats`, `short_text`), the sweep-file path constants (`SWEEP_DIR`, `SITE_DIR`,
-  `SITE_SPEC`, `FAKE_SOAPY_SPEC`), the `construct`/`raises_on_both_paths`/`construct_both`
-  helpers for checking a spec on both the direct and the `from_dict` path, and
+  hypothesis primitives (`float_arrays`, `iq_waveforms`, `scalars`), the sweep-file path
+  constants (`SWEEP_DIR`, `SITE_DIR`, `SITE_SPEC`, `FAKE_SOAPY_SPEC`), and
   `gaussian_iq`, the shape-addressed noise primitive of the kernel tests
   (`striqt.analysis.testing.circular_awgn` is the duration-, rate-, and port-addressed
   generator the synthetic sensor sources share).
@@ -121,17 +125,16 @@ same thing is invisible until the two drift. Look here before writing setup:
   `elementwise_rtol`, `levels`, `populated`, `blocks` (normalizes a negative axis). No
   waveform builders and no tolerance formulas of its own.
 - `tests/waveform/waveform_strategies.py`: the comms builders (`FS`, `phy_5g`, `sync_params`,
-  `cp_case`, `embed_pss_ports`, …) shared by the `test_waveform_comms_*` modules, and the
+  `pss_setup`, `embed_pss_ports`, …) of the `test_waveform_comms_*` modules, and the
   fourier strategies and COLA oracles (`noise_waveforms`, `sample_rates`,
-  `stft_parameters`, `cross_backend_sigma`, `cola_sum`, `cola_ripple_rtol`) shared by the
-  `test_waveform_fourier_*` modules.
+  `cross_backend_sigma`, `cola_sum`, `cola_ripple_rtol`, `assert_cola_at_hop`) shared by
+  the `test_waveform_fourier_*` modules.
 - `tests/analysis/analysis_strategies.py`: analysis spec factories and constants
-  (`POWER_BINS`, `CELL_FS`, `CELL_FRAME`, `SSB_WINDOW_FILL`, `capture_of`,
-  `registered_tolerance`, the SSB spectrogram fixtures) and the `RecordingPreprocessor`/
+  (`POWER_BINS`, `CELL_FS`, `CELL_FRAME`, `capture_of`, `registered_tolerance`) and the `RecordingPreprocessor`/
   `RecordingIQ` doubles that record the preferences of each preprocess call.
 - `tests/sensor/sweep_strategies.py`: sensor spec factories and constants (`SOURCE`, the
   function-generator source spec nine modules share; `make_capture`/`make_sweep`/
-  `make_sweep_kws` generic builders; `SPG`, `RESOLUTION_MSG`; the `QuickAnalyses` and
+  `make_sweep_kws` generic builders; `SPG`; the `RecordingPrompt` double; the `QuickAnalyses` and
   `CellularAnalyses` groups with the unregistered `quick_binding` and
   `restricted_cellular_binding`; `air_sweep`, `make_delayed`, and `spectrogram_result`
   for the `air7101b` summary and logging tests).
@@ -221,7 +224,7 @@ pixi run -e test315 ty check src                        # must stay clean
 Account for every count delta: `passed` moves only by the arithmetic of folds, `xfailed`
 only by markers added or retired, and an equal drop in `passed` and `skipped` is the
 fingerprint of an `xp`-parametrized test disappearing. Keep new tests under about 0.3 s by
-shrinking the compute; the whole suite runs in under a minute per interpreter. If `pixi
+shrinking the compute; the whole suite runs in about 30 s per interpreter. If `pixi
 run` fails on a
 network fetch, `--frozen` skips the reinstall; as a last resort
 `PYTHONPATH="$PWD/src" ./.pixi/envs/<env>/bin/python -m pytest tests` runs without the

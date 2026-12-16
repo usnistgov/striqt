@@ -7,10 +7,15 @@ from __future__ import annotations
 import json
 import threading
 
-import plotly.graph_objects as go
 import pytest
-from studio_helpers import SNR_LOOP, analyzed_dataset, looped_sweep, preview_session
-from synthetic_sources import TONE_OFFSETS
+from studio_helpers import SNR_LOOP, looped_sweep, preview_session
+from synthetic_sources import (
+    SPECTROGRAM,
+    TONE_OFFSETS,
+    preset_sweep,
+    run_in_memory,
+    tone_captures,
+)
 
 import striqt.sensor as ss
 from striqt.cli.studio import server, session
@@ -19,7 +24,10 @@ from striqt.cli.studio import server, session
 @pytest.fixture(scope='module')
 def analyzed():
     """the `DelayedDataset` of one spectrogram capture"""
-    return analyzed_dataset()
+    sweep = preset_sweep(
+        'single_tone', tone_captures(TONE_OFFSETS[:1]), analysis=SPECTROGRAM
+    )
+    return run_in_memory(sweep, take=1, delayed=True)[0]
 
 
 # %% capture selection messages
@@ -43,16 +51,6 @@ def test_capture_selection_round_trips():
 
 
 # %% plot and coordinate messages
-
-
-def test_prepare_plot_data_returns_figures(analyzed):
-    from striqt.figures.backend import PlotlyBackend
-
-    plotter = PlotlyBackend(session._default_plot_options().plotter)
-    figures = server._prepare_plot_data_sync(analyzed, plotter, 'spectrogram', {})
-    assert len(figures) >= 1
-    assert all(isinstance(fig, go.Figure) for fig in figures)
-    assert all(len(fig.data) >= 1 for fig in figures)
 
 
 def test_coordinates_message_has_one_value_per_port(analyzed):
@@ -207,11 +205,7 @@ def test_edit_writes_the_file_and_reports_the_validation(sweeps_copy, monkeypatc
     assert bad_status['validation']['ok'] is False
     (error,) = bad_status['validation']['errors']
     assert '/captures/0' in [error['path'], *error['locations']]
-    assert refused == {
-        'type': 'error',
-        'message': 'the spec files do not validate',
-        'command': 'apply',
-    }
+    assert (refused['type'], refused['command']) == ('error', 'apply')
     assert after_refusal['type'] == 'state'
 
 

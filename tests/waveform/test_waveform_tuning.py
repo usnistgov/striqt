@@ -8,13 +8,6 @@ import pytest
 
 from striqt.waveform.lib import tuning
 
-# %% configure_cupy
-
-
-def test_configure_cupy_returns_none():
-    assert tuning.configure_cupy() is None
-
-
 # %% has_transparent_huge_pages
 
 

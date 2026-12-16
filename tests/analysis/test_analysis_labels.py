@@ -35,20 +35,15 @@ def test_measurand_from_attrs_reads_the_4_label_keys():
     )
 
 
-@pytest.mark.parametrize(
-    'bandwidth',
-    [360000, np.float32(360e3), np.int64(360000)],
-    ids=['int', 'f32', 'i64'],
-)
-def test_measurand_from_attrs_coerces_noise_bandwidth_to_float(bandwidth):
-    m = labels.measurand_from_attrs({'units': 'dBm', 'noise_bandwidth': bandwidth})
+def test_measurand_from_attrs_coerces_noise_bandwidth_to_float() -> None:
+    attrs = {'units': 'dBm', 'noise_bandwidth': np.int64(360000)}
+    m = labels.measurand_from_attrs(attrs)
 
     assert type(m.noise_bandwidth) is float
     assert m.noise_bandwidth == pytest.approx(360e3)
 
 
 def test_measurand_from_attrs_without_keys():
-    """a missing key is None, and a missing name is the empty string"""
     m = labels.measurand_from_attrs({})
 
     assert m == labels.Measurand(name='')

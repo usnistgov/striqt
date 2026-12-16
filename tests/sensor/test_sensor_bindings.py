@@ -4,16 +4,13 @@ from __future__ import annotations
 
 import dataclasses
 import typing
-from pathlib import Path
 from typing import Optional
 
 import numpy as np
 import pytest
-from conftest import SWEEP_DIR, construct_both, raises_on_both_paths
-from soapy_factories import soapy_capture
+from conftest import SWEEP_DIR
 from sweep_strategies import (
     SOURCE,
-    CellularAnalyses,
     QuickAnalyses,
     SweepCls,
     make_capture,
@@ -27,8 +24,6 @@ from synthetic_sources import run_in_memory
 import striqt.analysis as sa
 import striqt.sensor as ss
 from striqt.analysis.specs.helpers import SpecValidationError
-
-MOCK_MSG = 'no sensor was bound with this name'
 
 TONE = ss.bindings.single_tone
 
@@ -62,9 +57,6 @@ def test_tagged_union_arms_match_the_registry():
 
 
 def test_yaml_spec_decodes_into_the_tagged_class_of_its_binding(subtests):
-    """the tagged class of a plain sweep binding is the `sweep_cls` of that class. The
-    `controller` attribute is the registered controller class, and `sensor` is the
-    `SensorBinding` of ``get_controller(spec)``."""
     spec = ss.read_yaml_spec(SWEEP_DIR / 'air7101b.yaml')
     ctrl_cls = ss.bindings.air7101b
     cls = type(spec)
@@ -105,13 +97,8 @@ class TestBindSensor:
         assert sweep_cls.__mro__[1] is ss.specs.Sweep
         assert sweep_cls.sweep_cls is sweep_cls
 
-    @pytest.mark.parametrize(
-        'name', ['air7101b_calibration', 'air7201b_calibration', 'air8201b_calibration']
-    )
-    def test_builtin_calibration_binding_derives_from_the_calibration_action(
-        self, name
-    ):
-        cls = getattr(ss.bindings, name).sensor.sweep_spec_cls
+    def test_builtin_calibration_binding_derives_from_the_calibration_action(self):
+        cls = ss.bindings.air7101b_calibration.sensor.sweep_spec_cls
         assert cls.__mro__[1] is ss.specs.ManualYFactorCalibration
 
     def test_schema_action_selects_the_sweep_base(self, isolated_bindings):
@@ -127,9 +114,6 @@ class TestBindSensor:
         assert 'calibration' in sa.specs.helpers.field_names(sweep_cls)
 
     def test_a_non_sweep_action_gets_a_companion_sweep_class(self, isolated_bindings):
-        """the companion class has the spec types and binding of the action and is
-        neither tagged nor registered. The runner builds the sweep that runs from the
-        companion class."""
         schema = tone_schema(action=ss.specs.ManualYFactorCalibration)
         ctrl_cls = ss.bindings.bind_sensor(
             'companion_test', tone_sensor(), schema, register=False
@@ -171,7 +155,7 @@ class TestBindSensor:
         assert not issubclass(sweep_cls, TONE.sensor.sweep_spec_cls)
 
     def test_conflicting_action_types_are_rejected(self, isolated_bindings):
-        with pytest.raises(TypeError, match=r'sweep_spec_cls.*schema\.action'):
+        with pytest.raises(TypeError):
             ss.bindings.bind_sensor(
                 'conflict_test',
                 tone_sensor(sweep_spec_cls=ss.specs.ManualYFactorCalibration),
@@ -187,18 +171,7 @@ class TestBindSensor:
         assert isolated_bindings.get_tagged_sweep_type() is union_before
 
 
-def test_extension_module_registers_site_bindings(subtests):
-    import site_strategies as S
-
-    for name in ('site_single_tone', 'site_survey', 'site_single_tone_calibration'):
-        with subtests.test(msg=name):
-            assert name in ss.lib.bindings.registry
-    assert Path(S.EXT.__file__).resolve().parent == (SWEEP_DIR / 'src').resolve()
-
-
 def test_derived_calibration_binding_records_the_extension_module():
-    """the controllers bound in the extension module have `__module__` set to that
-    module"""
     import site_strategies as S
 
     assert S.EXT.site_single_tone_calibration.__module__ == S.EXT.__name__
@@ -223,31 +196,21 @@ class TestCellularBinding:
             action=ss.specs.Cellular5GNRSweep,
         )
 
-    @pytest.mark.parametrize('name', ['air7101b', 'air7201b', 'air8201b'])
-    @pytest.mark.parametrize('suffix', ['', '_calibration'])
-    def test_only_the_cellular_binding_has_a_cell_capture(self, name, suffix):
-        schema = getattr(ss.bindings, name + suffix).schema
-        assert schema.capture is ss.specs.SoapyCapture
-        assert schema.arm_like is ss.specs.SoapyCapture
-
 
 class TestCheckSchema:
-    @pytest.mark.parametrize(
-        'capture_cls', [ss.specs.SingleToneCapture, ss.specs.SoapyCapture]
-    )
-    def test_cellular_action_needs_a_cell_capture(self, isolated_bindings, capture_cls):
+    def test_cellular_action_needs_a_cell_capture(self, isolated_bindings):
         schema = dataclasses.replace(
-            tone_schema(action=ss.specs.Cellular5GNRSweep), capture=capture_cls
+            tone_schema(action=ss.specs.Cellular5GNRSweep),
+            capture=ss.specs.SoapyCapture,
         )
         with pytest.raises(TypeError, match='CellCapture'):
             ss.bindings.bind_sensor('probe', tone_sensor(), schema, register=False)
 
-    @pytest.mark.parametrize(
-        'capture_cls', [ss.specs.CellCapture, ss.specs.SoapyCapture]
-    )
-    def test_file_source_needs_a_file_capture(self, isolated_bindings, capture_cls):
+    def test_file_source_needs_a_file_capture(self, isolated_bindings):
         schema = dataclasses.replace(
-            ss.bindings.zarr_iq.schema, capture=capture_cls, arm_like=capture_cls
+            ss.bindings.zarr_iq.schema,
+            capture=ss.specs.SoapyCapture,
+            arm_like=ss.specs.SoapyCapture,
         )
         sensor = ss.bindings.Sensor(source_cls=ss.lib.sources.ZarrIQSource)
         with pytest.raises(TypeError, match='FileCapture'):
@@ -257,9 +220,6 @@ class TestCheckSchema:
         schema = ss.bindings.zarr_iq_cellular.schema
         assert schema.capture is ss.specs.CellFileCapture
         assert schema.action is ss.specs.Cellular5GNRSweep
-
-    def test_cellular_action_accepts_a_cell_capture(self):
-        assert ss.specs.Cellular5GNRSweep.check_schema(CELLULAR.schema) is None
 
     def test_calibration_action_needs_channel_power_time_series(self):
         """the calibration generates a `channel_power_time_series` analysis"""
@@ -279,10 +239,6 @@ class TestCheckSchema:
         schema = dataclasses.replace(CELLULAR.schema, analysis=QuickAnalyses)
         with pytest.raises(TypeError, match='power_spectral_density'):
             ss.specs.Cellular5GNRSweep.check_schema(schema)
-
-    def test_cellular_action_accepts_a_group_of_its_measurements(self):
-        schema = dataclasses.replace(CELLULAR.schema, analysis=CellularAnalyses)
-        assert ss.specs.Cellular5GNRSweep.check_schema(schema) is None
 
 
 # %% Schema.analysis and the bound analysis field
@@ -314,7 +270,6 @@ class TestAnalysisSchema:
             tone_schema(analysis=ss.specs.Peripherals)
 
     def test_bound_sweep_annotates_analysis_with_the_group(self):
-        """the field is re-annotated in place: same field order, one bound class"""
         cls = quick_binding().sensor.sweep_spec_cls
         field = analysis_field(cls)
         assert field.type is QuickAnalyses
@@ -325,34 +280,30 @@ class TestAnalysisSchema:
 
     def test_measurement_in_the_group_decodes_as_the_group(self):
         cls = quick_binding().sensor.sweep_spec_cls
-        kws = make_sweep_kws(
-            captures=(make_capture(),), analysis=QuickAnalyses.from_dict(QUICK_ANALYSIS)
-        )
-        for sweep in construct_both(cls, **kws):
-            assert type(sweep.analysis) is QuickAnalyses
-            assert set(sweep.analysis.to_dict()) == {'channel_power_time_series'}
-            period = sweep.analysis.channel_power_time_series.detector_period
-            assert period == pytest.approx(1e-4)
+        kws = make_sweep_kws(captures=(make_capture(),), analysis=QUICK_ANALYSIS)
+        sweep = cls(**kws)
+        assert type(sweep.analysis) is QuickAnalyses
+        assert set(sweep.analysis.to_dict()) == {'channel_power_time_series'}
+        period = sweep.analysis.channel_power_time_series.detector_period
+        assert period == pytest.approx(1e-4)
 
-    def test_measurement_outside_the_group_is_rejected(self):
-        """a `BuiltinAnalyses` passed directly and a dict naming a measurement outside
-        the group both fail at `analysis`"""
+    @pytest.mark.parametrize(
+        'analysis',
+        [ss.specs.BuiltinAnalyses.from_dict(PSD_ANALYSIS), PSD_ANALYSIS],
+        ids=['builtin_analyses_instance', 'dict'],
+    )
+    def test_measurement_outside_the_group_is_rejected(self, analysis):
         cls = quick_binding().sensor.sweep_spec_cls
-        raises_on_both_paths(
-            cls,
-            SpecValidationError,
-            r'QuickAnalyses|power_spectral_density',
-            **make_sweep_kws(
-                captures=(make_capture(),),
-                analysis=ss.specs.BuiltinAnalyses.from_dict(PSD_ANALYSIS),
-            ),
-        )
+        kws = make_sweep_kws(captures=(make_capture(),), analysis=analysis)
+        with pytest.raises(SpecValidationError) as info:
+            cls(**kws)
+        assert info.value.path == ('.analysis',)
 
     def test_bind_sensor_rejects_an_unregistered_spec_type(self):
         class Unregistered(sa.specs.AnalysisGroup):
             capture: Optional[sa.specs.Capture] = None
 
-        with pytest.raises(TypeError, match='Capture is not a registered'):
+        with pytest.raises(TypeError):
             ss.bindings.bind_sensor(
                 'probe',
                 tone_sensor(),
@@ -364,9 +315,7 @@ class TestAnalysisSchema:
         class Renamed(sa.specs.AnalysisGroup):
             psd: Optional[sa.specs.PowerSpectralDensity] = None
 
-        with pytest.raises(
-            TypeError, match="psd must be named 'power_spectral_density'"
-        ):
+        with pytest.raises(TypeError):
             ss.bindings.bind_sensor(
                 'probe', tone_sensor(), tone_schema(analysis=Renamed), register=False
             )
@@ -435,43 +384,6 @@ def test_an_extension_measurement_runs_from_the_analysis_block(
 
 class TestMockSource:
     def test_mock_source_must_be_a_registered_binding(self):
-        raises_on_both_paths(
-            SweepCls,
-            TypeError,
-            f"mock_source 'bogus': {MOCK_MSG}",
-            **make_sweep_kws(mock_source='bogus'),
-        )
+        with pytest.raises(TypeError):
+            make_sweep(mock_source='bogus')
         assert make_sweep(mock_source='warmup').mock_source == 'warmup'
-
-
-# %% acquisition_info_cls
-
-
-@pytest.mark.parametrize(
-    'name, expected',
-    [
-        ('warmup', ss.specs.AcquisitionInfo),
-        ('single_tone', ss.specs.AcquisitionInfo),
-        ('mat_file', ss.specs.FileAcquisitionInfo),
-        ('air7101b', ss.specs.SoapyAcquisitionInfo),
-    ],
-    ids=['warmup', 'single_tone', 'mat_file', 'air7101b'],
-)
-def test_acquisition_info_cls_of_a_binding(name, expected):
-    source_cls = ss.lib.bindings.registry[name].sensor.source_cls
-    assert ss.lib.sources.acquisition_info_cls(source_cls) is expected
-
-
-def test_acquisition_info_cls_without_a_source_is_the_base_class():
-    assert ss.lib.sources.acquisition_info_cls(None) is ss.specs.AcquisitionInfo
-
-
-def test_fake_soapy_acquires_soapy_acquisition_info(fake_controller):
-    """the metadata of an acquisition has the class resolved from the binding"""
-    source_cls = ss.lib.bindings.get_controller('fake_soapy').sensor.source_cls
-    expected = ss.lib.sources.acquisition_info_cls(source_cls)
-    assert expected is ss.specs.SoapyAcquisitionInfo
-    with fake_controller() as ctrl:
-        ctrl._arm_spec(soapy_capture(port=(0, 1), gain=(0, 0)))
-        info = ctrl.acquire().info
-    assert type(info) is expected

@@ -8,9 +8,8 @@ import pytest
 from sweep_strategies import SOURCE
 from synthetic_sources import (
     ANALYSIS,
-    FILTER_ONLY,
+    PRESETS,
     RESAMPLE_FILTER,
-    RESAMPLE_ONLY,
     SCALE_ONLY,
     preset_sweep,
     tone_capture,
@@ -19,14 +18,6 @@ from synthetic_sources import (
 import striqt.analysis as sa
 from striqt.analysis.lib import register as sa_register
 from striqt.sensor.lib.compute import corrections, tolerance
-
-PRESETS = {
-    'scale_only': SCALE_ONLY,
-    'filter_only': FILTER_ONLY,
-    'resample_only': RESAMPLE_ONLY,
-    'resample_filter': RESAMPLE_FILTER,
-}
-
 
 # %% _oaconvolve_nfft
 

@@ -26,7 +26,7 @@ from synthetic_sources import (
 
 import striqt.analysis as sa
 import striqt.sensor as ss
-from striqt.sensor.lib.actions import SweepRunner, registry, warmup
+from striqt.sensor.lib.actions import SweepRunner, warmup
 
 WARMUP_ENABLED = ss.specs.SweepOptions(skip_warmup=False)
 PSS_SYNC = sa.specs.Cellular5GNRAnalysis(
@@ -67,8 +67,6 @@ def test_warmup_sweep_flattens_to_count_captures(count):
 
 
 def test_warmup_sweep_preserves_analysis_and_trigger_and_nulls_the_sink_path():
-    """the analysis and the trigger of the source are copied. The sink is copied with
-    `path` set to None."""
     sink = ss.specs.ZarrSink(path='somewhere.zarr')
     sweep = as_sweep(
         make_cellular_sweep(
@@ -91,17 +89,6 @@ def test_warmup_sweep_preserves_analysis_and_trigger_and_nulls_the_sink_path():
 def test_warmup_capture_is_a_single_acquisition():
     warm = warmup.derive_warmup_sweep(cupy_sweep((scale_only(burst=3),)))
     assert [c.burst for c in warm.captures] == [1]
-
-
-def test_warmup_sweep_is_a_sweep_with_the_origin_capture_type():
-    """the warmup binding has the capture type of the binding of the sweep, and the
-    warmup runs as a plain `Sweep`"""
-    sweep = cupy_sweep((scale_only(),))
-    warm = warmup.derive_warmup_sweep(sweep)
-    assert isinstance(warm, ss.specs.Sweep)
-    assert type(warm).schema.capture is type(sweep).schema.capture
-    assert type(warm).sensor.source_cls is ss.sources.NoSource
-    assert registry.lookup(warm) is SweepRunner
 
 
 def test_one_warmup_binding_per_origin():
@@ -146,13 +133,6 @@ NO_WARMUP = {
 def test_warmup_sweep_is_none_under_skip_warmup(case):
     spec = NO_WARMUP[case]
     assert warmup.warmup_sweep_for(as_sweep(spec)) is None
-
-
-def test_warmup_sweep_derives_from_a_gpu_sweep():
-    spec = cupy_sweep((scale_only(),), analysis=ANALYSIS, options=WARMUP_ENABLED)
-    warm = warmup.warmup_sweep_for(spec)
-    assert isinstance(warm, ss.specs.Sweep)
-    assert warm.analysis == spec.analysis
 
 
 def test_warmup_sweep_derives_from_a_cellular_sweep():

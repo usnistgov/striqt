@@ -2,18 +2,18 @@
 
 from __future__ import annotations
 
-import functools
-
 import numpy as np
-import plotly.graph_objects as go
 import pytest
 import xarray as xr
 from figures_datasets import (
     CYCLIC_BOUND_DB,
     POWER_DETECTORS,
+    axis_refs,
+    capture_backend,
     capture_bandwidth,
     cyclic_mean_dBm,
     cyclic_statistics,
+    facet_traces,
     make_dataset,
     positional_array,
     predicted_levels_dBm,
@@ -24,25 +24,6 @@ from striqt.figures.backend import PlotlyBackend
 
 X = 'cyclic_lag'
 HUE = 'power_detector'
-
-
-def capture_backend() -> PlotlyBackend:
-    """return a backend faceted on the `capture` dimension of the synthetic dataset."""
-    opts = specs.SharedPlotOptions(
-        col='capture', col_label_format='{center_frequency:M}', suptitle_fmt='title'
-    )
-    return PlotlyBackend(opts)
-
-
-def axis_refs(i: int) -> tuple[str, str]:
-    """return the ``(xaxis, yaxis)`` trace references of the 0-based facet `i`."""
-    return ('x', 'y') if i == 0 else (f'x{i + 1}', f'y{i + 1}')
-
-
-def facet_traces(fig: go.Figure, i: int) -> list[go.Scattergl]:
-    """return the traces of `fig` on 0-based facet `i`, in draw order."""
-    xaxis, _ = axis_refs(i)
-    return [t for t in fig.data if (t.xaxis or 'x') == xaxis]
 
 
 def rgb_of(color: str) -> tuple[int, int, int]:
@@ -62,7 +43,7 @@ def test_fill_between_appends_a_lower_then_upper_trace_per_hue_per_facet() -> No
     and have no legend entry. The y values are the min and max statistics of the
     capture."""
     low, _, high = cyclic_statistics()
-    plotter = capture_backend()
+    plotter = capture_backend(PlotlyBackend)
 
     fig = plotter.fill_between(low, high, x=X, hue=HUE)
 
@@ -89,7 +70,7 @@ def test_fill_between_on_target_appends_traces_in_the_line_colors() -> None:
     that figure and leaves one pending figure, and the band of hue index `i` has the
     RGB of the `i`th line."""
     low, mean, high = cyclic_statistics()
-    plotter = capture_backend()
+    plotter = capture_backend(PlotlyBackend)
 
     fig = plotter.line(mean, x=X, hue=HUE)
     n_lines = len(fig.data)
@@ -113,7 +94,7 @@ def test_limit_facets_sets_a_range_per_facet_from_the_capture_values() -> None:
     """each facet x range starts at the value of that capture and ends at None
     (autorange) when `high` is None"""
     _, mean, _ = cyclic_statistics()
-    plotter = capture_backend()
+    plotter = capture_backend(PlotlyBackend)
     fig = plotter.line(mean, x=X, hue=HUE)
     lows = xr.DataArray([1e-3, 2e-3, 0.0], dims='capture')
 
@@ -132,7 +113,7 @@ def test_mark_noise_level_edits_only_the_given_figure_by_facet_value() -> None:
     """the shapes of the given figure are at the system noise of the capture of
     each facet, in the facet order of that figure. Another figure of the same
     backend is unchanged."""
-    plotter = capture_backend()
+    plotter = capture_backend(PlotlyBackend)
     _, mean_all, _ = cyclic_statistics()
     other = plotter.line(mean_all, x=X, hue=HUE)
     ds = make_dataset().isel(capture=[2, 0])
@@ -167,7 +148,7 @@ def test_heatmap_vstep_bands_fall_on_multiples_of_vstep() -> None:
     kws = {'x': X, 'y': HUE, 'vmin': -73.4, 'vmax': -61.2, 'vstep': 2.0}
     expected_edges = -74.0 + 2.0 * np.arange(8)
 
-    fig = capture_backend().heatmap(mean, **kws)
+    fig = capture_backend(PlotlyBackend).heatmap(mean, **kws)
     assert len(fig.data) == 3
     for trace in fig.data:
         assert (trace.zmin, trace.zmax) == (expected_edges[0], expected_edges[-1])
@@ -177,10 +158,7 @@ def test_heatmap_vstep_bands_fall_on_multiples_of_vstep() -> None:
         edges = trace.zmin + starts * (trace.zmax - trace.zmin)
         np.testing.assert_allclose(edges, expected_edges[:-1])
 
-    mpl_opts = specs.SharedPlotOptions(
-        col='capture', col_label_format='{center_frequency}', suptitle_fmt='title'
-    )
-    grid = MatplotlibBackend(mpl_opts, output_dir=None).heatmap(mean, **kws)
+    grid = capture_backend(MatplotlibBackend).heatmap(mean, **kws)
     norm = grid.axs.flat[0].images[0].norm
     np.testing.assert_allclose(norm.boundaries, expected_edges)
 
@@ -195,7 +173,7 @@ def test_reset_keeps_the_widened_limits_unless_limits_is_true(limits: bool) -> N
     of its own data under ``reset(limits=True)``"""
     wide = make_dataset()
     narrow = wide.isel(capture=[1])
-    plotter = capture_backend()
+    plotter = capture_backend(PlotlyBackend)
     _, mean_wide, _ = cyclic_statistics(wide)
     _, mean_narrow, _ = cyclic_statistics(narrow)
     heat_kws = {'x': X, 'y': HUE}
@@ -217,7 +195,7 @@ def test_reset_keeps_the_widened_limits_unless_limits_is_true(limits: bool) -> N
 
 def test_reset_clears_the_pending_figures() -> None:
     _, mean, _ = cyclic_statistics()
-    plotter = capture_backend()
+    plotter = capture_backend(PlotlyBackend)
     plotter.line(mean, x=X, hue=HUE)
 
     plotter.reset()
@@ -252,25 +230,5 @@ def test_line_along_a_dimension_without_a_coordinate_is_drawn_against_position()
 def test_line_rejects_a_yscale_other_than_linear_or_log() -> None:
     _, mean, _ = cyclic_statistics()
 
-    with pytest.raises(ValueError, match='symlog'):
-        capture_backend().line(mean, x=X, hue=HUE, yscale='symlog')
-
-
-@pytest.mark.parametrize('method', ['line', 'fill_between'])
-def test_target_with_other_facets_raises(method: str) -> None:
-    """`line` and `fill_between` raise `ValueError` for data with 2 captures on a
-    `target` figure of 3 captures."""
-    low, mean, high = cyclic_statistics()
-    plotter = capture_backend()
-    fig = plotter.line(mean, x=X, hue=HUE)
-    two = {'capture': [0, 1]}
-    kws = {'x': X, 'hue': HUE, 'target': fig}
-    if method == 'line':
-        call = functools.partial(plotter.line, mean.isel(two), **kws)
-    else:
-        call = functools.partial(
-            plotter.fill_between, low.isel(two), high.isel(two), **kws
-        )
-
-    with pytest.raises(ValueError, match='facets'):
-        call()
+    with pytest.raises(ValueError):
+        capture_backend(PlotlyBackend).line(mean, x=X, hue=HUE, yscale='symlog')

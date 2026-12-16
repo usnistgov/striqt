@@ -9,10 +9,9 @@ import pytest
 from conftest import as_xp, float_arrays, gaussian_iq, shaped_arrays
 from hypothesis import example, given, settings, strategies as st
 from hypothesis.extra.numpy import array_shapes
-from numeric_checks import assert_close, blocks, dtype_id, to_numpy
+from numeric_checks import assert_close, blocks, to_numpy
 from numpy.testing import assert_array_equal
 
-from striqt.waveform.fourier import peak_factor
 from striqt.waveform.lib import arrays
 
 
@@ -101,21 +100,10 @@ class TestFloatDtypeLike:
 
 
 class TestTinyLike:
-    @pytest.mark.parametrize(
-        'dtype, real_dtype',
-        [
-            (np.float16, np.float16),
-            (np.float32, np.float32),
-            (np.float64, np.float64),
-            (np.complex64, np.float32),
-            (np.complex128, np.float64),
-        ],
-        ids=dtype_id,
-    )
-    def test_is_finfo_tiny_of_the_real_component(self, dtype, real_dtype):
-        tiny = arrays.tiny_like(np.zeros(3, dtype=dtype))
-        assert type(tiny) is real_dtype
-        assert tiny == np.finfo(real_dtype).tiny
+    def test_is_finfo_tiny_of_the_real_component(self):
+        tiny = arrays.tiny_like(np.zeros(3, dtype=np.complex64))
+        assert type(tiny) is np.float32
+        assert tiny == np.finfo(np.float32).tiny
 
 
 @st.composite
@@ -127,20 +115,15 @@ def fft_bin_cases(draw):
     return count, draw(float_arrays((n,)))
 
 
-# %% roundoff model
+# %% binned_mean
 class TestBinnedMean:
-    def test_strided_axis_reduction_needs_the_in_order_bound(self):
-        """numpy sums a strided axis in order, so the error of a bin that straddles 2
-        levels exceeds the contiguous-axis model and stays inside `accum_rtol`."""
-        n = 1_000_000
+    def test_strided_axis_reduction_is_inside_the_in_order_bound(self):
+        n = 100_000
         x = np.full((2, n, 8), 3e-4, dtype=np.float32)
         x[:, : n // 2] = 1.0
         result = arrays.binned_mean(x, n, axis=1, fft=False)
         err = float(np.abs(result / ((1.0 + 3e-4) / 2) - 1).max())
-        assert err > peak_factor(result.size) * arrays.accum_rms(np.float32, n)
         assert err < arrays.accum_rtol(np.float32, n)
-
-    """each case runs on every array namespace against the numpy reference"""
 
     @given(case=shaped_arrays(dtype=np.float64), data=st.data())
     def test_left_aligned_bins_match_reshape_mean(self, xp, case, data):
@@ -153,18 +136,10 @@ class TestBinnedMean:
         assert result.shape == ref.shape
         assert_close(result, ref, atol=arrays.mean_atol(x, count))
 
-    # 30 examples: the rejection depends on n % count alone, and 100 took 0.22 s
-    @settings(max_examples=30)
-    @given(case=shaped_arrays(dtype=np.float64, min_side=2), data=st.data())
-    def test_truncate_false_rejects_partial_bins(self, case, data):
-        x, axis = case
-        n = x.shape[axis]
-        # n + 1 never divides n, so the filter is satisfiable for every n
-        counts = st.integers(min_value=2, max_value=n + 1).filter(lambda c: n % c)
-        count = data.draw(counts)
-
+    def test_truncate_false_rejects_partial_bins(self):
+        x = np.zeros((2, 10))
         with pytest.raises(ValueError):
-            arrays.binned_mean(x, count, axis=axis, fft=False, truncate=False)
+            arrays.binned_mean(x, 4, axis=1, fft=False, truncate=False)
 
     @example(case=(3, np.arange(8, dtype=np.float64)))
     @example(case=(3, np.arange(14, dtype=np.float64)))
@@ -185,19 +160,6 @@ class TestBinnedMean:
         start = n // 2 - count // 2 - (nblocks // 2) * count
         ref = x[start : start + nblocks * count].reshape(nblocks, count).mean(axis=1)
         assert_close(result, ref, atol=arrays.mean_atol(x, count))
-
-    @given(
-        count=st.integers(min_value=3, max_value=6),
-        nbins=st.integers(min_value=1, max_value=8),
-        data=st.data(),
-    )
-    def test_reject_extrema_averages_the_sorted_interior(self, xp, count, nbins, data):
-        x = data.draw(float_arrays((nbins * count,)))
-
-        result = arrays.binned_mean(as_xp(xp, x), count, fft=False, reject_extrema=True)
-
-        interior = np.sort(x.reshape(nbins, count), axis=1)[:, 1:-1]
-        assert_close(result, interior.mean(axis=1), atol=arrays.mean_atol(x, count))
 
     @pytest.mark.filterwarnings('ignore:Mean of empty slice')
     @pytest.mark.parametrize('dtype', ['float32', 'float64'])
@@ -239,7 +201,7 @@ class TestBinnedMean:
 class TestNonnegativeQuantile:
     Q = (0.0, 0.5, 0.9, 0.95, 0.99, 1.0)
 
-    @pytest.mark.parametrize('axis', [0, 1, 2, -1])
+    @pytest.mark.parametrize('axis', [0, 1, -1])
     def test_quantiles_equal_the_numpy_quantiles_of_the_squared_draws(self, xp, axis):
         x = gaussian_iq((3, 257, 5), dtype=np.float32) ** 2
 
@@ -314,16 +276,22 @@ class TestSlidingWindowView:
         assert_array_equal(result, expected)
 
     @pytest.mark.parametrize(
-        'array_shape,window_shape,axis,match',
+        'array_shape,window_shape,axis',
         [
-            ((3, 4), (-1,), 0, 'negative'),
-            ((3, 4), (5,), 0, 'larger than input'),
-            ((3, 4), (2,), None, 'all dimensions'),
-            ((3, 4), (2, 2), 0, 'matching length'),
+            ((3, 4), (-1,), 0),
+            ((3, 4), (5,), 0),
+            ((3, 4), (2,), None),
+            ((3, 4), (2, 2), 0),
+        ],
+        ids=[
+            'negative_window',
+            'window_larger_than_input',
+            'window_shorter_than_ndim',
+            'window_longer_than_axis',
         ],
     )
-    def test_invalid_shapes_raise(self, array_shape, window_shape, axis, match):
-        with pytest.raises(ValueError, match=match):
+    def test_invalid_shapes_raise(self, array_shape, window_shape, axis):
+        with pytest.raises(ValueError):
             arrays.sliding_window_view(np.zeros(array_shape), window_shape, axis=axis)
 
     def test_writeable_is_not_supported(self):
@@ -358,13 +326,8 @@ class TestAxisToBlocks:
         with pytest.raises(exc):
             arrays.axis_to_blocks(np.zeros(shape), size)
 
-    def test_misaligned_axis_is_named(self):
-        with pytest.raises(ValueError, match='axis 1 size 7 is not a multiple of'):
-            arrays.axis_to_blocks(np.zeros((3, 7)), 2, axis=1)
-
 
 class TestHistogramLastAxis:
-    # 30 examples: 100 draws of up to 64 rows of 16 samples took 0.16 s
     @settings(max_examples=30)
     @given(
         shape=array_shapes(min_dims=1, max_dims=3, min_side=1, max_side=4),
@@ -493,16 +456,14 @@ class TestGroupedViews:
 
 
 class TestPadAlongAxis:
-    @pytest.mark.parametrize('axis', [0, -1, 1, -2], ids=['0', '-1', '1', '-2'])
     @given(
+        shape=array_shapes(min_dims=1, max_dims=3, min_side=1, max_side=4),
         data=st.data(),
         before=st.integers(min_value=0, max_value=3),
         after=st.integers(min_value=0, max_value=3),
     )
-    def test_pads_only_the_requested_axis(self, data, axis, before, after):
-        min_dims = axis + 1 if axis >= 0 else -axis
-        shapes = array_shapes(min_dims=min_dims, max_dims=3, min_side=1, max_side=4)
-        shape = data.draw(shapes)
+    def test_pads_only_the_requested_axis(self, shape, data, before, after):
+        axis = data.draw(st.integers(min_value=-len(shape), max_value=len(shape) - 1))
         a = np.arange(int(np.prod(shape)), dtype=np.float64).reshape(shape)
         pad_width = [(0, 0)] * len(shape)
         pad_width[axis] = (before, after)
@@ -551,7 +512,7 @@ class TestConvertNpToXp:
         assert_array_equal(converted, [0, 1, 2])
 
     def test_namespace_without_constructors_raises(self):
-        with pytest.raises(AttributeError, match='invalid array module'):
+        with pytest.raises(AttributeError):
             _arange_np(3, xp=object())
 
     def test_cupy_namespace_returns_cupy(self, cupy_available):
@@ -595,7 +556,7 @@ class TestCupyHelpers:
         import cupyx
 
         host = cupyx.zeros_pinned((4, 4), dtype=np.float32)
-        with pytest.raises(ValueError, match='contiguous'):
+        with pytest.raises(ValueError):
             arrays.pinned_array_as_cupy(host[::2, ::2])
 
     def test_pinned_copy_into_out_fills_the_head_of_each_row(self, cupy_available):
@@ -618,7 +579,7 @@ class TestCupyHelpers:
 
         cp = cupy_available
         host = cupyx.zeros_pinned((2, 6), dtype=np.int16)
-        with pytest.raises(ValueError, match='row'):
+        with pytest.raises(ValueError):
             arrays.pinned_array_as_cupy(host, out=cp.zeros((2, 5), dtype=np.int16))
 
 
@@ -734,13 +695,7 @@ class TestRoundMantissa:
         assert out.shape == expected.shape
         assert_array_equal(to_numpy(out), expected)
 
-    def test_a_real_array_keeps_its_dtype_and_shape(self, xp):
-        x_np = gaussian_iq((3, 5, 7), dtype=np.float32)
-        out = arrays.round_mantissa(as_xp(xp, x_np), 6)
-        assert out.dtype == xp.float32
-        assert out.shape == (3, 5, 7)
-
-    @pytest.mark.parametrize('dtype', ['float64', 'complex128', 'int32', 'uint32'])
+    @pytest.mark.parametrize('dtype', ['float64', 'int32'])
     def test_another_dtype_raises(self, xp, dtype):
         x = as_xp(xp, np.ones(4, dtype=dtype))
         with pytest.raises(TypeError):

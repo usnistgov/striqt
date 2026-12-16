@@ -117,22 +117,9 @@ def test_apply_capture_selection_clamps_indexes_to_the_choices():
 # %% operator prompts
 
 
-def _events(state):
-    """events that record each state change"""
-    changes = []
-    events = session.SessionEvents(
-        state_changed=lambda: changes.append(state.mode),
-        data_ready=lambda: None,
-        attach_logs=lambda level: None,
-        detach_logs=lambda handler: None,
-        closed=lambda: None,
-    )
-    return events, changes
-
-
 def test_ask_operator_blocks_until_the_answer_arrives():
     state = session.StudioSession(mode='running')
-    events, changes = _events(state)
+    events, changes, _, _ = recording_events(state)
     answers = []
 
     def ask():
@@ -159,7 +146,7 @@ def test_ask_operator_blocks_until_the_answer_arrives():
 
 def test_ask_operator_raises_when_the_run_stops():
     state = session.StudioSession(mode='running', run=session.RunState(count=1))
-    events, _ = _events(state)
+    events, _, _, _ = recording_events(state)
     state.run.stop.set()
     with pytest.raises(EOFError):
         session.ask_operator(state, events, 'confirm')
