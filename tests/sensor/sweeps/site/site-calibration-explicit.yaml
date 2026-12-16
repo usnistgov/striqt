@@ -44,4 +44,4 @@ calibration:
     - gain
 
 sink:
-  path: "../../cals/{site_name}-{parent_name}-{radio_name}.nc"
+  path: "../../cals/{source_id}-{parent_name}.nc"

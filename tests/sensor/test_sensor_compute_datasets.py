@@ -534,7 +534,7 @@ def test_sweep_template_attrs_hold_the_shared_capture_fields_and_the_given_attrs
     are not coordinates, as the production concat leaves them, plus the given attrs"""
     sweep = mixed_rate_sweep()
     ref = mixed_rate_reference()
-    sweep_level = set(sweep.to_dict(True, allow_tuple_keys=False))
+    sweep_level = set(sweep.to_dict(True))
     capture_level = {k: v for k, v in ref.attrs.items() if k not in sweep_level}
 
     template, *_ = datasets.sweep_template(

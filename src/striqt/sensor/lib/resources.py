@@ -293,28 +293,22 @@ def _open_devices(
     peripherals.setup(spec.captures, spec.loops)
 
 
-def resident_bytes_bound(
-    sweep: specs.Sweep[Any, Any, Any, Any], source_id: str | None = None
-) -> int:
+def resident_bytes_bound(sweep: specs.Sweep[Any, Any, Any, Any]) -> int:
     """return an upper bound (bytes) on the raw IQ resident during a run of `sweep`.
 
     The bound counts ``sweep.source.bursts.buffers + 2`` acquisitions: the queued
     segments, the one under analysis, and the one being written. Each acquisition is
-    sized as the largest read over the captures of
-    `specs.sequencing.repeat_captures`: the port count of the capture, times 8 bytes
-    per complex64 sample, times the source samples of the record, the correction
-    overlaps, and the transient and strobe holdoff of a first burst segment. The
-    holdoff of a first segment is read into the receive buffer and dropped from the
-    acquisition. The reads of the later segments of a burst include no holdoff. The
-    bound exceeds the resident bytes by at least the holdoff of each acquisition. The
-    bound covers the `x` arrays alone, not the resampled, filtered, or analyzed
+    sized as the largest read over the captures returned by
+    `specs.sequencing.repeat_captures` for `sweep`. The size of a read is the port
+    count of the capture, times 8 bytes per complex64 sample, times the read count
+    returned by `get_read_count` with the correction overlaps and the holdoff. The
+    bound covers only the `x` arrays, not the resampled, filtered, or analyzed
     copies.
 
     Args:
         sweep: the sweep to size, with the `bursts` policy of its source
-        source_id: the source id for `specs.sequencing.repeat_captures`, or None
     """
-    captures = specs.sequencing.repeat_captures(sweep, source_id)
+    captures = specs.sequencing.repeat_captures(sweep)
     largest = 0
     for capture in captures:
         overlaps = compute.get_correction_overlaps(
@@ -329,19 +323,14 @@ def resident_bytes_bound(
 
 
 def _prepare_sweep(spec: specs.Sweep, callbacks: SweepCallbacks) -> None:
-    source_id = controller.lookup.id(spec.source)
-    # the `Sweep` validator calls `validate_sweep` with no source id, so this call is
-    # the first to validate the `adjust_captures` block of the open source. `info` is
-    # None because `backend.setup` probes the device information in another thread.
-    specs.action.validate_sweep(spec, source_id, info=None)
-    bound = resident_bytes_bound(spec, source_id)
+    bound = resident_bytes_bound(spec)
     sa.util.get_logger('sweep').info(
         f'resident IQ bound: {bound} bytes ({bound / 1e6:.1f} MB) over '
         f'{spec.source.bursts.buffers} queued acquisitions'
     )
 
     if callbacks.on_source_opened is not None:
-        callbacks.on_source_opened(spec, source_id)
+        callbacks.on_source_opened(spec, controller.lookup.id(spec.source))
 
 
 def _resolve_site(

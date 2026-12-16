@@ -115,16 +115,12 @@ class OpenSpec:
     """the sweep spec of the open resources"""
     action_spec: ss.specs.ActionSpec
     """the action spec of the open resources, with the sink of the applied spec"""
-    source_id: str
-    """the id of the open source"""
     choices: PlanChoices
     """the capture entries and loop values available for selection"""
     varying_fields: frozenset[str]
     """the capture fields that differ between the ``captures:`` entries of the spec,
-    or between the ports of one entry; a field varied by a loop or an adjustment
-    alone is not included"""
-    adjustments: dict[str, tuple[Any, ...]]
-    """the unique values of each adjusted capture field, from `list_capture_adjustments`"""
+    or between the ports of one entry; a field varied only by a loop is not
+    included"""
     sink_path: Optional[str]
     """the resolved output path of a run, or None when the spec writes nothing"""
     available_variables: tuple[str, ...]
@@ -237,7 +233,6 @@ def current_plan(session: StudioSession) -> tuple[ss.specs.SensorCapture, ...]:
     assert session.open is not None
     return sequencing.select_plan(
         session.open.sweep,
-        session.open.source_id,
         capture=session.selected_capture,
         loops=session.selected_loops,
     )
@@ -352,7 +347,6 @@ def configure(
     from striqt.sensor.specs import sequencing
 
     sweep = resources['sweep_spec']
-    source_id = resources['source'].source_id
     session.applied_spec = spec
     session.applied_tree = tree
 
@@ -369,17 +363,15 @@ def configure(
 
     # the loop selectors show the looped values, so the table lists the fields that
     # differ between the entries themselves
-    entries = actions.legacy.without_adjustments(sweep).replace(loops=())
+    entries = sweep.replace(loops=())
     # `serve_spec` opens the resources with a None sink path, so `action_spec` is a
     # copy of the action spec of the open resources with the sink of `spec`
     action_spec = resources['action_spec'].replace(sink=spec.sink)
     session.open = OpenSpec(
         sweep=sweep,
         action_spec=action_spec,
-        source_id=source_id,
-        choices=sequencing.plan_choices(sweep, source_id),
-        varying_fields=summary.varying_fields(entries, source_id),
-        adjustments=actions.legacy.list_capture_adjustments(sweep, source_id),
+        choices=sequencing.plan_choices(sweep),
+        varying_fields=summary.varying_fields(entries),
         sink_path=actions.core.output_path(action_spec, resources['format_path']),
         available_variables=available,
         variable_labels={name: labels[name] for name in available},
@@ -490,11 +482,10 @@ def run_sweep(
     spec = session.open.action_spec
     runner = actions.registry.lookup(spec)(spec)
     sweep = runner.sweep
-    source_id = resources['source'].source_id
 
     run = RunState(
-        count=sequencing.count_acquisitions(sweep, source_id),
-        per_sweep=len(sequencing.loop_captures(sweep, source_id)),
+        count=sequencing.count_acquisitions(sweep),
+        per_sweep=len(sequencing.loop_captures(sweep)),
     )
     session.run = run
     session.mode = 'running'

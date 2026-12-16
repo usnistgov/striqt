@@ -202,8 +202,8 @@ or fold changes a node id it names. A run with any xpass is a failed run.
 An item whose code is scheduled for removal has the disposition "not planned": it keeps its
 strict xfail and its section, is listed in the ledger's "Not planned" table and section in
 place of the priority ranking, and is retired by the commit that removes the code, not by a
-fix. Do not fix a not-planned item or propose its fix; the `adjust_captures` remap items in
-`tests/sensor/test_sensor_actions_legacy.py` are the current set.
+fix. Do not fix a not-planned item or propose its fix. The ledger has no not-planned item
+at present.
 
 ## Verifying a test change
 

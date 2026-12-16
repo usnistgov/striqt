@@ -41,7 +41,7 @@ def get_path_fields(
 ) -> dict[str, str]:
     """return the ``{field_name}`` values for sink and calibration path templates.
 
-    The return value has the keys in these 6 list items:
+    The return value has up to 6 keys:
 
     - ``start_time``: the time of the first call with equal arguments, formatted as
       ``%Y%m%d-%Hh%Mm%S``;
@@ -49,13 +49,10 @@ def get_path_fields(
     - ``source_id``: the hex id of the source;
     - ``source_name``: `source_name`, or an empty string when `source_name` is None;
     - ``spec_name`` and ``parent_name``: the stem of `spec_path` and the name of the
-      directory of `spec_path`, when `spec_path` is given;
-    - the keys returned by `path_fields`, when `sweep` is a `CapturePlan` with a
-      `CaptureAdjuster`. `path_fields` is called on that `CaptureAdjuster` with the
-      hex id of the source. Where `path_fields` returns a key from an earlier item,
-      the key is set to the value from `path_fields`.
+      directory of `spec_path`, when `spec_path` is given.
 
     Args:
+        sweep: the action spec with the type name returned as ``sensor_binding``
         source_id: hex id of the open source, or a callable that returns the id
         spec_path: the path of the file from which `sweep` was decoded; None
             selects a return value without ``spec_name`` and ``parent_name``
@@ -80,11 +77,6 @@ def get_path_fields(
         fields['parent_name'] = Path(spec_path).parent.absolute().name
     fields['source_id'] = id_
     fields['source_name'] = '' if source_name is None else source_name
-
-    if isinstance(sweep, structs.CapturePlan):
-        adjuster = sweep.capture_adjuster()
-        if adjuster is not None:
-            fields.update(adjuster.path_fields(id_))
 
     return fields
 

@@ -54,7 +54,6 @@ from striqt.analysis.specs.helpers import (
     validation_path,
 )
 from striqt.analysis.specs.types import PerPort
-from striqt.sensor.lib.actions import legacy
 
 # the 4 `json_trees` properties cost 0.8 s at the default 100 examples; 25 examples
 # still reach every container type at depth 4
@@ -447,21 +446,6 @@ def test_convert_spec_downcasts_to_base_capture():
     assert type(base) is ss.specs.SensorCapture
     assert base.port == 0
     assert not hasattr(base, 'frequency_offset')
-
-
-def test_to_dict_without_tuple_keys_does_not_mutate():
-    remap = legacy.CaptureRemap(key=('a', 'b'), lookup={(1, 2): 'x'})
-    encoded = remap.to_dict(allow_tuple_keys=False)
-    assert encoded['lookup'] == {'[1,2]': 'x'}
-    assert remap.lookup == {(1, 2): 'x'}
-
-
-def test_to_dict_without_tuple_keys_roundtrips_string_components():
-    remap = legacy.CaptureRemap(key=('lo_shift', 'port'), lookup={('none', 0): 1.0})
-    encoded = remap.to_dict(allow_tuple_keys=False)
-    assert encoded['lookup'] == {'["none",0]': 1.0}
-    assert legacy.CaptureRemap.from_dict(encoded) == remap
-    assert remap.lookup == {('none', 0): 1.0}
 
 
 # %% infer_coord_info

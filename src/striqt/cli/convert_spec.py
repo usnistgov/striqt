@@ -58,7 +58,7 @@ def run(path: str, yaml: bool) -> 'Path':
             pyyaml.safe_dump(tree, stream, sort_keys=False, allow_unicode=True)
     else:
         out_path = Path(path).with_suffix('.json')
-        d = spec.to_dict(unfreeze=True, allow_tuple_keys=False)
+        d = spec.to_dict(unfreeze=True)
         with open(out_path, 'w') as stream:
             stream.write(_custom_indent(d))
 

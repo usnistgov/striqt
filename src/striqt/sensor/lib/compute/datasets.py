@@ -508,14 +508,14 @@ def drop_conflicts(attrs_list: Sequence[Mapping[str, Any]]) -> dict[str, Any]:
     return result
 
 
-def sweep_row_count(sweep: specs.Sweep, source_id: str) -> int:
+def sweep_row_count(sweep: specs.Sweep) -> int:
     """return the row count of a store of `sweep`, one row per port per burst segment.
 
     The captures are those of `specs.sequencing.repeat_captures`, so a leading
     `Repeat` loop multiplies the count. Each capture counts `burst` acquisitions per
     port.
     """
-    captures = specs.sequencing.repeat_captures(sweep, source_id)
+    captures = specs.sequencing.repeat_captures(sweep)
     return sum(len(specs.captures.split_capture_ports(c)) * c.burst for c in captures)
 
 
@@ -844,8 +844,8 @@ def sweep_template(
 
     Args:
         sweep: the sweep with the captures, loops, and enabled measurements
-        source_id: the source id that selects the captures returned by
-            `loop_captures`
+        source_id: the source id; the string width of the ``source_id`` coordinate
+            is at least the length of the id
         info_cls: the `AcquisitionInfo` subclass with the fields that become
             per-capture coordinates
         attrs: attrs added to the dataset attrs
@@ -863,7 +863,7 @@ def sweep_template(
         ValueError: if 2 measurements share a dim with different union coordinates,
             or share a dim without a coordinate at different grid lengths
     """
-    captures = specs.sequencing.loop_captures(sweep, source_id=source_id)
+    captures = specs.sequencing.loop_captures(sweep)
     grids = measurement_grids(sweep, captures, power_units)
 
     coords: dict[str, Any] = {}

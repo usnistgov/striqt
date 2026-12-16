@@ -6,10 +6,9 @@ import logging
 import math
 from pathlib import Path
 
-import fake_soapy
 import pytest
 from conftest import FAKE_SOAPY_SPEC, assert_source_released
-from sweep_strategies import RECORDING_SOURCE, RecordingSource, make_cellular_sweep
+from sweep_strategies import make_cellular_sweep
 from synthetic_sources import (
     SCALE_ONLY,
     preset_capture,
@@ -114,7 +113,7 @@ def test_sink_failure_surfaces_and_closes_the_source(cls, isolated_lookup, monke
 
     with (
         pytest.raises(RuntimeError, match='simulated sink failure'),
-        ss.open_resources(sweep, None),
+        ss.open_resources(sweep),
     ):
         pass
 
@@ -147,7 +146,7 @@ def test_log_path_installs_a_file_handler_at_the_log_level(tmp_path):
     sink = sweep.sink.replace(log_path=str(log_path), log_level='warning')
     sweep = sweep.replace(sink=sink)
 
-    with ss.open_resources(sweep, None):
+    with ss.open_resources(sweep):
         handlers = [
             h
             for h in logging.getLogger('striqt').handlers
@@ -186,8 +185,8 @@ def test_resident_bytes_bound_counts_queued_analyzed_and_written_segments():
     samples = round(longest.sample_rate * longest.duration) + sum(overlaps)
     expected = (buffers + 2) * 2 * 8 * samples
 
-    assert ss.lib.resources.resident_bytes_bound(sweep, None) == expected
-    one = ss.lib.resources.resident_bytes_bound(two_port_sweep(1), None)
+    assert ss.lib.resources.resident_bytes_bound(sweep) == expected
+    one = ss.lib.resources.resident_bytes_bound(two_port_sweep(1))
     assert one == 3 * 2 * 8 * samples
 
 
@@ -202,18 +201,16 @@ def test_resident_bytes_bound_includes_the_holdoff_of_a_first_segment():
         'fs_sdr'
     ]
     pad = math.ceil(fs * 2 * strobe)
-    plain = ss.lib.resources.resident_bytes_bound(sweep, None)
-    assert (
-        ss.lib.resources.resident_bytes_bound(strobed, None) == plain + 3 * 2 * 8 * pad
-    )
+    plain = ss.lib.resources.resident_bytes_bound(sweep)
+    assert ss.lib.resources.resident_bytes_bound(strobed) == plain + 3 * 2 * 8 * pad
 
 
 def test_open_resources_logs_the_resident_bound_once(caplog):
     sweep = two_port_sweep(2)
-    bound = ss.lib.resources.resident_bytes_bound(sweep, None)
+    bound = ss.lib.resources.resident_bytes_bound(sweep)
     with (
         caplog.at_level(logging.INFO, logger='striqt.sweep'),
-        ss.open_resources(sweep, None),
+        ss.open_resources(sweep),
     ):
         pass
     records = [
@@ -231,43 +228,10 @@ def test_on_source_opened_is_called_once_with_the_spec_and_id():
     calls = []
     sweep = tone_sweep(OFFSETS)
     on_opened = lambda *a: calls.append(a)
-    with ss.open_resources(sweep, None).set_callbacks(
-        on_source_opened=on_opened
-    ) as res:
+    with ss.open_resources(sweep).set_callbacks(on_source_opened=on_opened) as res:
         source_id = ss.lib.controller.lookup.id(sweep.source)
         assert res['callbacks'].on_source_opened is on_opened
     assert calls == [(sweep, source_id)]
-
-
-# %% validation with the source id
-
-
-def test_open_validates_the_sweep_with_the_source_id():
-    sweep = tone_sweep(OFFSETS, source=RECORDING_SOURCE)
-    RecordingSource.calls.clear()
-    with ss.open_resources(sweep, None):
-        source_id = ss.lib.controller.lookup.id(sweep.source)
-    assert RecordingSource.calls == [(sweep, source_id, None)]
-
-
-def test_an_adjustment_for_the_open_source_is_validated_at_open(
-    fake_soapy_ext, isolated_lookup, monkeypatch
-):
-    # an `adjust_captures` block is keyed by a hex source id
-    monkeypatch.setattr(fake_soapy, 'HARDWARE_KEY', 'beef')
-    spec = ss.read_yaml_spec(FAKE_SOAPY_SPEC)
-    spec = spec.replace(
-        adjust_captures={'beef': {'lo_shift': 'left'}},
-        sink=spec.sink.replace(path=None),
-    )
-
-    with (
-        pytest.raises(SpecValidationError, match='lo_shift requires host_resample'),
-        ss.open_resources(spec, None),
-    ):
-        pass
-
-    assert_source_released(isolated_lookup, spec)
 
 
 # %% site_captures

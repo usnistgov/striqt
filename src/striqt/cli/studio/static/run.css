@@ -79,14 +79,6 @@
 .run-level select {
     width: 100%;
 }
-.run-adjustments .coords-table .coord-name {
-    padding-left: 0.5rem;
-    white-space: nowrap;
-}
-.run-note {
-    margin-top: 0.5rem;
-    font-style: italic;
-}
 .run-sidebar .run-start {
     font-size: 1rem;
     padding: 0.6rem 1rem;

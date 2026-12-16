@@ -1,9 +1,5 @@
 """striqt.sensor.specs.sequencing: sweep expansion and the capture descriptions derived
 from it.
-
-The site-shaped cases use the extension binding in ``sweeps/src/extensions.py`` and
-the override files in ``sweeps/sites*``. Those files have the shape of the downstream
-sensor configuration.
 """
 
 from __future__ import annotations
@@ -161,25 +157,12 @@ def test_string_loop_points_are_coerced_to_the_field_type(values):
     assert all(type(c.frequency_offset) is float for c in strings)
 
 
-ONLY_FIELDS_LOOPS = (
-    ss.specs.List(field='frequency_offset', values=(1.0, 2.0, 3.0)),
-    ss.specs.List(field='snr', values=(10.0, 20.0)),
-)
 CAPTURELESS_LOOPS = (
     ss.specs.List(field='port', values=(0, 1)),
     ss.specs.List(field='sample_rate', values=(1e6,)),
     ss.specs.List(field='duration', values=(1e-3,)),
 )
 """loops over every required capture field, for a sweep without a `captures:` entry"""
-
-
-def test_only_fields_keeps_the_named_loops():
-    sweep = make_sweep(
-        captures=(make_capture(frequency_offset=7.0),), loops=ONLY_FIELDS_LOOPS
-    )
-    result = S.loop_captures(sweep, only_fields=('snr',))
-    assert [c.frequency_offset for c in result] == [7.0] * 2
-    assert [c.snr for c in result] == [10.0, 20.0]
 
 
 @pytest.mark.parametrize(
@@ -330,7 +313,7 @@ def test_survey_loops_expand(site_survey_sweep):
     ]
     assert [len(l.get_points()) for l in loops[1:]] == [9, 4, 2, 4]
 
-    captures = S.loop_captures(site_survey_sweep, source_id=RADIO_ID)
+    captures = S.loop_captures(site_survey_sweep)
     # the repeat loop is left to the sweep runner, so it does not multiply the count
     assert len(captures) == 9 * 4 * 2 * 4
     c = captures[0]

@@ -1,2 +1,2 @@
-path: "../outputs/{site_name}/{spec_name}_{parent_name}_{start_time}.zarr.zip"
+path: "../outputs/{source_id}/{spec_name}_{parent_name}_{start_time}.zarr.zip"
 max_threads: 1

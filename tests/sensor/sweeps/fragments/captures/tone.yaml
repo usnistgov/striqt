@@ -9,3 +9,4 @@
   host_resample: true
   backend_sample_rate: null
   antenna_polarization: [V, H]
+  antenna_index: [0, 1]

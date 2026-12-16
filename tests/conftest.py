@@ -595,7 +595,7 @@ def _spec_kws_to_builtins(kws: dict) -> dict:
     return sa.specs.helpers.to_builtins(kws)
 
 
-# %% Site-style sweeps: extension module binding + per-source overrides
+# %% Site-style sweeps: extension module binding
 
 SITE_DIR = SWEEP_DIR / 'site'
 SITE_SPEC = SITE_DIR / 'site-cpu.yaml'
@@ -626,8 +626,7 @@ def site_calibration_sweep():
 
 @pytest.fixture
 def fake_radio_id(monkeypatch):
-    """replace the hardware id lookup with a stub returning `RADIO_ID`, the id keyed
-    in sites/radio02.yaml."""
+    """stub `lookup.id` to return `RADIO_ID` and `lookup.name` to return None."""
     from site_strategies import RADIO_ID
 
     import striqt.sensor as ss

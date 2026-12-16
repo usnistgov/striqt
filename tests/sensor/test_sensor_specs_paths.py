@@ -1,9 +1,4 @@
-"""striqt.sensor.specs.paths: sink path formatting.
-
-The site-shaped cases use the extension binding in ``sweeps/src/extensions.py`` and
-the override files in ``sweeps/sites*``. Those files have the shape of the downstream
-sensor configuration.
-"""
+"""striqt.sensor.specs.paths: sink path formatting."""
 
 from __future__ import annotations
 
@@ -13,6 +8,7 @@ from pathlib import Path
 import pytest
 from conftest import SITE_SPEC
 from hypothesis import given, strategies as st
+from site_strategies import RADIO_ID
 from sweep_strategies import SOURCE, ActionCls
 
 import striqt.sensor as ss
@@ -126,5 +122,5 @@ def test_formatter_accepts_the_default_sink_path(
 
 def test_formatter_fills_the_site_sink_template(site_sweep, fake_radio_id):
     path = P.PathFormatter(site_sweep, spec_path=SITE_SPEC)(site_sweep.sink.path)
-    assert path.startswith('../outputs/WAPA-north/site-cpu_site_')
+    assert path.startswith(f'../outputs/{RADIO_ID}/site-cpu_site_')
     assert path.endswith('.zarr.zip')

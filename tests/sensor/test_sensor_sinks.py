@@ -71,7 +71,7 @@ TWO_PORT = {**ONE_PORT, 'port': (0, 1)}
 )
 def test_sweep_row_count_sums_ports_times_burst(captures, rows):
     sweep = tone_sweep((1e6,), analysis=IQ_ONLY).replace(captures=captures)
-    assert compute.datasets.sweep_row_count(sweep, 'x') == rows
+    assert compute.datasets.sweep_row_count(sweep) == rows
 
 
 # %% ZarrCaptureSink
@@ -209,12 +209,11 @@ def test_zarr_capture_sink_allocates_the_store_at_open(tmp_path):
     row count of the sweep, and no data chunk"""
     sweep = zarr_sweep(tmp_path / 'out.zarr', (1e6, 2e6))
     unsunk = sweep.replace(sink=sweep.sink.replace(path=None))
-    with ss.open_resources(unsunk, None) as res:
-        source_id = res['source'].source_id
+    with ss.open_resources(unsunk, None):
         sink = ss.sinks.ZarrCaptureSink(sweep)
         with sink:
             stored = sa.load(sweep.sink.path, consolidated=False)
-            rows = compute.datasets.sweep_row_count(sweep, source_id)
+            rows = compute.datasets.sweep_row_count(sweep)
             assert stored.sizes['capture'] == rows
             assert set(stored.data_vars) == set(sweep.analysis.to_dict())
             assert stored.iq_waveform.dtype == np.complex64

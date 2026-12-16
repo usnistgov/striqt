@@ -1,4 +1,4 @@
-# Site-style sweep: extension module binding, fragment includes, and per-source overrides
+# Site-style sweep: extension module binding and fragment includes
 
 sensor_binding: site_single_tone
 
@@ -23,8 +23,6 @@ captures: !include ../fragments/captures/tone.yaml
 loops:
   - kind: repeat
     count: 1
-
-adjust_captures: !include "../sites/*.yaml"
 
 analysis: !include ../fragments/analysis/quick.yaml
 

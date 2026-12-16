@@ -9,7 +9,6 @@ from sweep_strategies import SOURCE
 from synthetic_sources import (
     ANALYSIS,
     FILTER_ONLY,
-    LO_SHIFT_CAPTURE,
     RESAMPLE_FILTER,
     RESAMPLE_ONLY,
     SCALE_ONLY,
@@ -18,7 +17,6 @@ from synthetic_sources import (
 )
 
 import striqt.analysis as sa
-import striqt.sensor as ss
 from striqt.analysis.lib import register as sa_register
 from striqt.sensor.lib.compute import corrections, tolerance
 
@@ -105,32 +103,6 @@ def test_sweep_tolerances_follow_the_looped_captures():
         entries[1][1]['iq_waveform'].on_peak.rms
         < entries[0][1]['iq_waveform'].on_peak.rms
     )
-
-
-def test_sweep_tolerances_use_the_looped_value_over_an_adjustment():
-    """`loop_captures` applies the loop point last. A looped field keeps the loop value
-    over an `adjust_captures` entry, and the budget is that of the looped capture.
-    ``lo_shift='none'`` skips the shift stage, and the budget differs from that of a
-    shifted capture."""
-    loops = (ss.specs.List(field='lo_shift', values=('none', 'left')),)
-    sweep = preset_sweep(
-        'single_tone',
-        (tone_capture(LO_SHIFT_CAPTURE),),
-        loops=loops,
-        adjust_captures={'defaults': {'lo_shift': 'right'}},
-    )
-    expected = list(ss.specs.sequencing.loop_captures(sweep))
-    entries = tolerance.sweep_tolerances(sweep)
-
-    assert [c for c, _ in entries] == expected
-    assert [c.lo_shift for c, _ in entries] == ['none', 'left']
-    budgets = [
-        tolerance.capture_tolerances(c, sweep.source, ANALYSIS) for c in expected
-    ]
-    assert [t for _, t in entries] == budgets
-    # the adjusted value would have changed the first budget, so the check discriminates
-    adjusted = expected[0].replace(lo_shift='right')
-    assert tolerance.capture_tolerances(adjusted, sweep.source, ANALYSIS) != budgets[0]
 
 
 # %% worst_case_tolerances

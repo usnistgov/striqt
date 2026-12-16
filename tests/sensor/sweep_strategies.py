@@ -31,8 +31,8 @@ SOURCE_RATED = FunctionSourceRated(master_clock_rate=MCR, num_rx_ports=2)
 class RecordingSource(ss.specs.FunctionSource):
     calls: ClassVar[list] = []
 
-    def check_sweep(self, sweep, source_id=None, info=None) -> None:
-        type(self).calls.append((sweep, source_id, info))
+    def check_sweep(self, sweep, info=None) -> None:
+        type(self).calls.append((sweep, info))
 
 
 RECORDING_SOURCE = RecordingSource(master_clock_rate=MCR, num_rx_ports=2)
@@ -52,14 +52,12 @@ def make_capture(**kws):
     return CaptureCls(**make_capture_kws(**kws))
 
 
-def make_sweep_kws(captures=(), loops=(), adjust_captures=None, **kws) -> dict:
-    if adjust_captures is not None:
-        kws['adjust_captures'] = adjust_captures
+def make_sweep_kws(captures=(), loops=(), **kws) -> dict:
     return {'source': SOURCE, 'captures': tuple(captures), 'loops': tuple(loops), **kws}
 
 
-def make_sweep(captures=(), loops=(), adjust_captures=None, **kws):
-    return SweepCls(**make_sweep_kws(captures, loops, adjust_captures, **kws))
+def make_sweep(captures=(), loops=(), **kws):
+    return SweepCls(**make_sweep_kws(captures, loops, **kws))
 
 
 class QuickAnalyses(sa.specs.AnalysisGroup):
@@ -607,15 +605,11 @@ class AirSourceIndependentLO(AIR.schema.source):
     pass
 
 
-def air_sweep(*captures, analysis=None, loops=(), adjust_captures=None, **source_kws):
-    """return an `air7101b` sweep of `captures` (one default `soapy_capture` when none
-    is given) with `source_kws` forwarded to the source spec, and `analysis`,
-    `loops`, and `adjust_captures` set when given."""
+def air_sweep(*captures, analysis=None, loops=(), **source_kws):
+    """return an `air7101b` sweep of `captures`, or of one default `soapy_capture`."""
     if not captures:
         captures = (soapy_capture(),)
     kws = {} if analysis is None else {'analysis': analysis}
-    if adjust_captures is not None:
-        kws['adjust_captures'] = adjust_captures
     return AIR.sensor.sweep_spec_cls(
         source=AirSourceIndependentLO(**source_kws),
         captures=captures,

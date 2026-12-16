@@ -399,9 +399,7 @@ class ZarrCaptureSink(ZarrSinkBase):
 
         self._source_id = controller.lookup.id(sweep_spec.source)
         self._power_units = controller.lookup.power_units(sweep_spec.source)
-        self._planned_rows = compute.datasets.sweep_row_count(
-            sweep_spec, self._source_id
-        )
+        self._planned_rows = compute.datasets.sweep_row_count(sweep_spec)
         self._rows_total = 0
         self._row = 0
         self._grids: dict[str, compute.datasets.VariableGrid] = {}
@@ -451,7 +449,7 @@ class ZarrCaptureSink(ZarrSinkBase):
                 self._sweep,
                 self._source_id,
                 self._acquisition_info_cls(),
-                attrs=self._action_spec.to_dict(True, allow_tuple_keys=False),
+                attrs=self._action_spec.to_dict(True),
                 power_units=self._power_units,
             )
             self._grids = grids

@@ -372,7 +372,7 @@ def iterate_captures(
 
     compute_opts = compute.EvaluationOptions(
         sweep_spec=spec,
-        extra_attrs=resources['action_spec'].to_dict(True, allow_tuple_keys=False),
+        extra_attrs=resources['action_spec'].to_dict(True),
         cache_callback=cache_callback,
         select_analysis=select_analysis,
         as_xarray='delayed',
@@ -381,10 +381,9 @@ def iterate_captures(
         block_each=True,
     )
 
-    source_id = resources['source'].source_id
     if indexer is None:
         # `sweep_index` advances once per pass of a leading Repeat
-        plan = specs.sequencing.loop_captures(spec, source_id=source_id)
+        plan = specs.sequencing.loop_captures(spec)
         indexer = AcquisitionIndexer(len(plan))
 
     capture_iter: Iterable[SC]
@@ -399,7 +398,7 @@ def iterate_captures(
         else:
             count = float('inf')
     else:
-        expanded = specs.sequencing.repeat_captures(spec, source_id=source_id)
+        expanded = specs.sequencing.repeat_captures(spec)
         if len(expanded) == 0:
             return
         if loop:
@@ -407,7 +406,7 @@ def iterate_captures(
             count = float('inf')
         else:
             capture_iter = expanded
-            count = specs.sequencing.count_acquisitions(spec, source_id)
+            count = specs.sequencing.count_acquisitions(spec)
 
     queue = AcquisitionQueue(spec.source.bursts.buffers)
     stop = threading.Event()

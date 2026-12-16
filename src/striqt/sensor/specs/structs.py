@@ -41,8 +41,6 @@ from ..lib.typing import SA, SC, SP, SS, TypeVar, hint_signature
 from . import types
 
 if TYPE_CHECKING:
-    from . import sequencing
-
     _T = TypeVar('_T')
     _TS = TypeVar('_TS')
 
@@ -222,7 +220,6 @@ class Source(SpecBase):
     def check_sweep(
         self,
         sweep: Sweep[Any, Any, Any, Any],
-        source_id: Optional[str] = None,
         info: Optional[SourceInfo] = None,
     ) -> None:
         """raise if `sweep` breaks a rule of the source class.
@@ -231,8 +228,6 @@ class Source(SpecBase):
 
         Args:
             sweep: the sweep with this source as `source`
-            source_id: the hex id of the open source; None when the source is not
-                open
             info: the device information of the open source; None when the source
                 is not open
 
@@ -316,15 +311,12 @@ class SoapySource(Source):
     def check_sweep(
         self,
         sweep: Sweep[Any, Any, Any, Any],
-        source_id: Optional[str] = None,
         info: Optional[SourceInfo] = None,
     ) -> None:
         """raise if `sweep` breaks the `shared_internal_rx_lo` rule of the source class.
 
         Args:
             sweep: the sweep with this source as `source`
-            source_id: selects the `adjust_captures` block applied to the captures,
-                by the hex id of the open source; None selects only ``'defaults'``
             info: the device information of the open source; has no effect
 
         Raises:
@@ -334,7 +326,7 @@ class SoapySource(Source):
         """
         from . import action
 
-        action.check_soapy_sweep(sweep, source_id, info)
+        action.check_soapy_sweep(sweep, info)
 
 
 def cellular_context(
@@ -974,10 +966,6 @@ class CapturePlan(ActionSpec[SS, SP, SA], Generic[SS, SP, SC, SA]):
         else:
             action._validate_loop_capture_collisions(self.loops, self.captures)
         return self
-
-    def capture_adjuster(self) -> Optional[sequencing.CaptureAdjuster]:
-        """return the `CaptureAdjuster` applied to each expanded capture, or None."""
-        return None
 
 
 class Sweep(CapturePlan[SS, SP, SC, SA]):

@@ -234,7 +234,6 @@ def analysis_group_type(
 
 def validate_sweep(
     sweep: structs.Sweep[Any, Any, SC, Any],
-    source_id: types.SourceID | None = None,
     info: structs.SourceInfo | None = None,
 ) -> None:
     """validate the loops, measurement names, analysis, and signal path of `sweep`.
@@ -256,14 +255,11 @@ def validate_sweep(
       resampler design, analysis filter, and LO shift of each unique capture;
     * the rules of the source type, through `sweep.source.check_sweep`.
 
-    The last 6 checks read the captures that `loop_captures` expands for
-    `source_id`.
+    The last 6 checks read the captures expanded by `loop_captures`.
 
     Args:
         sweep: the sweep with the `source`, `loops`, `captures`, `port_info`,
             `analysis`, and `options` to validate
-        source_id: hex id of the open source, which selects the `adjust_captures`
-            block applied after ``'defaults'``; None applies only ``'defaults'``
         info: the device information of the open source, passed to
             `sweep.source.check_sweep`; None before the source is open
 
@@ -273,12 +269,12 @@ def validate_sweep(
     _validate_loops(sweep.loops)
     _validate_loop_capture_collisions(sweep.loops, sweep.captures)
     _validate_measurement_names(sweep)
-    _validate_bursts(sweep, source_id)
-    _validate_port_sequence(sweep, source_id)
-    _validate_port_info(sweep, source_id)
-    _validate_sweep_analysis(sweep, source_id)
-    _validate_sweep_corrections(sweep, source_id)
-    sweep.source.check_sweep(sweep, source_id, info)
+    _validate_bursts(sweep)
+    _validate_port_sequence(sweep)
+    _validate_port_info(sweep)
+    _validate_sweep_analysis(sweep)
+    _validate_sweep_corrections(sweep)
+    sweep.source.check_sweep(sweep, info)
 
 
 @sa.util.lru_cache()
@@ -373,7 +369,6 @@ def _validate_measurement_names(sweep: structs.Sweep) -> None:
 
 def _validate_bursts(
     sweep: structs.Sweep[Any, Any, SC, Any],
-    source_id: types.SourceID | None = None,
 ) -> None:
     """check each expanded capture with `burst` above 1 against the sweep.
 
@@ -388,7 +383,7 @@ def _validate_bursts(
             capture
     """
     strobe = sweep.source.trigger_strobe or 0
-    for capture, locate in sequencing.located_captures(sweep, source_id):
+    for capture, locate in sequencing.located_captures(sweep):
         if capture.burst == 1:
             continue
         if sweep.options.reuse_iq:
@@ -409,7 +404,6 @@ def _validate_bursts(
 
 def _validate_port_sequence(
     sweep: structs.Sweep[Any, Any, SC, Any],
-    source_id: types.SourceID | None = None,
 ) -> None:
     """check that the expanded captures of `sweep` have the same port pattern.
 
@@ -422,7 +416,7 @@ def _validate_port_sequence(
             the pattern
     """
     first: tuple[int, ...] | None = None
-    for capture, locate in sequencing.located_captures(sweep, source_id):
+    for capture, locate in sequencing.located_captures(sweep):
         ports = captures.ensure_tuple(capture.port)
         if first is None:
             first = ports
@@ -445,7 +439,6 @@ def _validate_port_sequence(
 
 def _validate_port_info(
     sweep: structs.Sweep[Any, Any, SC, Any],
-    source_id: types.SourceID | None = None,
 ) -> None:
     """check a non-empty `sweep.port_info` against the expanded captures of `sweep`.
 
@@ -466,7 +459,7 @@ def _validate_port_info(
             'capture field of the same name',
             ('.port_info',),
         )
-    for capture, locate in sequencing.located_captures(sweep, source_id):
+    for capture, locate in sequencing.located_captures(sweep):
         largest = max(captures.ensure_tuple(capture.port))
         if largest >= len(sweep.port_info):
             raise SpecValidationError(
@@ -479,7 +472,6 @@ def _validate_port_info(
 
 def check_soapy_sweep(
     sweep: structs.Sweep[Any, Any, Any, Any],
-    source_id: types.SourceID | None = None,
     info: structs.SourceInfo | None = None,
 ) -> None:
     """check the expanded captures of `sweep` against the tweaks of its SoapySDR source.
@@ -490,8 +482,6 @@ def check_soapy_sweep(
 
     Args:
         sweep: the sweep with a `SoapySource` source
-        source_id: selects the `adjust_captures` block applied to the captures, by
-            the hex id of the open source; None selects only ``'defaults'``
         info: the device information of the open source; has no effect
 
     Raises:
@@ -503,7 +493,7 @@ def check_soapy_sweep(
     if not sweep.source.tweaks.shared_internal_rx_lo:
         return
     mcr = sweep.source.master_clock_rate
-    for capture, locate in sequencing.located_captures(sweep, source_id):
+    for capture, locate in sequencing.located_captures(sweep):
         if not isinstance(capture, structs.SoapyCapture):
             continue
         frequencies = compute.radio_frequencies(capture, mcr)
@@ -520,7 +510,6 @@ def check_soapy_sweep(
 
 def _validate_sweep_analysis(
     sweep: structs.Sweep[Any, Any, SC, Any],
-    source_id: types.SourceID | None = None,
 ) -> None:
     """validate `sweep.analysis` on each unique (capture, radio context) of `sweep`.
 
@@ -535,7 +524,7 @@ def _validate_sweep_analysis(
         return
 
     seen = set()
-    for capture, locate in sequencing.located_captures(sweep, source_id):
+    for capture, locate in sequencing.located_captures(sweep):
         radio = sweep.source.radio_context(capture)
         projected = sa.specs.helpers.convert_spec_cached(sa.specs.Capture, capture)
         if (projected, radio) in seen:
@@ -547,7 +536,6 @@ def _validate_sweep_analysis(
 
 def _validate_sweep_corrections(
     sweep: structs.Sweep[Any, Any, SC, Any],
-    source_id: types.SourceID | None = None,
 ) -> None:
     """reject each unique capture of `sweep` that conditioning cannot process.
 
@@ -571,7 +559,7 @@ def _validate_sweep_corrections(
             compute.get_trigger_from_spec(sweep.source, sweep.analysis)
 
     seen = set()
-    for capture, origin in sequencing.loop_capture_origins(sweep, source_id).items():
+    for capture, origin in sequencing.loop_capture_origins(sweep).items():
         projected = sa.specs.helpers.convert_spec_cached(structs.SensorCapture, capture)
         if projected in seen:
             continue

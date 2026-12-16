@@ -32,7 +32,6 @@ def run(path: str) -> None:
     import pandas as pd
 
     import striqt.sensor as ss
-    from striqt.sensor.lib.actions import legacy
     from striqt.sensor.lib.actions.core import output_path
     from striqt.sensor.lib.resources import resident_bytes_bound
 
@@ -111,7 +110,7 @@ def run(path: str) -> None:
         print('\n\nNumerical tolerance (worst case over captures):')
         print(80 * '▀')
         budget = ss.lib.compute.worst_case_tolerances(
-            ss.lib.compute.sweep_tolerances(res['sweep_spec'], source_id=source_id)
+            ss.lib.compute.sweep_tolerances(res['sweep_spec'])
         )
         rows = {}
         for name, tol in budget.items():
@@ -132,20 +131,10 @@ def run(path: str) -> None:
         print('\n\nAcquisitions and resident IQ memory:')
         print(80 * '▀')
         sweep_spec = res['sweep_spec']
-        count = ss.specs.sequencing.count_acquisitions(sweep_spec, source_id)
-        bound = resident_bytes_bound(sweep_spec, source_id)
+        count = ss.specs.sequencing.count_acquisitions(sweep_spec)
+        bound = resident_bytes_bound(sweep_spec)
         print(f'acquisitions per pass: {count}')
         print(f'resident IQ bound: {bound} bytes ({bound / 1e6:.1f} MB)')
-
-        print('\n\nUnique capture field coordinates in output:')
-        labels = legacy.list_capture_adjustments(res['sweep_spec'], source_id)
-
-        if len(labels) == 0:
-            return
-
-        labels_repr = pformat(labels, indent=2, sort_dicts=False)
-        print(80 * '▀')
-        print(f' {labels_repr[1:-1]}')
 
 
 if __name__ == '__main__':

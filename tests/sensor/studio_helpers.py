@@ -37,10 +37,8 @@ def open_spec(sweep, **overrides) -> session.OpenSpec:
     fields = {
         'sweep': sweep,
         'action_spec': sweep,
-        'source_id': '',
-        'choices': sequencing.plan_choices(sweep, None),
+        'choices': sequencing.plan_choices(sweep),
         'varying_fields': frozenset(),
-        'adjustments': {},
         'sink_path': None,
         'available_variables': (),
         'variable_labels': {},

@@ -94,12 +94,11 @@ class SpecBase(pydantic.BaseModel):
             return self
         return self.__class__(**{**self.__dict__, **attrs})
 
-    def to_dict(self, unfreeze: bool = False, allow_tuple_keys: bool = True) -> dict:
+    def to_dict(self, unfreeze: bool = False) -> dict:
         """return the field values of `self` as a dict of builtin values.
 
         Args:
             unfreeze: True converts nested tuple values to list
-            allow_tuple_keys: False renders tuple dict keys as JSON array strings
 
         Returns:
             a dict keyed by field name; `fractions.Fraction` values are strings and
@@ -109,7 +108,7 @@ class SpecBase(pydantic.BaseModel):
         tag = self.__tag_field__
         if tag is not None and tag in values:
             values = {tag: values[tag], **values}
-        map = helpers.to_builtins(values, tuple_keys=allow_tuple_keys)
+        map = helpers.to_builtins(values)
         if unfreeze:
             map = helpers.unfreeze(map)
         return map
@@ -245,9 +244,9 @@ class Tolerance(SpecBase):
 class AnalysisGroup(SpecBase):
     """base class for a defining set of Analysis specs"""
 
-    def to_dict(self, unfreeze: bool = False, allow_tuple_keys: bool = True) -> dict:
+    def to_dict(self, unfreeze: bool = False) -> dict:
         """return the specs of the enabled measurements as dicts, keyed by field name."""
-        map = super().to_dict(unfreeze, allow_tuple_keys)
+        map = super().to_dict(unfreeze)
         return {name: spec for name, spec in map.items() if spec is not None}
 
 

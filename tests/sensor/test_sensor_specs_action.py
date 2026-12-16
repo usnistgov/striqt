@@ -316,11 +316,11 @@ def test_a_change_of_port_count_or_port_tuple_is_rejected(
 def test_validate_sweep_calls_the_source_hook_last_with_its_arguments():
     RecordingSource.calls.clear()
     sweep = make_sweep(captures=(make_capture(),), source=RECORDING_SOURCE)
-    assert RecordingSource.calls == [(sweep, None, None)]
+    assert RecordingSource.calls == [(sweep, None)]
 
     info = ss.specs.SourceInfo(num_rx_ports=2)
-    ss.specs.action.validate_sweep(sweep, 'beef', info)
-    assert RecordingSource.calls[1:] == [(sweep, 'beef', info)]
+    ss.specs.action.validate_sweep(sweep, info)
+    assert RecordingSource.calls[1:] == [(sweep, info)]
 
     RecordingSource.calls.clear()
     with pytest.raises(SpecValidationError, match=re.escape('$.port')):
