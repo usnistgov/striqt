@@ -445,7 +445,6 @@ def spectrogram(x: Array, capture: specs.Capture, **kwargs: Any) -> Measurement:
 
 # %% power_spectral_density
 @register.coordinates(dtype='str', standard_name='Time statistic')
-@specs.helpers.lru_cache_on_converted(specs.Capture)
 def time_statistic(
     capture: specs.Capture, spec: specs.PowerSpectralDensity
 ) -> np.ndarray:
@@ -455,7 +454,6 @@ def time_statistic(
 
 
 @register.coordinates(dtype='float64', standard_name='Baseband frequency', units='Hz')
-@specs.helpers.lru_cache_on_converted(specs.Capture, specs.Spectrogram)
 def baseband_frequency(capture: specs.Capture, spec: specs.Spectrogram) -> np.ndarray:
     """baseband frequency of each bin, in steps of `frequency_resolution` about DC
     or of `integration_bandwidth` when set, truncated to a finite
