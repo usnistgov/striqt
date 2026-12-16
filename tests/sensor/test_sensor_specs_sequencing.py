@@ -16,6 +16,7 @@ from site_strategies import (
     make_site_sweep,
 )
 from sweep_strategies import (
+    SOURCE,
     SPG,
     CaptureCls,
     frequency_bin_range_loop,
@@ -344,6 +345,60 @@ def test_range_loop_on_an_int_field_rejects_fractions():
     with pytest.raises(ss.specs.ValidationError) as info:
         make_site_sweep(cls=SurveySweepCls, loops=loops)
     assert info.value.path == ('.loops', '[0]')
+
+
+# %% field_values
+
+
+@pytest.mark.parametrize(
+    'captures, loops, expected',
+    [
+        (
+            (
+                make_capture(duration=0.2),
+                make_capture(duration=0.1),
+                make_capture(duration=0.2, port=1),
+            ),
+            (),
+            (0.2, 0.1),
+        ),
+        (
+            (make_capture(duration=0.2), make_capture(duration=0.2, port=1)),
+            (ss.specs.List(field='duration', values=(0.05, 0.05, 0.3)),),
+            (0.05, 0.05, 0.3),
+        ),
+        (
+            (make_capture(duration=0.2),),
+            (ss.specs.List(field='port', values=(1, 0)),),
+            (0.2,),
+        ),
+        ((), (), ()),
+    ],
+    ids=['captures', 'loop over the field', 'loop over another field', 'empty'],
+)
+def test_field_values_are_the_loop_points_or_the_distinct_capture_values(
+    captures, loops, expected
+):
+    plan = make_plan(captures=captures, loops=loops)
+    assert S.field_values(plan, 'duration') == expected
+
+
+# %% require_resolved_sites
+
+
+def test_require_resolved_sites_rejects_a_sites_entry_at_sites():
+    spec = make_sweep(sites=site_entries({'beef': (make_capture(),)}))
+
+    with pytest.raises(ss.specs.ValidationError) as info:
+        S.require_resolved_sites(spec, before='the captures are expanded')
+
+    assert info.value.path == ('.sites',)
+    assert info.value.message.endswith('before the captures are expanded')
+
+
+def test_require_resolved_sites_accepts_a_spec_without_a_sites_entry():
+    S.require_resolved_sites(make_sweep(captures=(make_capture(),)), before='x')
+    S.require_resolved_sites(ss.specs.ActionSpec(source=SOURCE), before='x')
 
 
 # %% port_values, sweep_ports

@@ -106,8 +106,9 @@ def derive_sweep(
 ) -> specs.Sweep[SS, SP, Any, SA]:
     """return a `Sweep` with the field values of `spec`.
 
-    Each field declared by both the class of `spec` and the `sweep_cls` of that class
-    is copied from `spec`, other than the fields named in `overrides`.
+    A field declared by ``type(spec).sweep_cls`` is copied from the attribute with
+    the same name on `spec`, other than the fields named in `overrides`. A field
+    without such an attribute is set to the default.
 
     Args:
         spec: an action spec of a class bound to a sensor
@@ -124,18 +125,8 @@ def derive_sweep(
     sweep_cls = type(spec).sweep_cls
     if sweep_cls is None:
         raise TypeError(f'{type(spec).__name__} is not bound to a sensor')
-    if specs.action.has_site_entries(spec):
-        raise specs.ValidationError(
-            'Expected no entries, since `sites` is resolved for a source by '
-            '`resolve_site` before the sweep is derived',
-            ('.sites',),
-        )
-
-    shared = set(sa.specs.helpers.field_names(type(spec))) & set(
-        sa.specs.helpers.field_names(sweep_cls)
-    )
-    copied = {name: getattr(spec, name) for name in shared - set(overrides)}
-    return sweep_cls(**copied, **overrides)
+    specs.sequencing.require_resolved_sites(spec, before='the sweep is derived')
+    return sa.specs.helpers.convert_spec(spec, sweep_cls, **overrides)
 
 
 def open_capture_sink(

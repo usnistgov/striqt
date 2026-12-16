@@ -364,9 +364,8 @@ def configure(
     # the loop selectors show the looped values, so the table lists the fields that
     # differ between the entries themselves
     entries = sweep.replace(loops=())
-    # `serve_spec` opens the resources with a None sink path, so `action_spec` is a
-    # copy of the action spec of the open resources with the sink of `spec`
-    action_spec = resources['action_spec'].replace(sink=spec.sink)
+    # `serve_spec` opens the resources with a None sink path
+    action_spec = ss.specs.action.restore_sink(resources['action_spec'], spec)
     session.open = OpenSpec(
         sweep=sweep,
         action_spec=action_spec,
@@ -480,7 +479,7 @@ def run_sweep(
 
     assert session.open is not None
     spec = session.open.action_spec
-    runner = actions.registry.lookup(spec)(spec)
+    runner = actions.runner_for(spec)
     sweep = runner.sweep
 
     run = RunState(
@@ -625,6 +624,11 @@ def start(session: StudioSession, events: SessionEvents) -> threading.Thread:
 # %% the spec files
 
 
+def _load_failure(ex: Exception) -> dict[str, Any]:
+    """return the `validation_errors` entry for a spec file that fails to load."""
+    return {'path': '', 'locations': [], 'message': f'{type(ex).__name__}: {ex}'}
+
+
 def revalidate(session: StudioSession) -> None:
     """reload the file at `spec_path` and set `edited_spec` and `validation_errors`.
 
@@ -643,9 +647,7 @@ def revalidate(session: StudioSession) -> None:
             session.provenance = spec_yaml.load_yaml_provenance(session.spec_path)
         except Exception as ex:
             session.edited_spec = None
-            session.validation_errors = [
-                {'path': '', 'locations': [], 'message': f'{type(ex).__name__}: {ex}'}
-            ]
+            session.validation_errors = [_load_failure(ex)]
             return
     try:
         session.edited_spec = ss.read_spec(session.spec_path)
@@ -661,9 +663,7 @@ def revalidate(session: StudioSession) -> None:
             })
     except Exception as ex:
         session.edited_spec = None
-        session.validation_errors = [
-            {'path': '', 'locations': [], 'message': f'{type(ex).__name__}: {ex}'}
-        ]
+        session.validation_errors = [_load_failure(ex)]
     else:
         session.validation_errors = []
 

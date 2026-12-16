@@ -457,8 +457,7 @@ def _open(conn: ConnectionManager[SS, SP, SC, SA, PS, PC]) -> None:
         # are given the sweep for the first site key, and the stream opens on the
         # receiver ports of the sweep for every site key
         early, *others = (
-            actions.registry.lookup(site)(site)
-            for site in specs.action.site_specs(spec)
+            actions.runner_for(site) for site in specs.action.site_specs(spec)
         )
         sweep = early.sweep
         more_rx_ports = tuple(
@@ -471,8 +470,7 @@ def _open(conn: ConnectionManager[SS, SP, SC, SA, PS, PC]) -> None:
     def site_runner() -> ActionRunner:
         if not by_site:
             return early
-        site = _resolve_site(spec)
-        return actions.registry.lookup(site)(site)
+        return actions.runner_for(_resolve_site(spec))
 
     exc = util.ExceptionStack('failed to open resources', cancel_on_except=True)
     with util.share_thread_interrupts():

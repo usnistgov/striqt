@@ -52,12 +52,7 @@ def calibration_analysis(
     period = spec.calibration.detector_period
 
     if period is None:
-        # a `duration` loop overrides the `duration` of the captures
-        duration_loops = [loop for loop in spec.loops if loop.field == 'duration']
-        if duration_loops:
-            durations = set(duration_loops[0].get_points())
-        else:
-            durations = {c.duration for c in spec.captures}
+        durations = set(specs.sequencing.field_values(spec, 'duration'))
         if len(durations) != 1:
             raise SpecValidationError(
                 'Expected a `detector_period`, since the captures and loops do not '
@@ -262,21 +257,16 @@ def save_yfactor_corrections(
     return corrections
 
 
-def _is_port_loop(loop: specs.LoopSpec) -> bool:
-    return loop.field == 'port'
-
-
 @sa.util.lru_cache()
 def build_calibration_sweep(
     spec: specs.ManualYFactorCalibration[SS, SP, SC, SA],
 ) -> specs.Sweep[SS, SP, SC, SA]:
     """return the `Sweep` derived from a `ManualYFactorCalibration`.
 
-    The `Sweep` is the return value of `derive_sweep` for `spec` with 3 fields
-    replaced. The sink is
-    `spec.sink` converted by `ZarrSink.from_spec`, and the analysis is the return
-    value of `calibration_analysis`. The options are `reuse_iq`, `loop_only_nyquist`,
-    and `skip_warmup`, each set to True.
+    The `Sweep` is the return value of `derive_sweep` for `spec` with 2 fields
+    replaced: the analysis and the options. The analysis is the return value of
+    `calibration_analysis`. The options are `reuse_iq`, `loop_only_nyquist`, and
+    `skip_warmup`, each set to True.
 
     Returns:
         a `Sweep` of the type ``type(spec).sweep_cls``, memoized by `spec`
@@ -290,7 +280,6 @@ def build_calibration_sweep(
     diode_enrs(spec)
     return core.derive_sweep(
         spec,
-        sink=specs.ZarrSink.from_spec(spec.sink),
         analysis=calibration_analysis(spec),
         # reuse_iq shares one acquisition across the analysis_bandwidth points of a
         # radio setting. The diode state is not a capture field, so the runner calls
@@ -348,7 +337,7 @@ def pass_sweep(
     With a `port` loop, every capture is set to `port`. Without one, the captures at
     other ports are dropped.
     """
-    loops = tuple(loop for loop in sweep.loops if not _is_port_loop(loop))
+    loops = tuple(loop for loop in sweep.loops if loop.field != 'port')
     if len(loops) < len(sweep.loops):
         captures = tuple(c.replace(port=port) for c in sweep.captures)
     else:

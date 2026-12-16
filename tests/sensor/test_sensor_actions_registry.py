@@ -10,6 +10,7 @@ from typing import Callable
 
 import pytest
 from sweep_strategies import (
+    SOURCE,
     CalSweepCls,
     SweepCls,
     make_calibration_sweep,
@@ -98,3 +99,20 @@ REGISTERED_RUNNERS: dict[str, tuple[Callable[[], ss.specs.ActionSpec], type]] = 
 def test_each_bound_action_spec_has_its_runner(case: str) -> None:
     make_spec, runner_cls = REGISTERED_RUNNERS[case]
     assert actions.registry.lookup(make_spec()) is runner_cls
+
+
+# %% runner_for
+
+
+@pytest.mark.parametrize('case', list(REGISTERED_RUNNERS), ids=list(REGISTERED_RUNNERS))
+def test_runner_for_constructs_the_registered_runner_from_the_spec(case: str) -> None:
+    make_spec, runner_cls = REGISTERED_RUNNERS[case]
+    spec = make_spec()
+    runner = actions.runner_for(spec)
+    assert type(runner) is runner_cls
+    assert runner.spec is spec
+
+
+def test_runner_for_an_unregistered_type_raises() -> None:
+    with pytest.raises(TypeError):
+        actions.runner_for(ss.specs.ActionSpec(source=SOURCE))

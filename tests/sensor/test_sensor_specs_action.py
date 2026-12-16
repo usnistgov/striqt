@@ -429,6 +429,23 @@ def test_null_sink_clears_the_path_and_keeps_the_rest_of_the_spec():
     assert nulled.replace(sink=spec.sink) == spec
 
 
+# %% restore_sink
+
+
+def test_restore_sink_sets_the_sink_and_keeps_the_rest_of_the_resolved_spec():
+    spec = make_sweep(
+        sites=site_entries({SOURCE_ID: BY_ID}),
+        sink=ss.specs.ZarrSink(path='out/run', store='zip'),
+    )
+    nulled = ss.specs.action.null_sink(spec)
+    assert ss.specs.action.restore_sink(nulled, spec) == spec
+
+    resolved = ss.specs.action.resolve_site(nulled, SOURCE_ID, None)
+    restored = ss.specs.action.restore_sink(resolved, spec)
+    assert restored == resolved.replace(sink=spec.sink)
+    assert restored.captures == BY_ID
+
+
 # %% _validate_ports
 
 ANTENNAS = (ss.specs.AntennaInfo(name='Omni'), ss.specs.AntennaInfo(name='Panel'))

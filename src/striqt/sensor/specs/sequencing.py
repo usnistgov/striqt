@@ -208,6 +208,31 @@ def located_captures(
         )
 
 
+def field_values(
+    plan: structs.CapturePlan[Any, Any, Any, Any], field: str
+) -> tuple[Any, ...]:
+    """return the values of the capture field `field` set by the loops or the captures of `plan`.
+
+    For a plan with a loop over `field`, the values are the points of that loop, in
+    loop order. Otherwise, the values are the distinct values of `field` in the
+    entries of `plan.captures`, in the order of first appearance.
+
+    Returns:
+        the values, not coerced to the type of the capture field; empty for a plan
+        with no loop over `field` and no captures
+    """
+    for loop in plan.loops:
+        if loop.field == field:
+            return tuple(loop.get_points())
+
+    values: list[Any] = []
+    for capture in plan.captures:
+        value = getattr(capture, field)
+        if value not in values:
+            values.append(value)
+    return tuple(values)
+
+
 def port_values(plan: structs.CapturePlan[Any, Any, Any, Any]) -> tuple[Any, ...]:
     """return the `port` values set by the loops or the captures of `plan`.
 
@@ -218,15 +243,7 @@ def port_values(plan: structs.CapturePlan[Any, Any, Any, Any]) -> tuple[Any, ...
     Returns:
         the `port` values, each a port index or a tuple of port indexes
     """
-    for loop in plan.loops:
-        if loop.field == 'port':
-            return tuple(loop.get_points())
-
-    ports: list[Any] = []
-    for capture in plan.captures:
-        if capture.port not in ports:
-            ports.append(capture.port)
-    return tuple(ports)
+    return field_values(plan, 'port')
 
 
 def sweep_ports(
@@ -249,6 +266,27 @@ def sweep_ports(
     return tuple(sorted(ports))
 
 
+def require_resolved_sites(
+    spec: structs.ActionSpec[Any, Any, Any], *, before: str
+) -> None:
+    """raise for a `spec` with an entry in `sites`.
+
+    Args:
+        spec: an action spec, with or without a `sites` field
+        before: the clause that ends the message, naming the step that reads the
+            resolved spec
+
+    Raises:
+        SpecValidationError: at ``$.sites``, if `spec.sites` has an entry
+    """
+    if getattr(spec, 'sites', None):
+        raise SpecValidationError(
+            'Expected no entries, since `sites` is resolved for a source by '
+            f'`resolve_site` before {before}',
+            ('.sites',),
+        )
+
+
 def _expand_plan(
     plan: structs.CapturePlan[Any, Any, SC, Any],
     limit: int | None = None,
@@ -259,12 +297,7 @@ def _expand_plan(
         SpecValidationError: if `plan` has neither captures nor a sensor binding, or
             if `plan` has a `sites` entry
     """
-    if plan.sites:
-        raise SpecValidationError(
-            'Expected no entries, since `sites` is resolved for a source by '
-            '`resolve_site` before the captures are expanded',
-            ('.sites',),
-        )
+    require_resolved_sites(plan, before='the captures are expanded')
     if len(plan.captures) == 0 and plan.sensor is None:
         raise SpecValidationError(
             'Expected a non-empty `captures` list, unless the sweep is bound to a '
@@ -324,7 +357,7 @@ def _expand_capture_loops_with_origins(
     defaults = {k: v[0] for k, v in loop_points.items() if len(v) > 0}
     loop_combos = itertools.product(*loop_points.values())
 
-    cdicts = cast(tuple[dict, ...], _to_builtins(captures))
+    cdicts = cast(tuple[dict, ...], sa.specs.helpers.to_builtins(captures))
     spec_indexes: list[int | None] = (
         list(range(len(cdicts))) if len(cdicts) > 0 else [None]
     )
@@ -507,10 +540,6 @@ def _expanded_capture_error(
         return capture_ex.at(*locations)
 
     return SpecValidationError(str(capture_ex), locations=locations)
-
-
-def _to_builtins(obj: Any) -> Any:
-    return sa.specs.helpers.to_builtins(obj)
 
 
 # %% describing captures
