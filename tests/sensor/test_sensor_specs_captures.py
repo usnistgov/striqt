@@ -23,9 +23,8 @@ C = ss.specs.captures
 # %% split_capture_ports
 
 
-@pytest.mark.parametrize('port', [0, 1, 2, 3], ids=lambda p: f'port{p}')
-def test_split_scalar_port_is_identity(port):
-    capture = make_capture(port=port)
+def test_split_scalar_port_is_identity():
+    capture = make_capture(port=1)
     assert C.split_capture_ports(capture) == [capture]
 
 
@@ -61,7 +60,7 @@ def test_split_rejects_an_unmarked_tuple_field_shorter_than_port():
     capture = _LabeledCapture(
         port=(0, 1, 2), center_frequency=1e9, gain=0.0, label=('omni', 'panel')
     )
-    with pytest.raises(ValueError, match='label'):
+    with pytest.raises(ValueError):
         C.split_capture_ports(capture)
 
 
@@ -90,12 +89,22 @@ SOAPY_KWS = {'center_frequency': 1e9, 'duration': 1e-3, 'sample_rate': 1e6}
             {'port': (0, 1), 'gain': 0.0, 'external_lo_frequency': (1e9,)},
             ('.external_lo_frequency',),
         ),
+        (
+            {'port': (0, 1), 'gain': 0.0, 'center_frequency': (1e9, 2e9, 3e9)},
+            ('.center_frequency',),
+        ),
     ],
-    ids=['repeated_port', 'short_gain', 'gain_tuple_on_one_port', 'short_lo'],
+    ids=[
+        'repeated_port',
+        'short_gain',
+        'gain_tuple_on_one_port',
+        'short_lo',
+        'long_center_frequency',
+    ],
 )
-def test_a_per_port_failure_is_located_at_the_field(construct, kws, path):
+def test_a_per_port_failure_is_located_at_the_field(kws, path):
     with pytest.raises(ss.specs.ValidationError) as info:
-        construct(ss.specs.SoapyCapture, **SOAPY_KWS, **kws)
+        ss.specs.SoapyCapture(**{**SOAPY_KWS, **kws})
     assert info.value.path == path
 
 

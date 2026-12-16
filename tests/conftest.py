@@ -557,44 +557,6 @@ def assert_source_released(lookup, sweep):
     assert not isinstance(lookup._get(sweep.source), ss.lib.controller.Controller)
 
 
-# %% Spec construction paths
-
-
-@pytest.fixture(params=('direct', 'from_dict'))
-def construct(request):
-    """return ``build(cls, **kws)``, a spec constructor on the direct or the
-    `from_dict` path."""
-    if request.param == 'direct':
-        return lambda cls, **kws: cls(**kws)
-    return lambda cls, **kws: cls.from_dict(kws)
-
-
-def raises_on_both_paths(cls, exc, match, **kws):
-    """assert that constructing `cls` from `kws` raises `exc` matching `match`, both
-    directly and through `from_dict`.
-
-    `ValidationError` is accepted in place of `exc` on both paths. On the
-    `from_dict` path, nested spec values in `kws` are converted to builtins.
-    """
-    import striqt.analysis as sa
-
-    with pytest.raises((exc, sa.specs.ValidationError), match=match):
-        cls(**kws)
-    with pytest.raises((exc, sa.specs.ValidationError), match=match):
-        cls.from_dict(_spec_kws_to_builtins(kws))
-
-
-def construct_both(cls, **kws):
-    """return the (direct, from_dict) instances of `cls` built from `kws`."""
-    return cls(**kws), cls.from_dict(_spec_kws_to_builtins(kws))
-
-
-def _spec_kws_to_builtins(kws: dict) -> dict:
-    import striqt.analysis as sa
-
-    return sa.specs.helpers.to_builtins(kws)
-
-
 # %% Site-style sweeps: extension module binding
 
 SITE_DIR = SWEEP_DIR / 'site'

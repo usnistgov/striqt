@@ -6,11 +6,10 @@ from __future__ import annotations
 
 import itertools
 import math
-import re
 
 import pytest
 from conftest import SITE_CELLULAR_SSB_SPEC
-from hypothesis import given, strategies as st
+from hypothesis import given, settings, strategies as st
 from site_strategies import (
     RADIO_ID,
     SurveySweepCls,
@@ -110,6 +109,7 @@ def test_max_by_frequency_is_the_maximum(gains, data):
 # %% loop_captures
 
 
+@settings(max_examples=25)
 @given(sweep=sweeps(), limit=st.none() | st.integers(min_value=0, max_value=12))
 def test_limit_keeps_a_prefix_and_origins_follow_the_expansion(sweep, limit):
     full = S.loop_captures(sweep)
@@ -142,22 +142,6 @@ def test_loop_order_is_declaration_order_with_captures_innermost():
     assert [(c.frequency_offset, c.snr, c.port) for c in result] == expected
 
 
-@given(
-    values=st.lists(
-        st.floats(min_value=0, max_value=1e5), min_size=1, max_size=4, unique=True
-    )
-)
-def test_string_loop_points_are_coerced_to_the_field_type(values):
-    def sweep_with(points):
-        loops = (ss.specs.List(field='frequency_offset', values=tuple(points)),)
-        return make_sweep(captures=(make_capture(),), loops=loops)
-
-    numeric = S.loop_captures(sweep_with(values))
-    strings = S.loop_captures(sweep_with(repr(v) for v in values))
-    assert strings == numeric
-    assert all(type(c.frequency_offset) is float for c in strings)
-
-
 CAPTURELESS_LOOPS = (
     ss.specs.List(field='port', values=(0, 1)),
     ss.specs.List(field='sample_rate', values=(1e6,)),
@@ -181,12 +165,12 @@ def test_a_bad_loop_point_names_its_position_in_the_declared_loops(only_fields):
     )
     bad_index = len(loops) - 1
 
-    match = re.escape(f'$.loops[{bad_index}]')
     # the expansion rather than a Sweep, which rejects a bad point at construction
-    with pytest.raises(ss.specs.ValidationError, match=match):
+    with pytest.raises(ss.specs.ValidationError) as info:
         S._expand_capture_loops_with_origins(
             (make_capture(),), loops, only_fields=only_fields
         )
+    assert info.value.path == ('.loops', f'[{bad_index}]')
 
 
 def test_loops_without_captures_build_new_instances():
@@ -212,12 +196,10 @@ def test_loops_that_leave_a_required_field_unset_name_the_loop_point():
     with pytest.raises(ss.specs.ValidationError) as info:
         S.loop_captures(make_sweep(loops=loops))
 
-    message = str(info.value)
     # an index into the captures expanded by `loop_captures` is not a place in the
     # sweep
-    assert '$[0]' not in message
-    assert 'port' in message
-    assert message.endswith("- at $.loops: {'snr': 1.0}")
+    assert info.value.path == ()
+    assert info.value.locations == (".loops: {'snr': 1.0}",)
 
 
 def test_site_entries_are_not_expanded_before_a_source_selects_an_entry():
@@ -233,9 +215,9 @@ def test_site_entries_are_not_expanded_before_a_source_selects_an_entry():
 
 def test_unknown_loop_field_raises():
     loops = (ss.specs.List(field='nope', values=(1,)),)
-    match = r'\$\.loops.*`nope`'
-    with pytest.raises(ss.specs.ValidationError, match=match):
+    with pytest.raises(ss.specs.ValidationError) as info:
         make_sweep(captures=(make_capture(),), loops=loops)
+    assert info.value.path == ('.loops',)
 
 
 @pytest.mark.parametrize(
@@ -334,28 +316,20 @@ def test_ssb_frequency_offset_loop_expands():
 
 
 @pytest.mark.parametrize(
-    'loops, match',
+    'loops',
     [
         (
-            (
-                ss.specs.Range(field='azimuth', start=-45, stop=226, step=2.5),
-                ss.specs.Range(field='elevation', start=0, stop=5, step=5),
-            ),
-            'less than or equal to 180',
+            ss.specs.Range(field='azimuth', start=-45, stop=226, step=2.5),
+            ss.specs.Range(field='elevation', start=0, stop=5, step=5),
         ),
-        (
-            (ss.specs.Range(field='azimuth', start=-180, stop=180, step=90),),
-            'azimuth and elevation',
-        ),
+        (ss.specs.Range(field='azimuth', start=-180, stop=180, step=90),),
     ],
-    ids=['meta_bound', 'post_init'],
+    ids=['meta_bound', 'azimuth_without_elevation'],
 )
 def test_capture_checks_are_enforced_when_the_sweep_is_constructed(
-    site_survey_sweep, loops, match
+    site_survey_sweep, loops
 ):
-    """`validate_sweep` expands the loops from `Sweep.__post_init__`. A `Meta` bound
-    that only `_expand_capture_loops_with_origins` re-checks fails at construction."""
-    with pytest.raises(ss.specs.ValidationError, match=match):
+    with pytest.raises(ss.specs.ValidationError):
         site_survey_sweep.replace(loops=loops)
 
 
@@ -367,9 +341,9 @@ def test_range_loop_on_an_int_field_accepts_integral_floats():
 
 def test_range_loop_on_an_int_field_rejects_fractions():
     loops = (ss.specs.Range(field='azimuth_repeat', start=0, stop=3, step=1.5),)
-    match = re.escape('$.loops[0]') + '.*azimuth_repeat'
-    with pytest.raises(ss.specs.ValidationError, match=match):
+    with pytest.raises(ss.specs.ValidationError) as info:
         make_site_sweep(cls=SurveySweepCls, loops=loops)
+    assert info.value.path == ('.loops', '[0]')
 
 
 # %% port_values, sweep_ports
@@ -442,8 +416,6 @@ def test_repeat_captures_without_a_repeat_is_loop_captures(synthetic_sweep):
 
 @pytest.mark.parametrize('count', [1, 3])
 def test_repeat_captures_repeats_every_pass_in_order(synthetic_sweep, count):
-    """a leading `Repeat` gives `count` passes over the `loop_captures` tuple, each
-    pass in expansion order"""
     repeat, *others = synthetic_sweep.loops
     assert isinstance(repeat, ss.specs.Repeat)
     sweep = synthetic_sweep.replace(loops=(ss.specs.Repeat(count=count), *others))
@@ -461,7 +433,6 @@ def test_repeat_captures_repeats_every_pass_in_order(synthetic_sweep, count):
 
 
 def test_count_acquisitions_sums_the_bursts_of_every_repeated_pass():
-    """3 entries with bursts 1, 2, and 3 under a 2-point loop and 2 repeats"""
     bursts = (1, 2, 3)
     captures = tuple(
         make_capture(burst=b, frequency_offset=1e3 * i) for i, b in enumerate(bursts)

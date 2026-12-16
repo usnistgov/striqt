@@ -119,7 +119,6 @@ def make_plan(captures=(), loops=(), **kws):
 SPG = ss.specs.BundledAnalysis.from_dict({
     'spectrogram': {'window': 'hann', 'frequency_resolution': 1e4}
 })
-RESOLUTION_MSG = 'sample_rate/resolution must be a counting number'
 
 
 port_scalars = st.integers(min_value=0, max_value=3)
@@ -145,7 +144,7 @@ def capture_kwargs(draw, ports=port_values):
     return {
         'port': draw(ports),
         'sample_rate': sample_rate,
-        # an integer sample count keeps Capture.__post_init__ satisfied
+        # `Capture` rejects a duration that is not a whole number of samples
         'duration': count / sample_rate,
         # finite, since Sweep construction rejects an lo_shift loop over an infinite
         # bandwidth. 0.5 MHz clears the FIR transition band at every SAMPLE_RATES entry
@@ -374,8 +373,6 @@ def yfactor_rms_power(
 
 
 def _noise_figure_grid(grid, nf_dB):
-    import xarray as xr
-
     dims = ('port', 'center_frequency')
     values = [
         [noise_figure_lookup(nf_dB, p, fc) for fc in grid['center_frequency']]
@@ -406,8 +403,6 @@ def make_yfactor_dataset(
             power from the ``rms`` detector
         time_count: the number of `time_elapsed` values
     """
-    import xarray as xr
-
     coords = {'noise_diode_enabled': [False, True]}
     coords.update({k: list(v) for k, v in grid.items()})
     fields = xr.Dataset(coords=coords)
@@ -455,8 +450,6 @@ def make_yfactor_dataset(
 def expected_yfactor(grid=YFACTOR_GRID, nf_dB=YFACTOR_NF_DB, *, T0=T_REF, **gain_kws):
     """return the closed-form `noise_figure` (dB), `temperature` (K), and
     `power_correction` of the receiver model over `grid`."""
-    import xarray as xr
-
     nf = _noise_figure_grid(grid, nf_dB)
     gain = xr.DataArray(
         list(grid['gain']), dims='gain', coords={'gain': list(grid['gain'])}
@@ -652,3 +645,15 @@ def spectrogram_result(peak_dBm=-100.0, shape=(1, 4, 8), noise_bandwidth=1e4):
     spg = np.full(shape, 1e-30, dtype='float32')
     spg[:, shape[1] // 2, shape[2] // 2] = 10 ** (peak_dBm / 10)
     return spg, {'noise_bandwidth': noise_bandwidth}
+
+
+class RecordingPrompt:
+    """a `prompt` hook that appends each text to `texts` and pops `answers`"""
+
+    def __init__(self, *answers: str) -> None:
+        self.answers = list(answers)
+        self.texts: list[str] = []
+
+    def __call__(self, text: str) -> str:
+        self.texts.append(text)
+        return self.answers.pop(0)

@@ -164,3 +164,23 @@ def test_no_source_read_leaves_the_buffers_alone():
 def test_no_source_power_units_are_arbitrary():
     source, _ = _no_source()
     assert source.power_units() == 'a.u.'
+
+
+# %% acquisition_info_cls
+
+
+@pytest.mark.parametrize(
+    'name, expected',
+    [
+        ('single_tone', ss.specs.AcquisitionInfo),
+        ('air7101b', ss.specs.SoapyAcquisitionInfo),
+    ],
+    ids=['single_tone', 'air7101b'],
+)
+def test_acquisition_info_cls_of_a_binding(name, expected):
+    source_cls = ss.lib.bindings.registry[name].sensor.source_cls
+    assert sources.acquisition_info_cls(source_cls) is expected
+
+
+def test_acquisition_info_cls_without_a_source_is_the_base_class():
+    assert sources.acquisition_info_cls(None) is ss.specs.AcquisitionInfo
