@@ -23,8 +23,8 @@ def console_script_targets() -> list[str]:
 
 
 def cli_modules() -> set[str]:
-    """return the qualified name of each module and package under `striqt.cli`"""
-    names = {p.stem for p in CLI_DIR.glob('*.py') if p.stem != '__init__'}
+    """return the qualified name of each package under `striqt.cli` and of each module under `striqt.cli` with a name that does not start with an underscore"""
+    names = {p.stem for p in CLI_DIR.glob('*.py') if not p.stem.startswith('_')}
     names |= {p.parent.name for p in CLI_DIR.glob('*/__init__.py')}
     return {f'striqt.cli.{name}' for name in names}
 

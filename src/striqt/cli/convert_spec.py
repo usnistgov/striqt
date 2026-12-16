@@ -40,12 +40,9 @@ def run(path: str, yaml: bool) -> 'Path':
     """
     from pathlib import Path
 
-    import striqt.sensor as ss
+    from striqt.cli._spec import read_spec_or_exit
 
-    try:
-        spec = ss.read_spec(path)
-    except ValueError as ex:
-        raise click.ClickException(str(ex)) from ex
+    tree = read_spec_or_exit(path).to_dict(unfreeze=True)
 
     if yaml:
         out_path = Path(path).with_suffix('.yaml')
@@ -53,14 +50,12 @@ def run(path: str, yaml: bool) -> 'Path':
             out_path = out_path.with_stem(out_path.stem + '-flat')
         import yaml as pyyaml
 
-        tree = spec.to_dict(unfreeze=True)
         with open(out_path, 'w') as stream:
             pyyaml.safe_dump(tree, stream, sort_keys=False, allow_unicode=True)
     else:
         out_path = Path(path).with_suffix('.json')
-        d = spec.to_dict(unfreeze=True)
         with open(out_path, 'w') as stream:
-            stream.write(_custom_indent(d))
+            stream.write(_custom_indent(tree))
 
     return out_path
 

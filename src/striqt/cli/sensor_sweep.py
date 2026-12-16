@@ -117,13 +117,11 @@ def run(
             or ``.json``
     """
     import striqt.sensor as ss
+    from striqt.cli._spec import read_spec_or_exit
 
     path = str(path)
 
-    try:
-        spec = ss.read_spec(path, output_path=output_path)
-    except ValueError as ex:
-        raise click.ClickException(str(ex)) from ex
+    spec = read_spec_or_exit(path, output_path=output_path)
 
     callbacks = logging_callbacks(prompt=prompt)
     ctx = ss.open_resources(spec, path).set_callbacks(callbacks)

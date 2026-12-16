@@ -674,16 +674,12 @@ def run_server(path: str, host: str = '0.0.0.0', port: int = 8000) -> None:
         click.ClickException: if `path` has a suffix other than ``.yaml``, ``.yml``,
             or ``.json``
     """
-    import click
     import uvicorn
 
-    import striqt.sensor as ss
+    from .._spec import read_spec_or_exit
 
     SESSION.spec_path = str(Path(path).resolve())
-    try:
-        spec = ss.read_spec(SESSION.spec_path)
-    except ValueError as ex:
-        raise click.ClickException(str(ex)) from ex
+    spec = read_spec_or_exit(SESSION.spec_path)
     SESSION.applied_spec = spec
     session_.revalidate(SESSION)
     if SESSION.provenance is not None:

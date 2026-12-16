@@ -1,0 +1,32 @@
+from __future__ import annotations as __
+
+from typing import TYPE_CHECKING
+
+import click
+
+if TYPE_CHECKING:
+    from pathlib import Path
+
+    import striqt.sensor as ss
+
+
+def read_spec_or_exit(
+    path: str | Path, *, output_path: str | None = None
+) -> ss.specs.ActionSpec:
+    """decode the action spec in the yaml or json file at `path` through `read_spec`.
+
+    Args:
+        path: the yaml or json spec file
+        output_path: replaces `sink.path` of the spec when given
+
+    Raises:
+        click.ClickException: if `read_spec` raises a `ValueError`, e.g., for a
+            suffix of `path` other than ``.yaml``, ``.yml``, or ``.json``, or for a
+            file that does not validate
+    """
+    import striqt.sensor as ss
+
+    try:
+        return ss.read_spec(path, output_path=output_path)
+    except ValueError as ex:
+        raise click.ClickException(str(ex)) from ex

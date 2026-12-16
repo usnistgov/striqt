@@ -73,17 +73,16 @@ def run(
         import striqt.analysis as sa
 
         attrs = sa.io.load_attrs(zarr_path)
-        plot_hint = attrs.get('plot_hint', None)
-        if plot_hint is None:
+        tree = attrs.get('plot_hint', None)
+        if tree is None:
             raise click.ClickException(
                 'this dataset has no plot settings, specify them via YAML_PATH'
             )
-        opts = sf.specs.PlotOptions.from_dict(plot_hint)
     else:
         import yaml
 
         tree = yaml.safe_load(Path(yaml_path).read_bytes())
-        opts = sf.specs.PlotOptions.from_dict(tree)
+    opts = sf.specs.PlotOptions.from_dict(tree)
 
     import os
     from concurrent import futures

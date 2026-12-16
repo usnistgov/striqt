@@ -32,13 +32,11 @@ def run(path: str) -> None:
     import pandas as pd
 
     import striqt.sensor as ss
+    from striqt.cli._spec import read_spec_or_exit
     from striqt.sensor.lib.actions.core import output_path
     from striqt.sensor.lib.resources import resident_bytes_bound
 
-    try:
-        spec = ss.read_spec(path)
-    except ValueError as ex:
-        raise click.ClickException(str(ex)) from ex
+    spec = read_spec_or_exit(path)
     print(f'Opened a bound specification for {type(spec).__name__!r} bindings')
 
     print('Opening sensor resources...')
@@ -56,10 +54,9 @@ def run(path: str) -> None:
     with manager as res:
         assert isinstance(spec.sensor, ss.lib.bindings.SensorBinding)
         source_id = res['source'].backend.get_id()
-        # `res['action_spec']` is `run_spec` with the fields of the `sites` entry
-        # for the source, so the sink read from the file is set on that
-        # spec for the paths printed below
-        spec = res['action_spec'].replace(sink=spec.sink)
+        # the resources are opened with a null sink, but the sink path printed below
+        # is the path set in the spec file
+        spec = ss.specs.action.restore_sink(res['action_spec'], spec)
 
         print(f'source_id: {source_id!r}')
 
