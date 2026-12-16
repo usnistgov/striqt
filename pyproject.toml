@@ -19,6 +19,7 @@ dependencies = [
     "kitcat >= 1.3.0",
     "matplotlib-backend-sixel",
     # schemas for the yaml specs and validation
+    "jsonpointer>=3.0",
     "pydantic>=2.13",
     "pyyaml",
     "ruamel.yaml>=0.18",
