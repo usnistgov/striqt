@@ -37,6 +37,7 @@ from typing import (
     overload,
 )
 
+import jsonpointer
 import numpy as np
 import pydantic
 from pydantic.fields import FieldInfo
@@ -535,14 +536,13 @@ def json_pointer_of_path(path: str) -> str:
         P. Bryan, K. Zyp, and M. Nottingham, "JavaScript Object Notation (JSON)
         Pointer," RFC 6901, IETF, 2013. https://www.rfc-editor.org/rfc/rfc6901
     """
-    pointer = []
+    keys = []
     position = 0
     while True:
         match = _PATH_TOKEN.match(path, position)
         if match is None:
-            return ''.join(pointer)
-        key = _token_key(match.group())
-        pointer.append('/' + key.replace('~', '~0').replace('/', '~1'))
+            return jsonpointer.JsonPointer.from_parts(keys).path
+        keys.append(_token_key(match.group()))
         position = match.end()
 
 

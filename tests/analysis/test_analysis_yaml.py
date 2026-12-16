@@ -164,30 +164,6 @@ def test_flow_sequence_mapping_keys_become_tuples(write_yaml):
     assert load(spec)['lookup'] == {(0, 1): 2, (1, 0): 3}
 
 
-# %% JSON pointers
-
-
-@pytest.mark.parametrize(
-    'token,escaped',
-    [('plain', 'plain'), ('a/b', 'a~1b'), ('a~b', 'a~0b'), ('~1', '~01'), ('', '')],
-    ids=['plain', 'slash', 'tilde', 'tilde_digit', 'empty'],
-)
-def test_pointer_token_escaping_round_trips(token, escaped):
-    """RFC 6901 §4 unescapes ``~1`` before ``~0``, so a key that contains ``~1``
-    escapes to ``~01`` and reads back unchanged."""
-    assert spec_yaml.escape_pointer_token(token) == escaped
-    assert spec_yaml.unescape_pointer_token(escaped) == token
-
-
-def test_json_pointer_joins_escaped_tokens():
-    assert spec_yaml.json_pointer([]) == ''
-    assert spec_yaml.json_pointer(['captures', 0, 'a/b']) == '/captures/0/a~1b'
-    assert [
-        spec_yaml.unescape_pointer_token(t)
-        for t in spec_yaml.json_pointer(['x~y', 'z']).split('/')[1:]
-    ] == ['x~y', 'z']
-
-
 # %% yaml_flow_text
 
 
@@ -327,6 +303,16 @@ def test_set_rewrites_one_line_and_keeps_the_rest(sweeps_copy):
     assert after[index] == '    snr: 70 # dB'
     assert 'plot_hint: !include fragments/plot/synthetic.yaml' in after
     assert load(spec)['captures'][0]['snr'] == 70
+
+
+def test_edits_address_keys_that_contain_pointer_escapes(write_yaml):
+    spec = write_yaml('spec.yaml', 'a/b:\n  x~y: 1\n  z: 2\n')
+
+    apply_edits(load_provenance(spec), [YAMLEdit('/a~1b/x~0y', 'set', '3')])
+    assert load(spec) == {'a/b': {'x~y': 3, 'z': 2}}
+
+    apply_edits(load_provenance(spec), [YAMLEdit('/a~1b/x~0y', 'delete')])
+    assert load(spec) == {'a/b': {'z': 2}}
 
 
 def test_set_through_an_include_writes_the_fragment_only(sweeps_copy):

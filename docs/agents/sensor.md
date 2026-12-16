@@ -294,9 +294,9 @@ port index, which is the value of `capture.port` and not the position in a `port
 tuple. An entry is None or a member of the `PortInfo` union, which is tagged by
 `kind` as `LoopSpec` is:
 
-- `AntennaInfo` (`antenna`): `name`, `model`, `polarization`, and `index`.
+- `AntennaInfo` (`antenna`): `name`, `model`, and `polarization`.
 - `MeasurementInfo` (`measurement`), for a port cabled to a device under test or a
-  test instrument: `name`, `model`, and `path_loss` (dB).
+  test instrument: `name` and `model`.
 - `NoiseDiodeInfo` (`noise_diode`): `enr` (dB), `ambient_temperature` (K), `name`,
   and `model`.
 
@@ -309,7 +309,7 @@ source opens.
 `port_info`: `port_kind`, and one coordinate named `<kind>_<field>` for each field of
 each entry class in `port_info` (`antenna_name`, `noise_diode_enr`). A row takes the
 value from the entry at the `port` of the row. The row takes the fill value (an empty
-string, `nan`, or -1 for `antenna_index`) when the entry is None, has another `kind`,
+string or `nan`) when the entry is None, has another `kind`,
 or has None in the field. `validate_sweep` rejects a `port_info` with a coordinate
 named like a field of the capture type, so a capture type with an `antenna_name`
 field does not take an `AntennaInfo`. `compute/datasets.py` adds the coordinates in

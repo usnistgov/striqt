@@ -26,10 +26,8 @@ site_port_info:
     - kind: measurement
       name: tone generator
       model: SG-1
-      path_loss: 0.5 # dB
     - kind: measurement
       name: reference generator
-      path_loss: 3.0 # dB
   bench-jetson:
     - null
 
