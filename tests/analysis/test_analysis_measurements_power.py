@@ -255,6 +255,24 @@ HIST_DETECTOR_PERIOD = fractions.Fraction(1, 10000)
 HIST_CAPTURE = sa.specs.Capture(duration=HIST_DURATION, sample_rate=FS)
 
 
+def test_spec_power_bins_and_edges_follow_the_bin_fields_of_the_spec() -> None:
+    # The histogram intervals centered at -3, -2, -1, and 0 dB have edges at half a
+    # step from each center. The first and last edges are infinite.
+    spec = sa.specs.ChannelPowerHistogram(
+        detector_period=HIST_DETECTOR_PERIOD,
+        power_low=-3,
+        power_high=0,
+        power_resolution=1,
+    )
+
+    bins = sa.measurements.power.spec_power_bins(spec)
+    edges = sa.measurements.power.spec_power_histogram_bin_edges(spec, xp=np)
+
+    inf = float('inf')
+    np.testing.assert_array_equal(bins, [-inf, -3, -2, -1, 0, inf])
+    np.testing.assert_array_equal(edges, [-inf, -3.5, -2.5, -1.5, -0.5, 0.5, inf])
+
+
 @pytest.mark.parametrize(
     'level,expected_bin',
     [

@@ -435,7 +435,7 @@ def spectrogram(x: Array, capture: specs.Capture, **kwargs: Any) -> Measurement:
     Args:
     {args}
     """
-    spec = specs.Spectrogram(**kwargs)
+    spec = specs.Spectrogram.from_dict(kwargs)
     spg, attrs = evaluate_spectrogram(
         x, capture, spec, dB=True, limit_digits=2, dtype='float16'
     )
@@ -482,14 +482,13 @@ def power_spectral_density_tolerance(
     spec: specs.PowerSpectralDensity,
     **kwargs: Unpack[ToleranceKws],
 ) -> specs.Tolerance:
-    spg_spec = specs.Spectrogram.from_spec(spec)
-    sizing = validated_spectrogram_sizing(capture, spg_spec)
+    sizing = validated_spectrogram_sizing(capture, spec)
     if any(s in ('mean', 'rms') for s in spec.time_statistic):
         statistic_count = spectrogram_window_count(capture, sizing)
     else:
         statistic_count = 1
     return spectrogram_level_tolerance(
-        capture, spg_spec, dtype='float32', statistic_count=statistic_count, **kwargs
+        capture, spec, dtype='float32', statistic_count=statistic_count, **kwargs
     )
 
 
@@ -538,7 +537,7 @@ def power_spectral_density(
     """
 
     spec = specs.PowerSpectralDensity.from_dict(kwargs)
-    spg_spec = specs.Spectrogram.from_spec(spec)
+    spg_spec = specs.helpers.convert_spec_cached(specs.Spectrogram, spec)
 
     from striqt.waveform.lib.power import stat_ufunc_from_shorthand
 
@@ -602,11 +601,7 @@ def spectrogram_power_bin(
         the bin centers, and attrs with ``'units'`` and the ``'noise_bandwidth'``
         and ``'resolution_bandwidth'`` (in Hz) of the spectrogram
     """
-    bins = power.make_power_bins(
-        power_low=spec.power_low,
-        power_high=spec.power_high,
-        power_resolution=spec.power_resolution,
-    )
+    bins = power.spec_power_bins(spec)
 
     sizing = validated_spectrogram_sizing(capture, spec)
     attrs = shared.bandwidth_attrs(
@@ -655,7 +650,7 @@ def spectrogram_histogram(
     {args}
     """
     spec = specs.SpectrogramHistogram.from_dict(kwargs)
-    spg_spec = specs.Spectrogram.from_spec(spec)
+    spg_spec = specs.helpers.convert_spec_cached(specs.Spectrogram, spec)
 
     spg, metadata = evaluate_spectrogram(
         x,
@@ -668,12 +663,7 @@ def spectrogram_histogram(
     metadata.pop('units')
 
     xp = sw.array_namespace(x)
-    bin_edges = power.make_power_histogram_bin_edges(
-        power_low=spec.power_low,
-        power_high=spec.power_high,
-        power_resolution=spec.power_resolution,
-        xp=xp,
-    )
+    bin_edges = power.spec_power_histogram_bin_edges(spec, xp=xp)
 
     count_dtype = xp.finfo(x.dtype).dtype
     counts = xp.asarray(
@@ -746,7 +736,7 @@ def spectrogram_ratio_histogram(
     {args}
     """
     spec = specs.SpectrogramHistogramRatio.from_dict(kwargs)
-    spg_spec = specs.Spectrogram.from_spec(spec)
+    spg_spec = specs.helpers.convert_spec_cached(specs.Spectrogram, spec)
 
     spg, metadata = evaluate_spectrogram(
         x,
@@ -769,12 +759,7 @@ def spectrogram_ratio_histogram(
     for key in ('units', 'noise_bandwidth', 'resolution_bandwidth'):
         metadata.pop(key)
 
-    bin_edges = power.make_power_histogram_bin_edges(
-        power_low=spec.power_low,
-        power_high=spec.power_high,
-        power_resolution=spec.power_resolution,
-        xp=xp,
-    )
+    bin_edges = power.spec_power_histogram_bin_edges(spec, xp=xp)
 
     count_dtype = xp.finfo(x.dtype).dtype
     counts = xp.asarray(

@@ -28,6 +28,31 @@ def test_symbol_period_is_the_frame_over_its_symbol_count(scs, period):
     assert cellular.symbol_period(scs) == period
 
 
+# %% symbol_stft_fields
+
+
+@pytest.mark.parametrize(
+    'cyclic_prefix, symbols_per_slot',
+    [('normal', 14), ('extended', 12)],
+    ids=['normal', 'extended'],
+)
+def test_symbol_stft_fields_hop_one_symbol_per_window(
+    cyclic_prefix: typing.Literal['normal', 'extended'], symbols_per_slot: int
+) -> None:
+    # A slot at a subcarrier spacing of 30 kHz is 0.5 ms (3GPP TS 38.211 §4.3.2). A
+    # DFT window at a frequency resolution of 15 kHz is 1/15000 s. The hop is
+    # `window_fill` times the DFT window, so the hop equals the slot divided by the
+    # number of OFDM symbols in the slot.
+    fields = cellular.symbol_stft_fields(30e3, 360e3, cyclic_prefix)
+
+    assert fields['frequency_resolution'] == 15e3
+    assert fields['integration_bandwidth'] == 360e3
+    assert fields['window_fill'] * Fraction(1, 15000) == Fraction(
+        1, 2000 * symbols_per_slot
+    )
+    assert fields['fractional_overlap'] == 1 - fields['window_fill']
+
+
 # %% cellular_analyses
 
 S = sa.specs
