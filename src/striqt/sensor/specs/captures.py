@@ -71,7 +71,6 @@ class PortInfoCoord:
 _PORT_INFO_FILL: dict[type, Any] = {float: math.nan, int: -1, str: ''}
 
 
-@sa.util.lru_cache()
 def _port_info_kind_coords(
     cls: type[structs.PortInfoBase],
 ) -> tuple[PortInfoCoord, ...]:
@@ -90,6 +89,7 @@ def _port_info_kind_coords(
     return tuple(coords)
 
 
+@sa.util.lru_cache()
 def port_info_coords(
     port_info: tuple[structs.PortInfoBase | None, ...],
 ) -> tuple[PortInfoCoord, ...]:
