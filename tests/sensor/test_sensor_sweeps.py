@@ -430,8 +430,9 @@ def test_cli_run_cellular_ssb_frequency_offset_loop(tmp_path):
     symbols = ['cellular_ssb_index', 'cellular_ssb_symbol_index']
     level = ds.cellular_5g_ssb_spectrogram.mean(symbols)
     peak = level.idxmax('cellular_ssb_baseband_frequency').values
-    half_bin = spec.subcarrier_spacing / 2
-    assert np.all(np.abs(peak - (capture.frequency_offset - offsets)) < half_bin)
+    # the tone frequency, each offset, and each coordinate value are whole multiples
+    # of subcarrier_spacing, so the peak coordinate is exact
+    assert peak.tolist() == [capture.frequency_offset - f for f in offsets.tolist()]
 
 
 # %% in-memory sweeps against the generators

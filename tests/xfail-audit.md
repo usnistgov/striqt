@@ -64,65 +64,18 @@ Every xfail reason was found to be accurate.
 
 Priority is the joint ranking of the planned items: A before B before C before
 D, and within a tier High confidence before Medium, then by severity of the
-consequence. Item 95 is the open Tier A item. A not-planned item has no priority.
+consequence. No Tier A item is open. A not-planned item has no priority.
 
 ## Summary table
 
 | # | Defect | Confidence | Impact | Fix |
 | --- | --- | --- | --- | --- |
-| 95 | `cellular_5g_ssb_spectrogram` labels each subcarrier a quarter subcarrier low and cuts the band one subcarrier high | Medium | A | design decision |
 | 6 | `Phy3GPP` cyclic-prefix layout is wrong at 15 kHz and 60 kHz | High | B (spec default) | moderate |
 | 65 | `stft(noverlap=0)` is scaled by `1/nfft` relative to the overlapped path | High | B | design |
 | 82 | `ZarrIQSource.get_resampler` lets the design pick a rate the file cannot supply | High | C | design |
 | 23 | A second extensions directory with the same module name is never imported | High | C | design |
 | 92 | `design_oafilter` gives a rect window a hop of 0 samples | High | C | design decision |
 | 93 | `design_cola_resampler` rounds the LO offset for the window argument but returns `'hann'` | High | C | small |
-
-## Tier A: wrong output for an in-tree site sweep
-
-### 95. `cellular_5g_ssb_spectrogram` labels each subcarrier a quarter subcarrier low and cuts the band one subcarrier high
-
-`tests/analysis/test_analysis_measurements_cellular.py::TestCellular5GSSBSpectrogram::test_tone_at_a_subcarrier_center_peaks_at_its_frequency`
-and
-`tests/analysis/test_analysis_measurements_cellular.py::TestCellular5GSSBSpectrogram::test_band_holds_the_subcarriers_about_the_ssb_frequency_offset`
-
-- **Mechanism.** The STFT has one DFT bin per half subcarrier, so a subcarrier
-  center is on every second bin. `binned_mean(count=2, fft=True)`
-  (`waveform/lib/arrays.py:243`) places the bin at 0 Hz at offset 1 in its block,
-  so each block sums the bin at a subcarrier center `k * subcarrier_spacing` with
-  the bin half a subcarrier below it (`measurements/spectrum.py:260`). The block
-  spans `k * subcarrier_spacing - 3/4 * subcarrier_spacing` to
-  `k * subcarrier_spacing + 1/4 * subcarrier_spacing`. The coordinate
-  (`measurements/cellular.py:590`) is the mean frequency of the same 2 bins,
-  `k * subcarrier_spacing - subcarrier_spacing / 4`, which is the center of the
-  summed band and 7.5 kHz below the subcarrier center at 30 kHz spacing. Further,
-  the validator requires the STFT size to be a multiple of 28, so the count `M` of
-  subcarriers across the capture is even, and `binned_mean` then drops the DFT
-  bins at both ends and returns `M - 1` blocks. `truncate_freqs` slices the data
-  (`measurements/cellular.py:810`) and the coordinate (`:591`) with the indexes of
-  an `M`-bin grid, so both are one subcarrier above the requested band: a band of
-  4 subcarriers holds the subcarriers -1 through 2 about `ssb_frequency_offset`,
-  where `slice_freqs` selects -2 through 1. Reproduced: a tone at 30 kHz peaks at
-  the coordinate 22.5 kHz, and a tone at 15 kHz peaks in the same pixel.
-- **Why the test is right.** The coordinate docstring states "baseband frequency
-  of each subcarrier", and the measurement docstring states that the band is
-  centered at `radio.ssb_frequency_offset`. The body requests the `slice_freqs`
-  band of the `M`-bin grid, which for an even count holds one more subcarrier
-  below the center than above. Medium confidence: which 2 half-subcarrier bins a
-  subcarrier is summed from is a convention, and the code documents none.
-- **Impact.** `tests/sensor/sweeps/site/site-cellular-ssb.yaml` and
-  `air7101b-cellular.yaml` enable the measurement. Every frequency label is a
-  quarter subcarrier low, the power summed for a subcarrier excludes the half
-  subcarrier above its center, and a band sized to the 240 subcarriers of an SSB
-  (3GPP TS 38.211 §7.4.3.1) is one subcarrier above the requested band. The plain spectrogram has the same arithmetic for
-  an even count of bins per `integration_bandwidth`
-  (`measurements/spectrum.py:292`), where the coordinate is the center of the
-  summed band and the docstring names no subcarrier grid.
-- **Fix.** Decide the bins summed for a subcarrier: the 2 bins from the
-  subcarrier center up, with the block edges on the `M`-bin grid, or a 3-bin sum
-  centered on the subcarrier with half weight on the outer bins. Then label each
-  block with its subcarrier center, and slice a binned axis of `M` blocks. Design
-  decision.
 
 ## Tier B: reachable from plausible YAML or a spec default
 
@@ -263,6 +216,15 @@ layout table draws the marks from the module's `scs_cp_layout` builder
   intended default window is decided.
 
 ## Observations without an xfail
+
+- **`cellular_resource_power_histogram` sums each subcarrier from 2 DFT bins on one
+  side.** With `average_rbs` False, the resource grid sums the DFT bin at a
+  subcarrier center with the DFT bin half a subcarrier below it
+  (`binned_mean(count=2, fft=True)` in `measurements/spectrum.py`), and the
+  lowest subcarrier of an even count is dropped. The output has no frequency
+  coordinate, so no label is wrong. `cellular_5g_ssb_spectrogram` sums the
+  center DFT bin with half of each adjacent DFT bin (`sw.centered_pair_sum`).
+  The guard-band test pins the 9 of 10 bins. Nothing else pinned.
 
 - **`cyclic_sample_lag` does not read `generation`.** The coordinate factory
   (`analysis/measurements/cellular.py`) builds its frame model with the `'4G'`

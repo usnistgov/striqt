@@ -227,10 +227,10 @@ def get_5g_ssb_spans(
 ) -> Array:
     """return the baseband span of each synchronization block of `iq`.
 
-    A span is the samples of a synchronization block that hold the PSS lags, in the
-    band centered at
-    `radio.ssb_frequency_offset` (in Hz from the capture center), shifted to 0 Hz and
-    resampled from `capture.sample_rate` to `spec.sample_rate`.
+    A span is the first ``corr_size`` samples of a synchronization block, with the
+    ``corr_size`` of the PSS `sw.comms_5gnr.SyncParams`. The band centered at
+    `radio.ssb_frequency_offset` (in Hz from the capture center) is shifted to 0 Hz
+    and resampled from `capture.sample_rate` to `spec.sample_rate`.
 
     Inside a `cache_context`, `ssb_iq_cache` returns the stored array to a call with
     the same `iq` object, `capture`, `spec`, and `radio`.
@@ -479,15 +479,15 @@ def _ssb_subcarrier_frequencies(
             center
 
     Returns:
-        1-D float64 array (in Hz) relative to `ssb_frequency_offset`, shared between
-        calls with the same arguments
+        1-D float64 array (in Hz) of whole multiples of `subcarrier_spacing`
+        relative to `ssb_frequency_offset`, shared between calls with the same
+        arguments
     """
-    nfft = round(2 * capture_sample_rate / subcarrier_spacing)
-    bb_freqs = sw.fftfreq(nfft, capture_sample_rate)
-    bb_freqs = sw.binned_mean(bb_freqs, count=2, axis=0, fft=True)
+    subcarrier_count = round(capture_sample_rate / subcarrier_spacing)
+    bb_freqs = sw.fftfreq(subcarrier_count, capture_sample_rate)
     bb_freqs = sw.fourier.truncate_freqs(
         bb_freqs,
-        nfft // 2,
+        subcarrier_count,
         capture_sample_rate,
         sample_rate,
         offset=ssb_frequency_offset,
@@ -523,6 +523,14 @@ def _ssb_spectrogram_spec(spec: specs.Cellular5GNRSSBSpectrogram) -> specs.Spect
         lo_bandstop=spec.lo_bandstop,
         trim_stopband=False,
         **specs.cellular.symbol_stft_fields(scs, scs),
+    )
+
+
+@util.lru_cache()
+def _ssb_stft_spec(spec: specs.Cellular5GNRSSBSpectrogram) -> specs.Spectrogram:
+    """return a copy of the `_ssb_spectrogram_spec` return value with `integration_bandwidth` set to None"""
+    return specs.Spectrogram.from_spec(
+        _ssb_spectrogram_spec(spec), integration_bandwidth=None
     )
 
 
@@ -642,14 +650,16 @@ def ssb_spectrogram_tolerance(
 def cellular_5g_ssb_spectrogram(
     x: Array, capture: specs.Capture, radio: specs.CellularContext, **kwargs: Any
 ) -> Measurement:
-    """evaluate a spectrogram of each 5G NR SSB burst set by OFDM symbol and subcarrier.
+    """evaluate the spectrogram computed from each 5G NR SSB burst set, by OFDM symbol and subcarrier.
 
     The input is the IQ before the `analysis_bandwidth` filter and after trigger
-    alignment. The STFT hops once per OFDM symbol. Half-subcarrier bins are summed
-    pairwise to one bin per subcarrier of `subcarrier_spacing`. Only the symbols of
-    the burst set in the first 2 ms of each `discovery_periodicity` are kept (3GPP
-    TS 38.213 §4.1). The band of width `sample_rate` is centered at
-    `radio.ssb_frequency_offset` (in Hz from the capture center).
+    alignment. The STFT hops once per OFDM symbol, with one DFT bin per half of
+    `subcarrier_spacing`. Each value is the power in the DFT bin at the center of
+    one subcarrier plus half of the power in each of the 2 adjacent DFT bins. Only
+    the OFDM symbols of the burst set in the first 2 ms of each
+    `discovery_periodicity` are kept (3GPP TS 38.213 §4.1). The band of width
+    `sample_rate` is centered at `radio.ssb_frequency_offset` (in Hz from the
+    capture center).
 
     Output:
         - Array dtype: {dtype}
@@ -689,28 +699,39 @@ def cellular_5g_ssb_spectrogram(
         analysis_bandwidth=capture.analysis_bandwidth,
     )
 
-    spg, attrs = spectrum.evaluate_spectrogram(
+    # the linear STFT may be an entry of `spectrum.spectrogram_cache`, so the entry
+    # is read here and not modified
+    stft, stft_attrs = spectrum.evaluate_spectrogram(
         spans.reshape(-1, span_size),
         capture=span_capture,
-        spec=_ssb_spectrogram_spec(spec),
-        limit_digits=3,
-        dtype='float16',
+        spec=_ssb_stft_spec(spec),
+        dB=False,
     )
-    assert spg.shape[1] == symbol_count
+    assert stft.shape[1] == symbol_count
 
-    nfft = round(capture.sample_rate / spec.subcarrier_spacing)
+    spg = sw.centered_pair_sum(stft, axis=2)
     spg = sw.fourier.truncate_freqs(
         spg,
-        nfft,
+        round(capture.sample_rate / spec.subcarrier_spacing),
         capture.sample_rate,
         spec.sample_rate,
         offset=radio.ssb_frequency_offset,
         axis=2,
     )
 
+    limit_digits = 3
+    spg = sw.powtodB(spg, bounded=True)
+    spg = xp.round(spg, limit_digits, out=spg)
+    spg = spg.astype('float16', copy=False)
     spg = spg.reshape((x.shape[0], block_count, symbol_count, spg.shape[2]))
 
-    return spg, attrs
+    attrs = shared.bandwidth_attrs(
+        spec.subcarrier_spacing,
+        sw.units.DB_POWER,
+        resolution_bandwidth=stft_attrs['resolution_bandwidth'],
+    )
+
+    return spg, attrs | {'limit_digits': limit_digits}
 
 
 # %% cellular_cyclic_autocorrelation
