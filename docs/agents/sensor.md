@@ -42,16 +42,16 @@ Action specs form a data-only chain in `specs/structs.py`:
 
 - `ActionSpec`: `description`, `source`, `peripherals`, `extensions`, and `sink`. The
   `sink` is a `Sink` with `path`, `log_path`, and `log_level`.
-- `CapturePlan` subclasses `ActionSpec` and adds `captures`, `site_captures`,
-  `loops`, `port_info`, and `site_port_info` (see "Port descriptions" below). Construction rejects a `Repeat` loop that is not the outermost loop, 2 loops
-  over the same field, and a loop over a field that the `captures` entries set to
-  different values. A spec sets `captures` or `site_captures`, not both (see
-  "Capture lists by source" below).
+- `CapturePlan` subclasses `ActionSpec` and adds `captures`, `loops`, `ports` (see
+  "Port descriptions" below), and `sites` (see "Site entries" below). Construction
+  rejects a `Repeat` loop that is not the outermost loop, 2 loops over the same
+  field, and a loop over a field that the `captures` entries set to different
+  values.
 - `Sweep`, a subclass of `CapturePlan`: adds `plot_hint`, `analysis`, and `options`,
   and narrows `sink` to `ZarrSink`, which adds the zarr store fields. `validate_sweep`
   checks a `Sweep`.
 - `ManualYFactorCalibration`, a subclass of `CapturePlan`: adds `calibration`, and
-  requires a `NoiseDiodeInfo` entry in `port_info` for each calibrated port.
+  requires a `NoiseDiodeInfo` entry in `ports` for each calibrated port.
 
 `specs/sequencing.py` expands the `loops` of a `CapturePlan` over its `captures`
 through 3 public functions and the private `_expand_plan`:
@@ -111,7 +111,7 @@ frequency requested from the radio for a port is the magnitude of
 frequency and the conjugate flag from the same functions.
 
 `validate_sweep` runs once for each spec, at `Sweep` construction, with `info=None`.
-For a spec with `site_captures` entries, `resolve_site` constructs the resolved copy
+For a spec with `sites` entries, `resolve_site` constructs the resolved copy
 after the source opens, so the resolved copy is validated at that construction.
 `lib/resources.py` does not call `validate_sweep` at open.
 
@@ -205,35 +205,40 @@ binds the sensor of `ctrl_cls` for a Y-factor calibration. In
 `sensor/bindings.py`, the schema of the binding under each built-in `*_calibration` key
 has `action` set to `ManualYFactorCalibration`.
 
-### Capture lists by source
+### Site entries
 
-`CapturePlan.site_captures` maps a source id or a source name to a capture list, so
-that the same spec file runs on each sensor of a deployment with the captures of that
-sensor. Construction rejects a spec that sets both `captures` and `site_captures`,
-and validates each entry as the `captures` of a copy of the spec. The validators of
-`Sweep`, `ManualYFactorCalibration`, and `Cellular5GNRSweep` run on each copy and
-return early for the spec itself. `specs/sequencing.py:_expand_plan` raises
-`SpecValidationError` at `.site_captures` for a spec with an entry, so a caller of
+`CapturePlan.sites` maps a source id or a source name to a `SiteEntry`, so that the
+same spec file runs on each sensor of a deployment with the settings of that sensor.
+A `SiteEntry` has 2 optional fields, `captures` and `ports`, and each replaces the
+field of the spec with the same name. A field that is None in the entry keeps the
+value from the spec, so an entry with only `ports` runs the `captures` of the spec.
+Construction rejects a spec that sets `captures` or `ports` when an entry sets the
+same field. Construction validates one copy of the spec for each key, with the
+fields of the entry at that key and an empty `sites`. The validators of `Sweep`,
+`ManualYFactorCalibration`, and `Cellular5GNRSweep` run on each copy and return early
+for the spec itself. A failure in a field set by the entry is located under
+`.sites['key']` (`.sites['key'].captures[0].gain`, `.sites['key'].ports`).
+`specs/sequencing.py:_expand_plan` and `actions/core.py:derive_sweep` raise
+`SpecValidationError` at `.sites` for a spec with an entry, so a caller of
 `loop_captures`, `plan_choices`, or `count_acquisitions` passes a resolved spec.
 
 `specs.action.resolve_site(spec, source_id, source_name)` returns the resolved
-spec: a copy with one entry as `captures` and an empty `site_captures`. The same
-call resolves `site_port_info` (see "Port descriptions" below).
-The entry is selected by 2 rules, in order:
+spec: a copy with the fields of one entry and an empty `sites`. One key selects the
+`captures` and the `ports` of the copy. The entry is selected by 2 rules, in order:
 
 1. the entry with the key `source_id`;
 2. the entry with the key `source_name`, when `source_name` is not None.
 
 The id is tried first because Jetsons cloned from the same image share a hostname.
-The function raises `SpecValidationError` at `.site_captures` when neither key is
-present. An entry is a whole capture list, and sets no field of another entry.
+The function raises `SpecValidationError` at `.sites` when neither key is
+present. An entry sets no field of another entry.
 
 `lib/resources.py:_open` resolves the spec once, with `lookup.id` and `lookup.name`
 for `spec.source`. Both calls block until `Controller._setup` has constructed the
 backend and stored the id and the name. The runner, the sink, and the setup of the
 peripherals follow the resolved spec, so
 `resources['action_spec']`, `resources['sweep_spec']`, and the attrs of the stored
-dataset have the selected list as `captures`. 3 steps of `_open` start before the id
+dataset have the `captures` and the `ports` of the selected entry. 3 steps of `_open` start before the id
 is stored, and use every site key or the first site key:
 
 - The stream opens on the receiver ports of the sweep for every site key
@@ -261,14 +266,14 @@ or an empty string for None.
 A front end reads one of 2 specs. `check-sweep`, `sensor-sweep`, and the preview and
 run of `striqt-studio` read the resolved spec from the open resources. `convert-spec`
 and the spec editor of `striqt-studio` read the spec decoded from the files, so both
-keep every entry. The editor shows `site_captures` as a read-only section
+keep every entry. The editor shows `sites` as a read-only section
 (`_OPAQUE_SECTIONS` in `specs/frontend.py`).
 `tests/sensor/sweeps/site/site-captures.yaml` includes one file per key from
-`tests/sensor/sweeps/site_captures/`.
+`tests/sensor/sweeps/site_entries/`.
 
 ### Port descriptions
 
-`CapturePlan.port_info` is a tuple with one entry per receiver port, indexed by the
+`CapturePlan.ports` is a tuple with one entry per receiver port, indexed by the
 port index, which is the value of `capture.port` and not the position in a `port`
 tuple. An entry is None or a member of the `PortInfo` union, which is tagged by
 `kind` as `LoopSpec` is:
@@ -279,31 +284,24 @@ tuple. An entry is None or a member of the `PortInfo` union, which is tagged by
 - `NoiseDiodeInfo` (`noise_diode`): `enr` (dB), `ambient_temperature` (K), `name`,
   and `model`.
 
-An empty `port_info` sets no coordinate. Otherwise `validate_sweep` requires an
+An empty `ports` sets no coordinate. Otherwise `validate_sweep` requires an
 entry (or `null`) at each port index of the expanded captures. The port count of the
 hardware is not checked, because the device information is not read before the
 source opens.
 
 `specs/captures.py:port_info_coords(port_info)` returns the capture coordinates of a
-`port_info`: `port_kind`, and one coordinate named `<kind>_<field>` for each field of
-each entry class in `port_info` (`antenna_name`, `noise_diode_enr`). A row takes the
+`ports` tuple: `port_kind`, and one coordinate named `<kind>_<field>` for each field
+of each entry class in the tuple (`antenna_name`, `noise_diode_enr`). A row takes the
 value from the entry at the `port` of the row. The row takes the fill value (an empty
 string or `nan`) when the entry is None, has another `kind`,
-or has None in the field. `validate_sweep` rejects a `port_info` with a coordinate
+or has None in the field. `validate_sweep` rejects a `ports` tuple with a coordinate
 named like a field of the capture type, so a capture type with an `antenna_name`
 field does not take an `AntennaInfo`. `compute/datasets.py` adds the coordinates in
 `build_capture_coords` and `capture_coords_template`, so `from_delayed` and the zarr
 sink store the same set along `capture`.
 
-`site_port_info` maps a source id or a source name to a `port_info` tuple, as
-`site_captures` does for `captures`. A spec sets `port_info` or `site_port_info`, not
-both. `resolve_site` selects the entry of each of the 2 fields by the same 2 rules,
-and raises `SpecValidationError` at `.site_port_info` when the field has entries and
-no key for the source. Construction validates a copy of the spec for each key of
-`site_captures`, with the `site_port_info` entry with the same key when present, or
-for each key of `site_port_info` in a spec without `site_captures`. A failure in an
-entry is located at `.site_port_info['key']`. The editor shows `port_info` as a
-tagged list and `site_port_info` as a read-only section.
+A `sites` entry may set the `ports` of one source (see "Site entries" above). The
+editor shows `ports` as a tagged list.
 
 The Y-factor action reads the ENR and the ambient temperature from the
 `noise_diode_enr` and `noise_diode_ambient_temperature` coordinates of the collected
@@ -405,7 +403,7 @@ cannot be executed on a laptop. A cupy-only change is unverified until someone r
 entry the manager builds the runner registered for the type of the spec and opens the
 source, peripherals, and sink for `runner.sweep`. The yielded `Resources` dict has the
 keys `action_spec` (the spec passed in, resolved for the source when the spec has
-`site_captures`), `sweep_spec` (the built sweep), `runner`, and `callbacks`.
+`sites` entries), `sweep_spec` (the built sweep), `runner`, and `callbacks`.
 
 The analysis of a sweep is `sweep.analysis` for every capture, and every loop sets a
 capture field. The radio context of one capture is `source.radio_context(capture)`,
