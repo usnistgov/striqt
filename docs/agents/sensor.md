@@ -365,7 +365,7 @@ The action does 2 things:
    - `check_ssb_cases` passes the `ssb_case` of each expanded capture and the
      `center_frequency` of the radio context of that capture to
      `striqt.waveform.comms_5gnr.select_ssb_case`, with the `subcarrier_spacing` and
-     `shared_spectrum` of each PSS or SSS correlation measurement or PSS sync
+     `shared_spectrum` of each PSS correlation measurement or PSS sync
      measurement that the analysis or a struct `source.signal_trigger` enables
      (`ssb_case_specs(spec)`). The measurements call the same function, so a capture
      that passes the check has candidate SSBs. A case letter is rejected at a

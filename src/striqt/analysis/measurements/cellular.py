@@ -56,9 +56,7 @@ def sync_params(
 
 def ssb_block_count(
     duration: float,
-    spec: specs.Cellular5GNRPSSCorrelator
-    | specs.Cellular5GNRSSSCorrelator
-    | specs.Cellular5GNRSSBSpectrogram,
+    spec: specs.Cellular5GNRPSSCorrelator | specs.Cellular5GNRSSBSpectrogram,
 ) -> int:
     """return the number of sync blocks in `duration` (in s), at least 1.
 
@@ -107,7 +105,7 @@ def cellular_ssb_beam_index(
 )
 def cellular_ssb_start_time(
     capture: specs.Capture,
-    spec: specs.Cellular5GNRPSSCorrelator | specs.Cellular5GNRSSSCorrelator,
+    spec: specs.Cellular5GNRPSSCorrelator,
     radio: specs.CellularContext,
 ) -> np.ndarray:
     """start time of each sync block in the capture, in steps of
@@ -147,7 +145,7 @@ _SSB_CORRELATION_COORDS = [
 ]
 
 
-@specs.helpers.lru_cache_on_converted(specs.Capture, specs.Cellular5GNRSSSCorrelator)
+@specs.helpers.lru_cache_on_converted(specs.Capture, specs.Cellular5GNRPSSCorrelator)
 def validated_5g_ssb_sync_params(
     capture: specs.Capture,
     spec: _Cellular5GNRSSBCorrelator,
@@ -217,7 +215,7 @@ def validated_5g_ssb_sync_params(
     return params
 
 
-ssb_iq_cache = register.KwArgCache([CAPTURE_DIM, 'spec', 'kind', 'radio'])
+ssb_iq_cache = register.KwArgCache([CAPTURE_DIM, 'spec', 'radio'])
 
 
 @ssb_iq_cache.apply
@@ -225,21 +223,20 @@ def get_5g_ssb_spans(
     iq: Array,
     capture: specs.Capture,
     spec: _Cellular5GNRSSBCorrelator,
-    kind: Literal['pss', 'sss'],
     radio: specs.CellularContext,
 ) -> Array:
     """return the baseband span of each synchronization block of `iq`.
 
-    A span is the first samples of a synchronization block, in the band centered at
+    A span is the samples of a synchronization block that hold the PSS lags, in the
+    band centered at
     `radio.ssb_frequency_offset` (in Hz from the capture center), shifted to 0 Hz and
     resampled from `capture.sample_rate` to `spec.sample_rate`.
 
     Inside a `cache_context`, `ssb_iq_cache` returns the stored array to a call with
-    the same `iq` object, `capture`, `spec`, `kind`, and `radio`.
+    the same `iq` object, `capture`, `spec`, and `radio`.
 
     Args:
         iq: shape (port, sample), at `capture.sample_rate`
-        kind: the sync signal, ``'pss'`` or ``'sss'``, which sets the span
         radio: the context that sets the center of the SSB band and the candidate
             SSBs
 
@@ -250,30 +247,28 @@ def get_5g_ssb_spans(
 
     return sw.comms_5gnr.get_5g_ssb_spans(
         iq,
-        params=sync_params(spec, kind, radio),
+        params=sync_params(spec, 'pss', radio),
         fs_in=capture.sample_rate,
         frequency_offset=radio.ssb_frequency_offset,
         delay=spec.delay,
     )
 
 
-# %% 5G NR PSS and SSS correlation and sync
-_ssb_correlator_cache = register.KwArgCache([CAPTURE_DIM, 'spec', 'kind', 'radio'])
+# %% 5G NR PSS correlation and sync
+_ssb_correlator_cache = register.KwArgCache([CAPTURE_DIM, 'spec', 'radio'])
 
 
 @_ssb_correlator_cache.apply
 def correlate_5g_sync(
     iq: Array,
     capture: specs.Capture,
-    spec: specs.Cellular5GNRPSSCorrelator | specs.Cellular5GNRSSSCorrelator,
-    kind: Literal['pss', 'sss'],
+    spec: specs.Cellular5GNRPSSCorrelator,
     radio: specs.CellularContext,
 ) -> Array:
-    """correlate the synchronization blocks of `iq` with the templates of one sync signal.
+    """correlate the synchronization blocks of `iq` with the 3 PSS templates.
 
     Args:
         iq: shape (port, sample), at `capture.sample_rate`
-        kind: the sync signal, ``'pss'`` or ``'sss'``
 
     Returns:
         shape (port, template, synchronization block, candidate SSB, lag), in the
@@ -281,19 +276,17 @@ def correlate_5g_sync(
     """
     xp = sw.array_namespace(iq)
 
-    spans = get_5g_ssb_spans(iq, capture=capture, spec=spec, kind=kind, radio=radio)
+    spans = get_5g_ssb_spans(iq, capture=capture, spec=spec, radio=radio)
 
-    params = sync_params(spec, kind, radio)
-    if kind == 'pss':
-        build = sw.comms_5gnr.pss_5g_nr
-    else:
-        build = sw.comms_5gnr.sss_5g_nr
-    templates = build(spec.sample_rate, spec.subcarrier_spacing, xp=xp)
+    params = sync_params(spec, 'pss', radio)
+    templates = sw.comms_5gnr.pss_5g_nr(
+        spec.sample_rate, spec.subcarrier_spacing, xp=xp
+    )
 
     return sw.comms_5gnr.correlate_sync_spans(spans, templates, params=params)
 
 
-_ssb_sync_cache = register.KwArgCache([CAPTURE_DIM, 'spec', 'kind', 'radio'])
+_ssb_sync_cache = register.KwArgCache([CAPTURE_DIM, 'spec', 'radio'])
 
 
 @_ssb_sync_cache.apply
@@ -302,27 +295,21 @@ def choose_sync_offsets(
     capture: specs.Capture,
     *,
     spec: specs.Cellular5GNPSSSync,
-    kind: Literal['pss', 'sss'],
     radio: specs.CellularContext,
 ) -> Array:
-    """return the SSB start offset estimated by correlating `iq` with the PSS or SSS.
+    """return the SSB start offset estimated by correlating `iq` with the PSS.
 
     Args:
         iq: shape (port, IQ sample), at `capture.sample_rate`
-        kind: the sync signal, ``'pss'`` or ``'sss'``
 
     Returns:
         integer offsets (in IQ samples at `spec.sample_rate`) with shape ``(port,)``,
         of length 1 when `spec.per_port` is False; the array namespace follows `iq`
     """
-    if kind == 'pss':
-        corr_type = specs.Cellular5GNRPSSCorrelator
-    else:
-        corr_type = specs.Cellular5GNRSSSCorrelator
-    corr_spec = specs.helpers.convert_spec_cached(corr_type, spec)
+    corr_spec = specs.helpers.convert_spec_cached(specs.Cellular5GNRPSSCorrelator, spec)
 
-    r = correlate_5g_sync(iq, capture=capture, spec=corr_spec, kind=kind, radio=radio)
-    params = sync_params(spec, kind, radio)
+    r = correlate_5g_sync(iq, capture=capture, spec=corr_spec, radio=radio)
+    params = sync_params(spec, 'pss', radio)
     return sw.comms_5gnr.choose_ssb_offset(
         r,
         params,
@@ -336,10 +323,9 @@ def _sync_delay(
     x: Array,
     capture: specs.Capture,
     spec: specs.Cellular5GNPSSSync,
-    kind: Literal['pss', 'sss'],
     radio: specs.CellularContext,
 ) -> Array:
-    offs = choose_sync_offsets(x, capture=capture, spec=spec, kind=kind, radio=radio)
+    offs = choose_sync_offsets(x, capture=capture, spec=spec, radio=radio)
     delay = round(spec.delay * spec.sample_rate) / spec.sample_rate
     return delay + offs / spec.sample_rate
 
@@ -347,11 +333,10 @@ def _sync_delay(
 def _sync_correlation(
     x: Array,
     capture: specs.Capture,
-    spec: specs.Cellular5GNRPSSCorrelator | specs.Cellular5GNRSSSCorrelator,
-    kind: Literal['pss', 'sss'],
+    spec: specs.Cellular5GNRPSSCorrelator,
     radio: specs.CellularContext,
 ) -> tuple[Array, dict[str, Any]]:
-    R = correlate_5g_sync(x, capture=capture, spec=spec, kind=kind, radio=radio)
+    R = correlate_5g_sync(x, capture=capture, spec=spec, radio=radio)
 
     if spec.max_block_count is not None:
         R = sw.arrays.axis_slice(R, 0, spec.max_block_count, axis=-3)
@@ -396,7 +381,7 @@ def cellular_5g_pss_sync(
     """
 
     spec = specs.Cellular5GNPSSSync.from_dict(kwargs)
-    return _sync_delay(x, capture, spec, 'pss', radio)
+    return _sync_delay(x, capture, spec, radio)
 
 
 @register.hint_keywords(specs.Cellular5GNRPSSCorrelator)
@@ -442,53 +427,7 @@ def cellular_5g_pss_correlation(
     """
 
     spec = specs.Cellular5GNRPSSCorrelator.from_dict(kwargs)
-    return _sync_correlation(x, capture, spec, 'pss', radio)
-
-
-@register.hint_keywords(specs.Cellular5GNRSSSCorrelator)
-@register.measurement(
-    specs.Cellular5GNRSSSCorrelator,
-    coord_factories=_SSB_CORRELATION_COORDS,
-    dtype='complex64',
-    caches=(_ssb_correlator_cache, ssb_iq_cache),
-    standard_name='SSS cross-covariance',
-    long_name='Cellular 5G SSS correlation',
-    validate=validated_5g_ssb_sync_params,
-    radio_context=specs.CellularContext,
-    hooks=_SSB_SYNC_HOOKS,
-)
-def cellular_5g_sss_correlation(
-    x: Array, capture: specs.Capture, radio: specs.CellularContext, **kwargs: Any
-) -> Measurement:
-    """correlate the IQ at each port against the 5G NR secondary synchronization signal.
-
-    The input is the IQ before the `analysis_bandwidth` filter and before trigger
-    alignment. The band at `radio.ssb_frequency_offset` is shifted to baseband and
-    resampled to `sample_rate`. The resampled band is cross-correlated with each SSS
-    template (3GPP TS 38.211 §7.4.2.3). Each SSS template has unit energy over the
-    127 SSS subcarriers.
-
-    Output:
-        - Array dtype: {dtype}
-        - Dimensions: {dims}
-        - Coordinates: {coords}
-        - Attributes: {attrs}
-          * `units`: power units based on acquisition (√mW when calibrated)
-          * `noise_bandwidth`: `subcarrier_spacing` (in Hz)
-
-    References:
-        3GPP TS 38.211, "NR; Physical channels and modulation," Table 7.4.3.1-1
-        and §7.4.2.3. https://www.3gpp.org/DynaReport/38211.htm
-
-        3GPP TS 38.213, "NR; Physical layer procedures for control," §4.1.
-        https://www.3gpp.org/DynaReport/38213.htm
-
-    Args:
-    {args}
-    """
-
-    spec = specs.Cellular5GNRSSSCorrelator.from_dict(kwargs)
-    return _sync_correlation(x, capture, spec, 'sss', radio)
+    return _sync_correlation(x, capture, spec, radio)
 
 
 # %% cellular_5g_ssb_spectrogram

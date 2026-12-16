@@ -627,13 +627,10 @@ VALIDATED = [
     if info.validate is not None
 ]
 VALIDATED_IDS = [info.name for info in VALIDATED]
-SHARES_PSS_VALIDATOR = {'cellular_5g_sss_correlation'}
-OTHERS = [info for info in VALIDATED if info.name not in SHARES_PSS_VALIDATOR]
 
 
 def test_every_validated_measurement_has_a_strategy() -> None:
-    assert SHARES_PSS_VALIDATOR <= set(VALIDATED_IDS)
-    assert set(VALIDATOR_DOMAINS) == set(VALIDATED_IDS) - SHARES_PSS_VALIDATOR
+    assert set(VALIDATOR_DOMAINS) == set(VALIDATED_IDS)
 
 
 def check_accepted_pair_runs(info, data):
@@ -664,7 +661,7 @@ def check_accepted_pair_runs(info, data):
         )
 
 
-@pytest.mark.parametrize('info', OTHERS, ids=[i.name for i in OTHERS])
+@pytest.mark.parametrize('info', VALIDATED, ids=VALIDATED_IDS)
 @given(data=st.data())
 # the domains are finite `sampled_from` draws that 20 examples per measurement cover;
 # 50 cost 0.9 s over the 12 measurements
@@ -726,11 +723,10 @@ CONTRACT_SPECS += CONTRACT_FRAME_SPECS
 
 SPEC_IDS = [type(spec).__name__ for spec in CONTRACT_SPECS]
 
-# 2 measurements have no entry in `CONTRACT_SPECS`. The DataArray of
-# `cellular_5g_sss_correlation` cannot be built (tests/xfail-audit.md item 94).
-# `cellular_cyclic_autocorrelation` returns `units` of mW without the `noise_bandwidth`
-# attr required by `test_absolute_power_outputs_name_their_noise_bandwidth`.
-NO_CONTRACT_SPEC = {'cellular_5g_sss_correlation', 'cellular_cyclic_autocorrelation'}
+# `cellular_cyclic_autocorrelation` has no entry in `CONTRACT_SPECS`, because the
+# measurement returns `units` of mW without the `noise_bandwidth` attr required by
+# `test_absolute_power_outputs_name_their_noise_bandwidth`.
+NO_CONTRACT_SPEC = {'cellular_cyclic_autocorrelation'}
 
 
 def test_contract_specs_span_the_registered_measurements() -> None:

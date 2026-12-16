@@ -132,24 +132,6 @@ def test_ssb_start_time_has_one_entry_per_block_of_the_correlation(
     assert_close(start_time, 10e-3 * np.arange(count), rtol=RTOL)
 
 
-@pytest.mark.xfail(
-    strict=True,
-    reason='cellular_5g_sss_correlation is registered with the 3-value '
-    'cellular_cell_id2 coordinate of the PSS (measurements/cellular.py, '
-    '_SSB_CORRELATION_COORDS), but its template axis has the 1008 SSS sequences, '
-    'so the DataArray cannot be built',
-)
-def test_sss_correlation_labels_each_of_the_1008_templates():
-    cap = capture()
-    iq = testing.circular_awgn(cap.duration, cap.sample_rate)
-    da = sa.measurements.cellular_5g_sss_correlation(
-        iq, cap, as_xarray=True, radio=Context(**SSB_RADIO), **SSB
-    )
-
-    assert da.shape[1] == 1008
-    assert da.coords[da.dims[1]].size == 1008
-
-
 # %% cellular_cyclic_autocorrelation
 
 # a row is (spec fields, `frame_slots` of the context, message token)

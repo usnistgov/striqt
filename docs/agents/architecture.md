@@ -243,12 +243,11 @@ field set. The spec in that field then wins over the sweep analysis.
   field order of the analysis group does not decide whether a shared intermediate
   survives.
   Every spectrogram-derived measurement reuses `spectrogram_cache` and
-  `_cached_spectrogram` in `measurements/spectrum.py`. The PSS and SSS measurements
-  (`measurements/cellular.py`) share 3 caches, each keyed on the spec, the `kind`
-  (`'pss'` or `'sss'`), and the radio context: `ssb_iq_cache` on
-  `get_5g_ssb_spans`, `_ssb_correlator_cache` on `correlate_5g_sync(kind=)`, and
-  `_ssb_sync_cache` on `choose_sync_offsets(kind=)`. The 2 correlations register the
-  first 2 caches and the 2 sync detectors register all 3. Caches are scoped by
+  `_cached_spectrogram` in `measurements/spectrum.py`. The PSS measurements
+  (`measurements/cellular.py`) share 3 caches, each keyed on the spec and the radio
+  context: `ssb_iq_cache` on `get_5g_ssb_spans`, `_ssb_correlator_cache` on
+  `correlate_5g_sync`, and `_ssb_sync_cache` on `choose_sync_offsets`. The PSS
+  correlation registers the first 2 caches and the PSS sync registers all 3. Caches are scoped by
   `cache_context(capture)` (`analysis/lib/register.py`). The sensor enters the
   context around each capture, and `evaluate_by_spec` enters the context around the
   measurements of one call. The context nests: the caches are cleared at the exit
@@ -281,8 +280,8 @@ field set. The spec in that field then wins over the sweep analysis.
   - `UNFILTERED_HOOKS`: for the spectrogram family, the SSB spectrogram, and the
     resource-grid histogram, which truncate in the frequency domain instead.
   - `UNALIGNED_HOOKS`: for the cyclic autocorrelation.
-  - `MINIMUM_HOOKS`: the waveform before both stages. The PSS and SSS sync detectors
-    and correlations register `_SSB_SYNC_HOOKS` (`measurements/cellular.py`), which is
+  - `MINIMUM_HOOKS`: the waveform before both stages. The PSS sync and the PSS
+    correlation register `_SSB_SYNC_HOOKS` (`measurements/cellular.py`), which is
     `MINIMUM_HOOKS` with `compressible=False`.
 
   A `signal_trigger` measurement must register hooks with `prefer_aligned=False`;
@@ -351,10 +350,9 @@ field set. The spec in that field then wins over the sweep analysis.
   `max_lag`) take the context as an argument. The sensor builds the context from the
   source spec and the capture (see "Sweep execution" in `sensor.md`).
 
-  6 measurements and 4 coordinate factories in `measurements/cellular.py` register
+  5 measurements and 4 coordinate factories in `measurements/cellular.py` register
   with `radio_context=specs.CellularContext`:
   - the measurements `cellular_5g_pss_sync`, `cellular_5g_pss_correlation`,
-    `cellular_5g_sss_correlation`,
     `cellular_5g_ssb_spectrogram`, `cellular_cyclic_autocorrelation`, and
     `cellular_resource_power_histogram`;
   - the coordinate factories `cellular_ssb_beam_index`, `cellular_ssb_start_time`,

@@ -71,7 +71,6 @@ consequence. Item 95 is the open Tier A item. A not-planned item has no priority
 | # | Defect | Confidence | Impact | Fix |
 | --- | --- | --- | --- | --- |
 | 95 | `cellular_5g_ssb_spectrogram` labels each subcarrier a quarter subcarrier low and cuts the band one subcarrier high | Medium | A | design decision |
-| 94 | `cellular_5g_sss_correlation` labels 1008 SSS templates with the 3-value PSS coordinate | High | B | design decision |
 | 6 | `Phy3GPP` cyclic-prefix layout is wrong at 15 kHz and 60 kHz | High | B (spec default) | moderate |
 | 65 | `stft(noverlap=0)` is scaled by `1/nfft` relative to the overlapped path | High | B | design |
 | 82 | `ZarrIQSource.get_resampler` lets the design pick a rate the file cannot supply | High | C | design |
@@ -126,31 +125,6 @@ and
   decision.
 
 ## Tier B: reachable from plausible YAML or a spec default
-
-### 94. `cellular_5g_sss_correlation` labels 1008 SSS templates with the 3-value PSS coordinate
-
-`tests/analysis/test_analysis_measurements_cellular.py::test_sss_correlation_labels_each_of_the_1008_templates`
-
-- **Mechanism.** `cellular_5g_sss_correlation` is registered with
-  `_SSB_CORRELATION_COORDS` (`measurements/cellular.py:147`, `:520`), the list of
-  the PSS correlator, in which the first factory is `cellular_cell_id2` with the
-  values 0, 1, and 2 (`:83`). `sss_5g_nr` (`waveform/lib/comms/sync_5gnr.py:265`)
-  returns 1008 templates, so the body returns an array of shape
-  `(port, 1008, block, beam, lag)` and `build_dataarray` raises `ValueError` for
-  the 3-value coordinate. The call with `as_xarray=False` returns. Reproduced.
-- **Why the test is right.** The SSS has one sequence for each of the 1008
-  physical cell IDs, 336 cell ID groups for each of 3 sectors (3GPP TS 38.211
-  §7.4.2.3), and the body correlates against all of them. The test asserts only
-  the count of labels, not a coordinate name.
-- **Impact.** A sweep with `cellular_5g_sss_correlation` in `analysis:` fails at
-  the first capture. No in-tree sweep enables the measurement, and the
-  registry contract test omits the correlators.
-- **Fix.** Decide the coordinate of the template axis: one physical cell ID
-  coordinate of 1008 values, or the `cellular_cell_id2` dimension with a second
-  dimension for the 336 cell ID groups, which reshapes the output. Design
-  decision; the plotter `figures/data_vars.py` reads `cellular_cell_id2` from the
-  PSS output only.
-
 
 ### 6. `Phy3GPP` cyclic-prefix layout is wrong at 15 kHz and 60 kHz
 
