@@ -242,9 +242,10 @@ def save_yfactor_corrections(
     if missing:
         raise KeyError(f'calibration fields {missing!r} are not in the captures')
     to_coords = [f for f in fields if f in capture_data.data_vars]
-    capture_data = capture_data.set_coords(to_coords).set_xindex(fields)
+    capture_data = capture_data.set_coords(to_coords)
 
-    by_field = capture_data.unstack(compute.CAPTURE_DIM)
+    # `unstack_dataset` skips a calibration field that is a dimension of `capture_data`
+    by_field = compute.unstack_dataset(capture_data, fields)
     by_field[DIODE_FIELD] = by_field[DIODE_FIELD].astype('bool')
 
     corrections = compute_y_factor_corrections(by_field)

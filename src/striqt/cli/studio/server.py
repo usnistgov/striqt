@@ -532,7 +532,7 @@ def _prepare_plot_data_sync(
     plot_func = sf.data_var_plotters()[variable]
 
     delayed = _select_delayed_variable(result, variable)
-    ds = compute.from_delayed(delayed).set_xindex('port')
+    ds = compute.index_dataset(compute.from_delayed(delayed), ['port'])
 
     # `select` may name indexes of other variables
     if data_select:

@@ -283,6 +283,27 @@ def test_the_stream_opens_on_the_ports_of_every_site_key(monkeypatch):
     assert setups == [(0, 1)]
 
 
+@pytest.mark.parametrize(
+    'source_id, ports',
+    [('a1b2', (0, 1)), ('elsewhere', None)],
+    ids=['2_ports', '1_port'],
+)
+def test_the_port_dimension_follows_the_site_entry_of_the_source(
+    monkeypatch, source_id, ports
+):
+    patch_identity(monkeypatch, source_id, None)
+    here = tuple(c.replace(port=(0, 1)) for c in tone_captures(OFFSETS))
+    sweep = tone_sweep(
+        (),
+        sites=site_entries({'elsewhere': ELSEWHERE, 'a1b2': here}),
+        source=tone_sweep(OFFSETS).source.replace(num_rx_ports=2),
+    )
+
+    with ss.open_resources(sweep, None, test_only=True) as res:
+        layout = ss.lib.compute.datasets.port_layout(res['sweep_spec'])
+    assert (None if layout is None else layout.ports) == ports
+
+
 def test_a_source_without_a_site_key_raises_on_entry_and_closes_the_source(
     isolated_lookup, monkeypatch, tmp_path
 ):

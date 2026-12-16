@@ -374,7 +374,8 @@ def test_an_extension_measurement_runs_from_the_analysis_block(
     assert type(sweep.analysis) is ToyAnalyses
 
     (ds,) = run_in_memory(sweep)
-    assert ds['toy_power'].values.tolist() == [3.0, 3.0]
+    assert ds['toy_power'].dims == ('capture', 'port')
+    assert ds['toy_power'].values.tolist() == [[3.0, 3.0]]
     assert set(sweep.analysis.to_dict()) == {'toy_power'} <= set(ds.data_vars)
 
 

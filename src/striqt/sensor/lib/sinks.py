@@ -292,7 +292,7 @@ def chunk_shape(
 ) -> tuple[int, ...]:
     """return a chunk shape of at most `budget` bytes for an array of `rows` rows.
 
-    A row is one port of one acquisition with shape `row_shape`. When a row fits in
+    A row is one entry along ``capture`` with shape `row_shape`. When a row fits in
     `budget`, the chunk is as many whole rows as fit, and at least 1. Otherwise the
     chunk is one row, cut along the leading axes until the trailing block fits.
     """
@@ -367,16 +367,13 @@ class ZarrCaptureSink(ZarrSinkBase):
     """write the dataset of each acquisition into a zarr store allocated for the whole sweep.
 
     `open` allocates every data variable and coordinate of the store from the sweep
-    spec, with one row per port per burst segment of every expanded capture along
+    spec, with the `compute.datasets.sweep_row_count` rows of the sweep along
     ``capture``, and keeps the metadata in memory until each `append` for a
     directory store or until `close` for a zip store. The power `units` attrs of the
     allocated variables and coordinates are in the power family of the source.
-    `append` places the arrays of a `DelayedDataset` on the union grid of the sweep
-    and writes every chunk that the acquisition completes. Each chunk is written
-    once. A burst segment re-acquired after a stream overflow is a further row:
-    ``(capture_index, burst_index)`` may repeat, with a later ``start_time``. `close`
-    writes the partial chunks, trims the store to the rows written, and consolidates
-    the metadata.
+    `append` queues the arrays of a `DelayedDataset` for writing on the union grid
+    of the sweep. Each chunk is written once. `close` writes the partial chunks,
+    trims the store to the rows written, and consolidates the metadata.
     """
 
     def __init__(
@@ -399,6 +396,7 @@ class ZarrCaptureSink(ZarrSinkBase):
 
         self._source_id = controller.lookup.id(sweep_spec.source)
         self._power_units = controller.lookup.power_units(sweep_spec.source)
+        self._layout = compute.datasets.port_layout(sweep_spec)
         self._planned_rows = compute.datasets.sweep_row_count(sweep_spec)
         self._rows_total = 0
         self._row = 0
@@ -611,13 +609,15 @@ class ZarrCaptureSink(ZarrSinkBase):
         self, dd: compute.DelayedDataset, extra_data: dict[str, Any]
     ) -> None:
         ports = len(specs.captures.split_capture_ports(dd.capture))
+        # one acquisition is one ``capture`` entry in a store with a ``port`` dimension
+        rows = ports if self._layout is None else 1
         missing = sorted(self._grids.keys() - dd.delayed.keys())
         if missing:
             raise ValueError(
                 f'the dataset lacks the variables {missing!r} that the store allocated'
             )
-        if self._row + ports > self._rows_total:
-            self._grow(self._row + ports)
+        if self._row + rows > self._rows_total:
+            self._grow(self._row + rows)
 
         for name, grid in self._grids.items():
             delayed = dd.delayed[name]
@@ -627,23 +627,25 @@ class ZarrCaptureSink(ZarrSinkBase):
                     grid, dd.capture, delayed.spec, delayed.radio
                 )
                 result = compute.datasets.scatter_rows(grid, result, index)
+            if self._layout is not None:
+                result = result[np.newaxis]
             self._push(name, result)
             self._update_attrs(name, _body_attrs(delayed))
 
         coords = compute.datasets.build_capture_coords(
-            dd.capture, dd.extra_coords, self._sweep.ports
+            dd.capture, dd.extra_coords, self._sweep.ports, self._layout
         )
         if coords is not None:
             for name in self._coord_names:
                 self._push(name, self._encoders[name](coords[name].values))
 
         if extra_data:
-            extra = compute.datasets.extra_data_arrays(extra_data, ports)
+            extra = compute.datasets.extra_data_arrays(extra_data, ports, self._layout)
             self._add_extra_data(extra)
             for name, var in extra.items():
                 self._push(name, self._encoders[name](var.values))
 
-        self._row += ports
+        self._row += rows
         self.acquisitions_elapsed += 1
         self._flush()
 

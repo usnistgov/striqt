@@ -235,10 +235,14 @@ class MATSource(base.VirtualSource[specs.MATSource, specs.FileCapture]):
 class ZarrIQSource(base.VirtualSource[specs.ZarrIQSource, specs.FileCapture]):
     """a source of IQ samples from the `iq_waveform` variable of a zarr store.
 
+    The selection of `spec` leaves one entry per receiver port, along ``capture``
+    or along the ``port`` dimension of one acquisition.
+
     Raises:
-        ValueError: if the selection of `spec` leaves a number of dimensions other
-            than 2, or if the `center_frequency` coordinate of the selection
-            differs from `spec.center_frequency`
+        ValueError: if the selection of `spec` has a number of dimensions other
+            than 2 after a ``capture`` dimension with 1 entry is dropped, or if the
+            `center_frequency` coordinate of the selection differs from
+            `spec.center_frequency`
     """
 
     acquisition_info_cls: ClassVar[type[specs.AcquisitionInfo]] = (
@@ -257,8 +261,14 @@ class ZarrIQSource(base.VirtualSource[specs.ZarrIQSource, specs.FileCapture]):
             waveform = waveform.set_xindex(list(spec.select.keys()))
             waveform = waveform.sel(**spec.select)
 
+        if waveform.ndim == 3 and waveform.sizes.get('capture', 0) == 1:
+            # the `capture` dimension is dropped so that the first dimension is `port`
+            waveform = waveform.isel(capture=0)
+
         if waveform.ndim != 2:
-            raise ValueError('expected 2 dimensions (capture, iq_sample)')
+            raise ValueError(
+                f'expected 2 dimensions (ports, IQ samples), got {waveform.dims!r}'
+            )
 
         stored = np.atleast_1d(waveform['center_frequency'])
         if not np.allclose(stored, spec.center_frequency, rtol=1e-9, atol=0):
@@ -326,7 +336,8 @@ class ZarrIQSource(base.VirtualSource[specs.ZarrIQSource, specs.FileCapture]):
 
         if offset == 0:
             # `start_time` of the store is the time of file index 0
-            start_time_ns = int(self._waveform.start_time[0].data)
+            start_time = np.atleast_1d(self._waveform.start_time.data)[0]
+            start_time_ns = int(start_time.astype('datetime64[ns]').astype('int64'))
             time_ns = start_time_ns + self._sample_time_ns(start_index)
         else:
             time_ns = 0
@@ -382,8 +393,11 @@ class ZarrIQSource(base.VirtualSource[specs.ZarrIQSource, specs.FileCapture]):
 
     def _read_coord(self, name: str, single: bool = True):
         assert self._waveform is not None
-        result = np.atleast_1d(self._waveform[name])
+        coord = self._waveform[name]
+        result = np.atleast_1d(coord)
         if single:
             return result[0]
-        else:
-            return tuple(result.tolist())
+        if coord.ndim == 0:
+            # a scalar coordinate has the same value at every receiver port
+            result = np.repeat(result, self._waveform.shape[0])
+        return tuple(result.tolist())

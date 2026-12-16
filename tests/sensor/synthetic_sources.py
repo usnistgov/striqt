@@ -347,6 +347,14 @@ def run_in_memory(sweep, *, loop=False, take=None, delayed=False, **replace) -> 
     return datasets
 
 
+def flat_rows(ds):
+    """return `ds` with the `port` dimension stacked into `capture`, in capture order
+    and then receiver port order."""
+    flat = ds.stack(row=('capture', 'port'), create_index=False)
+    flat = flat.drop_vars('capture', errors='ignore').rename(row='capture')
+    return flat.transpose('capture', ...)
+
+
 class FakeTrigger:
     """a stand-in for `striqt.analysis.Trigger` that shifts each port by a fixed lag.
 

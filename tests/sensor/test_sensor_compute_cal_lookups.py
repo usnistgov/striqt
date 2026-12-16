@@ -41,7 +41,7 @@ from sweep_strategies import (
 import striqt.sensor as ss
 from striqt.sensor.lib.actions import yfactor
 from striqt.sensor.lib.compute import cal_lookups
-from striqt.sensor.lib.compute.datasets import build_capture_coords
+from striqt.sensor.lib.compute.datasets import build_capture_coords, port_layout
 
 H = ss.specs.sequencing
 TOGGLE = 'noise_diode_enabled'
@@ -240,7 +240,7 @@ FLUSH_LOOPS = (
 )
 
 
-def _capture_dataset(runner, capture, index, start, diode_on):
+def _capture_dataset(runner, capture, index, start, diode_on, layout=None):
     """return the result of one capture in the layout of `from_delayed`, with the rms
     power of the receiver model"""
     info = ss.specs.SoapyAcquisitionInfo(
@@ -254,15 +254,23 @@ def _capture_dataset(runner, capture, index, start, diode_on):
     bandwidth = capture.analysis_bandwidth
     if not np.isfinite(bandwidth):
         bandwidth = capture.sample_rate
-    nf = noise_figure_lookup(YFACTOR_NF_DB, capture.port, capture.center_frequency)
-    rms_power = yfactor_rms_power(capture.gain, nf, bandwidth, diode_on=diode_on)
-    rms = 10 * np.log10(rms_power)
-    values = np.array([[rms] * 4, [rms + 10.0] * 4])[np.newaxis]
+    values = []
+    for port in ss.specs.captures.ensure_tuple(capture.port):
+        nf = noise_figure_lookup(YFACTOR_NF_DB, port, capture.center_frequency)
+        rms_power = yfactor_rms_power(capture.gain, nf, bandwidth, diode_on=diode_on)
+        rms = 10 * np.log10(rms_power)
+        values.append([[rms] * 4, [rms + 10.0] * 4])
+    values = np.array(values)
 
     pvt_dims = ('capture', 'power_detector', 'time_elapsed')
+    if layout is not None:
+        pvt_dims = ('capture', 'port', *pvt_dims[1:])
+        values = values[np.newaxis]
     coords = {'power_detector': ['rms', 'peak'], 'time_elapsed': np.arange(4) * 1e-3}
     ds = xr.Dataset({'channel_power_time_series': (pvt_dims, values)}, coords=coords)
-    ds = ds.assign_coords(build_capture_coords(capture, info, runner.spec.ports))
+    ds = ds.assign_coords(
+        build_capture_coords(capture, info, runner.spec.ports, layout)
+    )
     runner_data = {
         yfactor.DIODE_FIELD: xr.DataArray(diode_on, dims=[]).expand_dims({'capture': 1})
     }
@@ -271,7 +279,7 @@ def _capture_dataset(runner, capture, index, start, diode_on):
     return ds
 
 
-def _flush_model_captures(path):
+def _flush_model_captures(path, port_loop=PORT_LOOP):
     """run `save_yfactor_corrections` over a full grid of model captures in the pass
     order of the runner.
 
@@ -283,7 +291,7 @@ def _flush_model_captures(path):
     sink_spec = ss.specs.Sink(path=str(path))
     runner = make_calibration_runner(
         captures=captures,
-        loops=FLUSH_LOOPS,
+        loops=(port_loop, *FLUSH_LOOPS[1:]),
         source=source,
         sink=sink_spec,
     )
@@ -292,8 +300,11 @@ def _flush_model_captures(path):
     data = []
     for port, diode_on in yfactor.calibration_passes(runner.spec):
         pass_sweep = yfactor.pass_sweep(runner.sweep, port)
+        layout = port_layout(pass_sweep)
         for capture in H.loop_captures(pass_sweep):
-            data.append(_capture_dataset(runner, capture, len(data), start, diode_on))
+            data.append(
+                _capture_dataset(runner, capture, len(data), start, diode_on, layout)
+            )
     yfactor.save_yfactor_corrections(
         data,
         yfactor.calibration_fields(runner.spec, runner.sweep),
@@ -328,6 +339,26 @@ class TestSavedCorrections:
             'analysis_bandwidth',
             'lo_shift',
         ]
+
+    def test_a_pass_over_both_ports_saves_the_corrections_of_single_port_passes(
+        self, flushed_calibration, tmp_path
+    ):
+        path = tmp_path / 'both_ports.nc'
+        both = ss.specs.List(field='port', values=((0, 1),))
+        spec = _flush_model_captures(path, port_loop=both)
+        assert yfactor.calibration_passes(spec) == [((0, 1), False), ((0, 1), True)]
+
+        saved = ss.lib.io.read_calibration(path)
+        expected = ss.lib.io.read_calibration(flushed_calibration.path)
+        assert set(saved.dims) == set(expected.dims)
+        # the capture coordinates do not span `port` in the pass over both ports
+        for name in ('noise_figure', 'power_correction'):
+            xr.testing.assert_allclose(
+                saved[name].reset_coords(drop=True).transpose(*expected[name].dims),
+                expected[name].reset_coords(drop=True),
+                rtol=1e-12,
+            )
+        assert saved.noise_diode_enr.dims == ('port',)
 
 
 # %% closed loop through the fake SoapySDR device
@@ -397,13 +428,14 @@ class TestFakeMeasurementSweep:
         fake_model.tones[0] = FAKE_TONE
         ds = fake_sweep_runner(FAKE_SOAPY_SPEC, output_name='raw.zarr.zip').results
 
-        assert ds.port.values.tolist() == [0, 1, 0, 1]
-        assert ds.gain.values.tolist() == [0, 0, -10, -10]
-        gain_dB = np.array([50.0, 50.0, 40.0, 40.0])
+        assert _rms_dBm(ds).dims == ('capture', 'port')
+        assert ds.port.values.tolist() == [0, 1]
+        assert ds.gain.values.tolist() == [0, -10]
+        gain_dB = np.array([[50.0], [40.0]])
         tone_dBm = _expected_dBm(0, 40e6, tone_mW=1e-6)
         noise_dBm = _expected_dBm(1, 40e6)
-        expected = [tone_dBm, noise_dBm, tone_dBm, noise_dBm]
-        assert _rms_dBm(ds).values == pytest.approx(expected + gain_dB, abs=0.1)
+        expected = np.array([tone_dBm, noise_dBm]) + gain_dB
+        assert _rms_dBm(ds).values == pytest.approx(expected, abs=0.1)
         assert ds.channel_power_time_series.attrs['units'] == 'dBFS'
         assert 'system_noise' not in ds
 
@@ -420,15 +452,17 @@ class TestFakeMeasurementSweep:
 
         rms = _rms_dBm(ds).values
         assert ds.channel_power_time_series.attrs['units'] == 'dBm'
-        assert rms[0] == pytest.approx(_expected_dBm(0, 40e6, tone_mW=1e-6), abs=0.05)
-        assert rms[2] == pytest.approx(_expected_dBm(0, 40e6, tone_mW=1e-6), abs=0.05)
+        tone_dBm = _expected_dBm(0, 40e6, tone_mW=1e-6)
+        assert rms[:, 0] == pytest.approx([tone_dBm, tone_dBm], abs=0.05)
         # a wider tolerance for the noise-only port, where the FIR passband is not
         # exactly 40 MHz
-        assert rms[1] == pytest.approx(_expected_dBm(1, 40e6), abs=0.15)
-        assert rms[3] == pytest.approx(_expected_dBm(1, 40e6), abs=0.15)
+        noise_dBm = _expected_dBm(1, 40e6)
+        assert rms[:, 1] == pytest.approx([noise_dBm, noise_dBm], abs=0.15)
         assert ds.system_noise.attrs['units'] == 'dBm/Hz'
+        assert ds.system_noise.dims == ('capture', 'port')
+        noise_figure = np.array([[5.0, 8.0], [5.0, 8.0]])
         assert ds.system_noise.values == pytest.approx(
-            [5.0, 8.0, 5.0, 8.0] + 10 * np.log10(BOLTZMANN_MW * 290.0), abs=0.1
+            noise_figure + 10 * np.log10(BOLTZMANN_MW * 290.0), abs=0.1
         )
 
     def test_calibrated_power_at_infinite_bandwidth(
@@ -443,5 +477,5 @@ class TestFakeMeasurementSweep:
             FAKE_SOAPY_SPEC, output_name='inf.zarr.zip', **overrides
         ).results
 
-        expected = [_expected_dBm(0, 125e6), _expected_dBm(1, 125e6)]
+        expected = np.array([[_expected_dBm(0, 125e6), _expected_dBm(1, 125e6)]])
         assert _rms_dBm(ds).values == pytest.approx(expected, abs=0.1)
