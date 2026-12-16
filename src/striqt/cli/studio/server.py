@@ -242,7 +242,7 @@ def _finite(obj: Any) -> Any:
 
 
 def _encode(message: dict[str, Any]) -> str:
-    builtins = sa.specs.helpers.to_builtins(message, tuple_keys=False)
+    builtins = sa.specs.helpers.to_builtins(message)
     return json.dumps(_finite(builtins), allow_nan=False)
 
 

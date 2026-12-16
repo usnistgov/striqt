@@ -165,19 +165,19 @@ def capture_tolerances(
 
 
 def sweep_tolerances(
-    sweep: specs.Sweep, source_id: specs.types.SourceID | None = None
+    sweep: specs.Sweep,
 ) -> list[tuple[specs.SensorCapture, dict[str, sa.specs.Tolerance]]]:
-    """budget the roundoff error of every capture the sweep runs, in run order.
+    """budget the roundoff error of each capture planned by `sweep`, in run order.
 
-    The captures are those that `specs.sequencing.loop_captures` expands for
-    `source_id`, with a `Repeat` loop listed once.
+    The captures are those returned by `specs.sequencing.loop_captures` for
+    `sweep`. A leading `Repeat` loop does not multiply the captures.
 
     Returns:
         ``(capture, tolerances)`` pairs, with `tolerances` as `capture_tolerances`
         returns for the backend of `sweep.source`
     """
     result = []
-    for capture in specs.sequencing.loop_captures(sweep, source_id=source_id):
+    for capture in specs.sequencing.loop_captures(sweep):
         result.append((
             capture,
             capture_tolerances(capture, sweep.source, sweep.analysis),

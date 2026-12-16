@@ -312,7 +312,7 @@ ROUND_TRIP_SWEEPS = {
 
 def _json_round_trip(spec) -> dict:
     # zarr writes attrs with stdlib json, so an inf attr is written as Infinity
-    return json.loads(json.dumps(spec.to_dict(True, allow_tuple_keys=False)))
+    return json.loads(json.dumps(spec.to_dict(True)))
 
 
 def _write_spec_attrs(tmp_path, spec, **extra) -> Path:

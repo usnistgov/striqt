@@ -48,7 +48,7 @@ def test_selected_captures_follows_the_selection_at_the_next_item():
     sweep = looped_sweep()
     state = preview_session(sweep)
     (first,) = sequencing.select_plan(
-        sweep, None, capture=0, loops={'snr': SNR_LOOP.values[0]}
+        sweep, capture=0, loops={'snr': SNR_LOOP.values[0]}
     )
     items = session.selected_captures(state)
 
@@ -62,7 +62,7 @@ def test_selected_captures_follows_the_selection_at_the_next_item():
     assert len({next(items) for _ in range(len(plan))}) > 1
 
     state.selected_capture = 2
-    only_third = sequencing.select_plan(sweep, None, capture=2)
+    only_third = sequencing.select_plan(sweep, capture=2)
     assert len(only_third) == len(SNR_LOOP.values)
     assert next(items) in only_third
 
@@ -251,9 +251,7 @@ def test_worker_previews_runs_and_applies_in_turn(tmp_path):
         wait_for(lambda: state.run is not None and state.run.finished is not None)
         run = state.run
         assert run.error is None, run.error
-        assert run.count == ss.specs.sequencing.count_acquisitions(
-            spec, opened.source_id
-        )
+        assert run.count == ss.specs.sequencing.count_acquisitions(spec)
         assert run.acquired == run.count
         assert len(list((tmp_path / 'out').glob('*.zarr'))) == 1
         # the run analyzes the whole group
@@ -307,7 +305,6 @@ def test_configure_and_run_use_the_site_captures_of_the_open_source(sweeps_copy)
         session.configure(state, spec, None, resources)
         opened = state.open
         assert state.applied_spec is spec
-        assert opened.source_id == radio_id
         assert opened.action_spec.captures == entry
         assert opened.action_spec.sink == spec.sink
         assert len(opened.choices.captures) == len(entry)

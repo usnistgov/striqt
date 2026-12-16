@@ -110,7 +110,7 @@ def run(path: str) -> None:
         print('\n\nNumerical tolerance (worst case over captures):')
         print(80 * '▀')
         budget = ss.lib.compute.worst_case_tolerances(
-            ss.lib.compute.sweep_tolerances(res['sweep_spec'], source_id=source_id)
+            ss.lib.compute.sweep_tolerances(res['sweep_spec'])
         )
         rows = {}
         for name, tol in budget.items():
@@ -131,8 +131,8 @@ def run(path: str) -> None:
         print('\n\nAcquisitions and resident IQ memory:')
         print(80 * '▀')
         sweep_spec = res['sweep_spec']
-        count = ss.specs.sequencing.count_acquisitions(sweep_spec, source_id)
-        bound = resident_bytes_bound(sweep_spec, source_id)
+        count = ss.specs.sequencing.count_acquisitions(sweep_spec)
+        bound = resident_bytes_bound(sweep_spec)
         print(f'acquisitions per pass: {count}')
         print(f'resident IQ bound: {bound} bytes ({bound / 1e6:.1f} MB)')
 

@@ -9,7 +9,6 @@ import contextlib
 import dataclasses
 import fractions
 import functools
-import json
 import re
 import types
 from collections.abc import (
@@ -823,33 +822,24 @@ def get_capture_field_types(capture_cls: type) -> dict[str, Any]:
     return {field.name: field.type for field in spec_fields(capture_cls)}
 
 
-def to_builtins(obj: Any, *, tuple_keys: bool = True) -> Any:
+def to_builtins(obj: Any) -> Any:
     """return `obj` with each spec as a dict and each `frozendict` as a dict.
 
     A `fractions.Fraction` is returned as a string. Any other object that is not an
     int or a bool is returned as a float when the object has a `__float__` method.
     A tuple stays a tuple.
-
-    Args:
-        tuple_keys: True keeps each tuple dict key; False selects the JSON array
-            string of the tuple as the key
     """
     if obj is None or isinstance(obj, (str, bool, int, float)):
         return obj
     if isinstance(obj, pydantic.BaseModel):
         to_dict = getattr(obj, 'to_dict', None)
         if to_dict is not None:
-            return to_dict(allow_tuple_keys=tuple_keys)
-        return to_builtins(obj.__dict__, tuple_keys=tuple_keys)
+            return to_dict()
+        return to_builtins(obj.__dict__)
     if isinstance(obj, (dict, frozendict)):
-        out = {}
-        for key, value in obj.items():
-            if not tuple_keys and isinstance(key, tuple):
-                key = json.dumps(list(key), separators=(',', ':'))
-            out[key] = to_builtins(value, tuple_keys=tuple_keys)
-        return out
+        return {key: to_builtins(value) for key, value in obj.items()}
     if isinstance(obj, (tuple, list)):
-        return tuple(to_builtins(v, tuple_keys=tuple_keys) for v in obj)
+        return tuple(to_builtins(v) for v in obj)
     if isinstance(obj, fractions.Fraction):
         return str(obj)
     if hasattr(obj, '__float__'):

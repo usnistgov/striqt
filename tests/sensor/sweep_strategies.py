@@ -31,8 +31,8 @@ SOURCE_RATED = FunctionSourceRated(master_clock_rate=MCR, num_rx_ports=2)
 class RecordingSource(ss.specs.FunctionSource):
     calls: ClassVar[list] = []
 
-    def check_sweep(self, sweep, source_id=None, info=None) -> None:
-        type(self).calls.append((sweep, source_id, info))
+    def check_sweep(self, sweep, info=None) -> None:
+        type(self).calls.append((sweep, info))
 
 
 RECORDING_SOURCE = RecordingSource(master_clock_rate=MCR, num_rx_ports=2)

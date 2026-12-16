@@ -7,7 +7,7 @@ import functools
 import itertools
 import math
 from collections.abc import Iterable, Iterator, Mapping
-from typing import TYPE_CHECKING, Any, Callable, Optional, Protocol, cast
+from typing import TYPE_CHECKING, Any, Callable, Optional, cast
 
 import striqt.analysis as sa
 from striqt.analysis.specs.helpers import (
@@ -26,31 +26,6 @@ if TYPE_CHECKING:
 # %% loop expansion
 
 
-class CaptureAdjuster(Protocol):
-    """a hashable object that computes field values to set on a capture."""
-
-    def __hash__(self) -> int: ...
-
-    def updates(
-        self, capture: Mapping[str, Any], source_id: types.SourceID | None
-    ) -> dict[str, Any]:
-        """return the field values to set on `capture`.
-
-        Args:
-            capture: the field values of one capture, keyed by field name
-            source_id: the hex id of the source for which the values are computed;
-                None selects the values common to every source
-
-        Returns:
-            a dict of the values to set, keyed by capture field name
-        """
-        ...
-
-    def path_fields(self, source_id: types.SourceID | None) -> dict[str, str]:
-        """return the string values set on every capture, keyed by field name."""
-        ...
-
-
 @dataclasses.dataclass(frozen=True)
 class CaptureOrigin:
     """the position in `sweep.captures` of the entry from which a capture is expanded."""
@@ -61,9 +36,7 @@ class CaptureOrigin:
 
 def loop_captures(
     sweep: structs.Sweep[Any, Any, SC, Any],
-    source_id: types.SourceID | None = None,
     *,
-    only_fields: tuple[str, ...] | None = None,
     limit: int | None = None,
 ) -> tuple[SC, ...]:
     """expand `sweep.loops` over `sweep.captures` into a flat tuple of captures.
@@ -77,23 +50,15 @@ def loop_captures(
     sensor binding when `sweep.captures` is empty. The points of a loop are coerced
     to the type of the looped field in the capture class.
 
-    Each capture is assembled in 3 passes. A field set in several passes is set to
-    the value from the last of those passes:
+    Each capture is the entry from `sweep.captures` with the loop point applied, so
+    a field named in both the entry and a loop is set to the loop value. When
+    `sweep.captures` is empty, each capture is built from the loop point, so the
+    loops must set every required field of the capture class.
 
-    1. the entry from `sweep.captures`, with the loop point applied;
-    2. the values that the `CaptureAdjuster` from `sweep.capture_adjuster()` returns
-       for the output of pass 1 and `source_id`. Pass 2 is omitted when
-       `sweep.capture_adjuster()` returns None;
-    3. the loop point again.
-
-    When `sweep.captures` is empty, pass 1 starts from the loop point in place of an
-    entry. Passes 1 and 2 must then set every required field of the capture class.
-
-    The tuple is a function of 8 inputs: `sweep.captures`, `sweep.loops`,
-    `sweep.capture_adjuster()`, ``sweep.options.loop_only_nyquist``, the capture class,
-    `source_id`, `only_fields`, and `limit`. A repeated call with equal inputs
-    returns the identical tuple while the earlier expansion is among the 128 most
-    recently used expansions.
+    The tuple is a function of 5 inputs: `sweep.captures`, `sweep.loops`,
+    ``sweep.options.loop_only_nyquist``, the capture class, and `limit`. A repeated
+    call with equal inputs returns the identical tuple while the earlier expansion
+    is among the 128 most recently used expansions.
 
     The tuple is empty when the sweep has neither captures nor loop points. The
     tuple is also empty when `loop_only_nyquist` is set and every expanded capture
@@ -102,9 +67,6 @@ def loop_captures(
     Args:
         sweep: the sweep with the `captures` and `loops` to expand, and with the
             ``options.loop_only_nyquist`` flag
-        source_id: the hex id of the source for which pass 2 computes the values;
-            None selects the values common to every source
-        only_fields: the field names of the loops to keep; None selects every loop
         limit: the maximum number of expanded captures before the
             `loop_only_nyquist` filter; None selects every expanded capture
 
@@ -115,18 +77,18 @@ def loop_captures(
     Raises:
         ValidationError: if a loop names a field that the capture class
             does not declare, if the sweep has neither captures nor a sensor
-            binding, if a loop point does not convert to the type of the capture
+            binding, if the sweep has a `site_captures` entry or a `site_port_info`
+            entry, if a loop point does not convert to the type of the capture
             field, or if an expanded capture does not convert to the capture class
             (a `Meta` bound, a rule of a `Capture` validator, or a required field
             left unset)
     """
 
-    return _expand_plan(sweep, source_id, only_fields, limit)[0]
+    return _expand_plan(sweep, limit)[0]
 
 
 def repeat_captures(
     sweep: structs.Sweep[Any, Any, SC, Any],
-    source_id: types.SourceID | None = None,
 ) -> tuple[SC, ...]:
     """return the captures that `sweep` runs, repeated by a leading `Repeat`.
 
@@ -135,7 +97,6 @@ def repeat_captures(
 
     Args:
         sweep: the sweep to expand, as `loop_captures`
-        source_id: as `loop_captures`
 
     Returns:
         `count` copies of the `loop_captures` tuple under a leading `Repeat`, otherwise
@@ -144,7 +105,7 @@ def repeat_captures(
     Raises:
         ValidationError: as `loop_captures`
     """
-    captures = loop_captures(sweep, source_id)
+    captures = loop_captures(sweep)
     if len(sweep.loops) > 0 and isinstance(sweep.loops[0], structs.Repeat):
         captures = sweep.loops[0].count * captures
     return captures
@@ -152,7 +113,6 @@ def repeat_captures(
 
 def count_acquisitions(
     sweep: structs.Sweep[Any, Any, SC, Any],
-    source_id: types.SourceID | None = None,
     *,
     loop: bool = False,
 ) -> int:
@@ -164,7 +124,6 @@ def count_acquisitions(
 
     Args:
         sweep: the sweep to expand, as `loop_captures`
-        source_id: as `loop_captures`
         loop: True selects the unbounded run that cycles through the captures
 
     Returns:
@@ -172,18 +131,16 @@ def count_acquisitions(
     """
     if loop:
         return -1
-    return sum(c.burst for c in repeat_captures(sweep, source_id))
+    return sum(c.burst for c in repeat_captures(sweep))
 
 
 def loop_capture_origins(
     sweep: structs.Sweep[Any, Any, SC, Any],
-    source_id: types.SourceID | None = None,
 ) -> frozendict[SC, CaptureOrigin]:
     """map each capture returned by `loop_captures` to the origin of the capture.
 
     Args:
         sweep: the sweep to expand, as `loop_captures`
-        source_id: as `loop_captures`
 
     Returns:
         a `frozendict` from each distinct capture to the `CaptureOrigin` of the first
@@ -192,7 +149,7 @@ def loop_capture_origins(
     Raises:
         ValidationError: as `loop_captures`
     """
-    captures, origins = _expand_plan(sweep, source_id)
+    captures, origins = _expand_plan(sweep)
 
     # setdefault keeps the first origin of a repeated capture, where
     # frozendict(zip(...)) would keep the last
@@ -232,14 +189,10 @@ def max_by_frequency(
 
 def located_captures(
     plan: structs.CapturePlan[Any, Any, SC, Any],
-    source_id: types.SourceID | None = None,
 ) -> Iterator[tuple[SC, Callable[[], tuple[str, ...]]]]:
     """iterate the expanded captures of `plan` with the location of each.
 
     The `loop_only_nyquist` filter is applied only to a plan with an `options` field.
-
-    Args:
-        source_id: as `loop_captures`
 
     Yields:
         ``(capture, locate)`` in expansion order, where ``locate()`` returns the
@@ -249,7 +202,7 @@ def located_captures(
     Raises:
         ValidationError: as `loop_captures`
     """
-    for capture, origin in zip(*_expand_plan(plan, source_id)):
+    for capture, origin in zip(*_expand_plan(plan)):
         yield (
             capture,
             functools.partial(describe_capture_origin, plan.loops, capture, origin),
@@ -299,8 +252,6 @@ def sweep_ports(
 
 def _expand_plan(
     plan: structs.CapturePlan[Any, Any, SC, Any],
-    source_id: types.SourceID | None,
-    only_fields: tuple[str, ...] | None = None,
     limit: int | None = None,
 ) -> tuple[tuple[SC, ...], tuple[CaptureOrigin, ...]]:
     """return the expanded captures of `plan` and the `CaptureOrigin` of each.
@@ -331,10 +282,7 @@ def _expand_plan(
     return _expand_capture_loops_with_origins(
         plan.captures,
         plan.loops,
-        plan.capture_adjuster(),
-        source_id=source_id,
         cls=cast('type[SC]', captures.get_capture_type(plan)),
-        only_fields=only_fields,
         loop_only_nyquist=options is not None and options.loop_only_nyquist,
         limit=limit,
     )
@@ -344,9 +292,7 @@ def _expand_plan(
 def _expand_capture_loops_with_origins(
     captures: tuple[SC, ...],
     loops: tuple[structs.LoopSpec, ...],
-    adjust: CaptureAdjuster | None = None,
     *,
-    source_id: types.SourceID | None = None,
     cls: type[SC] | None = None,
     only_fields: tuple[str, ...] | None = None,
     loop_only_nyquist: bool = False,
@@ -397,13 +343,6 @@ def _expand_capture_loops_with_origins(
             new = ({**defaults, **c, **loop_point} for c in cdicts)
         else:
             new = [{**defaults, **loop_point}]
-
-        if adjust is not None:
-            # `adjust.updates` reads the fields of the looped capture, so the loop
-            # point is applied before the updates. The loop point is applied again
-            # after the updates, so a field named in both a loop and an update is
-            # set to the loop value
-            new = ({**c, **adjust.updates(c, source_id), **loop_point} for c in new)
 
         result += list(new)
         origins += [CaptureOrigin(spec_index) for spec_index in spec_indexes]
@@ -625,7 +564,6 @@ class PlanChoices:
 
 def plan_choices(
     sweep: structs.Sweep[Any, Any, SC, Any],
-    source_id: types.SourceID | None = None,
 ) -> PlanChoices:
     """list the capture entries and loop values of `sweep` as labeled choices.
 
@@ -633,7 +571,7 @@ def plan_choices(
     by `loop_captures`. A loop that contributes no point to the expanded plan is
     listed with empty `values` and `labels`.
     """
-    expanded = loop_captures(sweep, source_id)
+    expanded = loop_captures(sweep)
     capture_cls = captures.get_capture_type(sweep)
 
     loops = []
@@ -657,7 +595,6 @@ def _same(a: Any, b: Any) -> bool:
 
 def select_plan(
     sweep: structs.Sweep[Any, Any, SC, Any],
-    source_id: types.SourceID | None = None,
     *,
     capture: int | None = None,
     loops: Mapping[str, Any] | None = None,
@@ -666,7 +603,6 @@ def select_plan(
 
     Args:
         sweep: the sweep to expand, as `loop_captures`
-        source_id: as `loop_captures`
         capture: the index into `sweep.captures` of the entry to keep; `None` keeps
             every entry
         loops: the value to keep for each loop, keyed by field name; every
@@ -692,7 +628,7 @@ def select_plan(
             return False
         return all(_same(getattr(expanded, k), v) for k, v in frozen.items())
 
-    origins = loop_capture_origins(sweep, source_id)
+    origins = loop_capture_origins(sweep)
     return tuple(c for c, o in origins.items() if matches(c, o))
 
 

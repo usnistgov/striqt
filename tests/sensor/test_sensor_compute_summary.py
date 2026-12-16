@@ -232,7 +232,7 @@ def test_capture_fields_render_text_and_infinite_values_without_a_prefix():
 def test_varying_fields_include_a_looped_field():
     loop = ss.specs.List(field='gain', values=(0.0, 10.0))
     sweep = air_sweep(soapy_capture(), loops=(loop,))
-    assert summary.varying_fields(sweep, None) == {'gain'}
+    assert summary.varying_fields(sweep) == {'gain'}
 
 
 @pytest.mark.parametrize(
@@ -244,7 +244,7 @@ def test_varying_fields_compare_the_per_port_values_of_one_capture(gain, expecte
     """`port` differs between the ports of every multi-port capture and is not
     reported for that"""
     sweep = air_sweep(soapy_capture(port=(0, 1), gain=gain))
-    assert summary.varying_fields(sweep, None) == expected
+    assert summary.varying_fields(sweep) == expected
 
 
 def test_varying_fields_include_port_when_it_differs_between_captures():
@@ -252,14 +252,14 @@ def test_varying_fields_include_port_when_it_differs_between_captures():
         soapy_capture(port=0, center_frequency=1e9, gain=0.0),
         soapy_capture(port=1, center_frequency=2e9, gain=30.0),
     )
-    assert summary.varying_fields(sweep, None) == {'port', 'center_frequency', 'gain'}
+    assert summary.varying_fields(sweep) == {'port', 'center_frequency', 'gain'}
 
 
 def test_varying_fields_of_the_synthetic_sweep(synthetic_sweep):
     # The 2 `captures:` entries of synthetic.yaml differ in `frequency_offset` and
     # `external_lo_frequency`. The loops visit 2 values of `host_resample` and 2
     # values of `snr`.
-    assert summary.varying_fields(synthetic_sweep, None) == {
+    assert summary.varying_fields(synthetic_sweep) == {
         'snr',
         'host_resample',
         'frequency_offset',
@@ -268,7 +268,7 @@ def test_varying_fields_of_the_synthetic_sweep(synthetic_sweep):
 
 
 def test_varying_fields_are_empty_without_planned_captures():
-    assert summary.varying_fields(make_sweep(), None) == frozenset()
+    assert summary.varying_fields(make_sweep()) == frozenset()
 
 
 # %% acquisition_fields

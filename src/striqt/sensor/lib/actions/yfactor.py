@@ -508,13 +508,11 @@ class ManualYFactorRunner(Generic[SS, SP, SC, SA, PS, PC]):
         prompt = prompt_hook(resources)
         confirm_enr(diode_enrs(self.spec), prompt)
 
-        source_id = resources['source'].source_id
         sweeps = {
             port: pass_sweep(self.sweep, port) for port in calibration_ports(self.spec)
         }
         count = 2 * sum(
-            len(specs.sequencing.loop_captures(sweep, source_id))
-            for sweep in sweeps.values()
+            len(specs.sequencing.loop_captures(sweep)) for sweep in sweeps.values()
         )
         indexer = core.AcquisitionIndexer(count)
 

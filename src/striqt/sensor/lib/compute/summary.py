@@ -266,33 +266,26 @@ def capture_fields(dd: datasets.DelayedDataset) -> tuple[FieldGroup, ...]:
     return _as_groups(groups)
 
 
-def varying_fields(
-    sweep: specs.Sweep[Any, Any, Any, Any],
-    source_id: specs.types.SourceID | None,
-) -> frozenset[str]:
+def varying_fields(sweep: specs.Sweep[Any, Any, Any, Any]) -> frozenset[str]:
     """return the names of the capture fields that vary across the plan of `sweep`.
 
-    The plan is the return value of `loop_captures` for `sweep` and `source_id`,
-    with each planned capture split into its single-port captures. A field varies when its value
-    differs between any 2 single-port captures of the plan, so a field set to a
-    per-port tuple with unequal entries varies within one capture. Values are
-    compared by the rule of `drop_conflicts`: a tuple by position, and None is
-    unequal to every set value. `port` is compared between the planned captures as
-    a whole, not between the ports of one capture.
+    The plan is the return value of `loop_captures` for `sweep`, with each planned
+    capture split into single-port captures. A field varies when the value of the
+    field differs between any 2 single-port captures in the plan, so a field set
+    to a per-port tuple with unequal entries varies within one planned capture.
+    The values are compared by `drop_conflicts`. The `port` field is compared
+    between the planned captures, not between the ports of one planned capture.
 
     Args:
         sweep: the sweep with the `loops` and `captures` to expand
-        source_id: hex id of the open source, which selects the `adjust_captures`
-            block applied after ``'defaults'``; None applies only ``'defaults'``
 
     Returns:
-        the field names, empty when the sweep plans no captures
+        the field names; an empty set when the plan is empty
 
     Raises:
-        ValidationError: if `loop_captures` rejects the loops or the
-            adjustments of `sweep`
+        ValidationError: if `loop_captures` rejects `sweep`
     """
-    captures = specs.sequencing.loop_captures(sweep, source_id)
+    captures = specs.sequencing.loop_captures(sweep)
     if not captures:
         return frozenset()
 

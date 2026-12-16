@@ -218,8 +218,7 @@ def test_cli_run(name, tmp_path, monkeypatch, subtests):
     assert stored == spec
     ds = sa.load(out_path)
 
-    source_id = str(ds.source_id.values[0])
-    captures = ss.specs.sequencing.loop_captures(spec, source_id=source_id)
+    captures = ss.specs.sequencing.loop_captures(spec)
     repeat = spec.loops[0].count if isinstance(spec.loops[0], ss.specs.Repeat) else 1
     rows = [(i, p) for i, c in enumerate(captures) for p in ports_of(c.port)]
     assert ds.capture_index.values.tolist() == [i for i, _ in rows] * repeat

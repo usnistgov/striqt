@@ -295,7 +295,7 @@ def _capture_dataset(runner, capture, index, start, diode_on):
         yfactor.DIODE_FIELD: xr.DataArray(diode_on, dims=[]).expand_dims({'capture': 1})
     }
     ds = ds.assign(runner_data)
-    ds.attrs.update(runner.spec.to_dict(True, allow_tuple_keys=False))
+    ds.attrs.update(runner.spec.to_dict(True))
     return ds
 
 
@@ -320,7 +320,7 @@ def _flush_model_captures(path):
     data = []
     for port, diode_on in yfactor.calibration_passes(runner.spec):
         pass_sweep = yfactor.pass_sweep(runner.sweep, port)
-        for capture in H.loop_captures(pass_sweep, 'beef'):
+        for capture in H.loop_captures(pass_sweep):
             data.append(_capture_dataset(runner, capture, len(data), start, diode_on))
     yfactor.save_yfactor_corrections(
         data,

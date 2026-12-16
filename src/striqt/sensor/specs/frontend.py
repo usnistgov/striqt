@@ -283,7 +283,7 @@ def _jsonable(value: Any) -> Any:
 def _json_default(value: Any) -> Any:
     if value is None or value is helpers.NODEFAULT:
         return None
-    builtins = helpers.to_builtins(value, tuple_keys=False)
+    builtins = helpers.to_builtins(value)
     return _jsonable(builtins)
 
 
