@@ -227,20 +227,20 @@ def _assign_iq_calibration(iq: specs.AcquiredIQ) -> None:
     assert isinstance(iq.capture, specs.SoapyCapture)
 
     xp = buffers.get_array_namespace(iq.source_spec.array_backend)
-    kwargs = {
-        'cal_data': iq.source_spec.calibration,
-        'capture': iq.capture,
-        'master_clock_rate': iq.source_spec.master_clock_rate,
-        'format_path': iq.format_path,
-    }
+    cal_data = iq.source_spec.calibration
+    master_clock_rate = iq.source_spec.master_clock_rate
 
-    power_scale = lookup_power_correction(**kwargs, xp=xp)
+    power_scale = lookup_power_correction(
+        cal_data, iq.capture, master_clock_rate, iq.format_path, xp=xp
+    )
     if power_scale is None:
         return
 
     voltage_scale = buffers.get_dtype_scale(iq.source_spec.transport_dtype)
     iq.voltage_scale = voltage_scale * (power_scale**0.5)
-    system_noise = lookup_system_noise_power(**kwargs)
+    system_noise = lookup_system_noise_power(
+        cal_data, iq.capture, master_clock_rate, iq.format_path
+    )
     iq.extra_data['system_noise'] = system_noise
 
     if sw.is_cupy_array(power_scale):
