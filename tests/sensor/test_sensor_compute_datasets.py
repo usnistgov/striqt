@@ -184,7 +184,7 @@ def test_build_capture_coords_splits_tuple_fields_per_port():
 
 PORT_INFO = (
     ss.specs.AntennaInfo(name='Omni', polarization='Vertical'),
-    ss.specs.MeasurementInfo(name='generator', path_loss=3.0),
+    ss.specs.MeasurementInfo(name='generator', model='SG-1'),
 )
 
 
@@ -196,9 +196,7 @@ def test_build_capture_coords_looks_up_port_info_at_the_port_of_each_entry():
     assert coords['port'].values.tolist() == [1, 0]
     assert coords['port_kind'].values.tolist() == ['measurement', 'antenna']
     assert coords['antenna_name'].values.tolist() == ['', 'Omni']
-    assert coords['measurement_path_loss'].values[0] == 3.0
-    assert np.isnan(coords['measurement_path_loss'].values[1])
-    assert coords['measurement_path_loss'].attrs['units'] == 'dB'
+    assert coords['measurement_model'].values.tolist() == ['SG-1', '']
     assert coords['antenna_name'].attrs == {'standard_name': 'Antenna name'}
 
 

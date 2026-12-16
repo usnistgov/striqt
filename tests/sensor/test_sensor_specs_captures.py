@@ -154,8 +154,8 @@ def test_capture_type_of_an_unbound_sweep():
 
 # %% port_info_coords, port_info_values
 
-ANTENNA = ss.specs.AntennaInfo(name='Omni', polarization='Vertical', index=2)
-DEVICE = ss.specs.MeasurementInfo(name='generator', path_loss=3.0)
+ANTENNA = ss.specs.AntennaInfo(name='Omni', polarization='Vertical')
+DEVICE = ss.specs.MeasurementInfo(name='generator', model='SG-1')
 DIODE = ss.specs.NoiseDiodeInfo(enr=14.8, ambient_temperature=294.5)
 
 
@@ -165,11 +165,9 @@ def test_port_info_coords_follow_the_entry_classes_in_order_of_first_use():
         'port_kind',
         'measurement_name',
         'measurement_model',
-        'measurement_path_loss',
         'antenna_name',
         'antenna_model',
         'antenna_polarization',
-        'antenna_index',
     ]
 
 
@@ -183,14 +181,15 @@ def test_port_info_coord_attrs_are_the_meta_of_the_field():
     coords = {c.name: c for c in C.port_info_coords((DIODE, DEVICE))}
     assert coords['noise_diode_enr'].attrs['units'] == 'dB'
     assert coords['noise_diode_ambient_temperature'].attrs['units'] == 'K'
-    assert coords['measurement_path_loss'].attrs['units'] == 'dB'
+    assert coords['measurement_model'].attrs == {
+        'standard_name': 'Connected device model'
+    }
 
 
 def test_port_info_values_are_indexed_by_port_and_filled_elsewhere():
     values = C.port_info_values((ANTENNA, None, DIODE), (2, 0, 1, 3))
     assert values['port_kind'] == ['noise_diode', 'antenna', '', '']
     assert values['antenna_name'] == ['', 'Omni', '', '']
-    assert values['antenna_index'] == [-1, 2, -1, -1]
+    assert values['antenna_polarization'] == ['', 'Vertical', '', '']
     assert values['noise_diode_enr'][0] == 14.8
     assert all(math.isnan(v) for v in values['noise_diode_enr'][1:])
-    assert C.port_info_values((ss.specs.AntennaInfo(),), (0,))['antenna_index'] == [-1]

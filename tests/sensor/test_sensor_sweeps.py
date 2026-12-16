@@ -198,8 +198,7 @@ def check_site_captures(ds, written, stored):
         'reference generator',
     ]
     assert ds.measurement_model.values.tolist() == ['SG-1', '']
-    assert ds.measurement_path_loss.values.tolist() == [0.5, 3.0]
-    assert ds.measurement_path_loss.attrs['units'] == 'dB'
+    assert ds.measurement_model.attrs == {'standard_name': 'Connected device model'}
 
 
 # %% the CLI entry point

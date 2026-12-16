@@ -734,14 +734,6 @@ class AntennaInfo(PortInfoBase):
     name: Annotated[str, Meta('Antenna name')] = ''
     model: Annotated[str, Meta('Antenna model')] = ''
     polarization: Annotated[str, Meta('Antenna polarization')] = ''
-    index: Annotated[
-        Optional[int],
-        Meta(
-            'Antenna index',
-            description='Index of the antenna at the site; None is stored as -1',
-            ge=0,
-        ),
-    ] = None
 
 
 class MeasurementInfo(PortInfoBase):
@@ -750,14 +742,6 @@ class MeasurementInfo(PortInfoBase):
     kind: Literal['measurement'] = 'measurement'
     name: Annotated[str, Meta('Connected device name')] = ''
     model: Annotated[str, Meta('Connected device model')] = ''
-    path_loss: Annotated[
-        float,
-        Meta(
-            'Path loss',
-            'dB',
-            description='Loss between the output of the device and the receiver port',
-        ),
-    ] = math.nan
 
 
 class NoiseDiodeInfo(PortInfoBase):

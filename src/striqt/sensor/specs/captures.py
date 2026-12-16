@@ -68,7 +68,7 @@ class PortInfoCoord:
     """the value for a port with no entry, a None field, or an entry of another kind"""
 
 
-_PORT_INFO_FILL: dict[type, Any] = {float: math.nan, int: -1, str: ''}
+_PORT_INFO_FILL: dict[type, Any] = {float: math.nan, str: ''}
 
 
 def _port_info_kind_coords(
