@@ -10,7 +10,13 @@ import fake_soapy
 import pytest
 from conftest import FAKE_SOAPY_SPEC, assert_source_released
 from sweep_strategies import RECORDING_SOURCE, RecordingSource, make_cellular_sweep
-from synthetic_sources import SCALE_ONLY, preset_capture, preset_sweep, tone_sweep
+from synthetic_sources import (
+    SCALE_ONLY,
+    preset_capture,
+    preset_sweep,
+    tone_captures,
+    tone_sweep,
+)
 
 import striqt.sensor as ss
 from striqt.analysis.specs.helpers import SpecValidationError
@@ -262,6 +268,80 @@ def test_an_adjustment_for_the_open_source_is_validated_at_open(
         pass
 
     assert_source_released(isolated_lookup, spec)
+
+
+# %% site_captures
+
+
+SOURCE_CLS = ss.lib.sources.SingleToneSource
+ELSEWHERE = tone_captures((3e6,))
+
+
+def deployed_sweep(key: str):
+    """return a tone sweep with the `OFFSETS` captures deployed under `key`, and
+    another capture list under ``'elsewhere'``."""
+    deployed = {'elsewhere': ELSEWHERE, key: tone_captures(OFFSETS)}
+    return tone_sweep((), site_captures=deployed)
+
+
+def patch_identify(monkeypatch, identity):
+    monkeypatch.setattr(SOURCE_CLS, 'identify', classmethod(lambda cls, spec: identity))
+
+
+@pytest.mark.parametrize(
+    'identity, key',
+    [(None, ''), (('a1b2', None), 'a1b2'), (('a1b2', 'radio03'), 'radio03')],
+    ids=['class id', 'id', 'name'],
+)
+def test_open_selects_the_site_captures_of_the_source(
+    identity, key, isolated_lookup, monkeypatch
+):
+    if identity is not None:
+        patch_identify(monkeypatch, identity)
+    sweep = deployed_sweep(key)
+
+    with ss.open_resources(sweep, None, test_only=True) as res:
+        for name in ('action_spec', 'sweep_spec'):
+            assert res[name].captures == tone_captures(OFFSETS)
+            assert res[name].site_captures == {}
+        assert res['runner'].sweep is res['sweep_spec']
+        assert res['format_path'].sweep_spec is res['action_spec']
+        assert type(res['action_spec']) is type(sweep)
+
+
+def test_the_source_id_is_selected_before_the_source_name(monkeypatch):
+    patch_identify(monkeypatch, ('elsewhere', 'radio03'))
+    with ss.open_resources(deployed_sweep('radio03'), None, test_only=True) as res:
+        assert res['sweep_spec'].captures == ELSEWHERE
+
+
+@pytest.mark.parametrize(
+    'identity, match',
+    [(('a1b2', 'radio03'), "'a1b2'.*'radio03'"), (None, 'SingleToneSource')],
+    ids=['miss', 'not identified'],
+)
+def test_unresolved_site_captures_raise_on_entry_and_open_nothing(
+    identity, match, isolated_lookup, monkeypatch, tmp_path
+):
+    monkeypatch.chdir(tmp_path)
+    patch_identify(monkeypatch, identity)
+    sweep = deployed_sweep('other')
+    opened = []
+    monkeypatch.setattr(
+        ss.lib.actions.SweepRunner, 'open_sink', lambda *a: opened.append(a)
+    )
+
+    with (
+        pytest.raises(SpecValidationError, match=match) as info,
+        ss.open_resources(sweep, tmp_path / 'sub' / 'sweep.yaml'),
+    ):
+        pass
+
+    assert info.value.path == ('.site_captures',)
+    assert opened == []
+    assert Path.cwd().resolve() == tmp_path.resolve()
+    assert_source_released(isolated_lookup, sweep)
+    assert not isinstance(isolated_lookup._obj[sweep.source], BaseException)
 
 
 # %% callbacks (bundle)

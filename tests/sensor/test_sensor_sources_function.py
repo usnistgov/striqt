@@ -196,3 +196,13 @@ def test_dirac_delta_index_is_not_compensated():
         capture.power / 20
     )
     assert np.array_equal(row, expected)
+
+
+# %% identify
+
+
+@pytest.mark.parametrize('binding', list(BINDINGS))
+def test_identify_is_the_id_and_the_name_of_the_open_source(binding):
+    source, _ = _armed_binding(binding)
+    identity = type(source).identify(SOURCE)
+    assert identity == (source.get_id(), source.get_name()) == ('', None)

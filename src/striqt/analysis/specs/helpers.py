@@ -4,6 +4,7 @@ The spec classes are `pydantic.BaseModel` subclasses."""
 
 from __future__ import annotations as __
 
+import ast
 import contextlib
 import dataclasses
 import fractions
@@ -488,17 +489,51 @@ class SpecValidationError(ValueError):
 
 ValidationError = SpecValidationError
 
-_PATH_TOKEN = re.compile(r'\.([A-Za-z_]\w*)|\[(\d+)\]')
+# the name of a mapping key or a field that a path writes as ``.name``
+_PATH_NAME = re.compile(r'[^\W\d]\w*')
+_PATH_TOKEN = re.compile(
+    rf"""\.({_PATH_NAME.pattern})|\[(\d+)\]|\[('(?:[^'\\]|\\.)*'|"(?:[^"\\]|\\.)*")\]"""
+)
+
+
+def _key_token(key: str) -> str:
+    """return the path token of the mapping key `key`.
+
+    The token is ``.key`` for a key with the form of a Python identifier, and
+    ``['key']`` with the repr of `key` otherwise.
+    """
+    if _PATH_NAME.fullmatch(key):
+        return f'.{key}'
+    return f'[{key!r}]'
+
+
+def _token_key(token: str) -> str:
+    """return the mapping key, field name, or index text written by the path `token`."""
+    match = _PATH_TOKEN.fullmatch(token)
+    if match is None:
+        return token[1:]
+    name, index, quoted = match.groups()
+    if quoted is not None:
+        return ast.literal_eval(quoted)
+    return name or index
 
 
 def json_pointer_of_path(path: str) -> str:
-    """convert the path tokens that start `path` to a JSON pointer.
+    """convert the path tokens that start `path` to a JSON pointer (RFC 6901).
+
+    A ``.name`` token and an ``[index]`` token each give one reference token. A
+    ``['key']`` token gives the mapping key, with ``~`` written as ``~0`` and ``/``
+    as ``~1``.
 
     Args:
         path: a joined `SpecValidationError.path` or one entry of
             `SpecValidationError.locations`, e.g.,
-            ``'.captures[0].gain'``; the text after the leading run of ``.name``
-            and ``[index]`` tokens is not read
+            ``".site_captures['radio-03'][0].gain"``; the text after the
+            leading run of tokens is not read
+
+    References:
+        P. Bryan, K. Zyp, and M. Nottingham, "JavaScript Object Notation (JSON)
+        Pointer," RFC 6901, IETF, 2013. https://www.rfc-editor.org/rfc/rfc6901
     """
     pointer = []
     position = 0
@@ -506,8 +541,8 @@ def json_pointer_of_path(path: str) -> str:
         match = _PATH_TOKEN.match(path, position)
         if match is None:
             return ''.join(pointer)
-        name, index = match.groups()
-        pointer.append(f'/{name or index}')
+        key = _token_key(match.group())
+        pointer.append('/' + key.replace('~', '~0').replace('/', '~1'))
         position = match.end()
 
 
@@ -524,7 +559,8 @@ def _path_of_loc(loc: tuple[Any, ...], data: Any) -> tuple[str, ...]:
 
     A part of `loc` is kept when the part is a key, a field, or an index in `data`
     at the position of the part. The last part of `loc` is also kept when the part
-    names a missing field.
+    names a missing field. A string key of a mapping is written as ``.key`` when
+    the key has the form of a Python identifier, and as ``['key']`` otherwise.
     """
     # pydantic writes the name of a union member and the tag of a discriminated union
     # as parts of `loc`
@@ -533,7 +569,7 @@ def _path_of_loc(loc: tuple[Any, ...], data: Any) -> tuple[str, ...]:
     for position, part in enumerate(loc):
         if isinstance(node, Mapping) and part in node:
             node = node[part]
-            path.append(f'.{part}' if isinstance(part, str) else f'[{part!r}]')
+            path.append(_key_token(part) if isinstance(part, str) else f'[{part!r}]')
         elif isinstance(node, pydantic.BaseModel) and part in type(node).model_fields:
             node = getattr(node, part)
             path.append(f'.{part}')
@@ -575,10 +611,10 @@ def from_pydantic(ex: pydantic.ValidationError, data: Any) -> SpecValidationErro
             continue
         kind = error['type']
         if kind == 'missing' and path:
-            message = f'Object missing required field `{path[-1][1:]}`'
+            message = f'Object missing required field `{_token_key(path[-1])}`'
             path = path[:-1]
         elif kind == 'extra_forbidden' and path:
-            message = f'Object contains unknown field `{path[-1][1:]}`'
+            message = f'Object contains unknown field `{_token_key(path[-1])}`'
             path = path[:-1]
         elif original is not None:
             message = str(original)

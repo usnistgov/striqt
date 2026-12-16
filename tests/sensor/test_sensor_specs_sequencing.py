@@ -236,6 +236,17 @@ def test_loops_that_leave_a_required_field_unset_name_the_loop_point():
     assert message.endswith("- at $.loops: {'snr': 1.0}")
 
 
+def test_site_captures_are_not_expanded_before_a_source_selects_an_entry():
+    sweep = make_sweep(site_captures={RADIO_ID: (make_capture(),)})
+
+    with pytest.raises(ss.specs.ValidationError) as info:
+        S.loop_captures(sweep)
+    assert info.value.path == ('.site_captures',)
+
+    resolved = ss.specs.action.resolve_site_captures(sweep, RADIO_ID, None)
+    assert S.loop_captures(resolved) == (make_capture(),)
+
+
 def test_unknown_loop_field_raises():
     loops = (ss.specs.List(field='nope', values=(1,)),)
     match = r'\$\.loops.*`nope`'

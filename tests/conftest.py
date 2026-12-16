@@ -419,6 +419,9 @@ def fake_source_id(monkeypatch):
     monkeypatch.setattr(
         ss.lib.controller.lookup, 'id', lambda spec, timeout=0.5: 'beef'
     )
+    monkeypatch.setattr(
+        ss.lib.controller.lookup, 'name', lambda spec, timeout=0.5: None
+    )
     return 'beef'
 
 
@@ -441,6 +444,7 @@ def isolated_lookup(monkeypatch):
     lookup = ss.lib.controller.lookup
     for name in ('_obj', '_id', '_ready'):
         monkeypatch.setattr(lookup, name, defaultdict(Event))
+    monkeypatch.setattr(lookup, '_name', {})
     return lookup
 
 
@@ -630,6 +634,9 @@ def fake_radio_id(monkeypatch):
 
     monkeypatch.setattr(
         ss.lib.controller.lookup, 'id', lambda spec, timeout=0.5: RADIO_ID
+    )
+    monkeypatch.setattr(
+        ss.lib.controller.lookup, 'name', lambda spec, timeout=0.5: None
     )
     return RADIO_ID
 

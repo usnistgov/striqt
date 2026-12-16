@@ -265,8 +265,15 @@ def _expand_plan(
     """return the expanded captures of `plan` and the `CaptureOrigin` of each.
 
     Raises:
-        SpecValidationError: if `plan` has neither captures nor a sensor binding
+        SpecValidationError: if `plan` has neither captures nor a sensor binding, or
+            if `plan.site_captures` is not empty
     """
+    if plan.site_captures:
+        raise SpecValidationError(
+            'Expected `captures`, since `site_captures` is resolved for a source by '
+            '`resolve_site_captures` before the captures are expanded',
+            ('.site_captures',),
+        )
     if len(plan.captures) == 0 and plan.sensor is None:
         raise SpecValidationError(
             'Expected a non-empty `captures` list, unless the sweep is bound to a '

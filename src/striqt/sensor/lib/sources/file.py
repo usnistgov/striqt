@@ -3,7 +3,7 @@
 from __future__ import annotations as __
 
 from pathlib import Path
-from typing import TYPE_CHECKING, Any, ClassVar, Literal, overload
+from typing import TYPE_CHECKING, Any, ClassVar, Literal, cast, overload
 
 import striqt.analysis as sa
 import striqt.waveform as sw
@@ -74,6 +74,11 @@ class TDMSSource(base.VirtualSource[specs.TDMSSource, specs.FileCapture]):
 
     def get_id(self) -> str:
         return str(self.setup_spec.path)
+
+    @classmethod
+    def identify(cls, spec: specs.Source) -> tuple[str, None]:
+        """return the `path` of `spec` as the id, and None as the name."""
+        return str(cast('specs.FileSource', spec).path), None
 
     def get_info(self) -> specs.SourceInfo:
         return specs.structs.SourceInfo(num_rx_ports=1)
@@ -171,6 +176,11 @@ class MATSource(base.VirtualSource[specs.MATSource, specs.FileCapture]):
 
     def get_id(self):
         return str(self.setup_spec.path)
+
+    @classmethod
+    def identify(cls, spec: specs.Source) -> tuple[str, None]:
+        """return the `path` of `spec` as the id, and None as the name."""
+        return str(cast('specs.FileSource', spec).path), None
 
     def power_units(self) -> sw.units.PowerUnits:
         return self.setup_spec.power_units
@@ -272,6 +282,11 @@ class ZarrIQSource(base.VirtualSource[specs.ZarrIQSource, specs.FileCapture]):
 
     def get_id(self):
         return str(self.setup_spec.path)
+
+    @classmethod
+    def identify(cls, spec: specs.Source) -> tuple[str, None]:
+        """return the `path` of `spec` as the id, and None as the name."""
+        return str(cast('specs.FileSource', spec).path), None
 
     def get_info(self):
         return specs.structs.SourceInfo(num_rx_ports=self._waveform.shape[0])

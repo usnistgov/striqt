@@ -325,6 +325,37 @@ def _prepare_sweep(spec: specs.Sweep, callbacks: SweepCallbacks) -> None:
         callbacks.on_source_opened(spec, source_id)
 
 
+def _resolve_site_captures(
+    spec: specs.ActionSpec[SS, SP, SA],
+) -> specs.ActionSpec[SS, SP, SA]:
+    """return `spec` with `captures` set to the `site_captures` entry for its source.
+
+    The source class of the binding identifies the source without opening the
+    device. A spec with no `site_captures` entry is returned unchanged.
+
+    Raises:
+        KeyError: if `bind_sensor` did not bind the type of `spec`
+        ValidationError: if the source class does not identify a source before the
+            device opens, or if no key of `site_captures` equals the id or the
+            name of the source
+    """
+    if not getattr(spec, 'site_captures', None):
+        return spec
+
+    source_cls = bindings.get_controller(spec).sensor.source_cls
+    identity = source_cls.identify(spec.source)
+    if identity is None:
+        raise specs.ValidationError(
+            f'Expected `captures`, since the source class '
+            f'{sa.util.qualified_name(source_cls)} reads the source id from the '
+            f'open device',
+            ('.site_captures',),
+        )
+    source_id, source_name = identity
+    resolved = specs.action.resolve_site_captures(spec, source_id, source_name)
+    return cast('specs.ActionSpec[SS, SP, SA]', resolved)
+
+
 def open_resources(
     spec: specs.ActionSpec[SS, SP, SA],
     spec_path: str | Path | None = None,
@@ -343,6 +374,11 @@ def open_resources(
     With a `spec_path`, the process working directory between entry and exit is the
     parent directory of `spec_path`.
 
+    On entry, before any resource opens, a `spec` with `site_captures` is
+    replaced by the return value of `specs.action.resolve_site_captures` for the
+    id and the name of the source. The source class of the binding returns the id
+    and the name from `identify`, without opening the device.
+
     Args:
         spec: the action spec that selects the action runner and the sensor binding
         spec_path: the file from which `spec` was read, the source of the
@@ -354,6 +390,9 @@ def open_resources(
     Raises:
         TypeError: on entry, if no action runner is registered for the type of `spec`
         KeyError: on entry, if `bind_sensor` did not bind the type of `spec`
+        ValidationError: on entry, if `spec` has `site_captures` and the source
+            class returns None from `identify`, or no key equals the id or the name
+            of the source
         ExceptionGroup: on entry, if more than one resource fails to open; when one
             resource fails, entry raises the exception from that resource
     """
@@ -373,7 +412,7 @@ def _open(conn: ConnectionManager[SS, SP, SC, SA, PS, PC]) -> None:
 
     from . import actions
 
-    spec = conn._spec
+    spec = _resolve_site_captures(conn._spec)
     spec_path = conn._spec_path
     test_only = conn._test_only
     callbacks = conn._callbacks

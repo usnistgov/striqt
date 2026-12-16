@@ -1,0 +1,17 @@
+# keyed by the source name, the hostname of the computer that hosts the radio
+bench-jetson:
+  - port: 0
+    center_frequency: 3900e6 # Hz
+    gain: -10 # dB
+    duration: 2e-3 # s
+    sample_rate: 53.76e6 # Hz
+    analysis_bandwidth: 40e6 # Hz
+    frequency_offset: -3e6 # Hz
+    snr: 80 # dB
+    host_resample: true
+    backend_sample_rate: null
+    radio_name: radio05
+    site_name: bench
+    channel_name: "3900 MHz"
+    antenna_name: Omni
+    antenna_index: 0

@@ -177,3 +177,9 @@ def test_no_source_read_leaves_the_buffers_alone():
 def test_no_source_power_units_are_arbitrary():
     source, _ = _no_source()
     assert source.power_units() == 'a.u.'
+
+
+def test_no_source_identify_is_the_id_and_the_name_of_the_open_source():
+    source, _ = _no_source()
+    identity = sources.NoSource.identify(NO_SOURCE)
+    assert identity == (source.get_id(), source.get_name()) == ('null', None)

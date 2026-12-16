@@ -176,11 +176,25 @@ def check_site(ds):
     assert set(ds.mast_height.values) == {1.7}
 
 
+def check_site_captures(ds, written, stored):
+    # site_captures/radio02.yaml is keyed on the RADIO_ID of extensions.py, and
+    # site_captures/bench.yaml on a source name
+    assert set(written.site_captures) == {RADIO_ID, 'bench-jetson'}
+    assert stored.captures == written.site_captures[RADIO_ID]
+    assert not stored.site_captures
+    assert set(ds.source_id.values) == {RADIO_ID}
+    assert ds.center_frequency.values.tolist() == [3750e6, 3829.8e6]
+    assert ds.channel_name.values.tolist() == ['3750 MHz', '3830 MHz']
+    assert ds.antenna_name.values.tolist() == ['Omni', '1x32']
+    assert set(ds.radio_name.values) == {'radio02'}
+
+
 # %% the CLI entry point
 
 CLI_SWEEPS = {
     'synthetic': SWEEP_DIR / 'synthetic.yaml',
     'site': SITE_DIR / 'site-cpu.yaml',
+    'site-captures': SITE_DIR / 'site-captures.yaml',
 }
 
 
@@ -191,8 +205,11 @@ def test_cli_run(name, tmp_path, monkeypatch, subtests):
 
     sensor_sweep.run(str(path), output_path=str(out_path))
 
-    spec = ss.read_yaml_spec(path, output_path=str(out_path))
-    assert ss.read_zarr_spec(out_path, extension_root=path.parent) == spec
+    written = ss.read_yaml_spec(path, output_path=str(out_path))
+    # the stored spec has the `site_captures` entry for the source as `captures`
+    spec = ss.specs.action.resolve_site_captures(written, RADIO_ID, None)
+    stored = ss.read_zarr_spec(out_path, extension_root=path.parent)
+    assert stored == spec
     ds = sa.load(out_path)
 
     source_id = str(ds.source_id.values[0])
@@ -215,6 +232,8 @@ def test_cli_run(name, tmp_path, monkeypatch, subtests):
 
     if name == 'site':
         check_site(ds)
+    if name == 'site-captures':
+        check_site_captures(ds, written, stored)
 
 
 def tolerance_rows(out: str) -> dict[str, list[str]]:
@@ -370,6 +389,35 @@ def test_check_sweep_reads_the_json_written_by_convert_spec(
     assert sink_output(capsys.readouterr().out) == str(
         path.parent / 'out' / 'run.zarr.zip'
     )
+
+
+def test_convert_spec_keeps_site_captures(sweeps_copy):
+    path = sweeps_copy / 'site' / 'site-captures.yaml'
+
+    json_path = convert_spec.run(str(path), yaml=False)
+
+    spec = ss.read_json_spec(json_path)
+    assert spec == ss.read_yaml_spec(path)
+    assert {key: len(entry) for key, entry in spec.site_captures.items()} == {
+        RADIO_ID: 2,
+        'bench-jetson': 1,
+    }
+    assert spec.captures == ()
+
+
+def test_check_sweep_reports_the_site_captures_of_the_source(
+    sweeps_copy, monkeypatch, capsys
+):
+    path = sweeps_copy / 'site' / 'site-captures.yaml'
+
+    check_sweep.run(str(path))
+
+    out = capsys.readouterr().out
+    assert f'source_id: {RADIO_ID!r}' in out
+    assert 'acquisitions per pass: 2' in out
+    output = sink_output(out)
+    assert output.startswith(str(sweeps_copy / 'site' / '..' / 'outputs' / RADIO_ID))
+    assert not (sweeps_copy / 'outputs').exists()
 
 
 # %% cellular sweeps: the Sweep that the runner derives from a Cellular5GNRSweep

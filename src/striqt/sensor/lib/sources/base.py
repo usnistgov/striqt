@@ -60,6 +60,11 @@ class NoSource(SourceBackend[specs.NoSource, specs.SensorCapture]):
     def get_id(self) -> str:
         return 'null'
 
+    @classmethod
+    def identify(cls, spec: specs.Source) -> tuple[str, None]:
+        """return ``'null'`` as the id, and None as the name."""
+        return 'null', None
+
     def get_info(self):
         return specs.SourceInfo(num_rx_ports=self.spec.num_rx_ports)
 

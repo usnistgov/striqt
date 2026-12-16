@@ -5,7 +5,6 @@ from __future__ import annotations
 
 import fractions
 import pickle
-import re
 from typing import (
     Annotated,
     Any,
@@ -413,12 +412,33 @@ def test_a_frozendict_field_converts_the_values_and_is_frozen(construct):
         ({'gains': [1, 2]}, '$.gains'),
         ({'gains': {'a': 'x'}}, '$.gains.a'),
         ({'nested': {'x': 3}}, '$.nested.x'),
+        # a key that is not an identifier cannot follow a `.`, so the key is quoted
+        ({'gains': {'48b02d17a587': 'x'}}, "$.gains['48b02d17a587']"),
+        ({'gains': {'radio-03': 'x'}}, "$.gains['radio-03']"),
+        ({'nested': {'0': 3}}, "$.nested['0']"),
+        ({'gains': {"it's": 'x'}}, '$.gains["it\'s"]'),
     ],
-    ids=['not_a_mapping', 'bad_value', 'bad_nested_mapping'],
+    ids=[
+        'not_a_mapping',
+        'bad_value',
+        'bad_nested_mapping',
+        'key_starts_with_a_digit',
+        'key_with_a_hyphen',
+        'key_of_digits',
+        'key_with_a_quote',
+    ],
 )
 def test_a_frozendict_field_rejects_a_value_at_its_path(construct, kws, path):
-    with pytest.raises(sa.specs.ValidationError, match=re.escape(path)):
+    with pytest.raises(sa.specs.ValidationError) as excinfo:
         construct(FrozendictField, **kws)
+    assert str(excinfo.value).startswith(path + ': ')
+
+
+def test_an_unknown_field_that_is_no_identifier_is_named_without_quotes():
+    with pytest.raises(sa.specs.ValidationError) as excinfo:
+        FrozendictField.from_dict({'radio-03': 1})
+    assert excinfo.value.path == ()
+    assert '`radio-03`' in excinfo.value.message
 
 
 def test_convert_spec_downcasts_to_base_capture():
@@ -922,6 +942,16 @@ def test_narrow_analysis_group_rejects_a_name_that_is_not_enabled(names, match):
         ('.loops[2]', '/loops/2'),
         (".loops: {'repeat': 0, 'snr': 60.0}", '/loops'),
         ('', ''),
+        (
+            ".site_captures['48b02d17a587'][0].gain",
+            '/site_captures/48b02d17a587/0/gain',
+        ),
+        (".site_captures['radio-03']", '/site_captures/radio-03'),
+        # RFC 6901 section 3: `~` is written `~0` and `/` is written `~1`
+        (".paths['a/b~c'][1]", '/paths/a~1b~0c/1'),
+        ('.d["it\'s"].x', "/d/it's/x"),
+        (".d['a\\'b']", "/d/a'b"),
+        (".d['unterminated[0]", '/d'),
     ],
 )
 def test_json_pointer_of_path_reads_the_leading_tokens(path, pointer):
@@ -936,3 +966,14 @@ def test_pointers_of_a_spec_validation_error():
         '/analysis/spectrogram',
         ['/captures/0', '/loops'],
     )
+
+
+@pytest.mark.parametrize(
+    'key', ['48b02d17a587', 'radio-03', 'radio', 'a/b~c', "it's", '0', 'a b', '']
+)
+def test_the_pointer_of_a_failure_under_a_mapping_key_ends_with_the_key(key):
+    with pytest.raises(sa.specs.ValidationError) as excinfo:
+        FrozendictField.from_dict({'gains': {key: 'x'}})
+    path, _ = sa.specs.helpers.pointers_of(excinfo.value)
+    escaped = key.replace('~', '~0').replace('/', '~1')
+    assert path == f'/gains/{escaped}'

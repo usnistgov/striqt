@@ -102,6 +102,30 @@ def test_get_id_without_a_mac_address(net_if_addrs):
         deepwave.Airstack1Source.get_id(None)
 
 
+# %% get_name and identify
+
+
+def test_get_name_is_the_hostname(monkeypatch):
+    monkeypatch.setattr(deepwave.socket, 'gethostname', lambda: 'radio03')
+    assert deepwave.Airstack1Source.get_name(None) == 'radio03'
+
+
+def test_identify_is_the_id_and_the_name_without_a_device(net_if_addrs, monkeypatch):
+    net_if_addrs['eth0'] = [_snic('192.168.0.2'), _snic('48:b0:2d:3e:4f:50')]
+    monkeypatch.setattr(deepwave.socket, 'gethostname', lambda: 'radio03')
+    cls = deepwave.Airstack1Source
+
+    identity = cls.identify(deepwave.Air7101BSourceSpec())
+
+    assert identity == ('48b02d3e4f50', 'radio03')
+    assert identity == (cls.get_id(None), cls.get_name(None))
+
+
+def test_identify_without_eth0(net_if_addrs):
+    with pytest.raises(OSError, match='no eth0'):
+        deepwave.Airstack1Source.identify(deepwave.Air7101BSourceSpec())
+
+
 # %% Airstack1Source (fake SoapySDR device)
 
 

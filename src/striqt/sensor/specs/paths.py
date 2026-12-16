@@ -37,15 +37,17 @@ def get_path_fields(
     *,
     source_id: str | Callable[[], str],
     spec_path: Path | str | None = None,
+    source_name: str | None = None,
 ) -> dict[str, str]:
     """return the ``{field_name}`` values for sink and calibration path templates.
 
-    The return value has the keys in these 5 list items:
+    The return value has the keys in these 6 list items:
 
     - ``start_time``: the time of the first call with equal arguments, formatted as
       ``%Y%m%d-%Hh%Mm%S``;
     - ``sensor_binding``: the type name of `sweep`;
     - ``source_id``: the hex id of the source;
+    - ``source_name``: `source_name`, or an empty string when `source_name` is None;
     - ``spec_name`` and ``parent_name``: the stem of `spec_path` and the name of the
       directory of `spec_path`, when `spec_path` is given;
     - the keys returned by `path_fields`, when `sweep` is a `CapturePlan` with a
@@ -57,6 +59,7 @@ def get_path_fields(
         source_id: hex id of the open source, or a callable that returns the id
         spec_path: the path of the file from which `sweep` was decoded; None
             selects a return value without ``spec_name`` and ``parent_name``
+        source_name: the name of the open source; None for a source without a name
 
     Returns:
         a dict of the string value of each path field, keyed by field name
@@ -76,6 +79,7 @@ def get_path_fields(
         fields['spec_name'] = Path(spec_path).stem
         fields['parent_name'] = Path(spec_path).parent.absolute().name
     fields['source_id'] = id_
+    fields['source_name'] = '' if source_name is None else source_name
 
     if isinstance(sweep, structs.CapturePlan):
         adjuster = sweep.capture_adjuster()
@@ -107,10 +111,11 @@ class PathFormatter:
         from ..lib.controller import lookup
 
         id_ = lookup.id(self.sweep_spec.source, timeout=self.id_timeout)
+        name = lookup.name(self.sweep_spec.source, timeout=self.id_timeout)
         path = Path(path).expanduser()
 
         fields = get_path_fields(
-            self.sweep_spec, source_id=id_, spec_path=self.spec_path
+            self.sweep_spec, source_id=id_, spec_path=self.spec_path, source_name=name
         )
 
         try:

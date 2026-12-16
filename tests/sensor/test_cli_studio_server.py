@@ -247,6 +247,36 @@ def test_spec_message_of_a_site_sweep_encodes_with_relative_paths():
     assert all(isinstance(key, str) for key in keys)
 
 
+def test_spec_and_schema_messages_of_a_sweep_with_site_captures():
+    from conftest import SITE_DIR
+
+    path = SITE_DIR / 'site-captures.yaml'
+    state = session.StudioSession(spec_path=str(path))
+    session.revalidate(state)
+    assert state.validation_errors == []
+
+    message = json.loads(server._encode(server.spec_message(state)))
+    deployed = message['tree']['site_captures']
+    assert {key: len(entry) for key, entry in deployed.items()} == {
+        '48b02d17a587': 2,
+        'bench-jetson': 1,
+    }
+    assert 'captures' not in message['tree']
+    assert sorted(
+        message['files'][i] for i in message['regions']['/site_captures']
+    ) == [
+        '../site_captures/bench.yaml',
+        '../site_captures/radio02.yaml',
+    ]
+
+    schema = json.loads(server._encode(server.schema_message(state)))
+    kinds = {
+        s['name']: (s['kind'], s['read_only']) for s in schema['schema']['sections']
+    }
+    assert kinds['site_captures'] == ('opaque', True)
+    assert kinds['captures'] == ('struct_list', False)
+
+
 # %% revert over the websocket
 
 

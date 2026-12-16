@@ -35,7 +35,7 @@ from striqt.analysis.specs import (
     SpecBase,
     frozendict,
 )
-from striqt.analysis.specs.helpers import SpecValidationError
+from striqt.analysis.specs.helpers import Meta, SpecValidationError
 
 from ..lib.typing import SA, SC, SP, SS, TypeVar, hint_signature
 from . import types
@@ -877,6 +877,12 @@ class ActionSpec(SpecBase, Generic[SS, SP, SA]):
         """
 
 
+SITE_CAPTURES_META = Meta(
+    'Capture lists by source id or source name; the list for the open source '
+    'replaces `captures`'
+)
+
+
 class CapturePlan(ActionSpec[SS, SP, SA], Generic[SS, SP, SC, SA]):
     """the spec of an action that runs a sequence of captures expanded from loops.
 
@@ -884,9 +890,14 @@ class CapturePlan(ActionSpec[SS, SP, SA], Generic[SS, SP, SC, SA]):
     the action. Construction rejects a `Repeat` loop that is not the outermost entry,
     2 loops over the same field, and a loop over a field that the `captures` entries
     set to different values.
+
+    Construction rejects a spec that sets both `captures` and `site_captures`.
     """
 
     captures: tuple[SC, ...] = ()
+    site_captures: Annotated[frozendict[str, tuple[SC, ...]], SITE_CAPTURES_META] = (
+        Field(default_factory=frozendict)
+    )
     loops: tuple[LoopSpec, ...] = ()
 
     @model_validator(mode='after')
@@ -894,7 +905,10 @@ class CapturePlan(ActionSpec[SS, SP, SA], Generic[SS, SP, SC, SA]):
         from . import action
 
         action._validate_loops(self.loops)
-        action._validate_loop_capture_collisions(self.loops, self.captures)
+        if self.site_captures:
+            action._validate_site_captures(self)
+        else:
+            action._validate_loop_capture_collisions(self.loops, self.captures)
         return self
 
     def capture_adjuster(self) -> Optional[sequencing.CaptureAdjuster]:
@@ -918,6 +932,8 @@ class Sweep(CapturePlan[SS, SP, SC, SA]):
     def _validate_sweep(self) -> Self:
         from . import action
 
+        if self.site_captures:
+            return self
         group = action.analysis_group_type(self)
         if not isinstance(self.analysis, group):
             raise SpecValidationError(
@@ -945,6 +961,8 @@ class ManualYFactorCalibration(CapturePlan[SS, SP, SC, SA]):
     def _validate_manual_y_factor_calibration(self) -> Self:
         from . import action
 
+        if self.site_captures:
+            return self
         if len(self.captures) > 1 and not self.calibration.implied_loops:
             raise SpecValidationError(
                 'Expected at most one capture in a calibration sweep, unless the '
@@ -996,6 +1014,8 @@ class Cellular5GNRSweep(CapturePlan[SS, SP, SC, SA]):
     def _validate_cellular5_g_n_r_sweep(self) -> Self:
         from . import action
 
+        if self.site_captures:
+            return self
         if self.subcarrier_spacing not in SUPPORTED_SUBCARRIER_SPACINGS:
             raise SpecValidationError(
                 f'Expected one of {sorted(SUPPORTED_SUBCARRIER_SPACINGS)!r}',

@@ -1,5 +1,6 @@
 from __future__ import annotations as __
 
+import socket
 import typing
 
 from ... import specs
@@ -57,6 +58,25 @@ class Air8201BSourceSpec(specs.SoapySource):
     receive_retries: specs.types.ReceiveRetries = 3
 
 
+def _eth0_mac() -> str:
+    """return the MAC address of the ``eth0`` interface as 12 hex digits.
+
+    Raises:
+        OSError: if the host has no ``eth0`` interface, or if the interface has no
+            MAC address
+    """
+    try:
+        if_addrs = psutil.net_if_addrs()['eth0']
+    except KeyError:
+        raise OSError('no eth0 network interface')
+
+    for snic_addr in if_addrs:
+        if snic_addr.address[2] == ':':
+            return snic_addr.address.replace(':', '')
+
+    raise OSError('no MAC address reported for the eth0 interface')
+
+
 class Airstack1Source(soapy.SoapySource):
     def __init__(self, spec: specs.SoapySource, **kwargs: typing.Any) -> None:
         """open the AIR-T through the ``SoapyAIRT`` driver with the time and clock
@@ -107,19 +127,23 @@ class Airstack1Source(soapy.SoapySource):
     def get_id(self) -> str:
         # AirStack 1.0.0 returns no serial through Soapy, so the Jetson eth0 MAC
         # address is the radio id
-        try:
-            if_addrs = psutil.net_if_addrs()['eth0']
-        except KeyError:
-            raise OSError('no eth0 network interface')
+        return _eth0_mac()
 
-        for snic_addr in if_addrs:
-            if snic_addr.address[2] == ':':
-                eth0_mac = snic_addr.address.replace(':', '')
-                break
-        else:
-            raise OSError('no MAC address reported for the eth0 interface')
+    def get_name(self) -> str:
+        """return the hostname of the Jetson that hosts the AIR-T."""
+        return socket.gethostname()
 
-        return eth0_mac
+    @classmethod
+    def identify(cls, spec: specs.Source) -> tuple[str, str]:
+        """return the ``eth0`` MAC address and the hostname of the Jetson.
+
+        The device is not opened.
+
+        Raises:
+            OSError: if the host has no ``eth0`` interface, or if the interface has
+                no MAC address
+        """
+        return _eth0_mac(), socket.gethostname()
 
     def read_peripherals(self) -> dict[str, float]:
         """return the transceiver temperature (in °C), keyed by ``'transceiver'``"""
