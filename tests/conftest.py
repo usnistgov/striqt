@@ -965,14 +965,43 @@ def pytest_addoption(parser):
     group.addoption(
         '--profile-warmup', type=int, default=1, help='untimed rounds before timing'
     )
+    parser.addoption(
+        '--prose-gate',
+        action='store_true',
+        help='collect the tests of the prose gate, the prose lint, and the benchmark '
+        'of the gate (tests/test_prose_*.py)',
+    )
 
 
 def benchmarks_enabled(config) -> bool:
     return bool(config.getoption('benchmark_only', default=False))
 
 
-def pytest_ignore_collect(collection_path: Path, config):
-    """keep `tests/profiling` out of a run without --benchmark-only"""
+PROSE_GATE_TESTS = frozenset(
+    Path(__file__).parent / name
+    for name in (
+        'test_prose_gate.py',
+        'test_prose_gate_bench.py',
+        'test_prose_lint.py',
+    )
+)
+
+
+def prose_gate_tests_enabled(config: pytest.Config) -> bool:
+    """return whether the run has --prose-gate or names one of `PROSE_GATE_TESTS`."""
+    if config.getoption('prose_gate', default=False):
+        return True
+    named = {
+        (config.invocation_params.dir / a.split('::')[0]).resolve() for a in config.args
+    }
+    return not PROSE_GATE_TESTS.isdisjoint(named)
+
+
+def pytest_ignore_collect(collection_path: Path, config: pytest.Config) -> bool | None:
+    """keep `tests/profiling` out of a run without --benchmark-only, and
+    `PROSE_GATE_TESTS` out of a run that neither has --prose-gate nor names one."""
+    if collection_path in PROSE_GATE_TESTS and not prose_gate_tests_enabled(config):
+        return True
     if benchmarks_enabled(config):
         return None
     if PROFILING_DIR in (collection_path, *collection_path.parents):
