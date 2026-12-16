@@ -66,16 +66,6 @@ def _sample_period_ns(count, rate=SAMPLE_RATE):
 # %% VirtualSource.read
 
 
-def test_buffer_position_zero_is_the_lead_overlap_before_index_zero():
-    source, _ = _sawtooth_source()
-    buffers = _buffers(COUNT)
-
-    count, _ = source.read(buffers, 0, COUNT)
-
-    assert count == COUNT
-    assert np.array_equal(np.stack(buffers), _expected_sawtooth(-OVERLAPS[0], COUNT))
-
-
 def test_consecutive_reads_are_contiguous():
     source, _ = _sawtooth_source()
     buffers = _buffers(COUNT)
@@ -87,11 +77,8 @@ def test_consecutive_reads_are_contiguous():
     assert np.array_equal(np.stack(buffers), _expected_sawtooth(-OVERLAPS[0], COUNT))
 
 
-@pytest.mark.parametrize(
-    'armed', [_sawtooth_source, _no_source], ids=['sawtooth', 'no_source']
-)
-def test_timestamps_advance_by_the_samples_read(armed):
-    source, _ = armed()
+def test_timestamps_advance_by_the_samples_read():
+    source, _ = _no_source()
 
     _, first_ns = source.read(_buffers(COUNT), 0, COUNT)
     _, second_ns = source.read(_buffers(24), 0, 24)

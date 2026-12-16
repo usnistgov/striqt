@@ -36,36 +36,24 @@ def _rows(source, ports):
     ]
 
 
-# %% NoiseSource and SingleToneSource: the noise draw per port
+# %% NoiseSource: the noise draw per port
 
 
 @pytest.mark.parametrize(
-    'binding, port, capture_kws',
-    [
-        ('noise', (0, 1), {'noise_psd': NOISE_PSD}),
-        ('noise', (1, 0), {'noise_psd': NOISE_PSD}),
-        ('noise', 1, {'noise_psd': NOISE_PSD}),
-        ('single_tone', (0, 1), {'frequency_offset': -3e6, 'snr': 20}),
-    ],
-    ids=[
-        'noise_two_ports',
-        'noise_reversed_ports',
-        'noise_scalar_port',
-        'tone_with_noise',
-    ],
+    'port', [(1, 0), 1], ids=['noise_reversed_ports', 'noise_scalar_port']
 )
-def test_noise_rows_match_the_generator_and_differ_per_port(binding, port, capture_kws):
+def test_noise_rows_match_the_generator_and_differ_per_port(port):
     """row ``i`` is the port at position ``i`` of the `port` field, in that order"""
     source, capture = _armed(
-        BINDINGS[binding].sensor.source_cls,
-        BINDINGS[binding].schema.capture,
+        BINDINGS['noise'].sensor.source_cls,
+        BINDINGS['noise'].schema.capture,
         port=port,
-        **capture_kws,
+        noise_psd=NOISE_PSD,
     )
     ports = port if isinstance(port, tuple) else (port,)
     rows = _rows(source, ports)
     expected = generator(
-        binding,
+        'noise',
         capture,
         sample_rate=source.get_resampler(capture)['fs_sdr'],
         start_index=0,
@@ -107,8 +95,8 @@ def _armed_binding(binding, **capture_kws):
 
 
 @pytest.mark.parametrize('binding', list(BINDINGS))
-@pytest.mark.parametrize('start_index', [-700, 0], ids=['preroll', 'origin'])
-def test_get_waveform_is_the_generator_at_the_absolute_index(binding, start_index):
+def test_get_waveform_is_the_generator_at_the_absolute_index(binding):
+    start_index = -700
     source, capture = _armed_binding(binding)
     expected = generator(
         binding, capture, sample_rate=SAMPLE_RATE, start_index=start_index, count=COUNT

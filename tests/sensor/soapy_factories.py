@@ -1,5 +1,4 @@
-"""factories for SoapySDR-backed spec instances and the fake device, shared by the
-sensor tests."""
+"""factories for the SoapySDR-backed spec instances shared by the sensor tests"""
 
 from __future__ import annotations
 
@@ -48,9 +47,3 @@ def source_spec(**overrides) -> ss.specs.SoapySource:
     )
     cls = _source_preset_cls(tweaks) if tweaks else ss.specs.SoapySource
     return cls(**{'master_clock_rate': MCR, **overrides})
-
-
-def call_names(device, *names) -> list[str]:
-    """return the names of the recorded calls of the fake `device` that match `names`,
-    in call order."""
-    return [c[0] for c in device.calls_named(*names)]

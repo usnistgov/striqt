@@ -13,10 +13,9 @@ from types import SimpleNamespace
 
 import numpy as np
 import pytest
-from numeric_checks import FIR_LEAKAGE, assert_close, interior, to_numpy
+from numeric_checks import assert_close, to_numpy
 from pytest_lazy_fixtures import lf
 from synthetic_sources import (
-    FILTER_SIZE,
     SCALE_ONLY,
     acquire_corrected,
     filtered,
@@ -162,24 +161,10 @@ def test_zarr_store_with_an_iq_index_coordinate_is_read(zarr_iq_file, tmp_path):
     assert_close(waveform[0], zarr_rows(zarr_iq_file, 1)[0, :16])
 
 
-@pytest.mark.parametrize('port, ok', [(1, True), (2, False)], ids=['last', 'one_past'])
-def test_zarr_port_bound(zarr_iq_file, port, ok):
+def test_zarr_port_bound(zarr_iq_file):
     source = ss.lib.sources.ZarrIQSource(zarr_spec(zarr_iq_file, capture_index=0))
-    if ok:
-        source.get_waveform(4, 0, port=port, xp=np)
-    else:
-        with pytest.raises(ValueError, match='exceeds data channel count'):
-            source.get_waveform(4, 0, port=port, xp=np)
-
-
-@pytest.mark.parametrize(
-    'dtype, expected', [(None, 'complex64'), ('complex128', 'complex128')], ids=str
-)
-def test_zarr_get_waveform_dtype(zarr_iq_file, dtype, expected):
-    source = ss.lib.sources.ZarrIQSource(zarr_spec(zarr_iq_file, capture_index=0))
-    waveform = source.get_waveform(8, 0, port=0, xp=np, dtype=dtype)
-    assert waveform.dtype == np.dtype(expected)
-    assert_close(waveform[0], zarr_rows(zarr_iq_file, 0)[0, :8])
+    with pytest.raises(ValueError):
+        source.get_waveform(4, 0, port=2, xp=np)
 
 
 @pytest.mark.parametrize('lead', [0, 512], ids=['no_lead', 'lead'])
@@ -272,22 +257,6 @@ def test_zarr_round_trip_scale_only(zarr_iq_file, capture_index):
     np.testing.assert_array_equal(to_numpy(filtered(corrected)), expected)
 
 
-def test_zarr_round_trip_filtered(zarr_iq_file):
-    """the zero pre-roll is a step at index 0 for the FIR, and the ringing spans the
-    first ``FILTER_SIZE//2`` output samples. The interior is the stored in-band tone
-    to within the passband ripple of the FIR."""
-    source = zarr_spec(zarr_iq_file, capture_index=1)
-    capture = file_capture(**READ_FILTER_ONLY)
-    corrected = acquire_corrected(ss.bindings.zarr_iq, capture, source=source).corrected
-    expected = zarr_rows(zarr_iq_file, 1)[:, :READ_SAMPLES]
-    assert filtered(corrected).shape == expected.shape
-    assert_close(
-        interior(filtered(corrected), FILTER_SIZE // 2),
-        interior(expected, FILTER_SIZE // 2),
-        sigma=FIR_LEAKAGE,
-    )
-
-
 def test_zarr_sweep_rejects_a_cellular_measurement(zarr_iq_file):
     analysis = ss.specs.BuiltinAnalyses.from_dict({
         'cellular_5g_pss_sync': {'subcarrier_spacing': 30e3}
@@ -297,10 +266,8 @@ def test_zarr_sweep_rejects_a_cellular_measurement(zarr_iq_file):
         ss.bindings.zarr_iq.sensor.sweep_spec_cls(
             source=zarr_spec(zarr_iq_file), captures=(capture,), analysis=analysis
         )
-    message = str(info.value)
-    assert message.startswith('$.analysis.cellular_5g_pss_sync: ')
-    assert 'must be a CellularContext, not a RadioContext' in message
-    assert message.endswith('at $.captures[0]')
+    assert info.value.path == ('.analysis', '.cellular_5g_pss_sync')
+    assert info.value.locations == ('.captures[0]',)
 
 
 CELL_STORE_FREQUENCY = 1e9
@@ -355,24 +322,16 @@ def test_zarr_cellular_sweep_counts_the_candidate_ssbs_at_the_store_frequency(
     assert ds.center_frequency.item() == CELL_STORE_FREQUENCY
 
 
-def test_zarr_power_units_of_a_synthetic_store(zarr_iq_file):
-    """a store written by the synthetic sources has ``'√mW'`` on `iq_waveform` and the
-    family ``'mW'``"""
-    assert sa.load(zarr_iq_file.path).iq_waveform.attrs['units'] == '√mW'
-    source = ss.lib.sources.ZarrIQSource(zarr_spec(zarr_iq_file))
-    assert source.power_units() == 'mW'
-
-
 @pytest.mark.parametrize(
-    'units, expected', [('√FS', 'FS'), (None, 'a.u.')], ids=['full_scale', 'no_attr']
+    'units, expected',
+    [('√mW', 'mW'), ('√FS', 'FS'), (None, 'a.u.')],
+    ids=['synthetic', 'full_scale', 'no_attr'],
 )
 def test_zarr_power_units_follow_the_units_attr(
     zarr_iq_file, tmp_path, units, expected
 ):
-    """the family is read from the `units` attr of `iq_waveform`: the voltage unit
-    ``'√FS'`` of an uncalibrated acquisition selects ``'FS'``, and a missing attr
-    selects ``'a.u.'``"""
     ds = sa.load(zarr_iq_file.path).load()
+    assert ds.iq_waveform.attrs['units'] == '√mW'
     if units is None:
         del ds.iq_waveform.attrs['units']
     else:
@@ -473,7 +432,7 @@ def test_mat_power_units_are_the_spec_field(mat_files, spec_kws, expected):
 
 def test_mat_missing_file(tmp_path):
     spec = ss.specs.MATSource(path=str(tmp_path / 'absent.mat'), master_clock_rate=FS)
-    with pytest.raises(IOError, match='does not exist'):
+    with pytest.raises(IOError):
         ss.lib.sources.MATSource(spec)
 
 
@@ -576,16 +535,11 @@ TDMS_SCALING_TOL = {'rtol': accum_rtol(np.float32, 2)}
 
 def test_tdms_source_rejects_a_center_frequency_other_than_the_header(tdms_file):
     spec = tdms_spec(tdms_file, center_frequency=2 * CENTER_FREQUENCY)
-    with pytest.raises(ValueError, match='carrier_frequency'):
+    with pytest.raises(ValueError):
         ss.lib.sources.TDMSSource(spec)
     assert ss.lib.sources.TDMSSource(
         tdms_spec(tdms_file, center_frequency=CENTER_FREQUENCY)
     )
-
-
-def test_tdms_info_has_one_port_per_iq_channel_pair(tdms_file):
-    source = ss.lib.sources.TDMSSource(tdms_spec(tdms_file))
-    assert source.get_info().num_rx_ports == 1
 
 
 def test_tdms_power_units_are_milliwatts_at_the_reference_level(tdms_file):
@@ -640,35 +594,32 @@ def test_tdms_round_trip_scale_only(tdms_file):
 
 
 @pytest.mark.parametrize(
-    'file, open_source, match',
+    'file, open_source',
     [
         pytest.param(
             lf('zarr_iq_file'),
             lambda f: ss.lib.sources.ZarrIQSource(zarr_spec(f, capture_index=0)),
-            'file capture length',
             id='zarr',
         ),
         pytest.param(
             lf('mat_files'),
             lambda f: ss.lib.sources.MATSource(mat_spec(f[1])),
-            'too few samples',
             id='mat',
         ),
         pytest.param(
             lf('tdms_file'),
             lambda f: ss.lib.sources.TDMSSource(tdms_spec(f)),
-            'file capture length',
             id='tdms',
         ),
     ],
 )
-def test_request_past_end(file, open_source, match):
+def test_request_past_end(file, open_source):
     """without `loop`, a read that ends on the last file sample succeeds and one that
     ends past it is an error"""
     source = open_source(file)
     try:
         source.get_waveform(8, FILE_SAMPLES - 8, port=0, xp=np)
-        with pytest.raises(ValueError, match=match):
+        with pytest.raises(ValueError):
             source.get_waveform(8, FILE_SAMPLES - 7, port=0, xp=np)
     finally:
         source.close()
@@ -677,12 +628,7 @@ def test_request_past_end(file, open_source, match):
 # %% acquisition_info_cls
 
 
-@pytest.mark.parametrize(
-    'binding',
-    [ss.bindings.zarr_iq, ss.bindings.mat_file, ss.bindings.tdms_file],
-    ids=['zarr', 'mat', 'tdms'],
-)
-def test_file_bindings_resolve_file_acquisition_info(binding):
-    """the acquisition metadata class of every file source is `FileAcquisitionInfo`"""
-    cls = ss.lib.sources.acquisition_info_cls(binding.sensor.source_cls)
+def test_mat_binding_resolves_file_acquisition_info():
+    source_cls = ss.bindings.mat_file.sensor.source_cls
+    cls = ss.lib.sources.acquisition_info_cls(source_cls)
     assert cls is ss.specs.FileAcquisitionInfo

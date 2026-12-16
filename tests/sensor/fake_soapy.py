@@ -152,7 +152,6 @@ class FakeDevice:
     capabilities of an Airstack."""
 
     def __init__(self, module: FakeSoapySDR, **kwargs):
-        self.module = module
         self.model = module.model
         self.kwargs = kwargs
         self.calls: list[tuple] = []
@@ -179,7 +178,6 @@ class FakeDevice:
 
         # one entry is popped per readStream call; an int is returned as its ret
         self.fault_queue: list = []
-        self.max_read: int | None = None
         # True stamps only the first read after an activation, as AirStack 1.0 does
         self.stamp_first_read_only = False
         # samples lost from the stream at each OVERFLOW fault
@@ -394,8 +392,7 @@ class FakeDevice:
         if not stream.active:
             return StreamResult(CONSTANTS['SOAPY_SDR_TIMEOUT'], 0, 0)
 
-        count = numElems if self.max_read is None else min(numElems, self.max_read)
-        count = min([count] + [len(buf) // 2 for buf in buffs])
+        count = min([numElems] + [len(buf) // 2 for buf in buffs])
         time_ns = self._stream_time(stream)
 
         for buf, channel in zip(buffs, stream.channels):
@@ -433,9 +430,6 @@ class FakeDevice:
     def close(self):
         self._record('close')
         self.closed = True
-
-    def __del__(self):
-        pass
 
 
 class FakeSoapySDR:
