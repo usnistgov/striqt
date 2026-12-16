@@ -21,5 +21,7 @@ def test_data_options_evaluates_each_select_string_as_a_literal():
 
 
 def test_data_options_rejects_a_select_that_is_not_a_mapping():
-    with pytest.raises(sa.specs.ValidationError, match=r'\$\.select'):
+    with pytest.raises(sa.specs.ValidationError) as excinfo:
         sf.specs.DataOptions(sweep_index=0, select=3)
+
+    assert excinfo.value.path == ('.select',)
