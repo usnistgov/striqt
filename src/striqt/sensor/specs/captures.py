@@ -2,8 +2,10 @@
 
 from __future__ import annotations as __
 
+import dataclasses
+import math
 import numbers
-from typing import TYPE_CHECKING, get_args
+from typing import TYPE_CHECKING, Any, get_args
 
 import striqt.analysis as sa
 from striqt.analysis.specs.helpers import SpecValidationError
@@ -48,6 +50,94 @@ def _declared_capture_type(
         return plan_cls.schema.capture
     fields = {f.name: f for f in sa.specs.helpers.spec_fields(plan_cls)}
     return get_args(fields['captures'].type)[0]
+
+
+@dataclasses.dataclass(frozen=True)
+class PortInfoCoord:
+    """a capture coordinate with values from the `port_info` entries of a `CapturePlan`."""
+
+    name: str
+    """the coordinate name, ``'port_kind'`` or ``<kind>_<field>``"""
+    kind: str | None
+    """the `kind` of the entries with the field; None for ``'port_kind'``"""
+    field: str
+    """the name of the `port_info` entry field with the coordinate value at a port"""
+    attrs: dict[str, Any]
+    """the `standard_name` attr of the coordinate, and the `units` attr of a
+    coordinate with units"""
+    fill: Any
+    """the value for a port with no entry, a None field, or an entry of another kind"""
+
+
+_PORT_INFO_FILL: dict[type, Any] = {float: math.nan, int: -1, str: ''}
+
+
+@sa.util.lru_cache()
+def _port_info_kind_coords(
+    cls: type[structs.PortInfoBase],
+) -> tuple[PortInfoCoord, ...]:
+    tag = sa.specs.helpers.tag_of(cls)
+    assert tag is not None
+    kind = tag[1]
+    coords = []
+    for field in sa.specs.helpers.spec_fields(cls):
+        if field.name == tag[0]:
+            continue
+        attrs, default = sa.specs.helpers.infer_coord_info(field.type)
+        fill = _PORT_INFO_FILL[type(default)]
+        coords.append(
+            PortInfoCoord(f'{kind}_{field.name}', kind, field.name, attrs, fill)
+        )
+    return tuple(coords)
+
+
+def port_info_coords(
+    port_info: tuple[structs.PortInfoBase | None, ...],
+) -> tuple[PortInfoCoord, ...]:
+    """return the capture coordinates with values from the entries of `port_info`.
+
+    The return value is empty when every entry of `port_info` is None. Otherwise
+    the first coordinate is ``'port_kind'``. The coordinates for each field other
+    than `kind` of each entry class in `port_info` follow, in the order of first
+    use.
+    """
+    classes = list(dict.fromkeys(type(info) for info in port_info if info is not None))
+    if not classes:
+        return ()
+    coords = [
+        PortInfoCoord('port_kind', None, 'kind', {'standard_name': 'Port kind'}, '')
+    ]
+    for cls in classes:
+        coords.extend(_port_info_kind_coords(cls))
+    return tuple(coords)
+
+
+def port_info_values(
+    port_info: tuple[structs.PortInfoBase | None, ...], ports: tuple[int, ...]
+) -> dict[str, list[Any]]:
+    """return the value of each `port_info` coordinate at each of `ports`.
+
+    Args:
+        port_info: the description of each receiver port, by port index
+        ports: receiver port indexes; the value at a port index is the fill value of
+            the coordinate when `port_info` has no entry at the index, a None entry,
+            an entry of another `kind`, or None in the field
+
+    Returns:
+        one list of ``len(ports)`` values for each coordinate returned by
+        `port_info_coords`, keyed by coordinate name
+    """
+    values: dict[str, list[Any]] = {}
+    for coord in port_info_coords(port_info):
+        column = []
+        for port in ports:
+            info = port_info[port] if port < len(port_info) else None
+            value = None
+            if info is not None and coord.kind in (None, info.kind):
+                value = getattr(info, coord.field)
+            column.append(coord.fill if value is None else value)
+        values[coord.name] = column
+    return values
 
 
 @sa.util.lru_cache()

@@ -53,9 +53,11 @@
         "log_level": "info"
     },
     "peripherals": {},
+    "port_info": [
+        {"kind": "noise_diode", "enr": 20.87, "ambient_temperature": 294.5389},
+        {"kind": "noise_diode", "enr": 20.87, "ambient_temperature": 294.5389}
+    ],
     "calibration": {
-        "enr": 20.87,
-        "ambient_temperature": 294.5389,
         "detector_period": 0.01
     }
 }

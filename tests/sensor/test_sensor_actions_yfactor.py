@@ -31,9 +31,9 @@ from sweep_strategies import (
     make_calibration_sweep,
     make_capture,
     make_yfactor_dataset,
+    noise_diode_ports,
     quick_binding,
     yfactor_rms_power,
-    yfactor_spec,
 )
 
 import striqt.sensor as ss
@@ -62,26 +62,39 @@ class TestYFactorCorrections:
         """an infinite analysis bandwidth is evaluated at the backend sample rate"""
         model = RECEIVER_MODELS[case]
         corrections = yfactor.compute_y_factor_corrections(
-            make_yfactor_dataset(**model), yfactor_spec()
+            make_yfactor_dataset(**model)
         )
         assert_corrections_match(corrections, expected_yfactor(**model))
 
     @pytest.mark.parametrize('ambient', [294.5389, 310.0])
     def test_recovers_the_receiver_model_with_a_source_off_the_reference(self, ambient):
         corrections = yfactor.compute_y_factor_corrections(
-            make_yfactor_dataset(ambient=ambient), yfactor_spec(ambient=ambient)
+            make_yfactor_dataset(ambient=ambient)
         )
         assert_corrections_match(corrections, expected_yfactor())
         assert corrections.attrs['ambient_temperature'] == ambient
         assert corrections.attrs['reference_temperature'] == T_REF
 
+    def test_recovers_the_receiver_model_with_a_different_enr_at_each_port(self):
+        ports = list(YFACTOR_GRID['port'])
+        enr = xr.DataArray([20.87, 14.8], dims='port', coords={'port': ports})
+        corrections = yfactor.compute_y_factor_corrections(
+            make_yfactor_dataset(enr_dB=enr)
+        )
+        assert_corrections_match(corrections, expected_yfactor())
+
+    def test_a_dataset_without_the_noise_diode_coordinates_is_rejected(self):
+        ds = make_yfactor_dataset().drop_vars('noise_diode_enr')
+        with pytest.raises(KeyError, match='noise_diode_enr'):
+            yfactor.compute_y_factor_corrections(ds)
+
     def test_a_source_taken_as_290_K_reads_the_noise_figure_high(self):
         # the diode-off output power is G*k*B*(T_amb + Te), so the noise factor
-        # estimated with ambient_temperature=T_REF is (T_amb + Te)/(T_REF + Te) times
+        # estimated with noise_diode_ambient_temperature=T_REF is (T_amb + Te)/(T_REF + Te) times
         # the noise factor of the receiver
         ambient = 310.0
         corrections = yfactor.compute_y_factor_corrections(
-            make_yfactor_dataset(ambient=ambient), yfactor_spec(ambient=T_REF)
+            make_yfactor_dataset(ambient=ambient, diode_ambient=T_REF)
         )
         expected = expected_yfactor()
         Te = expected.temperature
@@ -91,9 +104,7 @@ class TestYFactorCorrections:
         assert_corrections_match(corrections, biased, names=names)
 
     def test_output_is_indexed_by_the_calibration_fields(self):
-        corrections = yfactor.compute_y_factor_corrections(
-            make_yfactor_dataset(), yfactor_spec()
-        )
+        corrections = yfactor.compute_y_factor_corrections(make_yfactor_dataset())
         assert set(corrections.dims) == set(YFACTOR_GRID)
         assert 'noise_diode_enabled' not in corrections.coords
         assert corrections.noise_figure.attrs['units'] == 'dB'
@@ -101,7 +112,7 @@ class TestYFactorCorrections:
 
     def test_papr_and_raw_powers(self):
         ds = make_yfactor_dataset(papr_dB=7.5)
-        corrections = yfactor.compute_y_factor_corrections(ds, yfactor_spec())
+        corrections = yfactor.compute_y_factor_corrections(ds)
         assert corrections.papr_on.values == pytest.approx(7.5)
         assert corrections.papr_off.values == pytest.approx(7.5)
         p_off = yfactor_rms_power(0.0, 5.0, 40e6, diode_on=False)
@@ -141,9 +152,7 @@ def test_limit_nyquist_bandwidth(analysis_bandwidth, expected):
 
 
 def test_explicit_detector_period_is_used():
-    cal = ss.specs.ManualYFactorSpec(
-        enr=20.0, ambient_temperature=290.0, detector_period=Fraction(1, 4000)
-    )
+    cal = ss.specs.ManualYFactorSpec(detector_period=Fraction(1, 4000))
     analysis = yfactor.calibration_analysis(make_calibration_sweep(calibration=cal))
     meas = analysis.channel_power_time_series
     assert meas.detector_period == Fraction(1, 4000)
@@ -178,7 +187,7 @@ def test_calibration_analysis_is_the_group_of_the_binding():
     spec = cls(
         source=SOURCE,
         captures=(make_capture(),),
-        calibration=ss.specs.ManualYFactorSpec(enr=20.0, ambient_temperature=290.0),
+        port_info=noise_diode_ports(),
     )
     assert type(yfactor.calibration_analysis(spec)) is QuickAnalyses
     assert type(yfactor.build_calibration_sweep(spec).analysis) is QuickAnalyses
@@ -225,9 +234,7 @@ PASS_CASES = {
                 make_calibration_capture(port=1),
                 make_calibration_capture(port=0),
             ),
-            'calibration': ss.specs.ManualYFactorSpec(
-                enr=20.0, ambient_temperature=290.0, implied_loops=('port',)
-            ),
+            'calibration': ss.specs.ManualYFactorSpec(implied_loops=('port',)),
         },
         (1, 0),
     ),
@@ -276,9 +283,7 @@ def test_calibration_fields_follow_the_loops_with_the_diode_after_port():
         ss.specs.List(field='sample_rate', values=(1e6, 2e6)),
         GAIN_LOOP,
     )
-    cal = ss.specs.ManualYFactorSpec(
-        enr=20.0, ambient_temperature=290.0, implied_loops=('center_frequency',)
-    )
+    cal = ss.specs.ManualYFactorSpec(implied_loops=('center_frequency',))
     runner = make_calibration_runner(loops=loops, calibration=cal)
     assert yfactor.calibration_fields(runner.spec, runner.sweep) == [
         'center_frequency',
@@ -328,27 +333,25 @@ def test_corrections_path_rejects_a_null_path():
 
 
 def _calibration_runner():
-    return make_calibration_runner(
-        calibration=ss.specs.ManualYFactorSpec(enr=20.87, ambient_temperature=290.0)
-    )
+    return make_calibration_runner(port_info=noise_diode_ports(enr_dB=20.87))
 
 
 class TestOperatorPrompts:
-    def test_confirm_enr_names_the_value(self, scripted_input):
+    def test_confirm_enr_names_the_value_at_each_port(self, scripted_input):
         scripted_input['answers'] += ['y']
-        yfactor.confirm_enr(20.87)
+        yfactor.confirm_enr({0: 20.87, 1: 14.8})
         (prompt,) = scripted_input['prompts']
-        assert 'ENR' in prompt and '20.87' in prompt
+        assert 'ENR' in prompt and '20.87' in prompt and '14.8' in prompt
 
     def test_confirm_enr_reprompts_until_answered(self, scripted_input):
         scripted_input['answers'] += ['maybe', '', 'Y']
-        yfactor.confirm_enr(20.87)
+        yfactor.confirm_enr({0: 20.87})
         assert len(scripted_input['prompts']) == 3
 
     def test_confirm_enr_rejection_raises(self, scripted_input):
         scripted_input['answers'] += ['N']
         with pytest.raises(RuntimeError, match='ENR'):
-            yfactor.confirm_enr(20.87)
+            yfactor.confirm_enr({0: 20.87})
 
     def test_switch_diode_prompts_per_pass(self, scripted_input):
         scripted_input['answers'] += ['', '', '']
@@ -394,14 +397,14 @@ def no_stdin(monkeypatch):
 class TestPromptHook:
     def test_confirm_enr_asks_the_hook(self, no_stdin):
         prompt = _RecordingPrompt('y')
-        yfactor.confirm_enr(20.87, prompt)
+        yfactor.confirm_enr({0: 20.87}, prompt)
         (text,) = prompt.texts
         assert 'ENR' in text and '20.87' in text
 
     def test_confirm_enr_rejection_through_the_hook_raises(self, no_stdin):
         prompt = _RecordingPrompt('n')
         with pytest.raises(RuntimeError, match='ENR'):
-            yfactor.confirm_enr(20.87, prompt)
+            yfactor.confirm_enr({0: 20.87}, prompt)
 
     def test_switch_diode_asks_the_hook(self, no_stdin):
         prompt = _RecordingPrompt('', '')
@@ -490,7 +493,7 @@ def _run_passes_into_a_memory_sink(runner, monkeypatch, scripted_input):
     """run every pass of `runner` into a `MemoryCacheSink` without an acquisition.
 
     Returns:
-        the `path` and `calibration` of each call to `save_yfactor_corrections`
+        the `path` of each call to `save_yfactor_corrections`
     """
     scripted_input['answers'] += ['y'] + [''] * len(
         yfactor.calibration_passes(runner.spec)
@@ -500,8 +503,8 @@ def _run_passes_into_a_memory_sink(runner, monkeypatch, scripted_input):
     def fake_iterate_captures(resources, **kws):
         yield from ()
 
-    def record_save(data, calibration_fields, path, calibration):
-        saves.append({'path': path, 'calibration': calibration})
+    def record_save(data, calibration_fields, path):
+        saves.append(path)
 
     monkeypatch.setattr(yfactor.core, 'iterate_captures', fake_iterate_captures)
     monkeypatch.setattr(yfactor, 'save_yfactor_corrections', record_save)
@@ -529,7 +532,7 @@ def test_sink_path_is_saved_once_after_the_last_pass(
     path = tmp_path / 'cal.nc'
     runner = make_calibration_runner(sink=ss.specs.Sink(path=str(path)))
     saves = _run_passes_into_a_memory_sink(runner, monkeypatch, scripted_input)
-    assert saves == [{'path': path, 'calibration': runner.spec.calibration}]
+    assert saves == [path]
 
 
 def test_iterate_does_not_loop():

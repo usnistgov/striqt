@@ -266,14 +266,15 @@ def _expand_plan(
 
     Raises:
         SpecValidationError: if `plan` has neither captures nor a sensor binding, or
-            if `plan.site_captures` is not empty
+            if `plan` has a `site_captures` entry or a `site_port_info` entry
     """
-    if plan.site_captures:
-        raise SpecValidationError(
-            'Expected `captures`, since `site_captures` is resolved for a source by '
-            '`resolve_site_captures` before the captures are expanded',
-            ('.site_captures',),
-        )
+    for site_field in ('site_captures', 'site_port_info'):
+        if getattr(plan, site_field):
+            raise SpecValidationError(
+                f'Expected no entries, since `{site_field}` is resolved for a source '
+                'by `resolve_site` before the captures are expanded',
+                (f'.{site_field}',),
+            )
     if len(plan.captures) == 0 and plan.sensor is None:
         raise SpecValidationError(
             'Expected a non-empty `captures` list, unless the sweep is bound to a '

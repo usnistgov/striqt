@@ -794,7 +794,7 @@ def test_derive_sweep_rejects_a_spec_with_unresolved_site_captures():
         core.derive_sweep(spec)
 
     assert info.value.path == ('.site_captures',)
-    by_id = ss.specs.action.resolve_site_captures(spec, 'beef', None)
+    by_id = ss.specs.action.resolve_site(spec, 'beef', None)
     assert core.derive_sweep(by_id).captures == resolved.captures
 
 

@@ -954,9 +954,7 @@ class TestManualYFactorCalibration:
         kws = make_calibration_sweep_kws(captures=captures)
         raises_on_both_paths(CalSweepCls, sa.specs.ValidationError, IMPLIED_MSG, **kws)
 
-        peripheral = ss.specs.ManualYFactorSpec(
-            enr=10, ambient_temperature=290, implied_loops=('gain',)
-        )
+        peripheral = ss.specs.ManualYFactorSpec(implied_loops=('gain',))
         kws = make_calibration_sweep_kws(captures=captures, calibration=peripheral)
         for sweep in construct_both(CalSweepCls, **kws):
             assert len(sweep.captures) == 2
@@ -981,3 +979,99 @@ def test_cellular_sweep_accepts_only_30_khz_spacing():
         captures=(capture,),
         subcarrier_spacing=15e3,
     )
+
+
+# %% CapturePlan.port_info
+
+PORT_INFO = (
+    ss.specs.AntennaInfo(name='Omni', polarization='Vertical'),
+    None,
+    ss.specs.NoiseDiodeInfo(enr=14.8, ambient_temperature=294.5),
+)
+PORT_INFO_DICTS = (
+    {'kind': 'antenna', 'name': 'Omni', 'polarization': 'Vertical'},
+    None,
+    {'kind': 'noise_diode', 'enr': 14.8, 'ambient_temperature': 294.5},
+)
+
+
+class TestPortInfo:
+    def test_an_entry_is_decoded_by_kind_and_round_trips(self):
+        kws = make_sweep_kws(captures=(make_capture(),))
+        sweep = SweepCls.from_dict(
+            sa.specs.helpers.to_builtins({**kws, 'port_info': PORT_INFO_DICTS})
+        )
+        assert sweep.port_info == PORT_INFO
+        assert SweepCls(**kws, port_info=PORT_INFO) == sweep
+        stored = sweep.to_dict(True)['port_info']
+        assert [e and e['kind'] for e in stored] == ['antenna', None, 'noise_diode']
+        assert SweepCls.from_dict(sweep.to_dict(True)) == sweep
+
+    @pytest.mark.parametrize(
+        ('entry', 'path'),
+        [
+            ({'kind': 'dish'}, ('.port_info', '[0]')),
+            ({'name': 'Omni'}, ('.port_info', '[0]')),
+            ({'kind': 'antenna', 'enr': 3.0}, ('.port_info', '[0]')),
+            ({'kind': 'noise_diode', 'enr': 3.0}, ('.port_info', '[0]')),
+            (
+                {'kind': 'noise_diode', 'enr': 3.0, 'ambient_temperature': 0},
+                ('.port_info', '[0]', '.ambient_temperature'),
+            ),
+        ],
+        ids=['unknown kind', 'no kind', 'other field', 'missing field', 'bound'],
+    )
+    def test_an_invalid_entry_is_located_by_index(self, entry, path):
+        kws = make_sweep_kws(captures=(make_capture(),), port_info=(entry,))
+        with pytest.raises(sa.specs.ValidationError) as info:
+            SweepCls.from_dict(sa.specs.helpers.to_builtins(kws))
+        assert info.value.path[: len(path)] == path
+
+    def test_port_info_with_site_port_info_is_rejected(self):
+        kws = make_sweep_kws(
+            captures=(make_capture(),),
+            port_info=PORT_INFO,
+            site_port_info={SOURCE_ID: PORT_INFO},
+        )
+        match = re.escape('$.port_info: Expected no `port_info`')
+        raises_on_both_paths(SweepCls, sa.specs.ValidationError, match, **kws)
+
+    def test_a_site_port_info_entry_shorter_than_the_ports_is_rejected(self):
+        kws = make_sweep_kws(
+            captures=(make_capture(port=1),),
+            site_port_info={SOURCE_NAME: PORT_INFO, SOURCE_ID: PORT_INFO[:1]},
+        )
+        with pytest.raises(sa.specs.ValidationError) as info:
+            SweepCls(**kws)
+        assert info.value.path == ('.site_port_info', f'[{SOURCE_ID!r}]')
+
+    def test_a_site_port_info_entry_is_validated_with_the_site_captures_of_its_key(
+        self,
+    ):
+        kws = make_sweep_kws(
+            site_captures={
+                SOURCE_ID: (make_capture(port=2),),
+                SOURCE_NAME: (make_capture(port=0),),
+            },
+            site_port_info={SOURCE_ID: PORT_INFO[:2], SOURCE_NAME: PORT_INFO[:1]},
+        )
+        with pytest.raises(sa.specs.ValidationError) as info:
+            SweepCls(**kws)
+        assert info.value.path == ('.site_port_info', f'[{SOURCE_ID!r}]')
+        assert info.value.locations == (f'.site_captures[{SOURCE_ID!r}][0]',)
+
+    def test_a_calibration_requires_a_noise_diode_at_each_port(self):
+        kws = make_calibration_sweep_kws(
+            loops=(List(field='port', values=(0, 1)),),
+            port_info=(PORT_INFO[2], PORT_INFO[0]),
+        )
+        match = re.escape('$.port_info: Expected a `noise_diode` entry at index 1')
+        raises_on_both_paths(CalSweepCls, sa.specs.ValidationError, match, **kws)
+
+
+def test_a_field_failure_in_a_loop_is_located_without_the_kind():
+    loop = {'kind': 'range', 'field': 'gain', 'start': 'x', 'stop': 1, 'step': 1}
+    kws = make_sweep_kws(captures=(make_capture(),), loops=(loop,))
+    with pytest.raises(sa.specs.ValidationError) as info:
+        SweepCls.from_dict(sa.specs.helpers.to_builtins(kws))
+    assert info.value.path == ('.loops', '[0]', '.start')

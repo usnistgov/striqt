@@ -43,87 +43,142 @@ def validate_action(spec: structs.ActionSpec[Any, Any, Any]) -> None:
     _ = runner_cls(spec).sweep
 
 
-def _validate_site_captures(plan: structs.CapturePlan[Any, Any, Any, Any]) -> None:
-    """validate each `plan.site_captures` entry as the `captures` of a copy of `plan`.
+def has_site_entries(spec: structs.ActionSpec[Any, Any, Any]) -> bool:
+    """return whether `spec` has a `site_captures` entry or a `site_port_info` entry."""
+    return bool(
+        getattr(spec, 'site_captures', None) or getattr(spec, 'site_port_info', None)
+    )
+
+
+_SITE_FIELDS = {'site_captures': 'captures', 'site_port_info': 'port_info'}
+
+
+def _validate_site_entries(plan: structs.CapturePlan[Any, Any, Any, Any]) -> None:
+    """validate the `site_captures` and `site_port_info` entries on copies of `plan`.
+
+    A copy is validated for each key of `site_captures`, with the entry as
+    `captures` and the `site_port_info` entry with the same key, when present, as
+    `port_info`. For a plan without `site_captures`, a copy is validated for each
+    key of `site_port_info`, with the entry as `port_info`.
 
     Raises:
-        ValidationError: if `plan.captures` is not empty, or if a copy is rejected;
-            a failure in ``captures[i]`` of the copy for the key ``k`` is located
-            at ``.site_captures['k'][i]``
+        ValidationError: if `plan` sets both `captures` and `site_captures` or both
+            `port_info` and `site_port_info`, or if a copy is rejected; a failure in
+            ``captures[i]`` of the copy for the key ``k`` is located at
+            ``.site_captures['k'][i]``, and a failure in `port_info` at
+            ``.site_port_info['k']``
     """
-    if len(plan.captures) > 0:
-        raise SpecValidationError(
-            'Expected no `captures` in a spec with `site_captures`', ('.captures',)
-        )
-    for key, entry in plan.site_captures.items():
-        try:
-            plan.replace(captures=entry, site_captures={})
-        except SpecValidationError as ex:
-            raise _at_site_captures(ex, key) from None
+    for site_field, field in _SITE_FIELDS.items():
+        if getattr(plan, site_field) and len(getattr(plan, field)) > 0:
+            raise SpecValidationError(
+                f'Expected no `{field}` in a spec with `{site_field}`', (f'.{field}',)
+            )
+    for key in plan.site_captures or plan.site_port_info:
+        keys = {
+            site_field: key
+            for site_field in _SITE_FIELDS
+            if key in getattr(plan, site_field)
+        }
+        _replace_site_entries(plan, keys)
 
 
-# the ``.captures`` token that starts a location, and not a longer field name
-_CAPTURES_TOKEN = re.compile(r'^\.captures(?!\w)')
+def _replace_site_entries(
+    spec: structs.ActionSpec[Any, Any, Any], keys: dict[str, str]
+) -> structs.ActionSpec[Any, Any, Any]:
+    """return a validated copy of `spec` with no `site_captures` or `site_port_info`.
 
+    Args:
+        spec: a spec with the `site_captures` and `site_port_info` fields
+        keys: maps ``'site_captures'`` or ``'site_port_info'`` to the key of the
+            entry that replaces `captures` or `port_info`
 
-def _at_site_captures(error: SpecValidationError, key: str) -> SpecValidationError:
-    """return `error` with each ``.captures`` path located in the `site_captures` entry `key`.
-
-    A path or a location that starts with ``.captures`` starts with
-    ``.site_captures['key']`` in the return value, where ``'key'`` is the repr of
-    `key`. Each other path and location is copied from `error`.
+    Raises:
+        ValidationError: if the copy is rejected; the path of a failure in a
+            replaced field starts with the `site_captures` entry or the
+            `site_port_info` entry selected by `keys`
     """
+    changes: dict[str, Any] = {site_field: {} for site_field in _SITE_FIELDS}
+    for site_field, key in keys.items():
+        changes[_SITE_FIELDS[site_field]] = getattr(spec, site_field)[key]
+    try:
+        return spec.replace(**changes)
+    except SpecValidationError as ex:
+        located = ex
+    for site_field, key in keys.items():
+        located = _at_site_entry(located, site_field, key)
+    raise located from None
+
+
+def _at_site_entry(
+    error: SpecValidationError, site_field: str, key: str
+) -> SpecValidationError:
+    """return `error` with each path in the replaced field located in the entry `key`.
+
+    The replaced field is `captures` for the `site_field` ``'site_captures'``, and
+    `port_info` for ``'site_port_info'``. A path or a location that starts with the
+    replaced field starts with ``.site_captures['key']`` or
+    ``.site_port_info['key']`` in the return value, where ``'key'`` is the repr of
+    `key`. The same rule applies to each error in `error.others`. Any other path or
+    location is copied from `error`.
+    """
+    field = _SITE_FIELDS[site_field]
+    entry = f'.{site_field}[{key!r}]'
     path = error.path
-    if path[:1] == ('.captures',):
-        path = ('.site_captures', f'[{key!r}]', *path[1:])
+    if path[:1] == (f'.{field}',):
+        path = (f'.{site_field}', f'[{key!r}]', *path[1:])
+    # `(?!\w)` rejects a longer field name that starts with `field`, e.g.,
+    # ``.captures_extra``
+    token = re.compile(rf'^\.{field}(?!\w)')
     locations = tuple(
-        _CAPTURES_TOKEN.sub(f'.site_captures[{key!r}]', location, count=1)
-        for location in error.locations
+        token.sub(lambda _: entry, location, count=1) for location in error.locations
     )
-    others = tuple(_at_site_captures(other, key) for other in error.others)
+    others = tuple(_at_site_entry(other, site_field, key) for other in error.others)
     return type(error)(error.message, path, locations, others)
 
 
-def resolve_site_captures(
+def resolve_site(
     spec: structs.ActionSpec[Any, Any, Any],
     source_id: types.SourceID | None,
     source_name: str | None,
 ) -> structs.ActionSpec[Any, Any, Any]:
-    """return `spec` with `captures` set to the `site_captures` entry for a source.
+    """return `spec` with the `site_captures` and `site_port_info` entries for a source.
 
-    The entry is selected by 2 rules, in order:
+    The entry of each of the 2 fields is selected by 2 rules, in order:
 
     1. the entry with the key `source_id`;
     2. the entry with the key `source_name`, when `source_name` is not None.
 
     Args:
-        spec: an action spec; a spec without `site_captures`, or with empty
-            `site_captures`, is returned unchanged
+        spec: an action spec; a spec for which `has_site_entries` returns False is
+            returned unchanged
         source_id: the id of the source; None selects by `source_name` only
         source_name: the name of the source; None selects by `source_id` only
 
     Returns:
-        a validated copy of `spec` with the selected entry as `captures` and empty
-        `site_captures`
+        a validated copy of `spec` with the selected `site_captures` entry as
+        `captures`, the selected `site_port_info` entry as `port_info`, and both
+        `site_captures` and `site_port_info` empty
 
     Raises:
-        ValidationError: if no key of `site_captures` equals `source_id` or
-            `source_name`, or if the copy is rejected
+        ValidationError: if `site_captures` or `site_port_info` has entries and
+            no key equal to `source_id` or `source_name`, or if the copy is rejected
     """
-    site_captures = getattr(spec, 'site_captures', None)
-    if not site_captures:
+    if not has_site_entries(spec):
         return spec
-    for key in (source_id, source_name):
-        if key is not None and key in site_captures:
-            try:
-                return spec.replace(captures=site_captures[key], site_captures={})
-            except SpecValidationError as ex:
-                raise _at_site_captures(ex, key) from None
-    raise SpecValidationError(
-        f'Expected a key equal to the source id {source_id!r} or the source name '
-        f'{source_name!r}, got {sorted(site_captures)!r}',
-        ('.site_captures',),
-    )
+    keys: dict[str, str] = {}
+    for site_field in _SITE_FIELDS:
+        entries = getattr(spec, site_field)
+        if not entries:
+            continue
+        found = [k for k in (source_id, source_name) if k is not None and k in entries]
+        if not found:
+            raise SpecValidationError(
+                f'Expected a key equal to the source id {source_id!r} or the source '
+                f'name {source_name!r}, got {sorted(entries)!r}',
+                (f'.{site_field}',),
+            )
+        keys[site_field] = found[0]
+    return _replace_site_entries(spec, keys)
 
 
 def null_sink(
@@ -154,7 +209,7 @@ def validate_sweep(
 ) -> None:
     """validate the loops, measurement names, analysis, and signal path of `sweep`.
 
-    The function runs 8 checks in order and raises at the first rejected item:
+    The function runs 9 checks in order and raises at the first rejected item:
 
     * the `loops` entries: a `repeat` only outermost, and at most one loop per field;
     * a loop over a field that the `captures` entries set to different values;
@@ -164,17 +219,19 @@ def validate_sweep(
       `source.trigger_strobe` periods;
     * the ports of the captures: every capture has one port, or every capture has
       the same tuple of several ports;
+    * a non-empty `port_info`: an entry for each port index of the captures, and no
+      port coordinate named like a capture field;
     * each unique capture against the registered measurements;
     * the conditioning signal path: the signal trigger of the sweep, and the
       resampler design, analysis filter, and LO shift of each unique capture;
     * the rules of the source type, through `sweep.source.check_sweep`.
 
-    The last 5 checks read the captures that `loop_captures` expands for
+    The last 6 checks read the captures that `loop_captures` expands for
     `source_id`.
 
     Args:
-        sweep: the sweep with the `source`, `loops`, `captures`, `analysis`, and
-            `options` to validate
+        sweep: the sweep with the `source`, `loops`, `captures`, `port_info`,
+            `analysis`, and `options` to validate
         source_id: hex id of the open source, which selects the `adjust_captures`
             block applied after ``'defaults'``; None applies only ``'defaults'``
         info: the device information of the open source, passed to
@@ -188,6 +245,7 @@ def validate_sweep(
     _validate_measurement_names(sweep)
     _validate_bursts(sweep, source_id)
     _validate_port_sequence(sweep, source_id)
+    _validate_port_info(sweep, source_id)
     _validate_sweep_analysis(sweep, source_id)
     _validate_sweep_corrections(sweep, source_id)
     sweep.source.check_sweep(sweep, source_id, info)
@@ -353,6 +411,40 @@ def _validate_port_sequence(
             ('.port',),
             locate(),
         )
+
+
+def _validate_port_info(
+    sweep: structs.Sweep[Any, Any, SC, Any],
+    source_id: types.SourceID | None = None,
+) -> None:
+    """check a non-empty `sweep.port_info` against the expanded captures of `sweep`.
+
+    Raises:
+        SpecValidationError: at ``$.port_info``, if a port coordinate returned by
+            `captures.port_info_coords` has the name of a capture field, or if
+            `port_info` has no entry at a port index of a capture
+    """
+    if len(sweep.port_info) == 0:
+        return
+    capture_fields = set(sa.specs.helpers.field_names(captures.get_capture_type(sweep)))
+    shadowed = capture_fields & {
+        c.name for c in captures.port_info_coords(sweep.port_info)
+    }
+    if shadowed:
+        raise SpecValidationError(
+            f'Object sets the port coordinate `{min(shadowed)}`, which shadows a '
+            'capture field of the same name',
+            ('.port_info',),
+        )
+    for capture, locate in sequencing.located_captures(sweep, source_id):
+        largest = max(captures.ensure_tuple(capture.port))
+        if largest >= len(sweep.port_info):
+            raise SpecValidationError(
+                f'Expected at least {largest + 1} entries, one for each port index '
+                f'through {largest}; write `null` for a port without a description',
+                ('.port_info',),
+                locate(),
+            )
 
 
 def check_soapy_sweep(
