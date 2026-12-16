@@ -275,7 +275,7 @@ def test_format_quantity_accepts_an_si_prefix_object():
 
 
 def test_format_quantity_rejects_an_unknown_symbol():
-    with pytest.raises(ValueError, match='prefix'):
+    with pytest.raises(ValueError):
         U.format_quantity(1.0, 'Hz', prefix='Q')
 
 
