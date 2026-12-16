@@ -9,6 +9,7 @@ import contextlib
 import dataclasses
 import fractions
 import functools
+import math
 import re
 import types
 from collections.abc import (
@@ -308,6 +309,20 @@ def _unwrap(hint: Any, metas: list[FieldInfo]) -> tuple[list[Any], bool]:
     return [hint], False
 
 
+def hint_attrs(hint: Any) -> dict[str, Any]:
+    """return the `Meta` attrs (`standard_name`, `units`) of a field type hint.
+
+    Where several `Meta` wrappers of `hint` set the same key, the key is set to the
+    value that is not None from the outermost of those wrappers.
+    """
+    attrs: dict[str, Any] = {}
+    for meta in resolve_hint(hint).metas:
+        for key, value in meta_extra(meta).items():
+            if value is not None:
+                attrs.setdefault(key, value)
+    return attrs
+
+
 def resolve_hint(hint: Any) -> ResolvedHint:
     """strip the `Annotated`, ``Optional``, and `PerPort` wrappers of a field type hint.
 
@@ -553,6 +568,21 @@ def pointers_of(error: SpecValidationError) -> tuple[str, list[str]]:
     )
 
 
+def _child(node: Any, part: Any) -> tuple[Literal['key', 'field', 'index'] | None, Any]:
+    """return the kind of address that `part` is in `node`, and the child at `part`.
+
+    The kind is ``'key'`` for a key of a mapping, ``'field'`` for a field of a
+    spec, ``'index'`` for an index in a list or tuple, and None otherwise.
+    """
+    if isinstance(node, Mapping) and part in node:
+        return 'key', node[part]
+    if isinstance(node, pydantic.BaseModel) and part in type(node).model_fields:
+        return 'field', getattr(node, part)
+    if isinstance(node, (list, tuple)) and isinstance(part, int) and part < len(node):
+        return 'index', node[part]
+    return None, None
+
+
 def _path_of_loc(loc: tuple[Any, ...], data: Any) -> tuple[str, ...]:
     """return the path tokens of the pydantic error location `loc` in the input `data`.
 
@@ -566,19 +596,15 @@ def _path_of_loc(loc: tuple[Any, ...], data: Any) -> tuple[str, ...]:
     path: list[str] = []
     node = data
     for position, part in enumerate(loc):
-        if isinstance(node, Mapping) and part in node:
-            node = node[part]
+        kind, child = _child(node, part)
+        if kind == 'key':
             path.append(_key_token(part) if isinstance(part, str) else f'[{part!r}]')
-        elif isinstance(node, pydantic.BaseModel) and part in type(node).model_fields:
-            node = getattr(node, part)
+        elif kind == 'field':
             path.append(f'.{part}')
-        elif (
-            isinstance(node, (list, tuple))
-            and isinstance(part, int)
-            and part < len(node)
-        ):
-            node = node[part]
+        elif kind == 'index':
             path.append(f'[{part}]')
+        if kind is not None:
+            node = child
         elif (
             position == len(loc) - 1
             and isinstance(part, str)
@@ -597,16 +623,9 @@ def _ends_with_tag(loc: tuple[Any, ...], data: Any) -> bool:
     """
     node = data
     for part in loc[:-1]:
-        if isinstance(node, Mapping) and part in node:
-            node = node[part]
-        elif isinstance(node, pydantic.BaseModel) and part in type(node).model_fields:
-            node = getattr(node, part)
-        elif (
-            isinstance(node, (list, tuple))
-            and isinstance(part, int)
-            and part < len(node)
-        ):
-            node = node[part]
+        kind, child = _child(node, part)
+        if kind is not None:
+            node = child
     last = loc[-1] if loc else None
     if not isinstance(last, str):
         return False
@@ -813,23 +832,45 @@ def get_capture_type_attrs(capture_cls: type) -> dict[str, Any]:
     outermost wrapper. The returned dict is cached and shared between calls.
     Callers must not mutate the dict.
     """
-    attrs: dict[str, Any] = {}
-    for name, hint in get_capture_field_types(capture_cls).items():
-        field_attrs: dict[str, Any] = {}
-        for meta in reversed(resolve_hint(hint).metas):
-            field_attrs.update(meta_extra(meta))
-        attrs[name] = field_attrs
-    return attrs
+    return {name: hint_attrs(hint) for name, hint in field_types(capture_cls).items()}
 
 
 @util.lru_cache()
-def get_capture_field_types(capture_cls: type) -> dict[str, Any]:
-    """return the annotated type of each field in `capture_cls`, keyed by field name.
+def field_types(cls: type) -> dict[str, Any]:
+    """return the annotated type of each field in the spec class `cls`, keyed by field name.
 
     The returned dict is cached and shared between calls. Callers must not mutate
     the dict.
     """
-    return {field.name: field.type for field in spec_fields(capture_cls)}
+    return {field.name: field.type for field in spec_fields(cls)}
+
+
+get_capture_field_types = field_types
+
+
+def to_jsonable(obj: Any, *, nonfinite: Literal['null', 'str'] = 'null') -> Any:
+    """return `obj` with each tuple as a list and each non-finite float replaced.
+
+    Args:
+        obj: a tree of dicts, lists, tuples, and scalars, as `to_builtins` returns it
+        nonfinite: ``'null'`` selects None in place of an inf or nan float, and
+            ``'str'`` selects the `str` of the float, e.g., ``'inf'``
+
+    Returns:
+        a tree with a dict for each dict, with the keys unchanged, and a list for
+        each list or tuple; an object other than a float, dict, list, or tuple is
+        returned unchanged
+    """
+    if isinstance(obj, float):
+        if math.isfinite(obj):
+            return obj
+        # JSON has no literal for inf or nan
+        return None if nonfinite == 'null' else str(obj)
+    if isinstance(obj, dict):
+        return {k: to_jsonable(v, nonfinite=nonfinite) for k, v in obj.items()}
+    if isinstance(obj, (tuple, list)):
+        return [to_jsonable(v, nonfinite=nonfinite) for v in obj]
+    return obj
 
 
 def to_builtins(obj: Any) -> Any:
@@ -989,8 +1030,7 @@ _COORD_DEFAULTS: dict[Any, Any] = {
 def infer_coord_info(hint: Any) -> tuple[dict[str, Any], Any]:
     """return the `Meta` attrs and a default coordinate value for a field type hint.
 
-    The attrs are those of the outermost `Meta` wrapper with attrs, or an empty
-    dict for a hint without a `Meta` wrapper. The value is
+    The attrs are the return value of `hint_attrs`. The value is
     determined by the type under the `Meta`, ``Optional``, and `PerPort` wrappers,
     in 3 cases:
 
@@ -1007,7 +1047,7 @@ def infer_coord_info(hint: Any) -> tuple[dict[str, Any], Any]:
             one of the types listed above
     """
     resolved = resolve_hint(hint)
-    attrs = next((a for a in map(meta_extra, resolved.metas) if a), {})
+    attrs = hint_attrs(hint)
 
     if len(resolved.members) != 1:
         raise TypeError(

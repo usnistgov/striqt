@@ -28,14 +28,18 @@ from striqt.analysis.specs.helpers import (
     convert,
     convert_spec_cached,
     field_owners,
+    field_types,
     freeze,
     frozendict,
+    get_capture_field_types,
     get_capture_type_attrs,
+    hint_attrs,
     infer_coord_info,
     json_schema,
     lru_cache_on_converted,
     narrow_analysis_group,
     resolve_hint,
+    to_jsonable,
     unfreeze,
     validation_path,
 )
@@ -174,6 +178,77 @@ def test_capture_type_attrs_of_a_per_port_field_come_from_the_outer_meta():
     }
 
 
+# %% field_types
+
+
+class _TypedFields(sa.specs.SpecBase):
+    rate: Annotated[float, Meta('Rate', 'S/s')] = 1.0
+    label: Optional[str] = None
+
+
+def test_field_types_keeps_the_annotated_hint_of_each_field_in_declaration_order():
+    types = field_types(_TypedFields)
+    assert list(types) == ['rate', 'label']
+    assert types['label'] == Optional[str]
+    base, meta = get_args(types['rate'])
+    assert base is float
+    assert sa.specs.helpers.meta_extra(meta) == {
+        'standard_name': 'Rate',
+        'units': 'S/s',
+    }
+
+
+def test_get_capture_field_types_is_the_same_cached_function():
+    assert get_capture_field_types is field_types
+    assert field_types(_TypedFields) is get_capture_field_types(_TypedFields)
+
+
+# %% hint_attrs
+
+
+@pytest.mark.parametrize(
+    ('hint', 'expected'),
+    [
+        pytest.param(float, {}, id='bare'),
+        pytest.param(
+            Annotated[float, Meta('Rate', 'S/s')],
+            {'standard_name': 'Rate', 'units': 'S/s'},
+            id='one_meta',
+        ),
+        pytest.param(
+            Optional[Annotated[float, Meta('Rate', 'S/s')]],
+            {'standard_name': 'Rate', 'units': 'S/s'},
+            id='under_optional',
+        ),
+        pytest.param(
+            Annotated[Annotated[float, Meta('Inner', 'Hz')], Meta('Outer', 'kHz')],
+            {'standard_name': 'Outer', 'units': 'kHz'},
+            id='outer_sets_both_keys',
+        ),
+        pytest.param(
+            Annotated[Optional[Annotated[float, Meta('Inner', 'Hz')]], Meta('Outer')],
+            {'standard_name': 'Outer', 'units': 'Hz'},
+            id='inner_fills_the_key_the_outer_leaves_unset',
+        ),
+        pytest.param(
+            Annotated[PerPort[Annotated[float, Meta('Inner', 'Hz')]], Meta('Outer')],
+            {'standard_name': 'Outer', 'units': 'Hz'},
+            id='per_port_marker_is_not_an_attr',
+        ),
+    ],
+)
+def test_hint_attrs_keeps_the_outermost_value_of_each_key(
+    hint: Any, expected: dict[str, Any]
+) -> None:
+    assert hint_attrs(hint) == expected
+
+
+def test_hint_attrs_skips_a_none_value_of_an_outer_wrapper():
+    outer = Field(json_schema_extra={'units': None, 'standard_name': 'Outer'})
+    hint = Annotated[Optional[Annotated[float, Meta('Inner', 'Hz')]], outer]
+    assert hint_attrs(hint) == {'standard_name': 'Outer', 'units': 'Hz'}
+
+
 # %% resolve_hint
 
 
@@ -254,6 +329,47 @@ def test_field_owners_of_soapy_capture():
 
 def test_field_owners_keeps_a_redeclared_field_with_its_first_declaring_class():
     assert field_owners(OwnerDerived) == {'a': OwnerBase, 'b': OwnerDerived}
+
+
+# %% to_jsonable
+
+
+@pytest.mark.parametrize(
+    ('nonfinite', 'expected'),
+    [('null', [None, None, None]), ('str', ['inf', '-inf', 'nan'])],
+)
+def test_to_jsonable_replaces_each_non_finite_float(
+    nonfinite: Any, expected: list[Any]
+) -> None:
+    values = (float('inf'), float('-inf'), float('nan'))
+    assert to_jsonable(values, nonfinite=nonfinite) == expected
+
+
+def test_to_jsonable_default_policy_is_null():
+    assert to_jsonable({'a': float('nan')}) == {'a': None}
+
+
+@pytest.mark.parametrize('nonfinite', ['null', 'str'])
+def test_to_jsonable_converts_tuples_and_keeps_other_values(nonfinite: Any) -> None:
+    tree = {'a': (1, 2.5, ('x', True)), 3: [None, {'b': (np.inf,)}], 'c': 'inf'}
+    replaced = None if nonfinite == 'null' else 'inf'
+    result = to_jsonable(tree, nonfinite=nonfinite)
+    assert result == {
+        'a': [1, 2.5, ['x', True]],
+        3: [None, {'b': [replaced]}],
+        'c': 'inf',
+    }
+    assert type(result['a']) is list
+    assert type(result['a'][2]) is list
+    assert type(result['a'][2][1]) is bool
+
+
+@given(tree=json_trees())
+@JSON_TREE_EXAMPLES
+def test_to_jsonable_of_a_finite_tree_only_converts_tuples(tree):
+    result = to_jsonable(tree)
+    assert result == listify(tree)
+    assert not has_frozen_below(result)
 
 
 # %% json_schema

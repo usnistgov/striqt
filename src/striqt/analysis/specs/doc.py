@@ -7,10 +7,10 @@ from pydantic.fields import FieldInfo
 
 from .helpers import (
     PER_PORT,
+    field_types,
     is_union_origin,
     meta_constraints,
     meta_extra,
-    spec_fields,
 )
 
 
@@ -128,7 +128,7 @@ def describe_spec_fields(obj: type):
     types = {}
 
     try:
-        hints = {f.name: f.type for f in spec_fields(obj)}
+        hints = field_types(obj)
     except Exception:
         return {}, {}
 

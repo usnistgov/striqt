@@ -12,7 +12,6 @@ import copy
 import dataclasses
 import json
 import logging
-import math
 import os
 import socket
 import threading
@@ -110,7 +109,7 @@ def coordinates_message(
         if varying is None or f.name in varying
     ]
     return {
-        'num_ports': len(ss.specs.captures.split_capture_ports(dd.capture)),
+        'num_ports': ss.specs.captures.port_count(dd.capture),
         'fields': fields,
     }
 
@@ -230,20 +229,9 @@ def schema_message(session: StudioSession) -> dict[str, Any]:
     return {'type': 'schema', 'schema': session_.spec_schema_json(session)}
 
 
-def _finite(obj: Any) -> Any:
-    """return `obj` with None in place of each non-finite float."""
-    if isinstance(obj, float):
-        return obj if math.isfinite(obj) else None
-    if isinstance(obj, dict):
-        return {k: _finite(v) for k, v in obj.items()}
-    if isinstance(obj, (tuple, list)):
-        return [_finite(v) for v in obj]
-    return obj
-
-
 def _encode(message: dict[str, Any]) -> str:
     builtins = sa.specs.helpers.to_builtins(message)
-    return json.dumps(_finite(builtins), allow_nan=False)
+    return json.dumps(sa.specs.helpers.to_jsonable(builtins), allow_nan=False)
 
 
 # %% FastAPI application
