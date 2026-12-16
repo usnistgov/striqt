@@ -150,6 +150,10 @@ exposes:
   the runner can run. `SweepRunner.sweep` is the spec itself.
 - `open_sink(format_path)`: returns the sink that `open_resources` enters. A
   `sink.path` of None writes nothing.
+- `acquisition_count()` and `capture_index_period()`: the number of acquisitions in
+  one run, and the number of acquisitions after which `capture_index` restarts from 0.
+  The 2 values are equal for a calibration, because `capture_index` runs across the
+  passes.
 - `iterate(resources)`: runs the action and invokes the `on_analyzed` and `on_sink_cached`
   callbacks of `resources['callbacks']`.
 
@@ -158,10 +162,11 @@ and overrides only `sweep` (`Cellular5GNRSweepRunner`). Any other runner inherit
 nothing and calls `iterate_captures`, the pipeline described under Sweep execution
 below, with the per-capture `extra_data=` hook and a shared `indexer=`.
 
-A function that derives a `Sweep` calls `core.derive_sweep(spec, **overrides)`, which
-copies each field declared by both the class of the spec and its `sweep_cls`, other
-than the fields named in `overrides` (`build_calibration_sweep`,
-`build_cellular_sweep`).
+A function that derives a `Sweep` calls `core.derive_sweep(spec, **overrides)`
+(`build_calibration_sweep`, `build_cellular_sweep`). `derive_sweep` converts the spec
+with `sa.specs.helpers.convert_spec`, which copies each field of the `sweep_cls` from
+the attribute with the same name on the spec, other than the fields named in
+`overrides`.
 
 `ActionSpec.check_schema(schema)` is a classmethod hook that `bind_sensor` calls, so an
 action can reject spec types at bind time. The calibration requires
@@ -218,7 +223,8 @@ fields of the entry at that key and an empty `sites`. The validators of `Sweep`,
 `ManualYFactorCalibration`, and `Cellular5GNRSweep` run on each copy and return early
 for the spec itself. A failure in a field set by the entry is located under
 `.sites['key']` (`.sites['key'].captures[0].gain`, `.sites['key'].ports`).
-`specs/sequencing.py:_expand_plan` and `actions/core.py:derive_sweep` raise
+`specs/sequencing.py:_expand_plan` and `actions/core.py:derive_sweep` call
+`sequencing.require_resolved_sites`, which raises
 `SpecValidationError` at `.sites` for a spec with an entry, so a caller of
 `loop_captures`, `plan_choices`, or `count_acquisitions` passes a resolved spec.
 
@@ -319,7 +325,7 @@ only `implied_loops` and `detector_period`.
 (`actions/cellular.py`) are the third action.
 
 The `captures` of a `Cellular5GNRSweep` have the 6 channel fields of
-`CellChannelFields` (`specs/structs.py`): `ssb_frequency_offset`, `ssb_case`,
+`CellChannelFields` (`striqt/analysis/specs/structs.py`): `ssb_frequency_offset`, `ssb_case`,
 `guard_bandwidth_lower`, `guard_bandwidth_upper`, `frame_slots`, and
 `special_symbols`. 2 capture types subclass `CellChannelFields`: `CellCapture`, a
 `SoapyCapture`, and `CellFileCapture`, a `FileCapture` with no `center_frequency` or
