@@ -370,7 +370,7 @@ class Cellular5GNRSSBSpectrogram(Cellular5GNRSSBSpectrogramSettings):
 
 
 class SSBCorrelationSettings(Analysis):
-    """the fields shared by the 5G NR PSS and SSS correlation and sync keyword blocks,
+    """the fields shared by the 5G NR PSS correlation and PSS sync keyword blocks,
     other than `subcarrier_spacing`, `sample_rate`, and `max_lag_symbols`.
     """
 
@@ -385,7 +385,7 @@ def _check_whole_sample_delay(delay: float, sample_rate: float) -> None:
 
 
 class Cellular5GNRSSBCorrelatorSettings(SSBCorrelationSettings):
-    """the fields of the PSS and SSS correlators other than `subcarrier_spacing`,
+    """the fields of the PSS correlator other than `subcarrier_spacing`,
     `sample_rate`, and `max_lag_symbols`.
     """
 
@@ -413,7 +413,7 @@ class Cellular5GNRPSSCorrelator(_Cellular5GNRSSBBlockCorrelator):
 
 
 class Cellular5GNRSSBSyncSettings(SSBCorrelationSettings):
-    """the fields of the PSS and SSS sync other than `subcarrier_spacing`, `sample_rate`,
+    """the fields of the PSS sync other than `subcarrier_spacing`, `sample_rate`,
     `max_lag_symbols`, and `window_fill`.
     """
 
