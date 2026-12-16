@@ -26,7 +26,7 @@ captures:
     sample_rate: 62.5e6
     analysis_bandwidth: 40e6
 
-port_info:
+ports:
   - &diode
     kind: noise_diode
     enr: 20.9 # dB

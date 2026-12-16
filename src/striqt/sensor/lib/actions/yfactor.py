@@ -30,7 +30,7 @@ if TYPE_CHECKING:
     from ..typing import PromptCallback
 
 DIODE_FIELD = 'noise_diode_enabled'
-# the capture coordinates set by a `NoiseDiodeInfo` entry of `port_info`
+# the capture coordinates set by a `NoiseDiodeInfo` entry of `ports`
 ENR_FIELD = 'noise_diode_enr'
 AMBIENT_FIELD = 'noise_diode_ambient_temperature'
 
@@ -283,7 +283,7 @@ def build_calibration_sweep(
     Raises:
         TypeError: if the class of `spec` is not bound to a sensor
         SpecValidationError: if `calibration_analysis` rejects `spec`, if
-            `spec.port_info` has no `NoiseDiodeInfo` entry for a port returned by
+            `spec.ports` has no `NoiseDiodeInfo` entry for a port returned by
             `calibration_ports`, or if `derive_sweep` rejects `spec`
     """
     diode_enrs(spec)
@@ -313,20 +313,20 @@ def diode_enrs(
     """return the ENR (dB) of the noise diode at each port index returned by `calibration_ports`.
 
     Raises:
-        SpecValidationError: at ``$.port_info``, if `spec.port_info` has no
+        SpecValidationError: at ``$.ports``, if `spec.ports` has no
             `NoiseDiodeInfo` entry at the index of a port returned by
             `calibration_ports`
     """
     enrs: dict[int, float] = {}
     for ports in calibration_ports(spec):
         for port in specs.captures.ensure_tuple(ports):
-            info = spec.port_info[port] if port < len(spec.port_info) else None
+            info = spec.ports[port] if port < len(spec.ports) else None
             if not isinstance(info, specs.NoiseDiodeInfo):
                 raise SpecValidationError(
                     f'Expected a `noise_diode` entry at index {port}, since the '
                     f'calibration reads the excess noise ratio and the ambient '
                     f'temperature of port {port} from that entry',
-                    ('.port_info',),
+                    ('.ports',),
                 )
             enrs[port] = info.enr
     return enrs

@@ -52,7 +52,7 @@
         "log_level": "info"
     },
     "peripherals": {},
-    "port_info": [
+    "ports": [
         {"kind": "noise_diode", "enr": 20.87, "ambient_temperature": 294.5389},
         {"kind": "noise_diode", "enr": 20.87, "ambient_temperature": 294.5389}
     ],

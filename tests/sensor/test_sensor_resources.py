@@ -337,7 +337,7 @@ def test_open_selects_the_site_port_info_of_the_source(monkeypatch):
 
     with ss.open_resources(sweep, None, test_only=True) as res:
         for name in ('action_spec', 'sweep_spec'):
-            assert res[name].port_info == here
+            assert res[name].ports == here
             assert res[name].site_port_info == {}
 
 

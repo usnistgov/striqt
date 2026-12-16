@@ -540,7 +540,7 @@ def test_null_sink_clears_the_path_and_keeps_the_rest_of_the_spec():
     assert nulled.replace(sink=spec.sink) == spec
 
 
-# %% _validate_port_info
+# %% _validate_ports
 
 ANTENNAS = (ss.specs.AntennaInfo(name='Omni'), ss.specs.AntennaInfo(name='Panel'))
 
@@ -561,13 +561,13 @@ def test_port_info_has_an_entry_at_each_port_index_of_the_captures(
 ):
     kws = {
         'captures': tuple(make_capture(port=p) for p in ports),
-        'port_info': (ANTENNAS * 2)[:count],
+        'ports': (ANTENNAS * 2)[:count],
     }
     if accepted:
         make_sweep(**kws)
         return
     largest = max(max(ss.specs.captures.ensure_tuple(p)) for p in ports)
-    match = re.escape(f'$.port_info: Expected at least {largest + 1} entries')
+    match = re.escape(f'$.ports: Expected at least {largest + 1} entries')
     with pytest.raises(SpecValidationError, match=match) as info:
         make_sweep(**kws)
     assert info.value.locations == ('.captures[0]',)
@@ -576,7 +576,7 @@ def test_port_info_has_an_entry_at_each_port_index_of_the_captures(
 def test_port_info_is_checked_at_the_ports_of_a_loop():
     loops = (ss.specs.List(field='port', values=(0, 2)),)
     with pytest.raises(SpecValidationError, match='at least 3 entries'):
-        make_sweep(captures=(make_capture(),), loops=loops, port_info=ANTENNAS)
+        make_sweep(captures=(make_capture(),), loops=loops, ports=ANTENNAS)
 
 
 class _AntennaCapture(type(make_capture())):
@@ -585,11 +585,11 @@ class _AntennaCapture(type(make_capture())):
 
 def test_a_port_coordinate_named_like_a_capture_field_is_rejected():
     captures = (_AntennaCapture(**make_capture_kws()),)
-    match = re.escape('$.port_info: Object sets the port coordinate `antenna_name`')
+    match = re.escape('$.ports: Object sets the port coordinate `antenna_name`')
     with pytest.raises(SpecValidationError, match=match):
-        ss.specs.Sweep(source=SOURCE, captures=captures, port_info=ANTENNAS)
+        ss.specs.Sweep(source=SOURCE, captures=captures, ports=ANTENNAS)
     diode = ss.specs.NoiseDiodeInfo(enr=15.0, ambient_temperature=290.0)
-    ss.specs.Sweep(source=SOURCE, captures=captures, port_info=(diode,))
+    ss.specs.Sweep(source=SOURCE, captures=captures, ports=(diode,))
 
 
 # %% resolve_site with site_port_info
@@ -614,7 +614,7 @@ def test_the_site_port_info_entry_of_the_source_becomes_port_info(
         site_port_info={SOURCE_NAME: ELSEWHERE_INFO, SOURCE_ID: ANTENNAS},
     )
     resolved = ss.specs.action.resolve_site(sweep, source_id, source_name)
-    assert resolved.port_info == expected
+    assert resolved.ports == expected
     assert resolved.site_port_info == {}
     assert resolved.captures == BY_ID
     assert not ss.specs.action.has_site_entries(resolved)
@@ -626,7 +626,7 @@ def test_site_captures_and_site_port_info_are_selected_by_separate_keys():
         site_port_info={SOURCE_NAME: ANTENNAS},
     )
     resolved = ss.specs.action.resolve_site(sweep, SOURCE_ID, SOURCE_NAME)
-    assert (resolved.captures, resolved.port_info) == (BY_ID, ANTENNAS)
+    assert (resolved.captures, resolved.ports) == (BY_ID, ANTENNAS)
 
 
 def test_a_source_without_a_site_port_info_entry_is_rejected():

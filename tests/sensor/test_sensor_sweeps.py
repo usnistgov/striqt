@@ -183,7 +183,7 @@ def check_site_captures(ds, written, stored):
     assert set(ds.radio_name.values) == {'radio02'}
 
     assert set(written.site_port_info) == {RADIO_ID, 'bench-jetson'}
-    assert stored.port_info == written.site_port_info[RADIO_ID]
+    assert stored.ports == written.site_port_info[RADIO_ID]
     assert not stored.site_port_info
     assert ds.port.values.tolist() == [0, 1]
     assert ds.port_kind.values.tolist() == ['measurement'] * 2

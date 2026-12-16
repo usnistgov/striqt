@@ -213,7 +213,7 @@ def test_from_delayed_and_the_sweep_template_carry_the_port_info_coordinates():
         two_port_captures(),
         analysis=IQ_ONLY,
         loops=LOOPS,
-        port_info=PORT_INFO,
+        ports=PORT_INFO,
     )
     (ds, *_) = [compute.from_delayed(dd) for dd in delayed_results(sweep)]
     assert ds.antenna_name.dims == ('capture',)

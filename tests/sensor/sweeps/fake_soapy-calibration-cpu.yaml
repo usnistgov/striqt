@@ -18,7 +18,7 @@ calibration:
   detector_period: 1e-3
 
 # the noise diode moved to each port in turn
-port_info:
+ports:
   - &diode
     kind: noise_diode
     enr: 20.87 # dB

@@ -708,7 +708,7 @@ LoopSpec = Annotated[
 
 
 class PortInfoBase(SpecBase):
-    """the base of the entries in the ``port_info`` block of a `CapturePlan`.
+    """the base of the entries in the ``ports`` block of a `CapturePlan`.
 
     An entry describes the device connected to one receiver port. The fields of a
     subclass are stored as capture coordinates.
@@ -921,7 +921,7 @@ SITE_CAPTURES_META = Meta(
 )
 
 
-PORT_INFO_META = Meta(
+PORTS_META = Meta(
     'Port descriptions',
     description=(
         'The device connected to each receiver port, in the order of the port index; '
@@ -930,7 +930,7 @@ PORT_INFO_META = Meta(
 )
 SITE_PORT_INFO_META = Meta(
     'Port descriptions by source id or source name; the list for the open source '
-    'replaces `port_info`'
+    'replaces `ports`'
 )
 
 
@@ -943,7 +943,7 @@ class CapturePlan(ActionSpec[SS, SP, SA], Generic[SS, SP, SC, SA]):
     set to different values.
 
     Construction rejects a spec that sets both `captures` and `site_captures`, and
-    a spec that sets both `port_info` and `site_port_info`.
+    a spec that sets both `ports` and `site_port_info`.
     """
 
     captures: tuple[SC, ...] = ()
@@ -951,7 +951,7 @@ class CapturePlan(ActionSpec[SS, SP, SA], Generic[SS, SP, SC, SA]):
         Field(default_factory=frozendict)
     )
     loops: tuple[LoopSpec, ...] = ()
-    port_info: Annotated[PortInfoList, PORT_INFO_META] = ()
+    ports: Annotated[PortInfoList, PORTS_META] = ()
     site_port_info: Annotated[frozendict[str, PortInfoList], SITE_PORT_INFO_META] = (
         Field(default_factory=frozendict)
     )
@@ -1003,7 +1003,7 @@ class ManualYFactorCalibration(CapturePlan[SS, SP, SC, SA]):
 
     More than one capture is accepted only when `calibration.implied_loops` is not
     empty. A spec is rejected when `source.calibration` is not None or a capture has
-    `burst` other than 1. A bound spec is rejected when `port_info` lacks a
+    `burst` other than 1. A bound spec is rejected when `ports` lacks a
     `NoiseDiodeInfo` entry for a calibrated port, or when the calibration sweep
     cannot be derived from the spec.
     """

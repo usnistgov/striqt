@@ -187,7 +187,7 @@ def test_calibration_analysis_is_the_group_of_the_binding():
     spec = cls(
         source=SOURCE,
         captures=(make_capture(),),
-        port_info=noise_diode_ports(),
+        ports=noise_diode_ports(),
     )
     assert type(yfactor.calibration_analysis(spec)) is QuickAnalyses
     assert type(yfactor.build_calibration_sweep(spec).analysis) is QuickAnalyses
@@ -333,7 +333,7 @@ def test_corrections_path_rejects_a_null_path():
 
 
 def _calibration_runner():
-    return make_calibration_runner(port_info=noise_diode_ports(enr_dB=20.87))
+    return make_calibration_runner(ports=noise_diode_ports(enr_dB=20.87))
 
 
 class TestOperatorPrompts:

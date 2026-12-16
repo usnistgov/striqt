@@ -265,7 +265,7 @@ def noise_diode_ports(count=2, enr_dB=None, ambient=290.0) -> tuple:
 
 
 def make_calibration_sweep_kws(
-    captures=None, loops=(), source=None, calibration=None, port_info=None, **kws
+    captures=None, loops=(), source=None, calibration=None, ports=None, **kws
 ) -> dict:
     if captures is None:
         captures = (make_calibration_capture(),)
@@ -273,14 +273,14 @@ def make_calibration_sweep_kws(
         source = CalSourceCls()
     if calibration is None:
         calibration = ss.specs.ManualYFactorSpec()
-    if port_info is None:
-        port_info = noise_diode_ports()
+    if ports is None:
+        ports = noise_diode_ports()
     return {
         'source': source,
         'captures': captures,
         'loops': loops,
         'calibration': calibration,
-        'port_info': port_info,
+        'ports': ports,
         **kws,
     }
 

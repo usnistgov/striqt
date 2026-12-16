@@ -206,7 +206,7 @@ def test_calibration_sweeps_decode(calibration_sweep, site_calibration_sweep):
 
     sweep = site_calibration_sweep
     assert type(sweep).__name__ == 'site_single_tone_calibration'
-    assert sweep.port_info[0].enr == pytest.approx(20.9)
+    assert sweep.ports[0].enr == pytest.approx(20.9)
     assert sweep.source.calibration is None
     assert isinstance(sweep.captures[0], SiteCaptureCls)
     assert type(sweep).schema.capture is SiteCaptureCls
@@ -352,12 +352,10 @@ def test_unknown_store_attrs_are_ignored(tmp_path):
 
 
 def test_read_zarr_spec_keeps_the_fields_a_bound_sweep_adds(tmp_path):
-    sweep = make_calibration_sweep(
-        port_info=noise_diode_ports(enr_dB=20.87, ambient=296.0)
-    )
+    sweep = make_calibration_sweep(ports=noise_diode_ports(enr_dB=20.87, ambient=296.0))
     rebuilt = ss.read_zarr_spec(_write_spec_attrs(tmp_path, sweep))
     assert type(rebuilt) is CalSweepCls
-    assert rebuilt.port_info[0].enr == pytest.approx(20.87)
+    assert rebuilt.ports[0].enr == pytest.approx(20.87)
     assert rebuilt == sweep
 
 

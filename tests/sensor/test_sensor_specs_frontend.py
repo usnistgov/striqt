@@ -270,7 +270,7 @@ def test_schema_json_round_trips():
 
 def test_port_info_is_a_tagged_list_beside_a_read_only_site_port_info():
     secs = sections(ss.specs.Sweep)
-    assert secs['port_info'].kind == 'tagged_list'
-    assert not secs['port_info'].read_only
+    assert secs['ports'].kind == 'tagged_list'
+    assert not secs['ports'].read_only
     assert secs['site_port_info'].kind == 'opaque'
     assert secs['site_port_info'].read_only
