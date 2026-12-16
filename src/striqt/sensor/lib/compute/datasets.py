@@ -88,7 +88,7 @@ def from_delayed(dd: DelayedDataset) -> xr.Dataset:
     The dataset has 4 parts:
 
     - one ``capture`` entry per port of `dd.capture`;
-    - the coordinates returned by `build_capture_coords` for the `port_info` of
+    - the coordinates returned by `build_capture_coords` for the `ports` field of
       ``dd.config.sweep_spec``;
     - one variable per measurement and per key of the dict returned by
       `resolve_extra_data`;
@@ -109,7 +109,7 @@ def from_delayed(dd: DelayedDataset) -> xr.Dataset:
 
     with sa.util.stage('build coords'):
         coords = build_capture_coords(
-            dd.capture, dd.extra_coords, dd.config.sweep_spec.port_info
+            dd.capture, dd.extra_coords, dd.config.sweep_spec.ports
         )
 
         analysis = analysis.assign_coords(coords)
@@ -836,7 +836,7 @@ def sweep_template(
     length 0 and the dims, dtype, coordinates, and attrs returned by
     `measurement_grids`. A dim without a coordinate in the grids has no coordinate
     variable. The dataset has the per-capture coordinates returned by
-    `capture_coords_template` for `sweep.port_info`. The returned encodings are the entries returned by
+    `capture_coords_template` for `sweep.ports`. The returned encodings are the entries returned by
     `capture_coords_template` and `rounded_output_encoding`. The dataset attrs are
     `attrs` and the capture fields that are equal on every capture and are not
     coordinates. Where `attrs` and a capture field have the same key, the value
@@ -886,7 +886,7 @@ def sweep_template(
             grid.attrs,
         )
     capture_coords, encoding, encoders = capture_coords_template(
-        captures, source_id, info_cls, sweep.port_info
+        captures, source_id, info_cls, sweep.ports
     )
     encoding.update(rounded_output_encoding(sweep))
 

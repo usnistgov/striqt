@@ -708,7 +708,7 @@ LoopSpec = Annotated[
 
 
 class PortInfoBase(SpecBase):
-    """the base of the entries in the ``port_info`` block of a `CapturePlan`.
+    """the base of the entries in the ``ports`` block of a `CapturePlan`.
 
     An entry describes the device connected to one receiver port. The fields of a
     subclass are stored as capture coordinates.
@@ -915,23 +915,29 @@ class ActionSpec(SpecBase, Generic[SS, SP, SA]):
         """
 
 
-SITE_CAPTURES_META = Meta(
-    'Capture lists by source id or source name; the list for the open source '
-    'replaces `captures`'
-)
-
-
-PORT_INFO_META = Meta(
+PORTS_META = Meta(
     'Port descriptions',
     description=(
         'The device connected to each receiver port, in the order of the port index; '
         '`null` for a port without a description'
     ),
 )
-SITE_PORT_INFO_META = Meta(
-    'Port descriptions by source id or source name; the list for the open source '
-    'replaces `port_info`'
+SITES_META = Meta(
+    'Site entries',
+    description=(
+        'The `captures` and `ports` of each source, by source id or source name; '
+        'the entry for the open source replaces the fields that the entry sets'
+    ),
 )
+
+
+class SiteEntry(SpecBase, Generic[SC]):
+    """the fields of a `CapturePlan` for one source, in the ``sites`` block."""
+
+    captures: Optional[tuple[SC, ...]] = None
+    """the captures of the plan for the source; None selects `captures` of the plan"""
+    ports: Optional[PortInfoList] = None
+    """the port descriptions for the source; None selects `ports` of the plan"""
 
 
 class CapturePlan(ActionSpec[SS, SP, SA], Generic[SS, SP, SC, SA]):
@@ -942,18 +948,15 @@ class CapturePlan(ActionSpec[SS, SP, SA], Generic[SS, SP, SC, SA]):
     2 loops over the same field, and a loop over a field that the `captures` entries
     set to different values.
 
-    Construction rejects a spec that sets both `captures` and `site_captures`, and
-    a spec that sets both `port_info` and `site_port_info`.
+    Construction rejects a spec that sets `captures` or `ports` and has a `sites`
+    entry that sets the same field.
     """
 
     captures: tuple[SC, ...] = ()
-    site_captures: Annotated[frozendict[str, tuple[SC, ...]], SITE_CAPTURES_META] = (
-        Field(default_factory=frozendict)
-    )
     loops: tuple[LoopSpec, ...] = ()
-    port_info: Annotated[PortInfoList, PORT_INFO_META] = ()
-    site_port_info: Annotated[frozendict[str, PortInfoList], SITE_PORT_INFO_META] = (
-        Field(default_factory=frozendict)
+    ports: Annotated[PortInfoList, PORTS_META] = ()
+    sites: Annotated[frozendict[str, SiteEntry[SC]], SITES_META] = Field(
+        default_factory=frozendict
     )
 
     @model_validator(mode='after')
@@ -1003,7 +1006,7 @@ class ManualYFactorCalibration(CapturePlan[SS, SP, SC, SA]):
 
     More than one capture is accepted only when `calibration.implied_loops` is not
     empty. A spec is rejected when `source.calibration` is not None or a capture has
-    `burst` other than 1. A bound spec is rejected when `port_info` lacks a
+    `burst` other than 1. A bound spec is rejected when `ports` lacks a
     `NoiseDiodeInfo` entry for a calibrated port, or when the calibration sweep
     cannot be derived from the spec.
     """

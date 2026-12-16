@@ -56,8 +56,8 @@ def run(path: str) -> None:
     with manager as res:
         assert isinstance(spec.sensor, ss.lib.bindings.SensorBinding)
         source_id = res['source'].backend.get_id()
-        # `res['action_spec']` is `run_spec` with the `site_captures` entry for
-        # the source as `captures`, so the sink read from the file is set on that
+        # `res['action_spec']` is `run_spec` with the fields of the `sites` entry
+        # for the source, so the sink read from the file is set on that
         # spec for the paths printed below
         spec = res['action_spec'].replace(sink=spec.sink)
 

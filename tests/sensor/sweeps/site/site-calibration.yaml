@@ -16,7 +16,7 @@ captures:
     center_frequency: 3750e6
     gain: 0
 
-port_info:
+ports:
   - &diode
     kind: noise_diode
     enr: 20.9 # dB

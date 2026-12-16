@@ -927,10 +927,10 @@ def test_narrow_analysis_group_rejects_a_name_that_is_not_enabled(names, match):
         (".loops: {'repeat': 0, 'snr': 60.0}", '/loops'),
         ('', ''),
         (
-            ".site_captures['48b02d17a587'][0].gain",
-            '/site_captures/48b02d17a587/0/gain',
+            ".sites['48b02d17a587'].captures[0].gain",
+            '/sites/48b02d17a587/captures/0/gain',
         ),
-        (".site_captures['radio-03']", '/site_captures/radio-03'),
+        (".sites['radio-03']", '/sites/radio-03'),
         # RFC 6901 section 3: `~` is written `~0` and `/` is written `~1`
         (".paths['a/b~c'][1]", '/paths/a~1b~0c/1'),
         ('.d["it\'s"].x', "/d/it's/x"),

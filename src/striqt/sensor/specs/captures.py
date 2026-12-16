@@ -54,14 +54,14 @@ def _declared_capture_type(
 
 @dataclasses.dataclass(frozen=True)
 class PortInfoCoord:
-    """a capture coordinate with values from the `port_info` entries of a `CapturePlan`."""
+    """a capture coordinate with values from the `ports` entries of a `CapturePlan`."""
 
     name: str
     """the coordinate name, ``'port_kind'`` or ``<kind>_<field>``"""
     kind: str | None
     """the `kind` of the entries with the field; None for ``'port_kind'``"""
     field: str
-    """the name of the `port_info` entry field with the coordinate value at a port"""
+    """the name of the `ports` entry field with the coordinate value at a port"""
     attrs: dict[str, Any]
     """with coordinate `standard_name` and optional `units`"""
     fill: Any

@@ -336,13 +336,17 @@ def _prepare_sweep(spec: specs.Sweep, callbacks: SweepCallbacks) -> None:
 def _resolve_site(
     spec: specs.ActionSpec[SS, SP, SA],
 ) -> specs.ActionSpec[SS, SP, SA]:
-    """return `spec` with the `site_captures` and `site_port_info` entries for its source.
+    """return `spec` with the fields of the `sites` entry for its source.
 
     The call blocks until the controller for `spec.source` has set the source id.
 
     Raises:
-        ValidationError: if `site_captures` or `site_port_info` has entries and no
-            key equal to the id or the name of the source
+        ValidationError: if `sites` has entries and no key equal to the id or the
+            name of the source, or if the resolved copy of `spec` is rejected
+        TimeoutError: if no controller is constructed for `spec.source` within
+            the timeout of `controller.lookup`
+        RuntimeError: if the source closes before the controller stores the
+            source id
     """
     source_id = controller.lookup.id(spec.source)
     source_name = controller.lookup.name(spec.source)
@@ -397,9 +401,9 @@ def open_resources(
     With a `spec_path`, the process working directory between entry and exit is the
     parent directory of `spec_path`.
 
-    For a `spec` with a `site_captures` entry or a `site_port_info` entry, the
-    runner, the sink, and the `Resources` are built from the return value of
-    `specs.action.resolve_site` for the id and the name of the open source. The
+    For a `spec` with a `sites` entry, the runner, the sink, and the `Resources`
+    are built from the return value of `specs.action.resolve_site` for the id and
+    the name of the open source. The
     stream of the source opens on the receiver ports named in the captures at every
     site key. The compute warmup runs the captures at the first site key.
 
@@ -414,9 +418,8 @@ def open_resources(
     Raises:
         TypeError: on entry, if no action runner is registered for the type of `spec`
         KeyError: on entry, if `bind_sensor` did not bind the type of `spec`
-        ValidationError: on entry, if `spec` has a `site_captures` entry or a
-            `site_port_info` entry and no key equals the id or the name of the
-            open source
+        ValidationError: on entry, if `spec` has a `sites` entry and no key equals
+            the id or the name of the open source
         ExceptionGroup: on entry, if more than one resource fails to open; when one
             resource fails, entry raises the exception from that resource
     """

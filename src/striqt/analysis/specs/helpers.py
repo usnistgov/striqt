@@ -528,7 +528,7 @@ def json_pointer_of_path(path: str) -> str:
     Args:
         path: a joined `SpecValidationError.path` or one entry of
             `SpecValidationError.locations`, e.g.,
-            ``".site_captures['radio-03'][0].gain"``; the text after the
+            ``".sites['radio-03'].captures[0].gain"``; the text after the
             leading run of tokens is not read
 
     References:
