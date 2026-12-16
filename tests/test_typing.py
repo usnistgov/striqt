@@ -10,6 +10,7 @@ from __future__ import annotations
 
 import fractions
 import pathlib
+import re
 import subprocess
 import sys
 
@@ -49,11 +50,29 @@ def assert_checks_clean(target: pathlib.Path | str) -> None:
 
 
 # %% probes under tests/ty_probes
-@pytest.mark.parametrize(
-    'probe', sorted(PROBE_DIR.glob('probe_*.py')), ids=lambda p: p.stem[len('probe_') :]
-)
-def test_probe_checks_clean(probe: pathlib.Path) -> None:
-    assert_checks_clean(probe)
+PROBES = sorted(PROBE_DIR.glob('probe_*.py'))
+DIAGNOSTIC = re.compile(r'^(?P<path>.+?):\d+:\d+: ')
+
+
+@pytest.fixture(scope='session')
+def probe_diagnostics() -> dict[str, list[str]]:
+    """return the ty diagnostics of each probe under `PROBE_DIR`, keyed by file name."""
+    proc = ty_check(PROBE_DIR)
+    found: dict[str, list[str]] = {probe.name: [] for probe in PROBES}
+    for line in proc.stdout.splitlines():
+        match = DIAGNOSTIC.match(line)
+        if match and pathlib.Path(match['path']).name in found:
+            found[pathlib.Path(match['path']).name].append(line)
+    # a ty failure without a diagnostic in a probe fails every row
+    assert proc.returncode == 0 or any(found.values()), proc.stdout + proc.stderr
+    return found
+
+
+@pytest.mark.parametrize('probe', PROBES, ids=lambda p: p.stem[len('probe_') :])
+def test_probe_checks_clean(
+    probe: pathlib.Path, probe_diagnostics: dict[str, list[str]]
+) -> None:
+    assert probe_diagnostics[probe.name] == []
 
 
 # %% hint_keywords

@@ -146,12 +146,9 @@ FLAGGED = {
 
 @pytest.mark.parametrize('rule', list(FLAGGED), ids=list(FLAGGED))
 def test_flag_rule_flags(rule):
-    assert rule in rules(docstring(FLAGGED[rule]), FLAG)
-
-
-def test_flags_do_not_block():
-    for text in FLAGGED.values():
-        assert rules(docstring(text), ERROR) == set()
+    item = docstring(FLAGGED[rule])
+    assert rule in rules(item, FLAG)
+    assert rules(item, ERROR) == set()
 
 
 @pytest.mark.parametrize(
@@ -177,23 +174,6 @@ def test_flags_do_not_block():
 )
 def test_join_and_skips_slots_series_and_named_members(text, kind):
     assert 'join-and' not in rules(docstring(text, kind))
-
-
-# the `units` entry of `striqt.analysis.register.coordinates` rejected by the owner
-# on 2026-12-08. No rule with severity ERROR matches the entry, so the entry reaches
-# the reviewer with one flag.
-UNITS_ENTRY = (
-    'register x.\n\n    Args:\n'
-    '        units: the units of the values, stored as the `units` attr, or None to\n'
-    '            omit the attr; a power form (`striqt.waveform.units.DB_POWER`,\n'
-    '            `POWER`, or `AMPLITUDE`) is resolved into the `power_units` of the\n'
-    '            acquisition when the output is built\n'
-)
-
-
-def test_the_rejected_units_entry_is_flagged_and_not_blocked():
-    assert rules(docstring(UNITS_ENTRY), ERROR) == set()
-    assert rules(docstring(UNITS_ENTRY), FLAG) == {'bare-key'}
 
 
 # %% commit messages

@@ -1,9 +1,5 @@
 """the docstring gate: the whole-tree rules of `prose_lint` over `src/` and
-`docs/*.py`, and the structure of the generated measurement docstrings.
-
-The scan imports nothing from `striqt`. The registry tests import
-`striqt.analysis` inside each test.
-"""
+`docs/*.py`, and the structure of the generated measurement docstrings."""
 
 import pathlib
 import re
@@ -75,7 +71,6 @@ def test_spec_class_docstrings_name_no_single_field(subtests) -> None:
     about one field belongs in that field's `Meta` description"""
     import sys
 
-    import striqt.analysis  # noqa: F401
     import striqt.figures  # noqa: F401
     import striqt.sensor  # noqa: F401
 
