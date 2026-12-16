@@ -99,6 +99,7 @@ def run(path: str) -> None:
             source_id=source_id,
             spec_path=path,
             source_name=res['source'].source_name,
+            start_time=None if format_path is None else format_path.start_time,
         )
         afields = {f'{{{k}}}': v for k, v in afields.items()}
         afields_repr = pformat(afields, indent=2, sort_dicts=False)

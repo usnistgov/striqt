@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import re
+from datetime import datetime
 from pathlib import Path
 
 import pytest
@@ -11,6 +12,7 @@ from site_strategies import RADIO_ID
 from sweep_strategies import SOURCE, ActionCls
 
 import striqt.sensor as ss
+import striqt.waveform as sw
 
 P = ss.specs.paths
 
@@ -87,6 +89,23 @@ def test_formatter_substitutes_the_source_name_from_the_lookup(
     )
     result = P.PathFormatter(synthetic_sweep)('{source_name}/{source_id}.zarr')
     assert result == f'{expected}/{fake_source_id}.zarr'
+
+
+def test_formatter_start_time_is_unchanged_by_clear_caches(
+    synthetic_sweep, fake_source_id
+):
+    formatter = P.PathFormatter(synthetic_sweep)
+    formatter.start_time = datetime(2020, 1, 2, 3, 4, 5)
+    assert formatter('{start_time}') == '20200102-03h04m05'
+    sw.util.clear_caches()
+    assert formatter('{start_time}') == '20200102-03h04m05'
+
+
+def test_path_fields_format_the_given_start_time(synthetic_sweep):
+    fields = P.get_path_fields(
+        synthetic_sweep, source_id='abcd', start_time=datetime(2020, 1, 2, 3, 4, 5)
+    )
+    assert fields['start_time'] == '20200102-03h04m05'
 
 
 def test_formatter_expands_user(synthetic_sweep, synthetic_spec_path, fake_source_id):
