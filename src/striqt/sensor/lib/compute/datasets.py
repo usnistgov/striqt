@@ -5,7 +5,7 @@ from __future__ import annotations as __
 import dataclasses
 from collections import defaultdict
 from collections.abc import Mapping
-from typing import Any, Literal
+from typing import TYPE_CHECKING, Any, Literal
 
 import striqt.analysis as sa
 import striqt.waveform as sw
@@ -15,6 +15,11 @@ from striqt.analysis.lib.util import np, pd, xr
 
 from ... import specs
 from ..typing import TAR, Callable, Sequence
+
+if TYPE_CHECKING:
+    # `dataclasses.dataclass` on Python 3.15 imports xarray for a field annotation
+    # that starts with ``xr.``
+    from xarray import Coordinates, Dataset
 
 SOURCE_ID_NAME = 'source_id'
 
@@ -194,7 +199,7 @@ class RefillableDataset:
     An instance is built by `refillable`.
     """
 
-    dataset: xr.Dataset
+    dataset: Dataset
     """the selected dataset, with the values of the acquisition given to
     `refillable` or of the last acquisition accepted by `refill`"""
     static: tuple[Any, ...]
@@ -205,7 +210,7 @@ class RefillableDataset:
     index into the unselected array for each selected value"""
     shapes: dict[str, tuple[int, ...]]
     """the shape of the unselected array of each variable in `positions`"""
-    coords: xr.Coordinates | None
+    coords: Coordinates | None
     """the unselected ``capture`` coordinates filled with defaults, or None for a
     capture without ports"""
 
