@@ -5,6 +5,7 @@ into xarray DataArray objects with labeled dimensions and coordinates.
 from __future__ import annotations as __
 
 import contextlib
+import copy
 import dataclasses
 import functools
 import inspect
@@ -652,6 +653,57 @@ class Registry:
 
 
 registry = Registry()
+
+
+def registry_snapshot() -> dict[str, Any]:
+    """return a copy of each container of `registry`, keyed by the field name."""
+    fields = dataclasses.fields(registry)
+    return {f.name: copy.copy(getattr(registry, f.name)) for f in fields}
+
+
+def registry_restore(snapshot: dict[str, Any]) -> None:
+    """set the contents of each container of `registry` to the contents in `snapshot`.
+
+    The containers are modified in place.
+
+    Args:
+        snapshot: a return value of `registry_snapshot`
+    """
+    for name, saved in snapshot.items():
+        container = getattr(registry, name)
+        container.clear()
+        container.update(saved)
+
+
+def registry_added(snapshot: dict[str, Any]) -> dict[str, list[Any]]:
+    """return the keys of each container of `registry` that are not in `snapshot`.
+
+    Args:
+        snapshot: a return value of `registry_snapshot`
+
+    Returns:
+        the keys registered since `snapshot`, keyed by the field name
+    """
+    return {
+        name: [key for key in getattr(registry, name) if key not in saved]
+        for name, saved in snapshot.items()
+    }
+
+
+def registry_remove(added: dict[str, list[Any]]) -> None:
+    """remove from each container of `registry` the keys listed in `added`.
+
+    Args:
+        added: a return value of `registry_added`; a key that is not registered is
+            skipped
+    """
+    for name, keys in added.items():
+        container = getattr(registry, name)
+        for key in keys:
+            if isinstance(container, set):
+                container.discard(key)
+            else:
+                container.pop(key, None)
 
 
 def measurement(

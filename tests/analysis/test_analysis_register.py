@@ -158,6 +158,32 @@ def test_signal_trigger_rejects_a_measurement_that_prefers_aligned_input():
     assert 'toy' not in registry.signal_trigger
 
 
+# %% registry_snapshot, registry_added, registry_remove
+
+
+@pytest.mark.usefixtures('isolated_analysis_registry')
+def test_registrations_removed_after_a_snapshot_can_be_registered_again() -> None:
+    def lag(capture, spec):
+        return np.arange(2)
+
+    snapshot = register.registry_snapshot()
+    _, toy, _ = build_preference_registry(prefer_aligned=False)
+    register.signal_trigger(ToySpec, lag_coord_func=lag)(toy)
+
+    added = register.registry_added(snapshot)
+    assert added['measurements'] == [ToySpec]
+    assert added['names'] == ['toy']
+    assert [func.__name__ for func in added['dimensions']] == ['toy']
+    assert set(added['signal_trigger']) == {toy, 'toy'}
+
+    register.registry_remove(added)
+    assert register.registry_added(snapshot) == {name: [] for name in added}
+
+    # `register.signal_trigger` raises for a name that is still registered
+    _, toy, _ = build_preference_registry(prefer_aligned=False)
+    register.signal_trigger(ToySpec, lag_coord_func=lag)(toy)
+
+
 # %% validate= on measurement registration
 
 

@@ -56,6 +56,25 @@ def test_tagged_union_arms_match_the_registry():
         assert registry[tag].sensor.sweep_spec_cls is cls
 
 
+def test_unregister_removes_a_binding_and_the_mock_bindings_derived_from_it(
+    isolated_bindings,
+):
+    origin = ss.bindings.bind_sensor('unregister_test', tone_sensor(), tone_schema())
+    mock = isolated_bindings.mock_binding(origin, 'warmup')
+    mock_key = sa.specs.helpers.tag_of(mock.sensor.sweep_spec_cls)[1]
+    assert {'unregister_test', mock_key} <= set(isolated_bindings.registry)
+
+    isolated_bindings.unregister(['unregister_test', 'not_registered'])
+
+    assert not {'unregister_test', mock_key} & set(isolated_bindings.registry)
+    arms = typing.get_args(isolated_bindings.get_tagged_sweep_type())
+    tags = [sa.specs.helpers.tag_of(cls)[1] for cls in arms]
+    assert sorted(tags) == sorted(isolated_bindings.registry)
+
+    # `bind_sensor` raises for a key that is still registered
+    ss.bindings.bind_sensor('unregister_test', tone_sensor(), tone_schema())
+
+
 def test_yaml_spec_decodes_into_the_tagged_class_of_its_binding(subtests):
     spec = ss.read_yaml_spec(SWEEP_DIR / 'air7101b.yaml')
     ctrl_cls = ss.bindings.air7101b

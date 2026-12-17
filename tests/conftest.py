@@ -473,6 +473,7 @@ def isolated_bindings(monkeypatch):
     bindings = ss.lib.bindings
     monkeypatch.setattr(bindings, 'registry', dict(bindings.registry))
     monkeypatch.setattr(bindings, 'tagged_sweeps', bindings.tagged_sweeps)
+    monkeypatch.setattr(bindings, '_mock_sources', dict(bindings._mock_sources))
     return bindings
 
 
@@ -487,17 +488,12 @@ def isolated_analysis_registry():
     contents.
     """
     import striqt.waveform as sw
-    from striqt.analysis.lib.register import registry
+    from striqt.analysis.lib import register
 
-    containers = {
-        f.name: getattr(registry, f.name) for f in dataclasses.fields(registry)
-    }
-    saved = {name: type(value)(value) for name, value in containers.items()}
+    saved = register.registry_snapshot()
     sw.util.clear_caches()
-    yield registry
-    for name, value in containers.items():
-        value.clear()
-        value.update(saved[name])
+    yield register.registry
+    register.registry_restore(saved)
     sw.util.clear_caches()
 
 
