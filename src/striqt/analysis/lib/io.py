@@ -11,6 +11,8 @@ from collections import defaultdict
 from collections.abc import Hashable, Mapping
 from pathlib import Path
 
+import striqt.waveform as sw
+
 from . import dataarrays, register, util
 from .util import np, pd, xr
 
@@ -45,8 +47,10 @@ def open_store(target: str | Path, *, mode: typing.Literal['r', 'w', 'a']) -> Za
     `mode` applies to a ``.zip`` path: with ``'r'`` the archive is opened read-only,
     with ``'w'`` the archive is replaced, and with ``'a'`` the archive is created or
     extended. A directory path is opened read-write in every mode. With a URL that
-    contains ``simplecache``, `open_store` creates ``~/.cache/fsspec`` when absent
-    and sets that directory as the cache storage of the fsspec filesystem.
+    contains ``simplecache``, `open_store` sets the cache storage of the fsspec
+    filesystem to the ``fsspec`` directory under the directory returned by
+    `striqt.waveform.util.cache_dir`. `open_store` creates the ``fsspec`` directory
+    when absent.
 
     Args:
         target: a directory path, a path ending in ``.zip``, an fsspec URL, or an
@@ -78,8 +82,8 @@ def open_store(target: str | Path, *, mode: typing.Literal['r', 'w', 'a']) -> Za
         import fsspec
 
         if 'simplecache' in target:
-            p = Path.home() / '.cache' / 'fsspec'
-            p.mkdir(parents=True, exist_ok=True)
+            p = sw.util.cache_dir() / 'fsspec'
+            p.mkdir(exist_ok=True)
             kws = {'cache_storage': str(p)}
         else:
             kws = {}
@@ -801,14 +805,29 @@ def _is_fsspec_url(url_string: Path | str) -> TypeIs[str]:
     return protocol is not None
 
 
+def release_version(version: str) -> tuple[int, ...]:
+    """return the release segment of the PEP 440 string `version`.
+
+    Returns:
+        the release numbers, without the pre-release, post-release, development,
+        and local segments
+
+    Raises:
+        packaging.version.InvalidVersion: when `version` is not a PEP 440 version
+    """
+    from packaging.version import Version
+
+    return Version(version).release
+
+
 @functools.cache
 def _zarr_version() -> tuple[int, ...]:
-    return tuple(int(n) for n in zarr.__version__.split('.'))
+    return release_version(zarr.__version__)
 
 
 @functools.cache
 def _xarray_version() -> tuple[int, ...]:
-    return tuple(int(n) for n in xr.__version__.split('.'))
+    return release_version(xr.__version__)
 
 
 def zarr_format_kws(zarr_format: ZarrFormat = 'auto') -> dict[str, int]:

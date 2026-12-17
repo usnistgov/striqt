@@ -427,14 +427,10 @@ def _lookup_calibration_var(
                 f'calibration min {fc_min / 1e6} MHz'
             )
 
-        # allow interpolation between sample points in these fields
-        try:
-            sel = sel.sel(center_frequency=row.center_frequency)
-        except BaseException:
-            fc = [row.center_frequency]
-            sel = sel.interp(center_frequency=fc).squeeze('center_frequency')
-
-        results.append(float(sel))
+        fc_grid = sel.center_frequency.values
+        order = np.argsort(fc_grid, kind='stable')
+        value = np.interp(row.center_frequency, fc_grid[order], sel.values[order])
+        results.append(float(value))
 
     return _read_only(xp.asarray(results, dtype='float32'))
 

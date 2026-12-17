@@ -219,7 +219,7 @@ def fft(
 
     else:
         if workers is None:
-            workers = CPU_COUNT // 2
+            workers = max(1, CPU_COUNT // 2)
         return scipy.fft.fft(
             x, n=n, axis=axis, workers=workers, overwrite_x=overwrite_x, plan=plan
         )
@@ -274,7 +274,7 @@ def ifft(
         )
     else:
         if workers is None:
-            workers = CPU_COUNT // 2
+            workers = max(1, CPU_COUNT // 2)
         return scipy.fft.ifft(
             x,
             n=n,

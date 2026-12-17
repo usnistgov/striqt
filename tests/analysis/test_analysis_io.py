@@ -359,6 +359,34 @@ def test_zarr_format_kws_rejects_other_arguments() -> None:
         sa.lib.io.zarr_format_kws(4)
 
 
+def test_open_store_keeps_the_simplecache_files_in_the_striqt_cache_directory(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    monkeypatch.setenv('STRIQT_CACHE_DIR', str(tmp_path / 'cache'))
+
+    sa.lib.io.open_store(f'simplecache::file://{tmp_path}/store.zarr', mode='r')
+
+    assert (tmp_path / 'cache' / 'fsspec').is_dir()
+
+
+# %% release_version
+
+
+@pytest.mark.parametrize(
+    ('version', 'expected'),
+    [
+        ('2.18.7', (2, 18, 7)),
+        ('3.0.0rc1', (3, 0, 0)),
+        ('2026.9.0.dev3+gabc', (2026, 9, 0)),
+    ],
+    ids=['release', 'pre_release', 'dev_with_local'],
+)
+def test_release_version_drops_the_segments_after_the_release(
+    version: str, expected: tuple[int, ...]
+) -> None:
+    assert sa.lib.io.release_version(version) == expected
+
+
 # %% allocate_store
 
 ROWS = 5

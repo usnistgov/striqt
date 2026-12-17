@@ -703,6 +703,7 @@ def test_zipper_from_zarr_archives_every_file(tmp_path, remove):
     with zipfile.ZipFile(out) as zf:
         assert set(zf.namelist()) == files
         assert zf.read('a/c/0.0') == b'a/c/0.0'
+        assert {info.compress_type for info in zf.infolist()} == {zipfile.ZIP_STORED}
     assert store.is_dir() == (not remove)
 
 

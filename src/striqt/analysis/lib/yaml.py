@@ -15,7 +15,6 @@ import functools
 import os
 import shutil
 import tempfile
-import threading
 import typing
 from collections.abc import Sequence
 from pathlib import Path
@@ -152,46 +151,22 @@ def _expand_paths(node: yaml.Node, root_dir: Path) -> list[str]:
     return _glob_include_patterns(patterns, root_dir)
 
 
-class _YAMLIncludeConstructor(yaml.Loader):
-    _lock = threading.RLock()
+def _construct_include(loader: yaml.Loader, node: yaml.Node) -> typing.Any:
+    # PyYAML sets `loader.name` to the path of a file stream. The name of a string
+    # or of a stream without a path has no directory, so a relative pattern is then
+    # globbed under the working directory.
+    name = loader.name
+    root_dir = Path(name).parent if isinstance(name, str) else Path()
 
-    def __init__(self, path: str | Path) -> None:
-        self.nested_paths: list[Path] = [Path(path)]
+    content = []
+    for path in _expand_paths(node, root_dir=root_dir):
+        with open(path, 'rb') as stream:
+            content.append(yaml.load(stream, _YAMLFrozenLoader))
 
-    def __enter__(self) -> None:
-        self._lock.acquire()
-        yaml.add_constructor(_INCLUDE_TAG, self, Loader=_YAMLFrozenLoader)
+    return merge_included(content)
 
-    def __exit__(self, *args: object) -> None:
-        self._lock.release()
 
-    def get_include_path(self, s: str) -> Path:
-        """push and return the path of an included file.
-
-        A relative `s` is kept relative to the working directory, not to the
-        including file.
-        """
-        p = Path(s)
-        self.nested_paths.append(p)
-        return p
-
-    def pop_include_path(self) -> None:
-        self.nested_paths.pop()
-
-    def __call__(self, loader: _YAMLFrozenLoader, node: yaml.Node) -> typing.Any:
-        if not node.tag.startswith(_INCLUDE_TAG):
-            raise ValueError(f'unknown tag {node.tag!r}')
-
-        values = _expand_paths(node, root_dir=self.nested_paths[-1].parent)
-
-        content = []
-        for v in values:
-            path = self.get_include_path(v)
-            with open(path, 'rb') as stream:
-                content.append(yaml.load(stream, _YAMLFrozenLoader))
-            self.pop_include_path()
-
-        return merge_included(content)
+_YAMLFrozenLoader.add_constructor(_INCLUDE_TAG, _construct_include)
 
 
 _S = typing.TypeVar('_S', bound=specs.SpecBase)
@@ -230,7 +205,7 @@ def decode_from_yaml_file(
         ValidationError: when the document does not match `type`
     """
 
-    with open(path) as f, _YAMLIncludeConstructor(path):
+    with open(path) as f:
         obj = yaml.load(f, _YAMLFrozenLoader)
 
     if issubclass(type, dict):

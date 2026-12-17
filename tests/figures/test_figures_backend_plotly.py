@@ -163,6 +163,23 @@ def test_heatmap_vstep_bands_fall_on_multiples_of_vstep() -> None:
     np.testing.assert_allclose(norm.boundaries, expected_edges)
 
 
+def test_heatmap_colorscale_samples_the_matplotlib_colormap_at_256_positions() -> None:
+    _, mean, _ = cyclic_statistics(make_dataset())
+    kws = {'x': X, 'y': HUE}
+
+    forward = capture_backend(PlotlyBackend).heatmap(mean, cmap='cubehelix', **kws)
+    reverse = capture_backend(PlotlyBackend).heatmap(mean, cmap='cubehelix_r', **kws)
+    undefined = capture_backend(PlotlyBackend).heatmap(mean, cmap='undefined', **kws)
+    viridis = capture_backend(PlotlyBackend).heatmap(mean, cmap='viridis', **kws)
+
+    positions, colors = zip(*forward.data[0].colorscale)
+    # cubehelix runs from black to white (Green 2011)
+    assert (colors[0], colors[-1]) == ('rgb(0,0,0)', 'rgb(255,255,255)')
+    assert positions == tuple(i / 255 for i in range(256))
+    assert tuple(color for _, color in reverse.data[0].colorscale) == colors[::-1]
+    assert undefined.data[0].colorscale == viridis.data[0].colorscale
+
+
 # %% reset
 
 

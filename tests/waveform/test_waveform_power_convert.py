@@ -178,6 +178,19 @@ class TestInPlaceComplexInput:
         assert_close(result, scale * np.log10(magnitude), **tol)
         assert_array_equal(to_numpy(z).real, result)
 
+    @pytest.mark.parametrize('dtype', [np.complex64, np.complex128], ids=dtype_id)
+    def test_overwrite_x_writes_envelope_power_into_real_part(self, xp, dtype):
+        magnitude = np.array([1e-3, 0.5, 1.0, 2.0, 1e3], dtype=np.float64)
+        phase = np.linspace(0, np.pi, magnitude.size)
+        z = as_xp(xp, (magnitude * np.exp(1j * phase)).astype(dtype))
+
+        result = to_numpy(envtopow(z, overwrite_x=True))
+
+        assert result.dtype == np.empty(0, dtype=dtype).real.dtype
+        rtol = envelope_power_rtol(dtype, complex_input=True)
+        assert_close(result, magnitude**2, rtol=rtol)
+        assert_array_equal(to_numpy(z).real, result)
+
 
 class TestEdgeCases:
     @by_log_conversion
@@ -194,6 +207,16 @@ class TestEdgeCases:
         floor = 10 * np.log10(float(np.finfo(compute_dtype).tiny))
         assert np.all(np.isfinite(result))
         assert_close(result, floor, **log_conversion_tol(compute_dtype, scale))
+
+    @by_log_conversion
+    def test_complex64_is_finite_where_squared_magnitude_leaves_float32_range(
+        self, xp, func, scale
+    ):
+        z = np.array([3e19 + 4e19j, 6e-26 + 8e-26j], dtype=np.complex64)
+        result = to_numpy(func(as_xp(xp, z)))
+        expected = scale * np.log10(np.abs(z.astype(np.complex128)))
+        tol = log_conversion_tol(np.float32, scale, complex_input=True)
+        assert_close(result, expected, **tol)
 
 
 class TestMultiBackend:

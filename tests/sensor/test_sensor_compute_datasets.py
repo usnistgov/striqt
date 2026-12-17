@@ -511,10 +511,15 @@ def test_index_dataset_skips_a_name_that_is_a_dimension():
 
 
 def test_check_coord_indexes_rejects_a_non_unique_index():
-    if datasets._xarray_version() < (2024, 9, 0):
-        pytest.skip('xarray is too old to validate coord indexes')
     with pytest.raises(ValueError, match='insufficient'):
         compute.index_dataset(flat_run(), ['port'])
+
+
+def test_check_coord_indexes_rejects_a_duplicate_after_the_first_group():
+    ds = flat_run().isel(capture=[0, 2, 3])
+    assert ds.frequency_offset.values.tolist() == [OFFSETS[0], OFFSETS[1], OFFSETS[1]]
+    with pytest.raises(ValueError):
+        compute.index_dataset(ds, ['frequency_offset'])
 
 
 @pytest.mark.parametrize(
@@ -531,19 +536,8 @@ def test_index_dataset_selects_one_burst_segment(flat):
 
 def test_check_coord_indexes_suggests_burst_index():
     """the rows of a burst differ only in `burst_index`, which the error names"""
-    if datasets._xarray_version() < (2024, 9, 0):
-        pytest.skip('xarray is too old to validate coord indexes')
     with pytest.raises(ValueError, match='burst_index'):
         compute.index_dataset(flat_rows(burst_dataset(2)), ['port'])
-
-
-def test_check_coord_indexes_warns_on_old_xarray(monkeypatch, caplog):
-    """below xarray 2024.9 the index is not validated, and the ``striqt.analysis``
-    logger records one WARNING in place of the error"""
-    monkeypatch.setattr(datasets, '_xarray_version', lambda: (2024, 8, 0))
-    with caplog.at_level(logging.WARNING, logger='striqt.analysis'):
-        datasets._check_coord_indexes(flat_run(), ['port'])
-    assert [r.levelno for r in caplog.records] == [logging.WARNING]
 
 
 # %% drop_conflicts / measurement_grids / sweep_template

@@ -4,9 +4,11 @@ the fake SoapySDR device and, under the `hardware` marker, an attached radio
 
 from __future__ import annotations
 
+import socket
 import types
 
 import numpy as np
+import psutil
 import pytest
 
 import striqt.sensor as ss
@@ -56,7 +58,11 @@ def test_sysref_delay_sets_only_bits_11_to_8(preset, value, expected):
 
 
 def _snic(address):
-    return types.SimpleNamespace(address=address)
+    if len(address) == 17:
+        family = psutil.AF_LINK
+    else:
+        family = socket.AF_INET6 if ':' in address else socket.AF_INET
+    return types.SimpleNamespace(address=address, family=family)
 
 
 @pytest.fixture
@@ -73,8 +79,12 @@ def test_get_id_is_the_eth0_mac_without_separators(net_if_addrs):
 
 @pytest.mark.parametrize(
     'interfaces',
-    [{'wlan0': ['48:b0:2d:3e:4f:50']}, {'eth0': ['192.168.0.2', 'fe80::1']}],
-    ids=['no_eth0', 'no_mac_address'],
+    [
+        {'wlan0': ['48:b0:2d:3e:4f:50']},
+        {'eth0': ['192.168.0.2', 'fe80::1']},
+        {'eth0': ['fd::1']},
+    ],
+    ids=['no_eth0', 'no_mac_address', 'colon_at_index_2_of_an_ipv6_address'],
 )
 def test_get_id_without_an_eth0_mac_is_an_error(
     net_if_addrs: dict, interfaces: dict[str, list[str]]

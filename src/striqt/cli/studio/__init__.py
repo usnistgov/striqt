@@ -15,6 +15,7 @@ import click
 @click.option(
     '--port',
     '-p',
+    type=click.IntRange(1, 65535),
     default=8000,
     show_default=True,
     help='Port to bind the server to',

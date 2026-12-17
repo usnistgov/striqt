@@ -13,14 +13,15 @@ import dataclasses
 import json
 import logging
 import os
+import re
 import socket
 import threading
 from contextlib import asynccontextmanager
 from pathlib import Path
-from typing import TYPE_CHECKING, Any, Optional, cast
+from typing import TYPE_CHECKING, Any, Optional
 
 from fastapi import FastAPI, WebSocket, WebSocketDisconnect
-from fastapi.responses import FileResponse, HTMLResponse
+from fastapi.responses import FileResponse
 from fastapi.staticfiles import StaticFiles
 
 import striqt.analysis as sa
@@ -256,9 +257,9 @@ app = FastAPI(
 app.mount('/static', StaticFiles(directory=str(_STATIC_DIR)), name='static')
 
 
-@app.get('/', response_class=HTMLResponse)
-async def get_index() -> str:
-    return (_STATIC_DIR / 'index.html').read_text()
+@app.get('/')
+async def get_index() -> FileResponse:
+    return FileResponse(_STATIC_DIR / 'index.html')
 
 
 @app.get('/vendor/plotly.min.js')
@@ -363,8 +364,22 @@ async def handle_revert(websocket: WebSocket, msg: dict[str, Any]) -> None:
     await broadcast_state()
 
 
-async def handle_message(websocket: WebSocket, msg: dict[str, Any]) -> None:
-    """act on one message from a client."""
+async def handle_message(websocket: WebSocket, msg: Any) -> None:
+    """run the command named by the ``type`` key of one client message.
+
+    A message with a missing or malformed key is answered with an ``error`` message.
+    """
+    try:
+        await _dispatch(websocket, msg)
+    except (KeyError, ValueError, TypeError) as ex:
+        kind = msg.get('type') if isinstance(msg, dict) else None
+        command = kind if isinstance(kind, str) else None
+        await _error(
+            websocket, f'malformed message: {type(ex).__name__}: {ex}', command
+        )
+
+
+async def _dispatch(websocket: WebSocket, msg: dict[str, Any]) -> None:
     kind = msg['type']
     if kind == 'get_state':
         await websocket.send_text(_encode(state_message(SESSION)))
@@ -535,6 +550,59 @@ def _prepare_plot_data_sync(
         return plotter.get_plot_data()
 
 
+_ARRAY_MARK = '\x00striqt-array-{}\x00'
+_ARRAY_MARK_JSON = re.compile(r'\\u0000striqt-array-(\d+)\\u0000')
+
+
+def _detach_arrays(obj: Any, arrays: list[str]) -> Any:
+    """return a copy of `obj` with the ``bdata`` text of each base64 typed array
+    replaced by `_ARRAY_MARK` with the index of that text in `arrays`.
+
+    Args:
+        obj: a value in the return value of `Figure.to_dict`
+        arrays: the list to which each ``bdata`` text is appended
+    """
+    if isinstance(obj, dict):
+        bdata = obj.get('bdata')
+        if isinstance(bdata, str) and 'dtype' in obj:
+            arrays.append(bdata)
+            return {**obj, 'bdata': _ARRAY_MARK.format(len(arrays) - 1)}
+        return {key: _detach_arrays(value, arrays) for key, value in obj.items()}
+    if isinstance(obj, (list, tuple)):
+        return [_detach_arrays(value, arrays) for value in obj]
+    return obj
+
+
+def _figure_json(fig: go.Figure) -> str:
+    """return `fig` as the JSON text of `Figure.to_json`, with ``/`` unescaped.
+
+    A nan or inf float is encoded as null.
+    """
+    from plotly.utils import PlotlyJSONEncoder
+
+    fig_dict = fig.to_dict()
+    for trace in fig_dict.get('data', []):
+        trace.pop('uid', None)
+
+    # `Figure.to_json` escapes each `/` as `\u002f` for embedding in HTML. The escape
+    # adds 5% (dB values) to 28% (unit normal values) to the text of a float32 array.
+    #
+    # The base64 text of an array is inserted after the encoder runs. The encoder
+    # otherwise scans the base64 text for a quote, a backslash, or a control
+    # character, but base64 text contains none of those characters.
+    # `PlotlyJSONEncoder` also decodes and encodes the output again when the output
+    # contains ``NaN``. The base64 text of a 1 MB array contains ``NaN`` by chance.
+    arrays: list[str] = []
+    detached = _detach_arrays(fig_dict, arrays)
+    text = json.dumps(detached, cls=PlotlyJSONEncoder, separators=(',', ':'))
+    parts = _ARRAY_MARK_JSON.split(text)
+    if len(parts) != 2 * len(arrays) + 1:
+        # a string in the figure matches `_ARRAY_MARK`
+        return json.dumps(fig_dict, cls=PlotlyJSONEncoder, separators=(',', ':'))
+    parts[1::2] = [arrays[int(index)] for index in parts[1::2]]
+    return ''.join(parts)
+
+
 def _serialize_plot_message(
     plot_data: list[go.Figure],
     coordinates: dict[str, Any],
@@ -545,14 +613,12 @@ def _serialize_plot_message(
     Numpy arrays in each figure are encoded as base64 typed arrays by
     `Figure.to_json`. ``selected_variable`` names the variable the figures show.
     """
-    serialized_plots = [json.loads(cast(str, fig.to_json())) for fig in plot_data]
-
-    return _encode({
-        'type': 'plot_data',
-        'data': serialized_plots,
+    figures = ', '.join(_figure_json(fig) for fig in plot_data)
+    fields = _encode({
         'coordinates': coordinates,
         'selected_variable': session.selected_variable,
     })
+    return f'{{"type": "plot_data", "data": [{figures}], {fields[1:]}'
 
 
 async def _do_broadcast() -> None:

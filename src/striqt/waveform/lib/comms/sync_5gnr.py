@@ -81,6 +81,10 @@ def _pss_m_sequence(N_id2: int) -> list[int]:
     return pss
 
 
+_SSS_X0 = m_sequence([1, 0, 0, 0, 0, 0, 0], (3, 7), 127)
+_SSS_X1 = m_sequence([1, 0, 0, 0, 0, 0, 0], (6, 7), 127)
+
+
 def _sss_m_sequence(N_id: int) -> list[int]:
     """return the bipolar SSS m-sequence for the cell ID `N_id`.
 
@@ -96,8 +100,7 @@ def _sss_m_sequence(N_id: int) -> list[int]:
     References:
         3GPP TS 38.211, "NR; Physical channels and modulation", §7.4.2.3.
     """
-    x_0 = m_sequence([1, 0, 0, 0, 0, 0, 0], (3, 7), 127)
-    x_1 = m_sequence([1, 0, 0, 0, 0, 0, 0], (6, 7), 127)
+    x_0, x_1 = _SSS_X0, _SSS_X1
 
     N_id_1 = N_id // 3
     N_id_2 = N_id % 3

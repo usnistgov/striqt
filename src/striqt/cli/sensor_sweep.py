@@ -134,7 +134,7 @@ def run(
 @click.command()
 @click.argument('path', type=click.Path(exists=True, dir_okay=False))
 @click.option(
-    '--debug/',
+    '--debug',
     '-d',
     is_flag=True,
     show_default=True,
@@ -142,7 +142,7 @@ def run(
     help='invoke an IPython debug prompt on exception',
 )
 @click.option(
-    '--verbose/',
+    '--verbose',
     '-v',
     show_default=True,
     default=False,
@@ -150,7 +150,7 @@ def run(
     help='add detail to messages',
 )
 @click.option(
-    '--output-path/',
+    '--output-path',
     '-o',
     default=None,
     type=click.Path(),

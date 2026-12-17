@@ -9,15 +9,15 @@ import click
 @click.argument('zarr_input', type=click.Path(exists=True, dir_okay=True))
 @click.argument('zarr_output', type=click.Path(exists=False), required=False)
 @click.option(
-    '--remove/-r',
-    type=bool,
+    '--remove',
+    '-r',
     is_flag=True,
     default=False,
     help='delete ZARR_INPUT after the archive is written',
 )
 @click.option(
-    '--force/-f',
-    type=bool,
+    '--force',
+    '-f',
     is_flag=True,
     default=False,
     help='overwrite an existing archive at the output path',

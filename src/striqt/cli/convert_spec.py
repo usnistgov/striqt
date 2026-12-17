@@ -10,7 +10,7 @@ if typing.TYPE_CHECKING:
 @click.command()
 @click.argument('path', type=click.Path(exists=True, dir_okay=False))
 @click.option(
-    '--yaml/',
+    '--yaml',
     '-y',
     is_flag=True,
     show_default=True,
