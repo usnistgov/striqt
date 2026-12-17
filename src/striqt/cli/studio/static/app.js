@@ -1,12 +1,14 @@
 // the page shell: the websocket client, the message router, the tab bar, and the
 // error bar.
 //
-// Messages from the server are dispatched by `type` to the handlers that the tab
-// modules register with `on(type, handler)`. The latest `state`, `schema`, and
+// A text message from the server is JSON, and a binary message is JSON with its
+// arrays as bytes (frames.js). Messages are dispatched by `type` to the handlers that
+// the tab modules register with `on(type, handler)`. The latest `state`, `schema`, and
 // `spec` messages are kept in `latest` so a tab opened later can render them. Every
 // `error` message is shown in the error bar; one that names the refused `command`
 // marks the tab of that command until the tab is shown.
 
+import { decodeFrame } from './frames.js';
 import { init as initPreview } from './preview.js';
 import { init as initSpec } from './spec.js';
 import { init as initRun } from './run.js';
@@ -112,6 +114,8 @@ function connect() {
     setConnectionState('connecting');
     const protocol = window.location.protocol === 'https:' ? 'wss:' : 'ws:';
     ws = new WebSocket(`${protocol}//${window.location.host}/ws`);
+    // the default 'blob' would make the read of a binary message asynchronous
+    ws.binaryType = 'arraybuffer';
 
     ws.onopen = () => {
         setConnectionState('connected');
@@ -127,7 +131,14 @@ function connect() {
         console.error('WebSocket error:', error);
     };
     ws.onmessage = (event) => {
-        dispatch(JSON.parse(event.data));
+        let msg;
+        try {
+            msg = typeof event.data === 'string' ? JSON.parse(event.data) : decodeFrame(event.data);
+        } catch (e) {
+            console.error('undecodable message', e);
+            return;
+        }
+        dispatch(msg);
     };
 }
 

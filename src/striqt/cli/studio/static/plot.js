@@ -59,7 +59,8 @@ export function buildLayout(incoming) {
 }
 
 // A plot bound to one container element. `draw(plotData)` takes the `data` list of a
-// `plot_data` message (figures from `Figure.to_json`) and draws the first figure;
+// `plot_data` message (figures in the form of `Figure.to_json`, with an ArrayBuffer as
+// the `bdata` of each array) and draws the first figure;
 // `reset()` makes the next draw a fresh plot; `resize()` follows the window.
 export class Plot {
     constructor(container) {

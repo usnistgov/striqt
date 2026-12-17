@@ -566,6 +566,29 @@ apply. `revalidate` runs while the preview holds the hardware open, so it reads 
 extension directory, or an extension with an edited source file, fails to validate at
 `/extensions`, and the page offers no Apply until `striqt-studio` is restarted.
 
+The server sends 2 kinds of websocket message. The state, schema, spec, error, and log
+messages are JSON text frames. A plot is one binary frame, built by
+`server.py:_serialize_plot_message`: the byte length of the header as a little-endian
+uint32, the header as UTF-8 JSON, zero bytes up to a multiple of 8 bytes, and the bytes
+of the arrays, each at a multiple of 8 bytes. The header is the `plot_data` message with
+the figures in the form of `Figure.to_json`. Each array stays a plotly typed array spec
+(`dtype`, `shape`, `bdata`), with an index into the `buffers` list of the header as
+`bdata`, and `static/frames.js` replaces each index with an `ArrayBuffer` before plotly.js
+reads the figure. `_typed_array` applies the rule of plotly for the arrays that become a
+spec, other than float16: plotly writes a float16 array as a list, while the header has
+a spec with the dtype `f2` and the frame has 2 bytes for each value, because
+`spectrogram` returns float16. plotly.js has no 16-bit float array, so `frames.js` widens
+an `f2` array to float32 through a table of the 65536 values and changes the dtype to
+`f4`. Any other dtype that plotly writes as a list is a list in the header too. The
+encoder
+reads the arrays from the private `_data` and `_layout` dicts of the figure without a
+copy, because each numpy copy releases the GIL and the encoder thread then waits up to
+the 5 ms switch interval beside a busy analysis thread; a figure without those dicts is
+read through `to_plotly_json`. `_server_config` turns permessage-deflate off: the deflate
+of one 20 MB message takes 470 to 620 ms on the event loop thread. The static files are
+served with `Cache-Control: no-cache`, so a page loaded from another striqt version
+fetches the modules that match the server.
+
 `iterate_sweep(resources)` calls `resources['runner'].iterate`. Every runner ends in
 `actions/core.py:iterate_captures`. A dedicated acquisition thread (`striqt-acquire`)
 arms the source once per capture, acquires the `burst` segments of the capture with the

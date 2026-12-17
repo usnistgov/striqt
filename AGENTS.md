@@ -26,6 +26,7 @@ pixi run -e doc docs-deploy                                       # build, then 
 pixi run -e cupy pytest                                          # GPU path, Jetson only
 pixi run benchmark                                               # pytest-benchmark run of tests/profiling; results committed per host
 pixi run -e test315 prose-gate-tests                             # tests of the commit hook and its lint; a default pytest run does not collect them
+pixi run -e browser python tests/studio_browser_check.py          # the striqt-studio page in headless Google Chrome: handshake, binary plot frames, drawn plots
 python3 tests/prose_quiz.py                                      # quiz on the recorded verdicts of the commit hook; answers append to claude-outputs/prose-quiz/answers.jsonl, `--summary` tallies them
 pixi run -e test315 pytest --benchmark-only --profile cprofile tests/profiling   # with a .prof per benchmark
 STRIQT_CACHE_DIR=$(mktemp -d) pixi run -e cupy python tests/profiling/pipeline_sync.py --buffers 2  # own disk caches
@@ -36,6 +37,12 @@ the platformdirs user cache directory unless `STRIQT_CACHE_DIR` names another on
 striqt processes that share the window shelf corrupt it on macOS Python 3.9, so a script
 run beside a test session or another script sets its own directory. The test suite does
 this itself.
+
+The `test` feature carries `nodejs`, which runs the studio front-end module
+`src/striqt/cli/studio/static/frames.js` in `tests/sensor/test_cli_studio_server.py`; those
+tests skip without `node` on the path. The `browser` environment adds `playwright-python`
+and drives the installed Google Chrome, which binds a Unix domain socket and a local
+port, so `tests/studio_browser_check.py` does not run inside a sandbox that denies either.
 
 Every pixi environment installs the conda-forge `soapysdr` package (the `null` driver
 only) and striqt as an editable PyPI dependency with its `dev` extra; `pixi run` refreshes

@@ -2,6 +2,9 @@
 
 from __future__ import annotations
 
+import functools
+import json
+
 import numpy as np
 import pytest
 import xarray as xr
@@ -20,7 +23,7 @@ from figures_datasets import (
 )
 
 from striqt.figures import specs
-from striqt.figures.backend import PlotlyBackend
+from striqt.figures.backend import PlotlyBackend, plotly as plotly_backend
 
 X = 'cyclic_lag'
 HUE = 'power_detector'
@@ -150,13 +153,14 @@ def test_heatmap_vstep_bands_fall_on_multiples_of_vstep() -> None:
 
     fig = capture_backend(PlotlyBackend).heatmap(mean, **kws)
     assert len(fig.data) == 3
-    for trace in fig.data:
-        assert (trace.zmin, trace.zmax) == (expected_edges[0], expected_edges[-1])
-        positions = np.array([pos for pos, _ in trace.colorscale])
-        starts = positions[::2]
-        assert len(starts) == 7
-        edges = trace.zmin + starts * (trace.zmax - trace.zmin)
-        np.testing.assert_allclose(edges, expected_edges[:-1])
+    assert {trace.coloraxis for trace in fig.data} == {'coloraxis'}
+    axis = fig.layout.coloraxis
+    assert (axis.cmin, axis.cmax) == (expected_edges[0], expected_edges[-1])
+    positions = np.array([pos for pos, _ in axis.colorscale])
+    starts = positions[::2]
+    assert len(starts) == 7
+    edges = axis.cmin + starts * (axis.cmax - axis.cmin)
+    np.testing.assert_allclose(edges, expected_edges[:-1])
 
     grid = capture_backend(MatplotlibBackend).heatmap(mean, **kws)
     norm = grid.axs.flat[0].images[0].norm
@@ -172,12 +176,101 @@ def test_heatmap_colorscale_samples_the_matplotlib_colormap_at_256_positions() -
     undefined = capture_backend(PlotlyBackend).heatmap(mean, cmap='undefined', **kws)
     viridis = capture_backend(PlotlyBackend).heatmap(mean, cmap='viridis', **kws)
 
-    positions, colors = zip(*forward.data[0].colorscale)
+    positions, colors = zip(*forward.layout.coloraxis.colorscale)
     # cubehelix runs from black to white (Green 2011)
-    assert (colors[0], colors[-1]) == ('rgb(0,0,0)', 'rgb(255,255,255)')
+    assert (colors[0], colors[-1]) == ('#000000', '#ffffff')
     assert positions == tuple(i / 255 for i in range(256))
-    assert tuple(color for _, color in reverse.data[0].colorscale) == colors[::-1]
-    assert undefined.data[0].colorscale == viridis.data[0].colorscale
+    reversed_colors = tuple(c for _, c in reverse.layout.coloraxis.colorscale)
+    assert reversed_colors == colors[::-1]
+    assert undefined.layout.coloraxis.colorscale == viridis.layout.coloraxis.colorscale
+
+
+# %% figures built without validation
+
+
+def draw_heatmap(plotter):
+    _, mean, _ = cyclic_statistics(make_dataset())
+    return plotter.heatmap(mean, x=X, y=HUE)
+
+
+def draw_banded_heatmap(plotter):
+    _, mean, _ = cyclic_statistics(make_dataset())
+    return plotter.heatmap(mean, x=X, y=HUE, vmin=-73.4, vmax=-61.2, vstep=2.0)
+
+
+def draw_lines(plotter):
+    _, mean, _ = cyclic_statistics()
+    return plotter.line(mean, x=X, hue=HUE)
+
+
+def draw_log_steps(plotter):
+    _, mean, _ = cyclic_statistics()
+    return plotter.line(10 ** (mean / 10), x=X, hue=HUE, yscale='log', step='mid')
+
+
+def draw_bands_on_lines(plotter):
+    low, mean, high = cyclic_statistics()
+    fig = plotter.line(mean, x=X, hue=HUE)
+    return plotter.fill_between(low, high, x=X, hue=HUE, target=fig)
+
+
+def draw_bands(plotter):
+    low, _, high = cyclic_statistics()
+    return plotter.fill_between(low, high, x=X, hue=HUE, step='post')
+
+
+DRAWINGS = [
+    draw_heatmap,
+    draw_banded_heatmap,
+    draw_lines,
+    draw_log_steps,
+    draw_bands_on_lines,
+    draw_bands,
+]
+
+
+def figure_json(fig) -> dict:
+    """return ``fig.to_json()`` as builtins, without the ``uid`` of each trace and
+    without an empty layout template."""
+    figure = json.loads(fig.to_json())
+    for trace in figure['data']:
+        trace.pop('uid', None)
+    if figure['layout'].get('template') == {}:
+        del figure['layout']['template']
+    return figure
+
+
+@pytest.mark.parametrize('draw', DRAWINGS, ids=lambda draw: draw.__name__)
+def test_a_figure_built_without_validation_equals_the_validated_figure(
+    draw, monkeypatch
+) -> None:
+    import plotly.graph_objects as go
+
+    fast = figure_json(draw(capture_backend(PlotlyBackend)))
+
+    validated = functools.partial(plotly_backend._figure_from_template, validate=True)
+    monkeypatch.setattr(plotly_backend, '_figure_from_template', validated)
+    assert fast == figure_json(draw(capture_backend(PlotlyBackend)))
+    # plotly accepts every property of the traces and the layout
+    go.Figure(fast)
+
+
+@pytest.mark.parametrize('draw', DRAWINGS, ids=lambda draw: draw.__name__)
+def test_a_figure_is_validated_when_plotly_rejects_the_validate_keyword(
+    draw, monkeypatch
+) -> None:
+    import plotly.graph_objects as go
+
+    expected = figure_json(draw(capture_backend(PlotlyBackend)))
+    construct = go.Figure
+
+    def without_keyword(*args, **kwargs):
+        if '_validate' in kwargs:
+            raise TypeError('_validate')
+        return construct(*args, **kwargs)
+
+    monkeypatch.setattr(go, 'Figure', without_keyword)
+    assert figure_json(draw(capture_backend(PlotlyBackend))) == expected
 
 
 # %% reset
@@ -205,8 +298,8 @@ def test_reset_keeps_the_widened_limits_unless_limits_is_true(limits: bool) -> N
     line = plotter.line(mean_narrow, x=X, hue=HUE)
 
     expected = narrow_range if limits else wide_range
-    (trace,) = heat.data
-    assert (trace.zmin, trace.zmax) == pytest.approx(expected)
+    axis = heat.layout.coloraxis
+    assert (axis.cmin, axis.cmax) == pytest.approx(expected)
     assert tuple(line.layout.yaxis.range) == pytest.approx(expected)
 
 

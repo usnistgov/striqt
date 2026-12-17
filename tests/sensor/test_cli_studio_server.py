@@ -5,15 +5,25 @@ websocket endpoint
 from __future__ import annotations
 
 import json
+import shutil
+import subprocess
 import threading
 
 import pytest
-from studio_helpers import SNR_LOOP, looped_sweep, preview_session
+from studio_helpers import (
+    SNR_LOOP,
+    decode_frame,
+    figure_with_array_bytes,
+    looped_sweep,
+    preview_session,
+)
 from synthetic_sources import (
+    ONE_PORT,
     SPECTROGRAM,
     TONE_OFFSETS,
     preset_sweep,
     run_in_memory,
+    tone_capture,
     tone_captures,
 )
 
@@ -79,12 +89,9 @@ def test_state_message_encodes_to_json_text(analyzed):
     assert status['validation'] == {'ok': True, 'errors': []}
 
 
-def test_plot_message_is_strict_json_of_the_figures_in_drawing_order():
+def test_plot_message_holds_the_figures_in_drawing_order():
     import numpy as np
     import plotly.graph_objects as go
-
-    def reject(token):
-        raise AssertionError(token)
 
     z = np.array([[np.nan, 1.0], [np.inf, 2.0]], dtype='float32')
     figures = [
@@ -94,38 +101,252 @@ def test_plot_message_is_strict_json_of_the_figures_in_drawing_order():
     coordinates = {'num_ports': 1, 'fields': [{'name': 'gain', 'values': [3.0]}]}
     state = session.StudioSession(selected_variable='spectrogram')
 
-    text = server._serialize_plot_message(figures, coordinates, state)
+    payload = server._serialize_plot_message(figures, coordinates, state)
 
-    assert json.loads(text, parse_constant=reject) == {
+    assert decode_frame(payload) == {
         'type': 'plot_data',
-        'data': [json.loads(fig.to_json()) for fig in figures],
+        'data': [figure_with_array_bytes(fig) for fig in figures],
         'coordinates': coordinates,
         'selected_variable': 'spectrogram',
     }
-    assert (
-        json.loads(server._serialize_plot_message([], coordinates, state))['data'] == []
-    )
+    empty = server._serialize_plot_message([], coordinates, state)
+    assert decode_frame(empty)['data'] == []
 
 
-@pytest.mark.parametrize(
-    'title',
-    ['NaN', 'Infinity', '\x00', '\x00striqt-array-0\x00', '"\\u0000'],
-    ids=['nan', 'infinity', 'nul', 'array_mark', 'escapes'],
-)
-def test_plot_message_keeps_the_arrays_and_a_title_with_reserved_text(title):
+def _array_cases():
+    import numpy as np
+
+    return {
+        'float32_2d': np.arange(6, dtype='float32').reshape(2, 3),
+        'float64': np.linspace(0, 1, 5),
+        'int64_in_int8': np.array([-3, 100]),
+        'int64_in_int32': np.array([-70000, 3]),
+        'int64_wide': np.array([2**40, 1]),
+        'uint64_in_uint16': np.array([0, 60000], dtype='uint64'),
+        'float16': np.array([0.5, np.nan, -np.inf, 3.0], dtype='float16'),
+        'float16_2d': np.arange(6, dtype='float16').reshape(2, 3),
+        'big_endian': np.arange(3, dtype='>f4'),
+        'strided': np.arange(10, dtype='float32')[::3],
+        'empty': np.array([], dtype='float32'),
+        '3d': np.arange(12, dtype='float64').reshape(2, 3, 2),
+        'odd_byte_count': np.arange(5, dtype='uint8'),
+    }
+
+
+@pytest.mark.parametrize('name', sorted(_array_cases()))
+def test_plot_message_encodes_an_array_as_figure_to_json_does(name):
+    import numpy as np
+    import plotly.graph_objects as go
+
+    def figure_of(values):
+        figure = go.Figure([
+            go.Scatter(x=np.arange(3, dtype='float32'), y=[1, 2, 3], customdata=values),
+            go.Scatter(x=[0, 1], y=np.array([0.5, np.nan])),
+        ])
+        figure.update_layout(xaxis={'range': np.array([0.0, 2.0]), 'tickvals': values})
+        return figure
+
+    values = _array_cases()[name]
+    state = session.StudioSession(selected_variable='spectrogram')
+
+    payload = server._serialize_plot_message([figure_of(values)], {}, state)
+
+    # `Figure.to_json` writes a float16 array as a list, but the page reads the
+    # same values as a float32 array
+    as_sent = values.astype('float32') if values.dtype == 'float16' else values
+    assert decode_frame(payload)['data'] == [
+        figure_with_array_bytes(figure_of(as_sent))
+    ]
+
+
+def test_plot_message_of_a_figure_without_the_private_dicts_is_the_same():
+    from types import SimpleNamespace
+
     import numpy as np
     import plotly.graph_objects as go
 
     z = np.arange(6, dtype='float32').reshape(2, 3)
-    figure = go.Figure(
-        [go.Heatmap(z=z), go.Scatter(x=np.arange(3), y=z[0])],
-        layout={'title': {'text': title}},
-    )
+    figure = go.Figure(go.Heatmap(z=z, x=np.arange(3.0), uid='first'))
+    figure.update_layout(title={'text': 'title'})
+    public_only = SimpleNamespace(data=figure.data, layout=figure.layout)
     state = session.StudioSession(selected_variable='spectrogram')
 
-    text = server._serialize_plot_message([figure], {}, state)
+    payload = server._serialize_plot_message([public_only], {}, state)
 
-    assert json.loads(text)['data'] == [json.loads(figure.to_json())]
+    assert payload == server._serialize_plot_message([figure], {}, state)
+
+
+def test_plot_message_holds_a_float16_array_in_2_bytes_per_value():
+    import numpy as np
+    import plotly.graph_objects as go
+
+    z = np.array([[0.5, np.nan, -np.inf], [1e-7, -0.0, 65504.0]], dtype='float16')
+    figure = go.Figure(go.Heatmap(z=z))
+    state = session.StudioSession(selected_variable='spectrogram')
+
+    payload = server._serialize_plot_message([figure], {}, state)
+
+    sent = decode_frame(payload, widen=False)['data'][0]['data'][0]['z']
+    assert sent == {'dtype': 'f2', 'shape': '2, 3', 'bdata': z.tobytes()}
+
+
+@pytest.mark.parametrize('extra', range(8))
+def test_plot_message_arrays_start_at_a_multiple_of_8_bytes(extra):
+    import struct
+
+    import numpy as np
+    import plotly.graph_objects as go
+
+    arrays = [np.arange(5, dtype='uint8'), np.arange(3, dtype='float64')]
+    figure = go.Figure(go.Scatter(x=arrays[0], y=arrays[1]))
+    state = session.StudioSession(selected_variable='v' * extra)
+
+    payload = server._serialize_plot_message([figure], {}, state)
+
+    (length,) = struct.unpack_from('<I', payload)
+    header = json.loads(payload[4 : 4 + length])
+    start = len(payload) - 8 - 24
+    assert start % 8 == 0
+    assert 0 <= start - (4 + length) < 8
+    assert header['buffers'] == [[0, 5], [8, 24]]
+    assert payload[start : start + 5] == arrays[0].tobytes()
+    assert payload[start + 8 :] == arrays[1].tobytes()
+
+
+@pytest.mark.parametrize('title', ['NaN', 'Infinity', '\x00', '"\\u0000'])
+def test_plot_message_keeps_a_title_with_reserved_text(title):
+    import plotly.graph_objects as go
+
+    figure = go.Figure(go.Scatter(y=[1.0]), layout={'title': {'text': title}})
+    state = session.StudioSession(selected_variable='spectrogram')
+
+    payload = server._serialize_plot_message([figure], {}, state)
+
+    assert decode_frame(payload)['data'] == [figure_with_array_bytes(figure)]
+
+
+FRAMES_JS = server._STATIC_DIR / 'frames.js'
+
+DECODE_WITH_NODE = """
+import { readFileSync } from 'node:fs';
+import { decodeFrame } from '%s';
+
+const bytes = readFileSync(0);
+const buffer = bytes.buffer.slice(bytes.byteOffset, bytes.byteOffset + bytes.byteLength);
+const toHex = (b) => Buffer.from(b).toString('hex');
+const replacer = (key, value) => (value instanceof ArrayBuffer ? toHex(value) : value);
+try {
+    console.log(JSON.stringify(decodeFrame(buffer), replacer));
+} catch (e) {
+    console.log(JSON.stringify({ error: e.message }));
+}
+"""
+
+
+def decode_with_node(payload: bytes) -> dict:
+    node = shutil.which('node')
+    if node is None:
+        pytest.skip('node is not installed')
+    script = DECODE_WITH_NODE % FRAMES_JS.as_uri()
+    done = subprocess.run(
+        [node, '--input-type=module', '-e', script],
+        input=payload,
+        capture_output=True,
+        check=True,
+        timeout=60,
+    )
+    return json.loads(done.stdout)
+
+
+@pytest.mark.parametrize('extra', [0, 3])
+def test_frames_js_decodes_the_plot_message(extra):
+    import numpy as np
+    import plotly.graph_objects as go
+
+    z = np.array([[np.nan, 1.0, -2.5], [np.inf, 2.0, 0.0]], dtype='float32')
+    figures = [
+        go.Figure([
+            go.Heatmap(z=z, x=np.arange(3.0)),
+            go.Heatmap(z=(z + 1).astype('float16')),
+        ]),
+        go.Figure(go.Scatter(x=np.arange(5, dtype='uint8'), y=[0.0, float('nan')])),
+    ]
+    state = session.StudioSession(selected_variable='v' * extra)
+    payload = server._serialize_plot_message(figures, {'num_ports': 2}, state)
+
+    decoded = decode_with_node(payload)
+
+    expected = decode_frame(payload)
+    for figure in expected['data']:
+        for trace in figure['data']:
+            for value in trace.values():
+                if isinstance(value, dict) and 'bdata' in value:
+                    value['bdata'] = value['bdata'].hex()
+    assert decoded == expected
+
+
+WIDEN_WITH_NODE = """
+import { readFileSync } from 'node:fs';
+import { widenFloat16 } from '%s';
+
+const bytes = readFileSync(0);
+const buffer = bytes.buffer.slice(bytes.byteOffset, bytes.byteOffset + bytes.byteLength);
+process.stdout.write(Buffer.from(widenFloat16(buffer)));
+"""
+
+
+def test_frames_js_widens_every_float16_value_as_numpy_does():
+    import numpy as np
+
+    node = shutil.which('node')
+    if node is None:
+        pytest.skip('node is not installed')
+    half = np.arange(65536, dtype='<u2').view('<f2')
+
+    done = subprocess.run(
+        [node, '--input-type=module', '-e', WIDEN_WITH_NODE % FRAMES_JS.as_uri()],
+        input=half.tobytes(),
+        capture_output=True,
+        check=True,
+        timeout=60,
+    )
+
+    wide = np.frombuffer(done.stdout, dtype='<f4')
+    expected = half.astype('<f4')
+    assert np.array_equal(wide, expected, equal_nan=True)
+    finite = ~np.isnan(expected)
+    assert np.array_equal(np.signbit(wide[finite]), np.signbit(expected[finite]))
+
+
+@pytest.mark.parametrize('cut', [2, 40, -1])
+def test_frames_js_rejects_a_truncated_message(cut):
+    import numpy as np
+    import plotly.graph_objects as go
+
+    figure = go.Figure(go.Scatter(y=np.arange(4.0)))
+    state = session.StudioSession(selected_variable='spectrogram')
+    payload = server._serialize_plot_message([figure], {}, state)
+
+    assert set(decode_with_node(payload[:cut])) == {'error'}
+
+
+def test_facet_titles_of_a_two_port_capture_read_the_capture_fields():
+    import striqt.figures as sf
+    from striqt.figures.backend import PlotlyBackend
+
+    capture = tone_capture({**ONE_PORT, 'port': (0, 1)}, frequency_offset=250e3)
+    sweep = preset_sweep('single_tone', (capture,), analysis=SPECTROGRAM)
+    delayed = run_in_memory(sweep, take=1, delayed=True)[0]
+    options = sf.specs.SharedPlotOptions(
+        col='port', col_label_format='port {port} at {frequency_offset:.0f}'
+    )
+
+    figures = server._prepare_plot_data_sync(
+        delayed, PlotlyBackend(options), 'spectrogram', {}
+    )
+
+    titles = {annotation.text for annotation in figures[0].layout.annotations}
+    assert {'port 0 at 250000', 'port 1 at 250000'} <= titles
 
 
 # %% websocket endpoint
@@ -153,7 +374,7 @@ def test_websocket_serves_the_state_the_plot_and_a_selection(analyzed, monkeypat
         status = ws.receive_json()
         schema = ws.receive_json()
         spec = ws.receive_json()
-        plot = ws.receive_json()
+        plot = decode_frame(ws.receive_bytes())
         ws.send_json({'type': 'select_captures', 'capture': 1, 'loops': [0]})
         updated = ws.receive_json()
         ws.send_json({'type': 'set_running', 'running': False})
@@ -194,6 +415,40 @@ def test_index_route_serves_the_page_as_html():
     assert response.status_code == 200
     assert response.headers['content-type'].split(';')[0] == 'text/html'
     assert response.content == (server._STATIC_DIR / 'index.html').read_bytes()
+
+
+def test_a_static_file_is_checked_against_the_server_at_each_load():
+    from fastapi.testclient import TestClient
+
+    with TestClient(server.app) as client:
+        response = client.get('/static/frames.js')
+
+    assert response.status_code == 200
+    assert response.headers['cache-control'] == 'no-cache'
+
+
+def test_the_server_does_not_offer_websocket_compression():
+    assert server._server_config('127.0.0.1', 8000).ws_per_message_deflate is False
+
+
+def test_send_all_reaches_a_client_set_that_changes_during_a_send(monkeypatch):
+    import asyncio
+
+    class LeavingSocket(RecordingSocket):
+        async def send_text(self, message):
+            await super().send_text(message)
+            server.CLIENTS.websockets.discard(self)
+            server.CLIENTS.websockets.add(RecordingSocket())
+
+    sockets = [LeavingSocket(), LeavingSocket()]
+    monkeypatch.setattr(server.CLIENTS, 'websockets', set(sockets))
+
+    asyncio.run(server._send_all('text'))
+    asyncio.run(server._send_all(b'bytes'))
+
+    assert [s.messages for s in sockets] == [['text'], ['text']]
+    assert len(server.CLIENTS.websockets) == 2
+    assert all(s.messages == [b'bytes'] for s in server.CLIENTS.websockets)
 
 
 # %% cli
@@ -391,12 +646,15 @@ def test_revert_restores_the_applied_section(sweeps_copy, monkeypatch):
 
 
 class RecordingSocket:
-    """a websocket double that records each text message"""
+    """a websocket double that records each message"""
 
     def __init__(self):
         self.messages = []
 
     async def send_text(self, message):
+        self.messages.append(message)
+
+    async def send_bytes(self, message):
         self.messages.append(message)
 
 

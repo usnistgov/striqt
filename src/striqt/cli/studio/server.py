@@ -13,8 +13,8 @@ import dataclasses
 import json
 import logging
 import os
-import re
 import socket
+import struct
 import threading
 from contextlib import asynccontextmanager
 from pathlib import Path
@@ -32,6 +32,7 @@ from .session import StudioSession
 if TYPE_CHECKING:
     from collections.abc import AsyncGenerator
 
+    import numpy as np
     import plotly.graph_objects as go
 
     import striqt.sensor as ss
@@ -254,7 +255,19 @@ app = FastAPI(
     lifespan=lifespan,
 )
 
-app.mount('/static', StaticFiles(directory=str(_STATIC_DIR)), name='static')
+
+class _RevalidatedFiles(StaticFiles):
+    """static files that a browser checks against the server at each load."""
+
+    def file_response(self, *args: Any, **kwargs: Any) -> Any:
+        response = super().file_response(*args, **kwargs)
+        # a module cached from another striqt version does not decode the messages
+        # from this server
+        response.headers['Cache-Control'] = 'no-cache'
+        return response
+
+
+app.mount('/static', _RevalidatedFiles(directory=str(_STATIC_DIR)), name='static')
 
 
 @app.get('/')
@@ -271,12 +284,23 @@ async def get_plotly_js() -> FileResponse:
     return FileResponse(path, media_type='application/javascript')
 
 
-async def _send_all(message: str) -> None:
-    """send `message` to every client, dropping each client on a send error."""
+async def _send_all(message: str | bytes) -> None:
+    """send `message` to every client.
+
+    A client with a failed send is removed from `CLIENTS.websockets`.
+
+    Args:
+        message: the text of a text frame, or the payload of a binary frame
+    """
     disconnected = set()
-    for ws in CLIENTS.websockets:
+    # the loop iterates a copy, because `CLIENTS.websockets` changes when a client
+    # connects or disconnects during the await of a send
+    for ws in list(CLIENTS.websockets):
         try:
-            await ws.send_text(message)
+            if isinstance(message, str):
+                await ws.send_text(message)
+            else:
+                await ws.send_bytes(message)
         except Exception:
             disconnected.add(ws)
     CLIENTS.websockets -= disconnected
@@ -544,81 +568,170 @@ def _prepare_plot_data_sync(
         if filtered_select:
             ds = ds.sel(filtered_select)
 
+    # the capture fields of a multi-port dataset are coordinates along `capture`, but
+    # `label_by_coord` formats a capture field only from a coordinate along `port` or
+    # from a scalar coordinate
+    if 'port' in ds.dims and ds.sizes.get('capture') == 1:
+        ds = ds.isel(capture=0)
+
     with _PLOT_LOCK:
         plotter.reset()
         plot_func(ds, plotter)
         return plotter.get_plot_data()
 
 
-_ARRAY_MARK = '\x00striqt-array-{}\x00'
-_ARRAY_MARK_JSON = re.compile(r'\\u0000striqt-array-(\d+)\\u0000')
+# the dtype code in a typed array spec for each numpy dtype sent as array bytes.
+# plotly.js has no ``f2``, so `static/frames.js` widens an ``f2`` array to ``f4``.
+_TYPED_ARRAY_CODES = {
+    'float16': 'f2',
+    'int8': 'i1',
+    'uint8': 'u1',
+    'int16': 'i2',
+    'uint16': 'u2',
+    'int32': 'i4',
+    'uint32': 'u4',
+    'float32': 'f4',
+    'float64': 'f8',
+}
+_NARROW_INTS = {
+    'int64': ('int8', 'int16', 'int32'),
+    'uint64': ('uint8', 'uint16', 'uint32'),
+}
+# plotly does not convert an array under one of these keys to a typed array
+_LIST_KEYS = frozenset({'geojson', 'layer', 'layers', 'range'})
+_FRAME_ALIGNMENT = 8
 
 
-def _detach_arrays(obj: Any, arrays: list[str]) -> Any:
-    """return a copy of `obj` with the ``bdata`` text of each base64 typed array
-    replaced by `_ARRAY_MARK` with the index of that text in `arrays`.
+def _typed_array(values: np.ndarray) -> np.ndarray | None:
+    """return `values` in a dtype that the page reads as a typed array, or None.
+
+    An ``int64`` or ``uint64`` array is narrowed to the smallest of the 8, 16, and
+    32-bit types that holds its values, as in `Figure.to_dict`.
+
+    Returns:
+        a C-contiguous array with a dtype in `_TYPED_ARRAY_CODES`; None for an empty
+        array and for a dtype with no code
+    """
+    import numpy as np
+
+    if values.size == 0:
+        return None
+    name = str(values.dtype)
+    if name in _NARROW_INTS:
+        low, high = values.min(), values.max()
+        for narrow in _NARROW_INTS[name]:
+            info = np.iinfo(narrow)
+            if info.min <= low and high <= info.max:
+                values = values.astype(narrow)
+                break
+        else:
+            return None
+    if str(values.dtype) not in _TYPED_ARRAY_CODES:
+        return None
+    return np.ascontiguousarray(values)
+
+
+def _detach_arrays(obj: Any, arrays: list[np.ndarray]) -> Any:
+    """return a copy of `obj` with each typed array replaced by a typed array spec.
+
+    The ``bdata`` of the spec is the index of the array in `arrays`.
 
     Args:
-        obj: a value in the return value of `Figure.to_dict`
-        arrays: the list to which each ``bdata`` text is appended
+        obj: a value in the return value of `_figure_tree`
+        arrays: the list to which each typed array is appended
     """
+    import numpy as np
+
+    if isinstance(obj, np.ndarray):
+        values = _typed_array(obj)
+        if values is None:
+            return obj
+        spec: dict[str, Any] = {
+            'dtype': _TYPED_ARRAY_CODES[str(values.dtype)],
+            'bdata': len(arrays),
+        }
+        if values.ndim > 1:
+            spec['shape'] = str(values.shape)[1:-1]
+        arrays.append(values)
+        return spec
     if isinstance(obj, dict):
-        bdata = obj.get('bdata')
-        if isinstance(bdata, str) and 'dtype' in obj:
-            arrays.append(bdata)
-            return {**obj, 'bdata': _ARRAY_MARK.format(len(arrays) - 1)}
-        return {key: _detach_arrays(value, arrays) for key, value in obj.items()}
+        return {
+            key: value if key in _LIST_KEYS else _detach_arrays(value, arrays)
+            for key, value in obj.items()
+        }
     if isinstance(obj, (list, tuple)):
         return [_detach_arrays(value, arrays) for value in obj]
     return obj
 
 
-def _figure_json(fig: go.Figure) -> str:
-    """return `fig` as the JSON text of `Figure.to_json`, with ``/`` unescaped.
+def _figure_tree(fig: go.Figure) -> dict[str, Any]:
+    """return the trace dicts and the layout dict of `fig`, with a numpy array left
+    as an array.
 
-    A nan or inf float is encoded as null.
+    Returns:
+        keyed ``'data'`` and ``'layout'``, as in `Figure.to_dict`, without the
+        ``uid`` of each trace
     """
-    from plotly.utils import PlotlyJSONEncoder
-
-    fig_dict = fig.to_dict()
-    for trace in fig_dict.get('data', []):
-        trace.pop('uid', None)
-
-    # `Figure.to_json` escapes each `/` as `\u002f` for embedding in HTML. The escape
-    # adds 5% (dB values) to 28% (unit normal values) to the text of a float32 array.
-    #
-    # The base64 text of an array is inserted after the encoder runs. The encoder
-    # otherwise scans the base64 text for a quote, a backslash, or a control
-    # character, but base64 text contains none of those characters.
-    # `PlotlyJSONEncoder` also decodes and encodes the output again when the output
-    # contains ``NaN``. The base64 text of a 1 MB array contains ``NaN`` by chance.
-    arrays: list[str] = []
-    detached = _detach_arrays(fig_dict, arrays)
-    text = json.dumps(detached, cls=PlotlyJSONEncoder, separators=(',', ':'))
-    parts = _ARRAY_MARK_JSON.split(text)
-    if len(parts) != 2 * len(arrays) + 1:
-        # a string in the figure matches `_ARRAY_MARK`
-        return json.dumps(fig_dict, cls=PlotlyJSONEncoder, separators=(',', ':'))
-    parts[1::2] = [arrays[int(index)] for index in parts[1::2]]
-    return ''.join(parts)
+    # `to_plotly_json` returns a copy of `fig._data` and `fig._layout`. A numpy copy
+    # releases the GIL, so beside a thread that holds the GIL, the thread that calls
+    # `_figure_tree` waits up to 5 ms for the GIL after the copy of each array.
+    traces = getattr(fig, '_data', None)
+    layout = getattr(fig, '_layout', None)
+    if not isinstance(traces, list) or not isinstance(layout, dict):
+        traces = [trace.to_plotly_json() for trace in fig.data]
+        layout = fig.layout.to_plotly_json()
+    traces = [{k: v for k, v in trace.items() if k != 'uid'} for trace in traces]
+    return {'data': traces, 'layout': layout}
 
 
 def _serialize_plot_message(
     plot_data: list[go.Figure],
     coordinates: dict[str, Any],
     session: StudioSession,
-) -> str:
-    """return the ``plot_data`` message as JSON text.
+) -> bytes:
+    """return the ``plot_data`` message as the payload of one binary frame.
 
-    Numpy arrays in each figure are encoded as base64 typed arrays by
-    `Figure.to_json`. ``selected_variable`` names the variable the figures show.
+    The payload has 4 parts:
+
+    - the byte length of the header, as a little-endian ``uint32``;
+    - the header, the message as UTF-8 JSON;
+    - zero bytes up to a multiple of 8 bytes;
+    - the bytes of the arrays, each at a multiple of 8 bytes after the first.
+
+    ``data`` in the header lists the figures in the form of `Figure.to_json`. The
+    typed array spec of a ``float16`` array has the dtype ``f2``. The
+    ``bdata`` of each typed array spec is an index into ``buffers`` of the header.
+    Each entry of ``buffers`` is the offset from the first array byte and the byte
+    length of one array. A nan or inf float outside an array is encoded as null.
+    ``selected_variable`` names the variable shown by the figures.
     """
-    figures = ', '.join(_figure_json(fig) for fig in plot_data)
-    fields = _encode({
-        'coordinates': coordinates,
+    from plotly.utils import PlotlyJSONEncoder
+
+    arrays: list[np.ndarray] = []
+    message = {
+        'type': 'plot_data',
+        'data': [_detach_arrays(_figure_tree(fig), arrays) for fig in plot_data],
+        'coordinates': sa.specs.helpers.to_jsonable(
+            sa.specs.helpers.to_builtins(coordinates)
+        ),
         'selected_variable': session.selected_variable,
-    })
-    return f'{{"type": "plot_data", "data": [{figures}], {fields[1:]}'
+        'buffers': [],
+    }
+
+    # each part is a memoryview, because `bytes.join` of `bytes` parts over 1 MiB
+    # releases the GIL and then waits up to the switch interval to take it again
+    parts: list[memoryview] = []
+    offset = 0
+    for values in arrays:
+        message['buffers'].append([offset, values.nbytes])
+        padding = -values.nbytes % _FRAME_ALIGNMENT
+        parts += [values.data.cast('B'), memoryview(bytes(padding))]
+        offset += values.nbytes + padding
+
+    header = json.dumps(message, cls=PlotlyJSONEncoder, separators=(',', ':')).encode()
+    padding = -(4 + len(header)) % _FRAME_ALIGNMENT
+    head = struct.pack('<I', len(header)) + header + bytes(padding)
+    return b''.join([memoryview(head), *parts])
 
 
 async def _do_broadcast() -> None:
@@ -728,6 +841,17 @@ def session_events(
     )
 
 
+def _server_config(host: str, port: int) -> Any:
+    """return the `uvicorn.Config` of the studio server at `host` and `port`."""
+    import uvicorn
+
+    # permessage-deflate of one 20 MB plot message takes 470 to 620 ms on the event
+    # loop thread (zlib level 6, Python 3.9 and 3.15)
+    return uvicorn.Config(
+        app, host=host, port=port, loop='asyncio', ws_per_message_deflate=False
+    )
+
+
 def run_server(path: str, host: str = '0.0.0.0', port: int = 8000) -> None:
     """run the web server and the worker thread for the spec at `path`.
 
@@ -752,8 +876,7 @@ def run_server(path: str, host: str = '0.0.0.0', port: int = 8000) -> None:
         SESSION.applied_tree = copy.deepcopy(SESSION.provenance.tree)
 
     loop = asyncio.new_event_loop()
-    config = uvicorn.Config(app, host=host, port=port, loop='asyncio')
-    server = uvicorn.Server(config)
+    server = uvicorn.Server(_server_config(host, port))
     # the uvicorn startup line names only the bind address, 0.0.0.0 by default.
     # serve() logs the reachable URLs instead, and WARNING still passes uvicorn errors
     logging.getLogger('uvicorn.error').setLevel(logging.WARNING)
