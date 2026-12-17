@@ -5,7 +5,6 @@ into xarray DataArray objects with labeled dimensions and coordinates.
 from __future__ import annotations as __
 
 import contextlib
-import copy
 import dataclasses
 import functools
 import inspect
@@ -13,6 +12,8 @@ import threading
 import typing
 from fractions import Fraction
 from typing import TYPE_CHECKING, Any, Callable, Literal, cast, overload
+
+import striqt.waveform as sw
 
 from .. import specs
 from . import util
@@ -635,75 +636,37 @@ class Registry:
     does not replace the instance.
     """
 
-    measurements: dict[type[specs.Analysis], AnalysisInfo] = dataclasses.field(
-        default_factory=dict
+    measurements: sw.util.Registry[type[specs.Analysis], AnalysisInfo] = (
+        dataclasses.field(default_factory=sw.util.Registry)
     )
-    names: set[str] = dataclasses.field(default_factory=set)
-    """the function name of each registered measurement"""
-    caches: dict[AnalysisFunc, list[KwArgCache]] = dataclasses.field(
-        default_factory=dict
+    caches: sw.util.Registry[AnalysisFunc, list[KwArgCache]] = dataclasses.field(
+        default_factory=sw.util.Registry
     )
     """the ``caches=`` argument of each measurement, keyed by the measurement wrapper"""
-    coordinates: dict[AnyCoordFunc, CoordInfo] = dataclasses.field(default_factory=dict)
-    dimensions: dict[DimFunc, DimInfo] = dataclasses.field(default_factory=dict)
-    signal_trigger: dict[str | Callable, SyncInfo] = dataclasses.field(
-        default_factory=dict
+    coordinates: sw.util.Registry[AnyCoordFunc, CoordInfo] = dataclasses.field(
+        default_factory=sw.util.Registry
+    )
+    dimensions: sw.util.Registry[DimFunc, DimInfo] = dataclasses.field(
+        default_factory=sw.util.Registry
+    )
+    signal_trigger: sw.util.Registry[str | Callable, SyncInfo] = dataclasses.field(
+        default_factory=sw.util.Registry
     )
     """one `SyncInfo` per trigger under 2 keys: the measurement wrapper and `wrapper.__name__`"""
 
-
-registry = Registry()
-
-
-def registry_snapshot() -> dict[str, Any]:
-    """return a copy of each container of `registry`, keyed by the field name."""
-    fields = dataclasses.fields(registry)
-    return {f.name: copy.copy(getattr(registry, f.name)) for f in fields}
+    @property
+    def names(self) -> set[str]:
+        """the function name of each registered measurement"""
+        return {info.name for info in tuple(self.measurements.values())}
 
 
-def registry_restore(snapshot: dict[str, Any]) -> None:
-    """set the contents of each container of `registry` to the contents in `snapshot`.
-
-    The containers are modified in place.
-
-    Args:
-        snapshot: a return value of `registry_snapshot`
-    """
-    for name, saved in snapshot.items():
-        container = getattr(registry, name)
-        container.clear()
-        container.update(saved)
-
-
-def registry_added(snapshot: dict[str, Any]) -> dict[str, list[Any]]:
-    """return the keys of each container of `registry` that are not in `snapshot`.
-
-    Args:
-        snapshot: a return value of `registry_snapshot`
-
-    Returns:
-        the keys registered since `snapshot`, keyed by the field name
-    """
-    return {
-        name: [key for key in getattr(registry, name) if key not in saved]
-        for name, saved in snapshot.items()
-    }
-
-
-def registry_remove(added: dict[str, list[Any]]) -> None:
-    """remove from each container of `registry` the keys listed in `added`.
-
-    Args:
-        added: a return value of `registry_added`; a key that is not registered is
-            skipped
-    """
-    for name, keys in added.items():
-        container = getattr(registry, name)
-        for key in keys:
-            if isinstance(container, set):
-                container.discard(key)
-            else:
-                container.pop(key, None)
+registry = Registry(
+    measurements=sw.util.Registry('analysis.measurements'),
+    caches=sw.util.Registry('analysis.caches'),
+    coordinates=sw.util.Registry('analysis.coordinates'),
+    dimensions=sw.util.Registry('analysis.dimensions'),
+    signal_trigger=sw.util.Registry('analysis.signal_trigger'),
+)
 
 
 def measurement(
@@ -915,7 +878,6 @@ def measurement(
         name = info_kws['name'] = func.__name__
         if name in registry.names:
             raise TypeError(f'a measurement named {name!r} was already registered')
-        registry.names.add(name)
 
         if caches is None:
             pass
@@ -1108,7 +1070,9 @@ def cache_context(
     Yields:
         the `contextlib.ExitStack` that exits the caches
     """
-    caches = {cache for deps in registry.caches.values() for cache in deps}
+    # `registry.caches.values()` is copied to a tuple, because an extension load in
+    # another thread adds keys to `registry.caches`
+    caches = {cache for deps in tuple(registry.caches.values()) for cache in deps}
     entered: list[tuple[KwArgCache, Callable | None, specs.Capture | None]] = []
 
     with contextlib.ExitStack() as cm:

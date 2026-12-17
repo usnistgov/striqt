@@ -244,3 +244,51 @@ def test_cache_info_reports_every_registered_cache() -> None:
 
     assert 'striqt.waveform.lib.comms.sync_5gnr.sync_template_spectra' in info
     assert all(hasattr(entry, 'currsize') for entry in info.values())
+
+
+# %% Registry
+
+
+def test_register_raises_the_duplicate_type_and_keeps_the_first_value() -> None:
+    registry = util.Registry(duplicate=KeyError)
+    registry.register('a', 1)
+    with pytest.raises(KeyError):
+        registry.register('a', 2)
+    assert registry == {'a': 1}
+
+    registry.unregister(['a', 'not registered'])
+    assert registry == {}
+
+
+def test_a_second_registry_with_the_same_name_raises(monkeypatch) -> None:
+    monkeypatch.setattr(util, '_registries', {})
+    util.Registry('same')
+    with pytest.raises(ValueError):
+        util.Registry('same')
+
+
+def test_added_keys_are_removed_and_a_snapshot_is_restored_in_place(
+    monkeypatch,
+) -> None:
+    monkeypatch.setattr(util, '_registries', {})
+    named = util.Registry('named')
+    unnamed = util.Registry()
+    named.register('kept', 0)
+
+    snapshot = util.snapshot_registries()
+    assert snapshot == {'named': {'kept': 0}}
+
+    with util.registry_scope():
+        named.register('added', 1)
+        unnamed.register('added', 1)
+        assert util.added_to_registries(snapshot) == {'named': ['added']}
+
+        util.remove_from_registries({'named': ['added', 'not registered']})
+        assert util.added_to_registries(snapshot) == {'named': []}
+
+        del named['kept']
+        named.register('second', 2)
+
+    assert named == {'kept': 0}
+    assert util.snapshot_registries()['named'] is not named
+    assert unnamed == {'added': 1}

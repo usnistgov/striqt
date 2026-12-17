@@ -668,7 +668,7 @@ class _TemplateSpectra:
 
 
 _sync_template_spectra = _TemplateSpectra()
-util._caches[_sync_template_spectra] = _sync_template_spectra
+util._caches.add(_sync_template_spectra)
 
 
 def _lag_window_pieces(

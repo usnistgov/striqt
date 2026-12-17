@@ -150,7 +150,14 @@ shim is `striqt.waveform.fourier`.
 
 - `lib/util.py` provides `lru_cache`, a wrapper over `functools.lru_cache` that
   records each wrapped function in `_caches`. `clear_caches()` clears every
-  recorded cache.
+  recorded cache. `_caches` is a `weakref.WeakSet`, so the cache of a function in an
+  unloaded extension module is dropped when the function is collected.
+- `lib/util.py` also provides `Registry`, a `dict` with `register` and `unregister`
+  for the objects registered in a process. The analysis registry, the sensor
+  bindings, the action runners, and the plot functions are named instances.
+  `snapshot_registries`, `added_to_registries`, `remove_from_registries`,
+  `restore_registries`, and `registry_scope` apply to every named instance, and hold
+  one lock with `register` and `unregister`.
 - `lib/util.py` also provides `persistent_cache`, a `shelve` file named per Python
   version under `cache_dir()`: `STRIQT_CACHE_DIR` when set, else the platformdirs
   cache directory. The window design searches (`get_window`,

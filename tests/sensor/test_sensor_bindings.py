@@ -23,6 +23,7 @@ from synthetic_sources import run_in_memory
 
 import striqt.analysis as sa
 import striqt.sensor as ss
+import striqt.waveform as sw
 from striqt.analysis.specs.helpers import SpecValidationError
 
 TONE = ss.bindings.single_tone
@@ -73,6 +74,41 @@ def test_unregister_removes_a_binding_and_the_mock_bindings_derived_from_it(
 
     # `bind_sensor` raises for a key that is still registered
     ss.bindings.bind_sensor('unregister_test', tone_sensor(), tone_schema())
+
+
+def test_a_mock_binding_opens_the_source_of_a_rebound_target(isolated_bindings):
+    noise = ss.bindings.noise
+    ss.bindings.bind_sensor('rebind_target', tone_sensor(), tone_schema())
+    first = isolated_bindings.get_controller('dirac_delta', 'rebind_target')
+    assert first.sensor.source_cls is TONE.sensor.source_cls
+
+    isolated_bindings.unregister(['rebind_target'])
+    ss.bindings.bind_sensor(
+        'rebind_target',
+        ss.bindings.Sensor(source_cls=noise.sensor.source_cls),
+        ss.bindings.Schema(
+            source=noise.schema.source,
+            init_like=noise.schema.source,
+            capture=noise.schema.capture,
+            arm_like=noise.schema.capture,
+            peripherals=noise.schema.peripherals,
+        ),
+    )
+    second = isolated_bindings.get_controller('dirac_delta', 'rebind_target')
+
+    assert second.sensor.source_cls is noise.sensor.source_cls
+    mock_key = sa.specs.helpers.tag_of(second.sensor.sweep_spec_cls)[1]
+    assert isolated_bindings.registry[mock_key] is second
+
+
+def test_a_mock_binding_is_bound_again_after_the_registries_are_restored():
+    bindings = ss.lib.bindings
+    for _ in range(2):
+        with sw.util.registry_scope():
+            mock = bindings.get_controller('dirac_delta', 'warmup')
+            mock_key = sa.specs.helpers.tag_of(mock.sensor.sweep_spec_cls)[1]
+            assert bindings.registry[mock_key] is mock
+        assert mock_key not in bindings.registry
 
 
 def test_yaml_spec_decodes_into_the_tagged_class_of_its_binding(subtests):
@@ -187,7 +223,7 @@ class TestBindSensor:
         ss.bindings.bind_sensor(
             'unregistered_test', tone_sensor(), tone_schema(), register=False
         )
-        assert isolated_bindings.get_tagged_sweep_type() is union_before
+        assert isolated_bindings.get_tagged_sweep_type() == union_before
 
 
 def test_derived_calibration_binding_records_the_extension_module():

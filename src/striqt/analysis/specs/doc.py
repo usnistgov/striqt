@@ -1,9 +1,10 @@
 from __future__ import annotations as __
 
-import functools
 import typing
 
 from pydantic.fields import FieldInfo
+
+import striqt.waveform as sw
 
 from .helpers import (
     PER_PORT,
@@ -115,7 +116,7 @@ def parse_type_and_meta(hint):
     return hint, []
 
 
-@functools.cache
+@sw.util.lru_cache(maxsize=None)
 def describe_spec_fields(obj: type):
     """return the ``(descriptions, types)`` dicts of the fields of `obj`, keyed by name.
 

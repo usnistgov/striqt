@@ -1,14 +1,16 @@
 from __future__ import annotations as __
 
 import collections
+import contextlib
 import functools
 import importlib.util
 import os
 import sys
 import threading
+import weakref
 from pathlib import Path
 from types import ModuleType
-from typing import TYPE_CHECKING, Any, Callable, NamedTuple, Optional, cast
+from typing import TYPE_CHECKING, Any, Callable, NamedTuple, Optional, TypeVar, cast
 
 _lazy_import_locks = collections.defaultdict(threading.RLock)
 
@@ -125,6 +127,8 @@ def lazy_import(module_name: str, package: str | None = None) -> ModuleType:
 
 
 if TYPE_CHECKING:
+    from collections.abc import Generator, Iterable
+
     from .typing import LRUWrapped, P, R
 
     try:
@@ -152,7 +156,9 @@ else:
 
 # %% function call caching
 
-_caches = {}
+# `_caches` holds weak references, so the cache of a function in an unloaded module
+# is collected with the function
+_caches: weakref.WeakSet[Any] = weakref.WeakSet()
 
 
 @functools.wraps(functools.lru_cache)
@@ -166,7 +172,7 @@ def lru_cache(
     @functools.wraps(func)
     def wrap(wrapee: Callable[P, R]) -> LRUWrapped[P, R]:
         wrapped = func(wrapee)
-        _caches[wrapee] = wrapped
+        _caches.add(wrapped)
         return cast('LRUWrapped[P, R]', wrapped)
 
     return wrap
@@ -345,7 +351,7 @@ def persistent_cache(
 
 
 def clear_caches():
-    for cache in _caches.values():
+    for cache in list(_caches):
         cache.cache_clear()
 
 
@@ -366,7 +372,124 @@ class CacheInfo(NamedTuple):
 def cache_info() -> dict[str, Any]:
     """return the `cache_info` of each cache cleared by `clear_caches`, keyed by the
     module-qualified name of the cached function."""
-    return {qualified_name(f): c.cache_info() for f, c in _caches.items()}
+    caches = list(_caches)
+    return {
+        qualified_name(getattr(c, '__wrapped__', c)): c.cache_info() for c in caches
+    }
+
+
+# %% registries
+
+K = TypeVar('K')
+V = TypeVar('V')
+
+_registry_lock = threading.RLock()
+_registries: dict[str, Registry[Any, Any]] = {}
+
+
+class Registry(dict[K, V]):
+    """a mapping of the objects registered in a process.
+
+    The methods `register` and `unregister` hold a module-level lock.
+    """
+
+    def __init__(
+        self, name: str | None = None, *, duplicate: type[Exception] = TypeError
+    ) -> None:
+        """store `name` and `duplicate`, and list a named instance for the module
+        functions.
+
+        Args:
+            name: the key of the instance in the return value of
+                `snapshot_registries`; None leaves the instance out
+            duplicate: the exception type raised by `register` for a registered key
+
+        Raises:
+            ValueError: if another instance has the same `name`
+        """
+        super().__init__()
+        self.name = name
+        self.duplicate = duplicate
+        if name is not None:
+            with _registry_lock:
+                if name in _registries:
+                    raise ValueError(f'a registry named {name!r} already exists')
+                _registries[name] = self
+
+    def register(self, key: K, value: V) -> None:
+        """set `value` under `key`.
+
+        Raises:
+            Exception: the `duplicate` type, if `key` is already registered
+        """
+        with _registry_lock:
+            if key in self:
+                raise self.duplicate(f'{key!r} is already registered')
+            self[key] = value
+
+    def unregister(self, keys: Iterable[K]) -> None:
+        """remove `keys`; a key that is not registered is skipped."""
+        with _registry_lock:
+            for key in keys:
+                self.pop(key, None)
+
+
+def snapshot_registries() -> dict[str, dict[Any, Any]]:
+    """return a copy of the contents of each named `Registry`, keyed by the name."""
+    with _registry_lock:
+        return {name: dict(registry) for name, registry in _registries.items()}
+
+
+def restore_registries(snapshot: dict[str, dict[Any, Any]]) -> None:
+    """set the contents of each `Registry` named in `snapshot` to the saved contents.
+
+    Each instance is modified in place.
+
+    Args:
+        snapshot: a return value of `snapshot_registries`
+    """
+    with _registry_lock:
+        for name, saved in snapshot.items():
+            _registries[name].clear()
+            _registries[name].update(saved)
+
+
+def added_to_registries(snapshot: dict[str, dict[Any, Any]]) -> dict[str, list[Any]]:
+    """return the keys of each named `Registry` that are not in `snapshot`.
+
+    Args:
+        snapshot: a return value of `snapshot_registries`
+
+    Returns:
+        the keys registered since `snapshot`, keyed by the name of the `Registry`
+    """
+    with _registry_lock:
+        return {
+            name: [key for key in registry if key not in snapshot.get(name, {})]
+            for name, registry in _registries.items()
+        }
+
+
+def remove_from_registries(added: dict[str, list[Any]]) -> None:
+    """remove the keys listed under each name in `added` from the `Registry` with
+    that name.
+
+    Args:
+        added: keys to remove, keyed by the name of the `Registry`
+    """
+    with _registry_lock:
+        for name, keys in added.items():
+            _registries[name].unregister(keys)
+
+
+@contextlib.contextmanager
+def registry_scope() -> Generator[None, None, None]:
+    """restore the contents of each named `Registry` at the exit of the context."""
+    snapshot = snapshot_registries()
+    try:
+        yield
+    finally:
+        restore_registries(snapshot)
 
 
 # %% numbers
