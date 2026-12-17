@@ -5,6 +5,8 @@ paths, on numpy and cupy.
 
 from __future__ import annotations
 
+import sys
+
 import numpy as np
 import pytest
 from conftest import as_xp, gaussian_iq, iq_waveforms
@@ -427,6 +429,22 @@ class TestIfftNorm:
         assert result.dtype == xp.complex64
         sigma = fft_tolerance_rms('complex64', [self.N])
         assert_close(result, ref, sigma=sigma)
+
+
+# %% fft, ifft workers
+class TestDefaultWorkers:
+    @pytest.mark.parametrize('cpu_count', [1, 2])
+    @pytest.mark.parametrize('transform', [fft, ifft], ids=['fft', 'ifft'])
+    def test_default_workers_transform_at_a_small_cpu_count(
+        self, monkeypatch, transform, cpu_count: int
+    ) -> None:
+        monkeypatch.setattr(sys.modules[transform.__module__], 'CPU_COUNT', cpu_count)
+        x = gaussian_iq((2, 64))
+        ref = getattr(np.fft, transform.__name__)(x.astype('complex128'), axis=1)
+
+        result = transform(x, axis=1)
+
+        assert_close(result, ref, sigma=fft_tolerance_rms('complex64', [64]))
 
 
 # %% numpy vs cupy
