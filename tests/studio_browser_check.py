@@ -37,16 +37,21 @@ TRACE_TYPE_IS = """(kinds) => {
 DESCRIBE_PLOT = """() => {
     const gd = document.getElementById('plot-container');
     const kind = (v) => (v === undefined || v === null ? null : v.constructor.name);
-    return gd.data.map((trace) => ({
-        type: trace.type,
-        x: kind(trace.x),
-        y: kind(trace.y),
-        z: kind(trace.z),
-        zRow: Array.isArray(trace.z) ? kind(trace.z[0]) : null,
-        zShape: Array.isArray(trace.z) ? [trace.z.length, trace.z[0].length] : null,
-        zFirstRow: Array.isArray(trace.z) ? Array.from(trace.z[0]) : null,
-        yValues: ArrayBuffer.isView(trace.y) ? Array.from(trace.y.slice(0, 16)) : null,
-    }));
+    return gd.data.map((trace, i) => {
+        const full = gd._fullData[i];
+        return {
+            type: trace.type,
+            sentX: kind(trace.x && trace.x.bdata),
+            sentY: kind(trace.y && trace.y.bdata),
+            sentZ: kind(trace.z && trace.z.bdata),
+            x: kind(full.x),
+            y: kind(full.y),
+            z: kind(full.z),
+            zRow: Array.isArray(full.z) ? kind(full.z[0]) : null,
+            zShape: Array.isArray(full.z) ? [full.z.length, full.z[0].length] : null,
+            zFirstRow: Array.isArray(full.z) ? Array.from(full.z[0]) : null,
+        };
+    });
 }"""
 
 
@@ -129,6 +134,7 @@ def main() -> int:
     handshakes: list[dict[str, Any]] = []
     frames: list[dict[str, Any]] = []
     console_errors: list[str] = []
+    failed_requests: list[str] = []
     try:
         wait_for_port(port, server)
         with sync_playwright() as playwright:
@@ -138,8 +144,20 @@ def main() -> int:
             page = context.new_page()
             page.on('pageerror', lambda error: console_errors.append(str(error)))
             page.on(
+                'response',
+                lambda r: (
+                    failed_requests.append(f'{r.status} {r.url}')
+                    if r.status >= 400 and not r.url.endswith('/favicon.ico')
+                    else None
+                ),
+            )
+            page.on(
                 'console',
-                lambda m: console_errors.append(m.text) if m.type == 'error' else None,
+                lambda m: (
+                    console_errors.append(m.text)
+                    if m.type == 'error' and 'Failed to load resource' not in m.text
+                    else None
+                ),
             )
             cdp = context.new_cdp_session(page)
             cdp.send('Network.enable')
@@ -193,8 +211,13 @@ def main() -> int:
             heat = plot[0]
             checks.check(heat['type'] == 'heatmap', 'the first trace is a heatmap')
             checks.check(
+                heat['sentZ'] == 'ArrayBuffer',
+                'the page gives plotly.js an ArrayBuffer for z',
+                heat['sentZ'],
+            )
+            checks.check(
                 heat['z'] == 'Array' and heat['zRow'] == 'Float32Array',
-                'z is an Array of Float32Array rows',
+                'plotly.js reads z as an Array of Float32Array rows',
                 (heat['z'], heat['zRow']),
             )
             checks.check(
@@ -227,13 +250,15 @@ def main() -> int:
                 page.wait_for_function(TRACE_TYPE_IS, arg=kinds, timeout=90_000)
                 line = page.evaluate(DESCRIBE_PLOT)[0]
                 checks.check(
-                    line['y'] in {'Float32Array', 'Float64Array'},
-                    f'y of {lines[0]} is a typed array',
-                    (line['type'], line['x'], line['y']),
+                    line['sentY'] == 'ArrayBuffer'
+                    and line['y'] in {'Float32Array', 'Float64Array'},
+                    f'plotly.js reads y of {lines[0]} as a typed array',
+                    (line['type'], line['sentY'], line['x'], line['y']),
                 )
                 page.screenshot(path=str(work / 'lines.png'))
 
             checks.check(not console_errors, 'no page error', console_errors[:3])
+            checks.check(not failed_requests, 'every request succeeds', failed_requests)
             context.close()
     finally:
         server.terminate()
