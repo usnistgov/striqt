@@ -89,12 +89,6 @@ No item is open: the suite has no strict xfail.
   agreed with the data in 267 runs through `as_xarray=True` over 7 sample rates,
   both generations, and 11 `subcarrier_spacings` values. Nothing pinned.
 
-- **`read_iq`'s silent `break` is unreachable today.** `controller.py:501-504`
-  drops the tail of the buffer if `received + request > buffer_count`. With the
-  virtual sources `buffer_count == output_count` and the loop invariant keeps
-  the sum in range, so the branch only fires if `find_trigger_holdoff` returns
-  more than the `2*trigger_strobe` padding. Nothing pinned.
-
 - **`find_trigger_holdoff` is not minimal.** When the first strobe edge falls
   short of the minimum holdoff it adds `ceil(min/strobe)*strobe` and can skip
   one extra period (up to `min_holdoff + 2*strobe`). Pinned as current
