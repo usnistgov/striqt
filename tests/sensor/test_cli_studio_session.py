@@ -308,6 +308,46 @@ def test_configure_and_run_use_the_site_entry_of_the_open_source(sweeps_copy):
     assert ds.center_frequency.values.tolist() == [c.center_frequency for c in entry]
 
 
+def test_configure_reads_the_plot_hint_of_the_sweep(sweeps_copy):
+    import yaml
+
+    import striqt.sensor as ss
+
+    path = sweeps_copy / 'synthetic.yaml'
+    hint = yaml.safe_load((sweeps_copy / 'fragments/plot/synthetic.yaml').read_text())
+    spec = ss.read_yaml_spec(path)
+    state = session.StudioSession(spec_path=str(path))
+
+    with ss.open_resources(ss.specs.action.null_sink(spec), path) as resources:
+        session.configure(state, spec, None, resources)
+
+    opened = state.open
+    assert hint['data']['select'] == {'spectrogram_time': 'slice(0, 2e-3)'}
+    assert opened.data_select == {'spectrogram_time': slice(0, 2e-3)}
+    plotter = opened.plotter.opts.to_dict()
+    assert {name: plotter[name] for name in hint['plotter']} == hint['plotter']
+
+
+def test_worker_previews_a_spec_with_a_plot_hint(sweeps_copy):
+    import striqt.sensor as ss
+
+    path = sweeps_copy / 'synthetic.yaml'
+    spec = ss.read_yaml_spec(path)
+    assert spec.plot_hint is not None
+    state = session.StudioSession(applied_spec=spec, spec_path=str(path))
+    events, _, datasets, closed = recording_events(state)
+
+    thread = session.start(state, events)
+    try:
+        wait_for(lambda: datasets or closed.is_set(), what='the first preview dataset')
+        assert state.mode == 'preview'
+        assert state.open.data_select == {'spectrogram_time': slice(0, 2e-3)}
+    finally:
+        state.stop.set()
+        thread.join(60)
+    assert not thread.is_alive()
+
+
 def test_failed_apply_keeps_the_previous_spec(monkeypatch):
     """an applied spec that does not open is recorded as `apply_error` and the worker
     reopens the previous spec"""

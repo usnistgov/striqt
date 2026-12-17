@@ -353,7 +353,7 @@ def configure(
     if sweep.plot_hint is None:
         plot_opts = _default_plot_options()
     else:
-        plot_opts = sf.specs.PlotOptions.from_spec(sweep.plot_hint)
+        plot_opts = sf.specs.PlotOptions.from_dict(sweep.plot_hint.to_dict())
 
     plotters = sf.data_var_plotters()
     labels = summary.analysis_labels(sweep.analysis)
