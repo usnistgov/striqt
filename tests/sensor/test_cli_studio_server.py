@@ -123,7 +123,8 @@ def _array_cases():
         'int64_in_int32': np.array([-70000, 3]),
         'int64_wide': np.array([2**40, 1]),
         'uint64_in_uint16': np.array([0, 60000], dtype='uint64'),
-        'float16': np.arange(3, dtype='float16'),
+        'float16': np.array([0.5, np.nan, -np.inf, 3.0], dtype='float16'),
+        'float16_2d': np.arange(6, dtype='float16').reshape(2, 3),
         'big_endian': np.arange(3, dtype='>f4'),
         'strided': np.arange(10, dtype='float32')[::3],
         'empty': np.array([], dtype='float32'),
@@ -137,17 +138,25 @@ def test_plot_message_encodes_an_array_as_figure_to_json_does(name):
     import numpy as np
     import plotly.graph_objects as go
 
+    def figure_of(values):
+        figure = go.Figure([
+            go.Scatter(x=np.arange(3, dtype='float32'), y=[1, 2, 3], customdata=values),
+            go.Scatter(x=[0, 1], y=np.array([0.5, np.nan])),
+        ])
+        figure.update_layout(xaxis={'range': np.array([0.0, 2.0]), 'tickvals': values})
+        return figure
+
     values = _array_cases()[name]
-    figure = go.Figure([
-        go.Scatter(x=np.arange(3, dtype='float32'), y=[1, 2, 3], customdata=values),
-        go.Scatter(x=[0, 1], y=np.array([0.5, np.nan])),
-    ])
-    figure.update_layout(xaxis={'range': np.array([0.0, 2.0]), 'tickvals': values})
     state = session.StudioSession(selected_variable='spectrogram')
 
-    payload = server._serialize_plot_message([figure], {}, state)
+    payload = server._serialize_plot_message([figure_of(values)], {}, state)
 
-    assert decode_frame(payload)['data'] == [figure_with_array_bytes(figure)]
+    # `Figure.to_json` writes a float16 array as a list, but the message holds the
+    # same values as float32 bytes
+    as_sent = values.astype('float32') if values.dtype == 'float16' else values
+    assert decode_frame(payload)['data'] == [
+        figure_with_array_bytes(figure_of(as_sent))
+    ]
 
 
 def test_plot_message_of_a_figure_without_the_private_dicts_is_the_same():

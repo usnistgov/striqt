@@ -604,7 +604,8 @@ def _typed_array(values: np.ndarray) -> np.ndarray | None:
     """return `values` in a dtype that plotly.js reads as a typed array, or None.
 
     An ``int64`` or ``uint64`` array is narrowed to the smallest of the 8, 16, and
-    32-bit types that holds its values, as in `Figure.to_dict`.
+    32-bit types that holds its values, as in `Figure.to_dict`. A ``float16`` array
+    is widened to ``float32``.
 
     Returns:
         a C-contiguous array with a dtype in `_TYPED_ARRAY_CODES`; None for an empty
@@ -615,7 +616,11 @@ def _typed_array(values: np.ndarray) -> np.ndarray | None:
     if values.size == 0:
         return None
     name = str(values.dtype)
-    if name in _NARROW_INTS:
+    if name == 'float16':
+        # plotly.js has no 16-bit float array, so `Figure.to_dict` writes a float16
+        # array as a JSON list. `sa.measurements.spectrogram` returns float16.
+        values = values.astype('float32')
+    elif name in _NARROW_INTS:
         low, high = values.min(), values.max()
         for narrow in _NARROW_INTS[name]:
             info = np.iinfo(narrow)
