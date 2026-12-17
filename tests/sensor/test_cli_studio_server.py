@@ -10,10 +10,12 @@ import threading
 import pytest
 from studio_helpers import SNR_LOOP, looped_sweep, preview_session
 from synthetic_sources import (
+    ONE_PORT,
     SPECTROGRAM,
     TONE_OFFSETS,
     preset_sweep,
     run_in_memory,
+    tone_capture,
     tone_captures,
 )
 
@@ -105,6 +107,25 @@ def test_plot_message_is_strict_json_of_the_figures_in_drawing_order():
     assert (
         json.loads(server._serialize_plot_message([], coordinates, state))['data'] == []
     )
+
+
+def test_facet_titles_of_a_two_port_capture_read_the_capture_fields():
+    import striqt.figures as sf
+    from striqt.figures.backend import PlotlyBackend
+
+    capture = tone_capture({**ONE_PORT, 'port': (0, 1)}, frequency_offset=250e3)
+    sweep = preset_sweep('single_tone', (capture,), analysis=SPECTROGRAM)
+    delayed = run_in_memory(sweep, take=1, delayed=True)[0]
+    options = sf.specs.SharedPlotOptions(
+        col='port', col_label_format='port {port} at {frequency_offset:.0f}'
+    )
+
+    figures = server._prepare_plot_data_sync(
+        delayed, PlotlyBackend(options), 'spectrogram', {}
+    )
+
+    titles = {annotation.text for annotation in figures[0].layout.annotations}
+    assert {'port 0 at 250000', 'port 1 at 250000'} <= titles
 
 
 @pytest.mark.parametrize(

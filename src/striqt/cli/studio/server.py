@@ -544,6 +544,11 @@ def _prepare_plot_data_sync(
         if filtered_select:
             ds = ds.sel(filtered_select)
 
+    # the capture fields of a multi-port dataset are coordinates along `capture`.
+    # The labels of each port read a capture field only as a scalar coordinate
+    if 'port' in ds.dims and ds.sizes.get('capture') == 1:
+        ds = ds.isel(capture=0)
+
     with _PLOT_LOCK:
         plotter.reset()
         plot_func(ds, plotter)
