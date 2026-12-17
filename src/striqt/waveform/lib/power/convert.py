@@ -268,13 +268,19 @@ def _lin_to_dB(
 
     if xp is np:
         # the expression is one of 6 constant strings so the numexpr compile cache
-        # hits. `values`, `scale_ln`, and `eps` are looked up from this frame by name.
-        # numexpr's `real` and `abs` of a complex operand both yield complex128, so
-        # complex input needs `real(...)` and is always converted by magnitude. On a
-        # real operand `real` would upcast through complex128, so it is omitted there
+        # hits. numexpr looks up the operands from this frame by name. The dB
+        # value of complex input is computed from the magnitude for either value of
+        # `abs`. The magnitude is computed from the real
+        # and imaginary views, because numexpr evaluates `abs` of a complex operand in
+        # complex128. The `1.0` factors promote the squares to float64, so the square
+        # of a float32 part below 1e-19 or above 1e19 does not underflow or overflow.
         eps_str = '' if eps is None else '+eps'
         if np.iscomplexobj(values):
-            expr = f'real(scale_ln*log(abs(values){eps_str}))'
+            re, im = values.real, values.imag  # noqa: F841 operands of `expr`
+            if eps is None:
+                expr = '0.5*scale_ln*log(1.0*re*re+1.0*im*im)'
+            else:
+                expr = 'scale_ln*log(sqrt(1.0*re*re+1.0*im*im)+eps)'
         elif abs:
             expr = f'scale_ln*log(abs(values){eps_str})'
         else:
@@ -443,11 +449,13 @@ def envtopow(
 
     if xp is np:
         # numpy, pandas
-        expr = 'real(abs(values)**2)'
-        values = ne.evaluate(expr, out=out, casting='unsafe')
-
-        if xp.iscomplexobj(values):
-            values = values.real
+        if np.iscomplexobj(values):
+            # numexpr evaluates `abs` of a complex operand in complex128
+            re, im = values.real, values.imag  # noqa: F841 operands of `expr`
+            expr = 're*re+im*im'
+        else:
+            expr = 'real(abs(values)**2)'
+        values = ne.evaluate(expr, out=_real_buffer(out), casting='unsafe')
     elif _use_cuda_kernels(values):
         from . import cuda_jit
 
