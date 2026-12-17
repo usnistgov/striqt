@@ -12,10 +12,8 @@ from typing import TYPE_CHECKING, Any, Literal
 
 import striqt.analysis as sa
 import striqt.waveform as sw
-from striqt.analysis.lib import register
 
 from . import bindings
-from .actions.registry import registry as action_registry
 
 if TYPE_CHECKING:
     from .. import specs
@@ -38,13 +36,9 @@ class LoadedExtension:
     modules: tuple[str, ...]
     """the names of the modules under `directory` that an unload removes from
     ``sys.modules``"""
-    binding_keys: tuple[str, ...]
-    """the sensor binding keys registered by the import"""
-    analysis: dict[str, list[Any]]
-    """the entries added to each container of the analysis registry by the import, keyed
-    by the name of the container"""
-    action_types: tuple[Any, ...]
-    """the action spec types with a runner registered by the import"""
+    registered: dict[str, list[Any]]
+    """the keys added by the import to each named `sw.util.Registry`, keyed by the
+    name of the `Registry`"""
 
 
 _lock = threading.RLock()
@@ -265,26 +259,28 @@ def _module_directory(module: Any) -> Path:
     return file.parents[1] if file.name == '__init__.py' else file.parent
 
 
-def _registered_by(names: set[str]) -> tuple[list[str], dict[str, list[Any]]]:
-    """return the keys of the bindings and the analysis registry entries for the
-    classes and functions defined in the modules named by `names`."""
-    keys = [k for k, cls in bindings.registry.items() if cls.__module__ in names]
+def _registered_by(names: set[str]) -> dict[str, list[Any]]:
+    """return the keys that the modules named by `names` registered in each named
+    `sw.util.Registry`.
 
-    registry = register.registry
-    analysis: dict[str, list[Any]] = {}
-    for field in dataclasses.fields(registry):
-        container = getattr(registry, field.name)
-        analysis[field.name] = [
-            key for key in container if getattr(key, '__module__', None) in names
+    A key is included when the key or its value is defined in one of the modules,
+    or when its value is the value of an included key.
+    """
+
+    def defined(obj: Any) -> bool:
+        return getattr(obj, '__module__', None) in names
+
+    registered: dict[str, list[Any]] = {}
+    for name, saved in sw.util.snapshot_registries().items():
+        keys = [k for k, v in saved.items() if defined(k) or defined(v)]
+        values = [saved[k] for k in keys]
+        keys += [
+            k
+            for k, v in saved.items()
+            if k not in keys and any(v is value for value in values)
         ]
-    funcs = [registry.measurements[t].func for t in analysis['measurements']]
-    func_names = {func.__name__ for func in funcs}
-    analysis['names'] = [n for n in registry.names if n in func_names]
-    analysis['caches'] = [f for f in registry.caches if f in funcs]
-    analysis['signal_trigger'] = [
-        key for key in registry.signal_trigger if key in funcs or key in func_names
-    ]
-    return keys, analysis
+        registered[name] = keys
+    return registered
 
 
 def _import(import_name: str, path: Path | None) -> LoadedExtension:
@@ -294,9 +290,7 @@ def _import(import_name: str, path: Path | None) -> LoadedExtension:
     path_entry = None if path is None else _insert_path(path)
 
     modules_before = set(sys.modules)
-    bindings_before = set(bindings.registry)
-    analysis_before = register.registry_snapshot()
-    actions_before = set(action_registry)
+    registered_before = sw.util.snapshot_registries()
 
     def added(directory: Path | None, fingerprint: str = '') -> LoadedExtension:
         return LoadedExtension(
@@ -305,11 +299,7 @@ def _import(import_name: str, path: Path | None) -> LoadedExtension:
             path_entry=path_entry,
             fingerprint=fingerprint,
             modules=_added_modules(modules_before, directory),
-            binding_keys=tuple(
-                k for k in bindings.registry if k not in bindings_before
-            ),
-            analysis=register.registry_added(analysis_before),
-            action_types=tuple(t for t in action_registry if t not in actions_before),
+            registered=sw.util.added_to_registries(registered_before),
         )
 
     importlib.invalidate_caches()
@@ -323,13 +313,12 @@ def _import(import_name: str, path: Path | None) -> LoadedExtension:
     if import_name in modules_before:
         # the module was imported before this call, so its registrations are found
         # by the module name of each registered object
-        keys, analysis = _registered_by({import_name})
         loaded = dataclasses.replace(
-            loaded, modules=(import_name,), binding_keys=tuple(keys), analysis=analysis
+            loaded, modules=(import_name,), registered=_registered_by({import_name})
         )
     _loaded[import_name] = loaded
 
-    if not loaded.binding_keys:
+    if not loaded.registered.get(bindings.registry.name):
         sa.util.get_logger('sweep').warning(
             f'imported extension module {import_name!r}, but it did not bind a sensor'
         )
@@ -338,16 +327,9 @@ def _import(import_name: str, path: Path | None) -> LoadedExtension:
 
 def _remove(loaded: LoadedExtension) -> None:
     """remove the registrations, modules, and ``sys.path`` entry recorded in `loaded`."""
-    bindings.unregister(loaded.binding_keys)
-    register.registry_remove(loaded.analysis)
-    for action_type in loaded.action_types:
-        action_registry.pop(action_type, None)
+    sw.util.remove_from_registries(loaded.registered)
 
-    for func in list(sw.util._caches):
-        if getattr(func, '__module__', None) in loaded.modules:
-            del sw.util._caches[func]
     sw.util.clear_caches()
-    sa.specs.doc.describe_spec_fields.cache_clear()
 
     for name in loaded.modules:
         sys.modules.pop(name, None)

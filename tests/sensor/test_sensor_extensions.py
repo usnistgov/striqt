@@ -224,6 +224,41 @@ def test_unload_removes_the_bindings_and_the_module(sites):
     assert loader.loaded_extensions() == {}
 
 
+RUNNER = """
+from striqt.sensor.lib.actions import registry
+
+
+class SiteSweep(TONE.sensor.sweep_spec_cls):
+    pass
+
+
+@registry.runner(spec_type=SiteSweep)
+class SiteRunner:
+    pass
+"""
+
+
+def test_unload_removes_the_runner_of_a_module_imported_before_the_load(
+    write_yaml, monkeypatch
+):
+    import importlib
+
+    actions = ss.lib.actions.registry
+    text = EXTENSION.format(tag='a', field='alpha', tail=RUNNER)
+    ext = write_yaml('a/ext/site_ext.py', text).parent
+    monkeypatch.syspath_prepend(str(ext))
+    module = importlib.import_module('site_ext')
+    assert module.SiteSweep in actions
+
+    block = ss.specs.Extension(import_path=str(ext), import_name='site_ext')
+    loader.load_extension(block, ext)
+    loader.unload_extension('site_ext')
+
+    assert module.SiteSweep not in actions
+    assert 'site_sensor' not in ss.lib.bindings.registry
+    del ss.bindings.single_tone._test_executions
+
+
 def test_pending_change_names_another_directory_and_an_edited_file(sites):
     ss.read_yaml_spec(sites['a'])
     block = ss.specs.Extension(import_path='../ext', import_name='site_ext')

@@ -469,42 +469,37 @@ def scripted_input(monkeypatch):
     return script
 
 
-def isolate_bindings(monkeypatch):
-    """replace the module globals `registry` and `_mocks` of `ss.lib.bindings` with
-    copies until `monkeypatch` is undone, and return the module."""
+@pytest.fixture
+def isolated_registries():
+    """restore the contents of every named `sw.util.Registry` after the test.
+
+    `sw.util.clear_caches` is called before the test and at teardown.
+    """
+    import striqt.sensor  # noqa: F401, the import creates the sensor registries
+    import striqt.waveform as sw
+
+    # the cache keys of `_validate_analysis_group` and `_analysis_group_tolerances`
+    # exclude the registry contents
+    sw.util.clear_caches()
+    with sw.util.registry_scope():
+        yield
+    sw.util.clear_caches()
+
+
+@pytest.fixture
+def isolated_bindings(isolated_registries):
+    """return `ss.lib.bindings` for a test under `isolated_registries`."""
     import striqt.sensor as ss
 
-    bindings = ss.lib.bindings
-    monkeypatch.setattr(bindings, 'registry', dict(bindings.registry))
-    monkeypatch.setattr(bindings, '_mocks', dict(bindings._mocks))
-    return bindings
+    return ss.lib.bindings
 
 
 @pytest.fixture
-def isolated_bindings(monkeypatch):
-    """restore the module globals `registry` and `_mocks` of `ss.lib.bindings` after
-    the test and return the module."""
-    return isolate_bindings(monkeypatch)
-
-
-@pytest.fixture
-def isolated_analysis_registry():
-    """restore `striqt.analysis.lib.register.registry` after the test and return the
-    registry.
-
-    Teardown restores the contents of every container field of the registry in place.
-    Every `sw.util.lru_cache` is cleared before the test and at teardown, because
-    the cache keys of the validation and tolerance walks exclude the registry
-    contents.
-    """
-    import striqt.waveform as sw
+def isolated_analysis_registry(isolated_registries):
+    """return the analysis registry for a test under `isolated_registries`."""
     from striqt.analysis.lib import register
 
-    saved = register.registry_snapshot()
-    sw.util.clear_caches()
-    yield register.registry
-    register.registry_restore(saved)
-    sw.util.clear_caches()
+    return register.registry
 
 
 @pytest.fixture
@@ -631,20 +626,15 @@ def isolated_extension_import(
     loaded extensions at teardown.
 
     The test starts with no extension loaded. Teardown restores `sys.path`,
-    ``sys.modules``, the loaded extensions, and the registries of the sensor
-    bindings, the analysis, and the action runners.
+    ``sys.modules``, the loaded extensions, and the registries.
     """
     import sys
 
     import striqt.sensor as ss
-    import striqt.waveform as sw
 
     loader = ss.lib.extensions
-    actions = ss.lib.actions.registry
     saved_path = list(sys.path)
     saved_modules = dict(sys.modules)
-    saved_actions = dict(actions)
-    saved_caches = dict(sw.util._caches)
 
     hidden = {name for ext in loader._loaded.values() for name in ext.modules}
     entries = {ext.path_entry for ext in loader._loaded.values()}
@@ -659,10 +649,6 @@ def isolated_extension_import(
         for name in set(sys.modules) - set(saved_modules):
             del sys.modules[name]
         sys.modules.update(saved_modules)
-        actions.clear()
-        actions.update(saved_actions)
-        sw.util._caches.clear()
-        sw.util._caches.update(saved_caches)
 
 
 # %% Fake SoapySDR

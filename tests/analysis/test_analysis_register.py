@@ -158,7 +158,7 @@ def test_signal_trigger_rejects_a_measurement_that_prefers_aligned_input():
     assert 'toy' not in registry.signal_trigger
 
 
-# %% registry_snapshot, registry_added, registry_remove
+# %% registry contents under sw.util.snapshot_registries
 
 
 @pytest.mark.usefixtures('isolated_analysis_registry')
@@ -166,18 +166,19 @@ def test_registrations_removed_after_a_snapshot_can_be_registered_again() -> Non
     def lag(capture, spec):
         return np.arange(2)
 
-    snapshot = register.registry_snapshot()
+    snapshot = sw.util.snapshot_registries()
     _, toy, _ = build_preference_registry(prefer_aligned=False)
     register.signal_trigger(ToySpec, lag_coord_func=lag)(toy)
 
-    added = register.registry_added(snapshot)
-    assert added['measurements'] == [ToySpec]
-    assert added['names'] == ['toy']
-    assert [func.__name__ for func in added['dimensions']] == ['toy']
-    assert set(added['signal_trigger']) == {toy, 'toy'}
+    added = sw.util.added_to_registries(snapshot)
+    assert added['analysis.measurements'] == [ToySpec]
+    assert 'toy' in register.registry.names
+    assert [func.__name__ for func in added['analysis.dimensions']] == ['toy']
+    assert set(added['analysis.signal_trigger']) == {toy, 'toy'}
 
-    register.registry_remove(added)
-    assert register.registry_added(snapshot) == {name: [] for name in added}
+    sw.util.remove_from_registries(added)
+    assert not any(sw.util.added_to_registries(snapshot).values())
+    assert 'toy' not in register.registry.names
 
     # `register.signal_trigger` raises for a name that is still registered
     _, toy, _ = build_preference_registry(prefer_aligned=False)

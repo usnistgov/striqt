@@ -30,7 +30,9 @@ if _typing.TYPE_CHECKING:
     _TVP = _typing.TypeVar('_TVP', bound=_DataVariablePlotter)
 
 
-_data_plots: dict[str, _DataVariablePlotter] = {}
+_data_plots: _sw.util.Registry[str, _DataVariablePlotter] = _sw.util.Registry(
+    'figures.data_plots'
+)
 
 
 def _measurement_dims(spec_type: type[sa.specs.Analysis]) -> tuple[str, ...]:
@@ -42,7 +44,7 @@ def _measurement_dims(spec_type: type[sa.specs.Analysis]) -> tuple[str, ...]:
 def _register_data_var_plot(func: _TVP) -> _TVP:
     name = func.__name__
     func = sa.util.stage(name, log_level=sa.util.PERFORMANCE_INFO)(func)
-    _data_plots[name] = func
+    _data_plots.register(name, func)
     return func
 
 

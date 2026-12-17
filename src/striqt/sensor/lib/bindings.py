@@ -22,6 +22,7 @@ from typing import (
 from pydantic import Field, create_model, model_validator
 
 import striqt.analysis as sa
+import striqt.waveform as sw
 from striqt.analysis.lib.register import check_group_registered
 
 from .. import specs
@@ -37,13 +38,36 @@ TP2 = TypeVar('TP2', bound=specs.Peripherals)
 TS2 = TypeVar('TS2', bound=specs.Source)
 
 
-registry: dict[str, type[Controller[Any, Any, Any, Any, Any, Any]]] = {}
+class BindingRegistry(
+    sw.util.Registry[str, 'type[Controller[Any, Any, Any, Any, Any, Any]]']
+):
+    """map from a ``sensor_binding`` key to the bound controller class."""
+
+    def unregister(self, keys: Iterable[str]) -> None:
+        """remove the bindings registered under `keys`.
+
+        A mock binding is removed with its origin binding and with its target
+        binding. A spec decoded before the call keeps its class and its controller.
+
+        Args:
+            keys: registry keys; a key that is not registered is skipped
+        """
+        removed = {self.pop(key) for key in keys if key in self}
+        for mock, (mock_key, cls) in list(_mocks.items()):
+            origin, target, registered = mock
+            if removed.intersection((origin, target, cls)):
+                del _mocks[mock]
+                if registered and self.get(mock_key) is cls:
+                    del self[mock_key]
+
+
+registry = BindingRegistry('sensor.bindings')
 
 # the registry key and the controller of each mock binding, keyed by the origin
 # controller, the target controller, and `register`
-_mocks: dict[
+_mocks: sw.util.Registry[
     tuple[type[Controller], type[Controller], bool], tuple[str, type[Controller]]
-] = {}
+] = sw.util.Registry('sensor.mock_bindings')
 
 
 @dataclasses.dataclass()
@@ -209,7 +233,7 @@ def bind_sensor(
     cls.__module__ = module
 
     if register:
-        registry[key] = cls
+        registry.register(key, cls)
 
     return cls
 
@@ -227,13 +251,7 @@ def unregister(keys: Iterable[str]) -> None:
     Args:
         keys: registry keys; a key that is not registered is skipped
     """
-    removed = {registry.pop(key) for key in keys if key in registry}
-    for mock, (mock_key, cls) in list(_mocks.items()):
-        origin, target, registered = mock
-        if removed.intersection((origin, target, cls)):
-            del _mocks[mock]
-            if registered and registry.get(mock_key) is cls:
-                del registry[mock_key]
+    registry.unregister(keys)
 
 
 def mock_binding(
@@ -255,8 +273,9 @@ def mock_binding(
     """
     ctrl_cls = get_controller(target) if isinstance(target, str) else target
 
-    # `sw.util.clear_caches` does not empty `_mocks`, so one controller and one sweep
-    # class are bound for each origin and target
+    # `sw.util.clear_caches` does not empty `_mocks`, so a second call with the same
+    # `origin`, target controller, and `register` returns the controller bound by the
+    # first call
     mock = (origin, ctrl_cls, register)
     if mock in _mocks:
         return _mocks[mock][1]

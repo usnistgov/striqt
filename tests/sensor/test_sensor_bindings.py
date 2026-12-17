@@ -8,7 +8,7 @@ from typing import Optional
 
 import numpy as np
 import pytest
-from conftest import SWEEP_DIR, isolate_bindings
+from conftest import SWEEP_DIR
 from sweep_strategies import (
     SOURCE,
     QuickAnalyses,
@@ -23,6 +23,7 @@ from synthetic_sources import run_in_memory
 
 import striqt.analysis as sa
 import striqt.sensor as ss
+import striqt.waveform as sw
 from striqt.analysis.specs.helpers import SpecValidationError
 
 TONE = ss.bindings.single_tone
@@ -100,13 +101,14 @@ def test_a_mock_binding_opens_the_source_of_a_rebound_target(isolated_bindings):
     assert isolated_bindings.registry[mock_key] is second
 
 
-def test_a_mock_binding_is_bound_again_after_the_isolation_ends(monkeypatch):
+def test_a_mock_binding_is_bound_again_after_the_registries_are_restored():
+    bindings = ss.lib.bindings
     for _ in range(2):
-        with monkeypatch.context() as patch:
-            bindings = isolate_bindings(patch)
+        with sw.util.registry_scope():
             mock = bindings.get_controller('dirac_delta', 'warmup')
             mock_key = sa.specs.helpers.tag_of(mock.sensor.sweep_spec_cls)[1]
             assert bindings.registry[mock_key] is mock
+        assert mock_key not in bindings.registry
 
 
 def test_yaml_spec_decodes_into_the_tagged_class_of_its_binding(subtests):

@@ -7,6 +7,7 @@ import importlib.util
 import os
 import sys
 import threading
+import weakref
 from pathlib import Path
 from types import ModuleType
 from typing import TYPE_CHECKING, Any, Callable, NamedTuple, Optional, TypeVar, cast
@@ -155,7 +156,9 @@ else:
 
 # %% function call caching
 
-_caches = {}
+# `_caches` holds weak references, so the cache of a function in an unloaded module
+# is collected with the function
+_caches: weakref.WeakSet[Any] = weakref.WeakSet()
 
 
 @functools.wraps(functools.lru_cache)
@@ -169,7 +172,7 @@ def lru_cache(
     @functools.wraps(func)
     def wrap(wrapee: Callable[P, R]) -> LRUWrapped[P, R]:
         wrapped = func(wrapee)
-        _caches[wrapee] = wrapped
+        _caches.add(wrapped)
         return cast('LRUWrapped[P, R]', wrapped)
 
     return wrap
@@ -348,7 +351,7 @@ def persistent_cache(
 
 
 def clear_caches():
-    for cache in _caches.values():
+    for cache in list(_caches):
         cache.cache_clear()
 
 
@@ -369,7 +372,10 @@ class CacheInfo(NamedTuple):
 def cache_info() -> dict[str, Any]:
     """return the `cache_info` of each cache cleared by `clear_caches`, keyed by the
     module-qualified name of the cached function."""
-    return {qualified_name(f): c.cache_info() for f, c in _caches.items()}
+    caches = list(_caches)
+    return {
+        qualified_name(getattr(c, '__wrapped__', c)): c.cache_info() for c in caches
+    }
 
 
 # %% registries
@@ -382,11 +388,9 @@ _registries: dict[str, Registry[Any, Any]] = {}
 
 
 class Registry(dict[K, V]):
-    """a mapping of the objects registered in a process under one name.
+    """a mapping of the objects registered in a process.
 
-    A named instance is included in `snapshot_registries`, `restore_registries`,
-    `added_to_registries`, and `remove_from_registries`. Those functions and the
-    methods `register` and `unregister` hold one module-level lock.
+    The methods `register` and `unregister` hold a module-level lock.
     """
 
     def __init__(
@@ -398,7 +402,7 @@ class Registry(dict[K, V]):
         Args:
             name: the key of the instance in the return value of
                 `snapshot_registries`; None leaves the instance out
-            duplicate: the exception type that `register` raises
+            duplicate: the exception type raised by `register` for a registered key
 
         Raises:
             ValueError: if another instance has the same `name`
@@ -467,7 +471,8 @@ def added_to_registries(snapshot: dict[str, dict[Any, Any]]) -> dict[str, list[A
 
 
 def remove_from_registries(added: dict[str, list[Any]]) -> None:
-    """call `Registry.unregister` on each named instance with the keys in `added`.
+    """remove the keys listed under each name in `added` from the `Registry` with
+    that name.
 
     Args:
         added: keys to remove, keyed by the name of the `Registry`
