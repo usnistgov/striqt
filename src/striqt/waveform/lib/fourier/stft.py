@@ -36,13 +36,19 @@ def _same_base_memory(a: Array, b: Array) -> bool:
 # %% STFT
 @util.lru_cache(16)
 def _get_stft_axes(
-    fs: float, nfft: int, time_size: int, overlap_frac: float = 0, *, xp=None
+    fs: float,
+    nfft: int,
+    time_size: int,
+    overlap_frac: float = 0,
+    *,
+    xp=None,
+    bin_offset: float = 0.0,
 ) -> tuple[Array, Array]:
     """return the ``(freqs, times)`` axes of an STFT in the array namespace `xp`"""
     if xp is None:
         xp = np
 
-    freqs = fftfreq(nfft, fs, xp=xp)
+    freqs = fftfreq(nfft, fs, xp=xp, bin_offset=bin_offset)
     times = xp.arange(time_size) * ((1 - overlap_frac) * nfft / fs)
 
     return freqs, times
@@ -62,6 +68,7 @@ def stft(
     overwrite_x=False,
     return_axis_arrays=True,
     out=None,
+    bin_offset: float = 0.0,
 ) -> tuple[_AT, _AT, _AT]:
     """return the short-time Fourier transform of `x` along `axis`.
 
@@ -92,6 +99,9 @@ def stft(
         return_axis_arrays: True returns the frequency and time axes with the
             transform; False returns only the transform
         out: a buffer with the shape and dtype of the transform
+        bin_offset: the displacement (in bins of ``fs/nperseg``, possibly
+            fractional) of every bin center frequency from the `fftfreq` grid; a
+            nonzero value requires a complex `x`
 
     Returns:
         ``(freqs, times, y)``: `freqs` is the ascending bin center frequencies (in
@@ -102,13 +112,20 @@ def stft(
     Raises:
         TypeError: if `norm` is neither None nor ``'power'``
         ValueError: if `truncate` is False and ``x.shape[axis]`` is not a whole
-            number of segments at `nperseg` and `noverlap`
+            number of segments at `nperseg` and `noverlap`, or if `bin_offset` is
+            nonzero and `x` is real
     """
 
     xp = array_namespace(x)
 
     nfft = nperseg
     dtype = typing.cast(str, x.dtype)
+
+    if bin_offset != 0 and not xp.iscomplexobj(x):
+        raise ValueError(
+            f'a nonzero bin_offset requires complex x (bin_offset: {bin_offset}, '
+            f'dtype: {x.dtype})'
+        )
 
     if norm is not None and norm != 'power':
         raise TypeError('norm must be "power" or None')
@@ -126,10 +143,17 @@ def stft(
             dtype=dtype,
             norm=should_norm,
             fftshift=True,
+            bin_offset=bin_offset,
         )
     else:
         w = window * get_window(
-            'rect', nfft - nzero, nzero=nzero, xp=xp, dtype=dtype, fftshift=True
+            'rect',
+            nfft - nzero,
+            nzero=nzero,
+            xp=xp,
+            dtype=dtype,
+            fftshift=True,
+            bin_offset=bin_offset,
         )
 
     if noverlap == 0:
@@ -179,6 +203,7 @@ def stft(
         time_size=y.shape[axis],
         overlap_frac=noverlap / nfft,
         xp=xp,
+        bin_offset=bin_offset,
     )
 
     return (freqs, times, y)  # type: ignore

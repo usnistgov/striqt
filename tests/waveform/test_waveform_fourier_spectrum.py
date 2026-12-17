@@ -61,6 +61,26 @@ class TestSpectrogram:
             off_peak_dBc = 10 * np.log10(off_peak.max())
         assert off_peak_dBc < off_peak_floor_dBc(sigma, nfft, off_peak.size)
 
+    def test_bin_offset_puts_a_tone_between_2_bins_in_one_bin(self):
+        nfft, k = self.NFFT, 5
+        x = testing.tone(None, nfft, frequency=k + 0.5, count=8 * nfft)[0]
+
+        Sxx = spectrogram(
+            x,
+            fs=nfft,
+            window='rect',
+            nperseg=nfft,
+            bin_offset=0.5,
+            return_axis_arrays=False,
+        )
+
+        peak_bin = k + nfft // 2
+        on_peak_rtol = 2 * on_peak_roundoff(x.dtype) + envelope_power_rtol(
+            Sxx.dtype, complex_input=True
+        )
+        assert_close(Sxx[:, peak_bin], 1.0, rtol=on_peak_rtol)
+        assert_close(Sxx.sum(axis=1), 1.0, rtol=nfft * on_peak_rtol)
+
 
 # %% numpy vs cupy
 class TestNumpyCupyCrossComparison:

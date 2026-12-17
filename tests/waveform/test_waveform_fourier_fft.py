@@ -136,6 +136,19 @@ class TestFftfreq:
         assert isinstance(freqs, da.Array)
         assert_allclose(np.asarray(freqs), fftfreq(16, 1e6), rtol=1e-12)
 
+    @pytest.mark.parametrize('as_index', [True, False])
+    @pytest.mark.parametrize('nfft', [64, 65], ids=['even', 'odd'])
+    def test_bin_offset_displaces_every_bin(self, nfft, as_index):
+        fs = 7.68e6
+        freqs = fftfreq(nfft, fs, as_index=as_index, bin_offset=0.5)
+        eps = np.finfo(np.float64).eps
+        assert_allclose(
+            freqs, fftfreq(nfft, fs) + 0.5 * fs / nfft, rtol=0, atol=8 * eps * fs
+        )
+        if nfft % 2 == 0:
+            # a bin edge is at 0 Hz, so the grid is symmetric
+            assert_allclose(freqs, -freqs[::-1], rtol=0, atol=8 * eps * fs)
+
 
 # %% slice_freqs, truncate_freqs, null_lo
 class TestFrequencySlicing:
@@ -167,6 +180,39 @@ class TestFrequencySlicing:
         assert np.isnan(x[:, :, s]).all()
         assert np.isnan(x).sum() == 2 * 3 * bw_bins
 
+    @given(
+        nfft=st.sampled_from([32, 64, 128]),
+        bw_bins=st.integers(min_value=1, max_value=16),
+        offset_bins=st.integers(min_value=-8, max_value=7),
+    )
+    def test_slice_freqs_on_the_half_bin_grid_is_symmetric(
+        self, nfft, bw_bins, offset_bins
+    ):
+        # a DFT bin edge lies on `offset`, so half of the selected DFT bins are on
+        # each side of `offset`
+        fs = 1.0
+        fres = fs / nfft
+        offset = offset_bins * fres
+
+        s = slice_freqs(nfft, fs, bw_bins * fres, offset=offset, bin_offset=0.5)
+        freqs = fftfreq(nfft, fs, bin_offset=0.5)[s]
+
+        assert freqs.size == max(2, 2 * round(bw_bins / 2))
+        assert_allclose(freqs.mean(), offset, rtol=0, atol=1e-12)
+
+        x = np.arange(nfft, dtype=np.float32)[np.newaxis, :].repeat(2, axis=0)
+        trimmed = truncate_freqs(
+            x, nfft, fs, bw_bins * fres, offset=offset, axis=1, bin_offset=0.5
+        )
+        assert_array_equal(trimmed, x[:, s])
+
+        null_lo(x, fs, bw_bins * fres, offset=offset, axis=1, bin_offset=0.5)
+        assert np.isnan(x[:, s]).all()
+        assert np.isnan(x).sum() == 2 * freqs.size
+
+    def test_slice_freqs_of_no_bandwidth_on_the_half_bin_grid_is_empty(self):
+        assert slice_freqs(64, 1.0, 0.0, bin_offset=0.5) == slice(32, 32)
+
     def test_slice_freqs_half_band(self):
         """half of a 64-bin axis centered on DC is the 32 bins from 16 to 48"""
         assert slice_freqs(64, 1.0, 0.5) == slice(16, 48)
@@ -180,6 +226,7 @@ class TestFrequencySlicing:
             (64, {'bandwidth': 0.5, 'offset': 0.5}),
             (64, {'bandwidth': 0.5, 'offset': -0.5}),
             (64, {'bandwidth': 1.5}),
+            (64, {'bandwidth': 0.5, 'bin_offset': 0.25}),
         ],
         ids=[
             'negative_bandwidth',
@@ -188,6 +235,7 @@ class TestFrequencySlicing:
             'offset_too_high',
             'offset_too_low',
             'bandwidth_exceeds_fs',
+            'bin_offset_between_0_and_half',
         ],
     )
     def test_slice_freqs_errors(self, nfft, kws):
