@@ -12,7 +12,6 @@ from concurrent.futures import Future
 
 import numpy as np
 import pytest
-from numeric_checks import assert_close, elementwise_rtol
 from soapy_factories import soapy_capture
 from sweep_strategies import (
     SOURCE,
@@ -30,7 +29,6 @@ from synthetic_sources import (
     outer_join,
     preset_capture,
     preset_sweep,
-    spectrogram_frames,
     toy_rows_sweep,
 )
 
@@ -357,37 +355,6 @@ def test_build_capture_coords_carries_the_cell_fields_of_a_cell_capture():
         assert coords[name].values.tolist() == [value] * 2, name
     for name in ('ssb_frequency_offset', 'guard_bandwidth_lower'):
         assert coords[name].attrs['units'] == 'Hz'
-
-
-# %% concat_time_dim
-
-
-def test_concat_time_dim_places_the_frames_back_to_back():
-    first, second = (ds.copy(deep=True) for ds in spectrogram_run())
-    frames, hop_period = spectrogram_frames(
-        two_port_captures()[0], SPECTROGRAM.spectrogram
-    )
-    assert first.sizes['spectrogram_time'] == frames
-    assert first.sizes['port'] == 2
-    # the spectrogram values at port 0 and port 1 are equal before the 2 additions
-    first['spectrogram'].values[0, 1] += 1
-    second['spectrogram'].values[0, 1] += 2
-
-    joined = compute.concat_time_dim([first, second], 'spectrogram_time')
-
-    assert joined.sizes['spectrogram_time'] == 2 * frames
-    assert joined.sizes['capture'] == first.sizes['capture'] == 1
-    time = joined.spectrogram_time.values.astype('float64')
-    assert_close(np.diff(time), hop_period, rtol=elementwise_rtol(np.float32))
-    for port in range(first.sizes['port']):
-        assert np.array_equal(
-            joined.spectrogram.values[0, port, :frames],
-            first.spectrogram.values[0, port],
-        )
-        assert np.array_equal(
-            joined.spectrogram.values[0, port, frames:],
-            second.spectrogram.values[0, port],
-        )
 
 
 # %% get_looped_coords

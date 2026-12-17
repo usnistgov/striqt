@@ -96,7 +96,7 @@ def float_dtype_like(x: Array, min_dtype: Any | None = None):
         try:
             xp = array_namespace(x)
         except TypeError:
-            # array_namespace does not recognize dask arrays
+            # `x` is not an array from a namespace known to `array_api_compat`
             xp = np
 
     try:
@@ -855,12 +855,6 @@ def _round_mantissa_cupy(x: cupy.ndarray, keepbits: int) -> cupy.ndarray:
     return out
 
 
-def sync_if_cupy(x: Array):
-    if is_cupy_array(x) and cp is not None:
-        stream = cp.cuda.get_current_stream()
-        stream.synchronize()
-
-
 def is_cupy_array(x: object) -> TypeIsCupy:
     """return whether `x` is a `cupy.ndarray`, without importing cupy.
 
@@ -872,35 +866,6 @@ def is_cupy_array(x: object) -> TypeIsCupy:
 
 
 # %% Compatibility shims between array APIs
-class NonStreamContext:
-    """a do-nothing cupy.Stream duck type stand-in for array types that do not support synchronization"""
-
-    def __init__(self, *args, **kws):
-        pass
-
-    def __enter__(self):
-        return self
-
-    def __exit__(self, *args):
-        pass
-
-    def synchronize(self):
-        pass
-
-    def use(self):
-        pass
-
-
-def array_stream(
-    obj: Array, null: bool = False, non_blocking: bool = False, ptds: bool = False
-) -> cupy.cuda.Stream | NonStreamContext:
-    """return a `cupy.cuda.Stream` for a cupy `obj`, otherwise a `NonStreamContext`"""
-    if is_cupy_array(obj) and cp is not None:
-        return cp.cuda.Stream(null=null, non_blocking=non_blocking, ptds=ptds)
-    else:
-        return NonStreamContext()
-
-
 def array_namespace(a: Array, use_compat: bool = False) -> ModuleType:
     """return the array API namespace of `a`.
 

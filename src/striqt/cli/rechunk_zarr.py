@@ -7,6 +7,8 @@ from typing import Any
 
 import click
 
+from .zip_zarr import generate_timestamp_suffix
+
 
 @click.command()
 @click.argument('zarr_input', type=click.Path(exists=True, dir_okay=True))
@@ -116,19 +118,6 @@ def choose_zarr_pipeline(support_zip: bool):
         pipeline = 'zarr.core.codec_pipeline.FusedCodecPipeline'
         zarr.config.set({'codec_pipeline.path': pipeline})
         return
-
-
-def generate_timestamp_suffix(data) -> str:
-    from datetime import datetime
-
-    if 'start_time' not in data.variables or len(data.start_time) == 0:
-        raise click.ClickException(
-            'the data contained no timestamp to autogenerate an output file'
-        )
-
-    ts = float(data['start_time'][0])
-
-    return datetime.fromtimestamp(ts / 1e9).strftime('%Y%m%d-%Hh%Mm%S')
 
 
 if __name__ == '__main__':
