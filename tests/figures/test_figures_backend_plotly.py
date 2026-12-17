@@ -150,13 +150,14 @@ def test_heatmap_vstep_bands_fall_on_multiples_of_vstep() -> None:
 
     fig = capture_backend(PlotlyBackend).heatmap(mean, **kws)
     assert len(fig.data) == 3
-    for trace in fig.data:
-        assert (trace.zmin, trace.zmax) == (expected_edges[0], expected_edges[-1])
-        positions = np.array([pos for pos, _ in trace.colorscale])
-        starts = positions[::2]
-        assert len(starts) == 7
-        edges = trace.zmin + starts * (trace.zmax - trace.zmin)
-        np.testing.assert_allclose(edges, expected_edges[:-1])
+    assert {trace.coloraxis for trace in fig.data} == {'coloraxis'}
+    axis = fig.layout.coloraxis
+    assert (axis.cmin, axis.cmax) == (expected_edges[0], expected_edges[-1])
+    positions = np.array([pos for pos, _ in axis.colorscale])
+    starts = positions[::2]
+    assert len(starts) == 7
+    edges = axis.cmin + starts * (axis.cmax - axis.cmin)
+    np.testing.assert_allclose(edges, expected_edges[:-1])
 
     grid = capture_backend(MatplotlibBackend).heatmap(mean, **kws)
     norm = grid.axs.flat[0].images[0].norm
@@ -172,12 +173,13 @@ def test_heatmap_colorscale_samples_the_matplotlib_colormap_at_256_positions() -
     undefined = capture_backend(PlotlyBackend).heatmap(mean, cmap='undefined', **kws)
     viridis = capture_backend(PlotlyBackend).heatmap(mean, cmap='viridis', **kws)
 
-    positions, colors = zip(*forward.data[0].colorscale)
+    positions, colors = zip(*forward.layout.coloraxis.colorscale)
     # cubehelix runs from black to white (Green 2011)
-    assert (colors[0], colors[-1]) == ('rgb(0,0,0)', 'rgb(255,255,255)')
+    assert (colors[0], colors[-1]) == ('#000000', '#ffffff')
     assert positions == tuple(i / 255 for i in range(256))
-    assert tuple(color for _, color in reverse.data[0].colorscale) == colors[::-1]
-    assert undefined.data[0].colorscale == viridis.data[0].colorscale
+    reversed_colors = tuple(c for _, c in reverse.layout.coloraxis.colorscale)
+    assert reversed_colors == colors[::-1]
+    assert undefined.layout.coloraxis.colorscale == viridis.layout.coloraxis.colorscale
 
 
 # %% reset
@@ -205,8 +207,8 @@ def test_reset_keeps_the_widened_limits_unless_limits_is_true(limits: bool) -> N
     line = plotter.line(mean_narrow, x=X, hue=HUE)
 
     expected = narrow_range if limits else wide_range
-    (trace,) = heat.data
-    assert (trace.zmin, trace.zmax) == pytest.approx(expected)
+    axis = heat.layout.coloraxis
+    assert (axis.cmin, axis.cmax) == pytest.approx(expected)
     assert tuple(line.layout.yaxis.range) == pytest.approx(expected)
 
 

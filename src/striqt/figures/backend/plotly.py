@@ -366,26 +366,29 @@ class PlotlyBackend(PlotBackend['go.Figure']):
             colorscale = _mpl_to_plotly_colorscale(cmap)
 
         traces: list[list[Any]] = []
-        for i, (facet, sub) in enumerate(_facet_arrays(data, col_dim, facets)):
-            # the colorbar of the last facet is the shared scale
-            last = i == len(facets) - 1
+        for facet, sub in _facet_arrays(data, col_dim, facets):
             trace = go.Heatmap(
                 x=_axis_values(sub[x].values),
                 y=_axis_values(sub[y].values),
                 z=_heatmap_z(sub, x, y),
-                colorscale=colorscale,
-                zmin=vmin,
-                zmax=vmax,
-                showscale=last,
-                colorbar=go.heatmap.ColorBar(title=_colorbar_title(data))
-                if last
-                else None,
+                coloraxis='coloraxis',
                 name=None if col_dim is None else f'{col_dim}={facet}',
             )
             traces.append([trace])
 
         fig = self._new_figure(data, col_dim, facets)
         self._add_facet_traces(fig, traces, facets)
+        # plotly validates each color of a colorscale at each assignment (5 us for
+        # a hex color). The facets share the color axis of the layout, so the
+        # colorscale is validated once for the figure, not twice for each facet
+        fig.update_layout(
+            coloraxis={
+                'colorscale': colorscale,
+                'cmin': vmin,
+                'cmax': vmax,
+                'colorbar': {'title': {'text': _colorbar_title(data)}},
+            }
+        )
         fig.update_xaxes(title_text=_axis_title(data[x]))
         fig.update_yaxes(title_text=_axis_title(data[y]), col=1)
         return fig
@@ -656,13 +659,10 @@ class PlotlyBackend(PlotBackend['go.Figure']):
                     exclude_empty_subplots=False,
                 )
             else:
-                colorbar_traces = [
-                    t for t in grid.data if getattr(t, 'showscale', False)
-                ]
-                if not colorbar_traces:
+                if not any(getattr(t, 'coloraxis', None) for t in grid.data):
                     raise TypeError('no colorbar in the figure')
-                zmin = colorbar_traces[0].zmin
-                zmax = colorbar_traces[0].zmax
+                zmin = grid.layout.coloraxis.cmin
+                zmax = grid.layout.coloraxis.cmax
                 if zmin is None or zmax is None or zmax <= zmin:
                     continue
 
@@ -757,7 +757,7 @@ def _colorbar_title(da: xr.DataArray) -> str:
 
 @functools.lru_cache(maxsize=32)
 def _colormap_rgb(cmap: str, count: int, resample: bool) -> tuple[str, ...]:
-    """return `count` ``'rgb(r,g,b)'`` colors at evenly spaced positions of `cmap`.
+    """return `count` ``'#rrggbb'`` colors at evenly spaced positions of `cmap`.
 
     Args:
         cmap: a matplotlib colormap name
@@ -776,16 +776,22 @@ def _colormap_rgb(cmap: str, count: int, resample: bool) -> tuple[str, ...]:
         mpl_cmap = mpl_cmap.resampled(count)
     positions = np.arange(count) / (count - 1) if count > 1 else np.array([0.5])
     rgb = mpl_cmap(positions, bytes=True)[:, :3].tolist()
-    return tuple(f'rgb({r},{g},{b})' for r, g, b in rgb)
+    # plotly 7.1 validates a hex color in 5 us and an ``rgb()`` color in 10 us
+    return tuple(f'#{r:02x}{g:02x}{b:02x}' for r, g, b in rgb)
 
 
 def _mpl_to_plotly_colorscale(cmap: str) -> Any:
     """return the Plotly colorscale for the matplotlib colormap name `cmap`.
 
+    The return value is selected by 3 cases:
+
+    - `cmap` is viridis, plasma, inferno, magma, cividis, jet, hot, or blues, in
+      upper or lower case: the Plotly name of that colormap;
+    - matplotlib does not define `cmap`: ``'Viridis'``;
+    - any other name: 256 colors sampled from the matplotlib colormap.
+
     Returns:
-        the Plotly name of a colormap that Plotly defines, otherwise a list of 256
-        ``[position, 'rgb(r,g,b)']`` pairs sampled from matplotlib; ``'Viridis'``
-        for a name matplotlib does not define
+        a Plotly colorscale name, or a list of 256 ``[position, '#rrggbb']`` pairs
     """
     plotly_builtins = {
         'viridis': 'Viridis',
