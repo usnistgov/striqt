@@ -30,6 +30,9 @@ class SpecBase(pydantic.BaseModel):
         extra='forbid',
         arbitrary_types_allowed=True,
         validate_default=True,
+        # the schema of a spec class is built at the first validation, because the
+        # schema build of every spec class takes about 0.1 s of the import
+        defer_build=True,
     )
 
     __tag_field__: typing.ClassVar[Optional[str]] = None
@@ -43,14 +46,35 @@ class SpecBase(pydantic.BaseModel):
             raise helpers.from_pydantic(ex, data) from None
 
     @classmethod
-    def __pydantic_init_subclass__(cls, **kwargs: typing.Any) -> None:
-        super().__pydantic_init_subclass__(**kwargs)
-        if not cls.__pydantic_complete__:
+    def model_rebuild(
+        cls,
+        *,
+        force: bool = False,
+        raise_errors: bool = True,
+        _parent_namespace_depth: int = 2,
+        _types_namespace: Optional[typing.Mapping[str, typing.Any]] = None,
+    ) -> Optional[bool]:
+        """build the validation schema of the class, unless the schema is built.
+
+        Args:
+            force: whether to build a schema that is already built
+            raise_errors: whether `model_rebuild` raises for an annotation that does
+                not resolve; False selects a return value of False
+
+        Returns:
+            None when the schema is already built and `force` is False, otherwise
+            True for a completed build and False for a failed build.
+        """
+        if _types_namespace is None:
             # a type variable bound written as a string is evaluated in
             # `helpers.TYPES_NAMESPACE`
-            cls.model_rebuild(
-                raise_errors=False, _types_namespace=helpers.TYPES_NAMESPACE
-            )
+            _types_namespace = helpers.TYPES_NAMESPACE
+        return super().model_rebuild(
+            force=force,
+            raise_errors=raise_errors,
+            _parent_namespace_depth=_parent_namespace_depth,
+            _types_namespace=_types_namespace,
+        )
 
     def model_post_init(self, context: typing.Any, /) -> None:
         values = self.__dict__
