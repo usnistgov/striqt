@@ -82,7 +82,7 @@ def design_oafilter(
             raise ValueError(f'{name} must be even, not {size}')
 
     if window is None or window == 'rect':
-        overlap_scale = 1
+        overlap_scale = 0
     elif window == 'hann':
         overlap_scale = 1 / 2
     elif window == 'blackman':
@@ -268,7 +268,7 @@ def oafilter(
     *,
     fs: float,
     nfft: int,
-    window: str | tuple = 'hann',
+    window: str | tuple | None = 'hann',
     passband: tuple[float, float],
     nfft_out: int | None = None,
     frequency_shift=False,
@@ -290,8 +290,9 @@ def oafilter(
         fs: the sample rate (in S/s) of `x`
         nfft: the STFT block size (in samples), an even number and a multiple of the
             COLA divisor of `window`; the STFT hop is `nfft` divided by that divisor
-        window: the name of the COLA taper, one of ``'hann'`` (divisor 2),
-            ``'blackman'`` (divisor 3), or ``'blackmanharris'`` (divisor 5)
+        window: the name of the COLA taper, one of ``'rect'`` (divisor 1),
+            ``'hann'`` (divisor 2), ``'blackman'`` (divisor 3), or
+            ``'blackmanharris'`` (divisor 5); None selects ``'rect'``
         passband: the ``(low, high)`` band edges (in Hz) between ``-fs / 2`` and
             ``fs / 2``
         nfft_out: the block size (in samples) of the inverse STFT, under the
@@ -302,8 +303,8 @@ def oafilter(
         extend: True pads `x` with zeros along `axis` to a whole number of STFT hops
             and trims the padding from the output; False requires ``x.shape[axis]``
             to be a whole number of STFT hops
-        overwrite_x: accepted and not honored for the 3 tapers above; `x` is not
-            modified
+        overwrite_x: True permits `oafilter` to overwrite `x` for the ``'rect'``
+            taper; `x` is not modified for the other 3 tapers
 
     Returns:
         the filtered waveform, with ``round(x.shape[axis] * nfft_out / nfft)``
@@ -311,12 +312,11 @@ def oafilter(
         namespace of `x`
 
     Raises:
-        TypeError: if `window` is not ``'rect'``, None, or one of the 3 tapers above
+        TypeError: if `window` is not None or one of the 4 tapers above
         ValueError: if `nfft` or `nfft_out` is odd or not a multiple of the COLA
             divisor
         ValueError: if `extend` is False and ``x.shape[axis]`` is not a whole number
             of STFT hops
-        ZeroDivisionError: if `window` is ``'rect'`` or None
     """
 
     size_in = x.shape[axis]
@@ -327,6 +327,9 @@ def oafilter(
         nfft=nfft,
         extend=extend,
     )
+
+    if window is None:
+        window = 'rect'
 
     if pad:
         x = pad_along_axis(x, [[0, pad]], axis=axis)

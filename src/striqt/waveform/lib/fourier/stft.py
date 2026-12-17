@@ -65,12 +65,19 @@ def stft(
 ) -> tuple[_AT, _AT, _AT]:
     """return the short-time Fourier transform of `x` along `axis`.
 
-    The transform follows `scipy.signal.stft` with a reduced parameter set.
+    The scale of the transform is selected by `norm` in 3 cases:
+
+    - None with a nonzero `noverlap`: the window is divided by the sum of the
+      window magnitude at the hop stride, so `istft` returns `x` for a COLA window.
+    - None with a `noverlap` of 0: the window is applied unscaled, so `istft`
+      returns `x` for a rect window.
+    - ``'power'``: the transform is divided by `nperseg`, with a window given by
+      name scaled to unit time-averaged power.
 
     Args:
         x: the waveform, with time on `axis`
-        fs: the sample rate (in S/s) of `x`, which scales the returned axes
-        window: a window array of ``nperseg - nzero`` samples, or a name or
+        fs: the sample rate (in S/s) of `x`
+        window: a window array of `nperseg` samples, or a name or
             ``(name, parameter)`` pair for `get_window`; None selects ``'rect'``
         nperseg: the segment length and FFT size (in samples)
         noverlap: the overlap (in samples) of consecutive segments
@@ -79,18 +86,18 @@ def stft(
         axis: the time axis of `x`
         truncate: True drops trailing samples of `x` that do not fill a segment;
             False raises `ValueError` for a partial segment
-        norm: None, or ``'power'`` to scale the window to unit time-averaged power
-        overwrite_x: True writes the result into the buffer of `x` when `noverlap` is
-            0, and `out` is then ignored; ignored when `noverlap` is nonzero
+        norm: None or ``'power'``, the scale of the transform
+        overwrite_x: True with a `noverlap` of 0 computes the transform in the
+            buffer of `x` in place of `out`
         return_axis_arrays: True returns the frequency and time axes with the
-            transform; False returns the transform alone
+            transform; False returns only the transform
         out: a buffer with the shape and dtype of the transform
 
     Returns:
         ``(freqs, times, y)``: `freqs` is the ascending bin center frequencies (in
         Hz), `times` the segment start times (in s), and `y` the transform with
         segments on `axis` and `nperseg` bins on ``axis + 1``, in the array
-        namespace of `x`; `y` alone when `return_axis_arrays` is False
+        namespace of `x`; only `y` when `return_axis_arrays` is False
 
     Raises:
         TypeError: if `norm` is neither None nor ``'power'``
@@ -127,7 +134,11 @@ def stft(
 
     if noverlap == 0:
         xstack = axis_to_blocks(x, nfft, axis=axis, truncate=truncate)
-        wstack = _broadcast_onto(w / nfft, xstack, axis=axis + 1)
+        # for a rect window at a hop of the whole segment, `_stack_stft_windows`
+        # divides `w / nfft` by 1/nfft, so `stft` applies `w` when `norm` is None
+        wstack = _broadcast_onto(
+            w / nfft if norm == 'power' else w, xstack, axis=axis + 1
+        )
 
         if overwrite_x:
             out = xstack

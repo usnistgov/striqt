@@ -95,8 +95,11 @@ shim is `striqt.waveform.fourier`.
   that puts `nfft_out` above `min_fft_size`. The smooth multiplier replaces the
   prime-size filter, which the even requirement had made dead.
 - The divisor table is `_COLA_WINDOW_SIZE_DIVISOR` in `filters.py`: hann (2),
-  blackman (3), blackmanharris (5), and rect (1). The sensor designs both paths with
-  hann (`RESAMPLE_COLA_WINDOW` and `OARESAMPLE_COLA_WINDOW` in
+  blackman (3), blackmanharris (5), and rect (1). `design_oafilter` overlaps the
+  blocks by 1/2, 2/3, and 4/5 of a block for the first 3 tapers, and by 0 for rect.
+  `design_cola_resampler` selects hann for `window=None`, so the block sizes and the
+  LO offset of a design follow the taper that the design returns. The sensor designs
+  both paths with hann (`RESAMPLE_COLA_WINDOW` and `OARESAMPLE_COLA_WINDOW` in
   `striqt/sensor/lib/compute/corrections.py`). Each block is a circular convolution,
   so the overlap-add leaks in-band energy out of band at the level the window sets.
   At the ADA block sizes (`chores/tests/evaluate_oaresample_filter.py`) the leakage is

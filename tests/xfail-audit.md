@@ -70,28 +70,8 @@ consequence. No Tier A item is open. A not-planned item has no priority.
 
 | # | Defect | Confidence | Impact | Fix |
 | --- | --- | --- | --- | --- |
-| 65 | `stft(noverlap=0)` is scaled by `1/nfft` relative to the overlapped path | High | B | design |
 | 82 | `ZarrIQSource.get_resampler` lets the design pick a rate the file cannot supply | High | C | design |
 | 23 | A second extensions directory with the same module name is never imported | High | C | design |
-| 92 | `design_oafilter` gives a rect window a hop of 0 samples | High | C | design decision |
-| 93 | `design_cola_resampler` rounds the LO offset for the window argument but returns `'hann'` | High | C | small |
-
-## Tier B: reachable from plausible YAML or a spec default
-
-### 65. `stft(noverlap=0)` is scaled by `1/nfft` relative to the overlapped path
-
-`tests/waveform/test_waveform_fourier_stft.py::TestIstft::test_no_overlap_roundtrip_is_identity`
-
-- **Mechanism.** With `norm=None` the no-overlap path of `stft` applies `w / nfft`
-  uncompensated (`lib/fourier/stft.py`), while `_stack_stft_windows` in the same
-  module normalizes the same factor away, so the same segment
-  differs by `nfft` between the two supported overlaps and
-  `istft(stft(x))` returns `x / nfft` for `noverlap=0`.
-- **Why the test is right.** The previous test fitted an arbitrary gain by
-  least squares and so could not see this. Either overlap should round-trip.
-- **Impact.** Measurements use `norm='power'`, which is consistent across
-  overlaps; the raw path is exposed through the public `stft`.
-- **Fix.** Decide which scale is the contract and apply it on both paths.
 
 ## Tier C: Python API only, dead code, or GPU-latent
 
@@ -129,52 +109,6 @@ consequence. No Tier A item is open. A not-planned item has no priority.
 - **Impact.** The CLIs read one spec per process. Notebook and test sessions
   that load two sites are affected.
 - **Fix.** Needs a registry replace-or-namespace policy first. Design decision.
-
-### 92. `design_oafilter` gives a rect window a hop of 0 samples
-
-`tests/waveform/test_waveform_fourier_filters.py::TestFilterDesign::test_rect_window_filters_without_overlap`
-
-- **Mechanism.** `fourier/filters.py` `design_oafilter` returns `overlap_scale=1`
-  and `noverlap=nfft_out` for `window='rect'` and `window=None`, so the input hop
-  `nfft - round(nfft * overlap_scale)` is 0 and the hop check of the axis length
-  raises `ZeroDivisionError`.
-- **Why the test is right.** A rect window sums to a constant at every hop that
-  divides the block, including the whole block (overlap 0), so the overlap-add
-  filter is defined for it; the other windows in the same table (`hann` 1/2,
-  `blackman` 2/3, `blackmanharris` 4/5) run.
-- **Impact.** Python API only as far as the audit established: the in-tree sweeps
-  and the resampler defaults select `hann` or `blackman`, and no spec field was
-  found that reaches `oafilter` with a rect window.
-- **Fix.** Return `overlap_scale=0` for the rect window, so the hop is the whole
-  block. Which overlap the filter should use for a rect window is a design
-  decision (0 is the COLA minimum; a larger overlap trades time for leakage).
-
-### 93. `design_cola_resampler` rounds the LO offset for the window argument but returns `'hann'`
-
-`tests/waveform/test_waveform_fourier_resamplers.py::TestColaResamplerDesign::test_default_window_design_is_accepted_by_oaresample`
-
-- **Mechanism.** `fourier/resamplers.py` `design_cola_resampler` takes the frames
-  per hop from `_COLA_WINDOW_SIZE_DIVISOR[window]`, 1 for the default
-  `window=None`, rounds the LO bin count up to a multiple of it, and returns
-  `window=window or 'hann'`. `oaresample` reads the frames per hop of the window
-  it is given, 2 for `'hann'`, and raises `ValueError` for an odd bin offset. A
-  shifted design made with the default window carries an odd `lo_offset` in 68
-  of 240 rate, bandwidth, and shift combinations searched at the default
-  `min_fft_size`; `design_cola_resampler(122.88e6, 30.72e6, bw=5e6,
-  shift='left', min_fft_size=31)` gives 3 bins.
-- **Why the test is right.** The `oaresample` docstring requires
-  `frequency_shift` to be a multiple of ``fs / down`` times the frames per hop of
-  `window`, and the `design_cola_resampler` docstring states that `lo_offset` is
-  rounded to a multiple of the frames per hop of the window; a design with a
-  `window` and an `lo_offset` that disagree satisfies neither. The same call
-  with `window='hann'` rounds to 4 bins and runs.
-- **Impact.** Python API only. `design_resampler`
-  (`sensor/lib/compute/corrections.py`) passes `window='hann'`, and
-  `design_fir_resampler` designs without a shift, so no sweep reaches the path.
-  The failure is a `ValueError` before any compute, not wrong samples.
-- **Fix.** Round `lo_offset` with the divisor of the returned window, or return
-  `window=None` once item 92 lets `oaresample` accept it. Small, once the
-  intended default window is decided.
 
 ## Observations without an xfail
 

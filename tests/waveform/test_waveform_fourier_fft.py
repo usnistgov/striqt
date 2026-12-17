@@ -295,20 +295,22 @@ class TestOffPeakFloor:
         X_ref = self._stft(x.astype(np.complex128), nfft)
         X = to_numpy(self._stft(xp.asarray(x), nfft)).astype(np.complex128)
 
-        # the bins are in ascending fftfreq order, and a unit tone fills one bin
-        # with the unit gain of the rect window
+        # the DFT bins are in ascending fftfreq order. The unnormalized FFT of a unit
+        # tone through the rect window is nfft in one DFT bin.
         peak_bin = k + nfft // 2
         assert np.all(np.argmax(np.abs(X), axis=1) == peak_bin)
         tone_peak = np.abs(X_ref[0, peak_bin])
-        assert abs(tone_peak - 1) < on_peak_roundoff(np.complex64)
-        assert np.abs(np.abs(X[:, peak_bin]) - 1).max() < on_peak_roundoff(np.complex64)
+        assert abs(tone_peak / nfft - 1) < on_peak_roundoff(np.complex64)
+        peak_error = np.abs(np.abs(X[:, peak_bin]) / nfft - 1).max()
+        assert peak_error < on_peak_roundoff(np.complex64)
 
         off_peak = np.ones(nfft, dtype=bool)
         off_peak[peak_bin] = False
 
-        # window/nfft and the window multiply, then fft(nfft)
+        # the transform is 1 elementwise multiply by the window and 1 FFT of nfft
+        # points
         sigma = fft_tolerance_rms(
-            np.complex64, [nfft], n_elementwise=2, array_backend=array_backend
+            np.complex64, [nfft], n_elementwise=1, array_backend=array_backend
         )
         self._assert_off_peak_bins((X - X_ref)[:, off_peak], tone_peak, nfft, sigma)
 

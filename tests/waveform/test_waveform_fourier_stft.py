@@ -94,14 +94,15 @@ class TestStft:
         _, _, X_named = stft(x, fs=1.0, window='hann', nperseg=64)
         _, _, X_array = stft(x, fs=1.0, window=w, nperseg=64)
 
-        # the 2 paths differ only in the order of the window and 1/nfft multiplies
+        # the array path multiplies the window by a rect window, so the 2 paths
+        # differ by 1 elementwise multiply
         sigma = fft_tolerance_rms(np.complex64, [64], n_elementwise=2)
         assert_close(X_array, X_named, sigma=sigma)
 
     @pytest.mark.parametrize('window', [None, 'rect'], ids=['none', 'rect'])
     def test_unwindowed_constant_fills_the_dc_bin(self, window):
-        """a constant input without a window puts unit gain in the DC bin of every
-        segment, in ascending frequency order, and roundoff alone elsewhere"""
+        # the unnormalized FFT of a constant 1 over an `nfft`-sample segment is
+        # `nfft` in the DC bin
         nfft, nseg = 64, 8
         x = np.ones(nfft * nseg, dtype=np.complex64)
 
@@ -110,7 +111,7 @@ class TestStft:
         )
 
         expected = np.zeros((nseg, nfft), dtype=np.complex64)
-        expected[:, nfft // 2] = 1
+        expected[:, nfft // 2] = nfft
         sigma = fft_tolerance_rms(np.complex64, [nfft], n_elementwise=1)
         assert_close(X, expected, sigma=sigma)
 
@@ -168,13 +169,6 @@ class TestIstft:
         sigma = self._roundtrip_sigma(x.dtype)
         assert_close(unscaled, nfft * scaled, sigma=sigma)
 
-    @pytest.mark.xfail(
-        strict=True,
-        reason='the no-overlap path of stft scales the window by 1/nfft '
-        '(fourier/stft.py, stft) and istft never undoes it, unlike the overlapped '
-        'path whose _stack_stft_windows normalization cancels the factor, so '
-        'istft(stft(x)) with noverlap=0 returns x/nfft',
-    )
     @settings(max_examples=30)
     @given(x=iq_waveforms(min_size=8 * NFFT, max_size=16 * NFFT, multiple_of=NFFT))
     def test_no_overlap_roundtrip_is_identity(self, x):

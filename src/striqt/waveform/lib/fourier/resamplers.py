@@ -104,8 +104,8 @@ def design_cola_resampler(
         fs_base: the master clock rate (in S/s), an integer multiple of the selected
             ``fs_sdr``
         fs_target: the sample rate (in S/s) after resampling
-        bw: the bandwidth (in Hz) to protect from LO leakage; ``inf`` requires no
-            `shift` and leaves the passband unbounded
+        bw: the bandwidth (in Hz) to protect from LO leakage; ``inf`` leaves the
+            passband unbounded and is rejected with a `shift`
         bw_lo: the bandwidth (in Hz) of the LO leakage and phase noise kept out of
             the protected band
         min_oversampling: the factor applied to `bw` when sizing ``fs_sdr`` for an
@@ -114,9 +114,11 @@ def design_cola_resampler(
         shift: ``'left'`` or ``'right'`` places the protected band below or above
             the tuned LO; ``'none'``, None, or False leaves the LO at the center
             frequency
-        window: a key of the COLA window divisor table; None selects the divisor 1
-            for the sizes and the LO offset, and ``'hann'`` in the result
-        fs_sdr: the radio sample rate (in S/s) to use instead of selecting one
+        window: a key of the COLA window divisor table; None selects ``'hann'``
+        fs_sdr: the radio sample rate (in S/s); None selects `fs_base` when
+            `fs_base` is at most `fs_target`, and otherwise the lowest rate
+            ``fs_base / n``, for a whole number ``n``, at or above `fs_target` plus
+            the margin for the LO shift
 
     Returns:
         the `ResamplerDesign` for resampling from the selected radio rate to
@@ -135,6 +137,9 @@ def design_cola_resampler(
         raise ValueError(
             'frequency shifting may only be applied when an analysis bandwidth is specified'
         )
+
+    if window is None:
+        window = 'hann'
 
     if window not in _COLA_WINDOW_SIZE_DIVISOR:
         raise ValueError(
@@ -221,7 +226,7 @@ def design_cola_resampler(
     return ResamplerDesign(
         fs_sdr=fs_sdr,
         lo_offset=lo_offset,
-        window=window or 'hann',
+        window=window,
         nfft=int(nfft_in),
         nfft_out=int(nfft_out),
         frequency_shift=shift,
@@ -429,12 +434,12 @@ def oaresample(
     ``filter_bandwidth / 2`` and the transition is centered there.
 
     Args:
-        x: the waveform, with time on `axis`; its length must be a whole number of
-            STFT hops, ``down + k * (down - noverlap)``
-        up: the output block size (in samples), an even multiple of the COLA divisor
-            of `window`
-        down: the input block size (in samples), an even multiple of the COLA
-            divisor of `window`
+        x: the waveform, with time on `axis`; ``x.shape[axis]`` is a whole
+            multiple of the hop, `down` divided by the COLA divisor of `window`
+        up: the output block size (in samples), an even number and a multiple of
+            the COLA divisor of `window`
+        down: the input block size (in samples), an even number and a multiple of
+            the COLA divisor of `window`
         fs: the sample rate (in S/s) of `x`
         window: the COLA window of the STFT, a key of the divisor table
         overwrite_x: True permits the STFT to consume the buffer of `x`; the
@@ -444,13 +449,13 @@ def oaresample(
             ``fs / down`` times the frames per hop of `window`; 0 keeps the center
             frequency
         filter_bandwidth: the passband width (in Hz) of the low-pass; None or
-            ``inf`` applies no low-pass
+            ``inf`` omits the low-pass
         transition_bandwidth: the width (in Hz) of the low-pass transition band
         scale: a voltage gain, a scalar or one value per entry of the axis before
             `axis`
-        out: a C-contiguous buffer of at least ``x.size * up // down`` elements in
-            the dtype of `x` that receives the output; `x` itself is accepted when
-            `overwrite_x` is True
+        out: the output buffer, C-contiguous with at least ``x.size * up // down``
+            elements in the dtype of `x`; `x` itself is accepted when `overwrite_x`
+            is True and `window` is not ``'rect'``
 
     Returns:
         the waveform at ``fs * up / down`` on `axis`, of ``x.shape[axis] * up //
@@ -458,14 +463,17 @@ def oaresample(
         when `out` is given
 
     Raises:
+        TypeError: if `window` is not a key of the COLA divisor table
         ValueError: if `frequency_shift` is nonzero while upsampling, is not a
             multiple of ``fs / down`` times the frames per hop, or moves the output
-            band past an edge of the input band; if `up` or `down` is odd or not a
-            multiple of the COLA divisor; if `window` has no COLA divisor; if
-            `filter_bandwidth` is finite and at most `transition_bandwidth`; or if
-            `out` is not C-contiguous, has another dtype,
-            has fewer than ``x.size * up // down`` elements, or shares memory with
-            `x` without `overwrite_x`
+            band past an edge of the input band
+        ValueError: if `up` or `down` is odd or not a multiple of the COLA divisor,
+            or if ``x.shape[axis]`` is not a whole number of hops
+        ValueError: if `filter_bandwidth` is finite and at most
+            `transition_bandwidth`
+        ValueError: if `out` is not C-contiguous, has another dtype, has fewer than
+            ``x.size * up // down`` elements, or shares memory with `x` without
+            `overwrite_x` or with the ``'rect'`` window
     """
 
     nfft = down
