@@ -490,9 +490,30 @@ def design_resampler(
     backend_sample_rate: float | None = None,
     **kwargs: Unpack[ResamplerKws],
 ) -> sw.ResamplerDesign:
-    """design a filter specified by the capture for a radio with the specified MCR.
+    """design the resampler from the source sample rate to `capture.sample_rate`.
 
-    For the return value, see `striqt.waveform.fourier.design_cola_resampler`
+    The source sample rate `fs_sdr` is `capture.backend_sample_rate` when that field
+    is set, otherwise `backend_sample_rate`. With `capture.host_resample` False, the
+    design is a pass-through at `capture.sample_rate`.
+
+    Args:
+        capture: the capture with the `sample_rate`, `analysis_bandwidth`,
+            `lo_shift`, `host_resample`, and `backend_sample_rate` of the design
+        master_clock_rate: the base sample rate (S/s) of the source, an integer
+            multiple of `fs_sdr`; None selects `capture.backend_sample_rate`
+        backend_sample_rate: the source sample rate (S/s); None selects
+            `master_clock_rate` for a `FileCapture`, and otherwise the rate
+            selected by `striqt.waveform.fourier.design_cola_resampler`
+
+    Returns:
+        the design returned by `striqt.waveform.fourier.design_cola_resampler`
+
+    Raises:
+        ValueError: if `analysis_bandwidth` is finite and above `sample_rate`, or
+            if `host_resample` is False with an `lo_shift` or with a `sample_rate`
+            above `master_clock_rate`
+        TypeError: if `master_clock_rate` and `capture.backend_sample_rate` are
+            both None
     """
     kwargs.setdefault('bw_lo', 0.25e6)
     kwargs.setdefault('min_oversampling', 1.1)

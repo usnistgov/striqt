@@ -390,6 +390,12 @@ a `CellCapture`, and `zarr_iq_cellular` with a `CellFileCapture`. The `air7101b`
 `SoapyCapture`. `bind_sensor` raises `TypeError` for a `FileSource` spec with a
 capture type that is not a `FileCapture` subclass.
 
+A `FileSource` spec gives the sample rate of the IQ samples in the file as
+`master_clock_rate`. `design_resampler` sets `fs_sdr` to `master_clock_rate` for a
+`FileCapture`, so a capture with another `sample_rate` is resampled on the host from
+the file rate. `TDMSSource` and `ZarrIQSource` raise `ValueError` at construction when
+`master_clock_rate` differs from the sample rate stored in the file.
+
 ## Extensions and the downstream project
 
 Built-in bindings are in `sensor/bindings.py`. Out-of-tree bindings are loaded through
