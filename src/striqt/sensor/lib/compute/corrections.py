@@ -528,10 +528,14 @@ def design_resampler(
             'must specify source.master_clock_rate or capture.backend_sample_rate'
         )
 
-    if capture.backend_sample_rate is None:
-        fs_sdr = backend_sample_rate
-    else:
+    if capture.backend_sample_rate is not None:
         fs_sdr = capture.backend_sample_rate
+    elif backend_sample_rate is None and isinstance(capture, specs.FileCapture):
+        # `TDMSSource` and `ZarrIQSource` require a `master_clock_rate` equal to the
+        # sample rate of the file
+        fs_sdr = mcr
+    else:
+        fs_sdr = backend_sample_rate
 
     if capture.host_resample:
         # use GPU DSP to resample from integer divisor of the MCR

@@ -36,9 +36,10 @@ from striqt.waveform.arrays import accum_rtol
 FS = SCALE_ONLY['sample_rate']
 CENTER_FREQUENCY = 3.7e9
 START_TIME = np.datetime64('2026-01-01T00:00:00', 'ns')
-# the file spans 2 ms. The captures read 0.5 ms so that the tail overlap of a
-# filtered capture (16640 samples at FS) is still inside the file
-FILE_DURATION = 2e-3
+# the file spans 2.5 ms. The captures read 0.5 ms so that the tail overlap of a
+# filtered capture (16640 samples at FS) is still inside the file. A capture
+# resampled from FS reads 2.13 ms (32768 samples) from file index 0.
+FILE_DURATION = 2.5e-3
 FILE_SAMPLES = round(FILE_DURATION * FS)
 READ_DURATION = 0.5e-3
 READ_SAMPLES = round(READ_DURATION * FS)
@@ -50,6 +51,15 @@ STROBE = 0.5e-3
 
 READ_SCALE_ONLY = {**SCALE_ONLY, 'duration': READ_DURATION}
 READ_FILTER_ONLY = {**READ_SCALE_ONLY, 'analysis_bandwidth': 5e6}
+# `sample_rate` is half of FS, so each tone of `TONE_FREQUENCIES` is below the
+# Nyquist frequency of the capture. Each tone has a whole number of cycles in the
+# 0.25 ms record.
+READ_RESAMPLE_ONLY = {
+    **READ_SCALE_ONLY,
+    'sample_rate': FS / 2,
+    'duration': 0.25e-3,
+    'host_resample': True,
+}
 
 PREROLL_COUNT = 12
 PREROLL_FILLS = pytest.mark.parametrize(
@@ -244,13 +254,16 @@ def test_zarr_source_rejects_a_center_frequency_other_than_the_store(zarr_iq_fil
         acquire_corrected(ss.bindings.zarr_iq, file_capture(), source=spec)
 
 
-def test_zarr_acquire_layout(zarr_iq_file):
-    """the raw acquisition is [zero pre-roll | file from index 0 | file tail]"""
+@pytest.mark.parametrize(
+    'fields', [READ_SCALE_ONLY, READ_RESAMPLE_ONLY], ids=['file_rate', 'half_rate']
+)
+def test_zarr_acquire_layout(zarr_iq_file, fields):
+    """acquire [zero pre-roll | file from index 0 | file tail] at the file sample rate"""
     spec = zarr_spec(zarr_iq_file, capture_index=1)
-    capture = file_capture()
+    capture = file_capture(**fields)
     lead, tail = ss.lib.compute.get_correction_overlaps(capture, spec, None)
     raw = acquire_corrected(ss.bindings.zarr_iq, capture, source=spec).raw
-    assert raw.x.shape == (2, lead + READ_SAMPLES + tail)
+    assert raw.x.shape == (2, lead + round(capture.duration * FS) + tail)
     assert_preroll_then_file(raw.x, lead, zarr_rows(zarr_iq_file, 1))
 
 
@@ -278,6 +291,29 @@ def test_zarr_round_trip_scale_only(zarr_iq_file, capture_index):
     expected = zarr_rows(zarr_iq_file, capture_index)[:, :READ_SAMPLES]
     assert filtered(corrected).dtype == expected.dtype
     np.testing.assert_array_equal(to_numpy(filtered(corrected)), expected)
+
+
+@pytest.mark.parametrize('capture_index', [0, 1], ids=['first', 'second'])
+def test_zarr_capture_at_half_the_file_rate_keeps_the_tone_frequency(
+    zarr_iq_file, capture_index
+):
+    """resample the stored tone from the file rate without a change in frequency"""
+    source = zarr_spec(zarr_iq_file, capture_index=capture_index)
+    capture = file_capture(**READ_RESAMPLE_ONLY)
+    stages = acquire_corrected(ss.bindings.zarr_iq, capture, source=source)
+    corrected = to_numpy(filtered(stages.corrected))
+
+    count = round(capture.duration * capture.sample_rate)
+    assert corrected.shape == (2, count)
+    peak = np.argmax(np.abs(np.fft.fft(corrected, axis=1)), axis=1)
+    peak_frequency = np.fft.fftfreq(count, 1 / capture.sample_rate)[peak]
+    np.testing.assert_array_equal(peak_frequency, TONE_FREQUENCIES[capture_index])
+
+
+def test_zarr_source_rejects_a_master_clock_rate_other_than_the_store(zarr_iq_file):
+    spec = zarr_spec(zarr_iq_file, capture_index=1).replace(master_clock_rate=2 * FS)
+    with pytest.raises(ValueError, match='master_clock_rate'):
+        ss.lib.sources.ZarrIQSource(spec)
 
 
 def test_zarr_sweep_rejects_a_cellular_measurement(zarr_iq_file):
@@ -366,15 +402,6 @@ def test_zarr_power_units_follow_the_units_attr(
     assert ss.lib.sources.ZarrIQSource(spec).power_units() == expected
 
 
-@pytest.mark.xfail(
-    strict=True,
-    raises=AssertionError,
-    reason=(
-        'ZarrIQSource.get_resampler passes the file sample rate as master_clock_rate '
-        'without pinning backend_sample_rate, so design_resampler is free to choose '
-        'an integer divisor of the file rate as fs_sdr that the file cannot supply'
-    ),
-)
 def test_zarr_resampler_pins_file_rate(zarr_iq_file):
     """a capture at half the file rate is resampled from the file rate"""
     spec = zarr_spec(zarr_iq_file, capture_index=0)
@@ -586,15 +613,18 @@ def test_tdms_get_waveform_preroll(tdms_file, xp, fill):
     assert_preroll_then_file(waveform, fill, tdms_file.waveform, **TDMS_SCALING_TOL)
 
 
-def test_tdms_resampler_uses_header_rate(tdms_file):
-    """the sample rate of the file header, not the `master_clock_rate` of the spec, is
-    the input rate of the resampler"""
+def test_tdms_source_rejects_a_master_clock_rate_other_than_the_header(tdms_file):
+    spec = tdms_spec(tdms_file, master_clock_rate=2 * FS)
+    with pytest.raises(ValueError, match='master_clock_rate'):
+        ss.lib.sources.TDMSSource(spec)
+
+
+def test_tdms_resampler_pins_file_rate(tdms_file):
+    """a capture at half the file rate is resampled from the file rate"""
     capture = ss.specs.FileCapture(
         port=0, sample_rate=FS / 2, duration=READ_DURATION, analysis_bandwidth=math.inf
     )
-    with ss.bindings.tdms_file.from_source_spec(
-        tdms_spec(tdms_file, master_clock_rate=2 * FS)
-    ) as ctrl:
+    with ss.bindings.tdms_file.from_source_spec(tdms_spec(tdms_file)) as ctrl:
         ctrl._arm_spec(capture)
         design = ctrl.get_resampler()
     assert design['fs_sdr'] == FS

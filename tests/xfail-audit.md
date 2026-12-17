@@ -64,37 +64,11 @@ Every xfail reason was found to be accurate.
 
 Priority is the joint ranking of the planned items: A before B before C before
 D, and within a tier High confidence before Medium, then by severity of the
-consequence. No Tier A item is open. A not-planned item has no priority.
+consequence. A not-planned item has no priority.
 
 ## Summary table
 
-| # | Defect | Confidence | Impact | Fix |
-| --- | --- | --- | --- | --- |
-| 82 | `ZarrIQSource.get_resampler` lets the design pick a rate the file cannot supply | High | C | design |
-
-## Tier C: Python API only, dead code, or GPU-latent
-
-### 82. `ZarrIQSource.get_resampler` lets the design pick a rate the file cannot supply
-
-`tests/sensor/test_sensor_sources_file.py::test_zarr_resampler_pins_file_rate`
-
-- **Mechanism.** `file.py` `ZarrIQSource.get_resampler` calls
-  `design_resampler(capture, file_rate)` without `backend_sample_rate=`, so for
-  `sample_rate = FS/2` the design chooses `fs_sdr = FS/2`, `nfft = nfft_out =
-  258` as if the SDR decimated, while the file only holds `FS`. TDMS and MAT pin
-  `backend_sample_rate`.
-- **Why the test is right.** A file has one rate; with it pinned the design is
-  `fs_sdr = FS`, `nfft = 516`, `nfft_out = 258`.
-- **Impact.** C. Any host-resampled `zarr_iq` capture yields wrong timing and
-  frequency.
-- **Fix.** The one-line `design_resampler(capture, fs, backend_sample_rate=fs)`
-  fixes the design, but `_get_resample_overlap` (`corrections.py:430`) and
-  `buffers.get_read_count` (`buffers.py:136`) derive `nfft`/`fs_sdr` from
-  `design_resampler(capture, setup.master_clock_rate)` and would then disagree
-  with the backend's design. `FileCapture` forbids
-  `backend_sample_rate`, yet the overlap machinery has no access to the backend.
-  Design decision; the xfail is kept whole so that it records that file
-  resampling is broken end to end, not only the design.
+No item is open: the suite has no strict xfail.
 
 ## Observations without an xfail
 
