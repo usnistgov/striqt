@@ -83,19 +83,6 @@ def merge_included(contents: list[typing.Any]) -> typing.Any:
 # %% PyYAML loader
 
 
-class _YAMLFrozenLoader(yaml.SafeLoader):
-    def _construct_sequence(
-        self, node: yaml.SequenceNode, deep: bool = False
-    ) -> tuple[typing.Any, ...]:
-        return tuple(super().construct_sequence(node, deep))
-
-
-_YAMLFrozenLoader.add_constructor(
-    yaml.resolver.BaseResolver.DEFAULT_SEQUENCE_TAG,
-    _YAMLFrozenLoader._construct_sequence,
-)
-
-
 def _glob_include_patterns(patterns: str | Sequence[str], root_dir: Path) -> list[str]:
     """expand ``!include`` glob patterns into paths, sorted within each pattern.
 
@@ -161,12 +148,29 @@ def _construct_include(loader: yaml.Loader, node: yaml.Node) -> typing.Any:
     content = []
     for path in _expand_paths(node, root_dir=root_dir):
         with open(path, 'rb') as stream:
-            content.append(yaml.load(stream, _YAMLFrozenLoader))
+            content.append(yaml.load(stream, _frozen_loader()))
 
     return merge_included(content)
 
 
-_YAMLFrozenLoader.add_constructor(_INCLUDE_TAG, _construct_include)
+@functools.cache
+def _frozen_loader() -> type[yaml.SafeLoader]:
+    """return the PyYAML loader class that loads a sequence as a tuple and expands ``!include``"""
+
+    # the class is defined at the first call, because a class statement at module
+    # level would import PyYAML at the import of this module
+    class YAMLFrozenLoader(yaml.SafeLoader):
+        def _construct_sequence(
+            self, node: yaml.SequenceNode, deep: bool = False
+        ) -> tuple[typing.Any, ...]:
+            return tuple(super().construct_sequence(node, deep))
+
+    YAMLFrozenLoader.add_constructor(
+        yaml.resolver.BaseResolver.DEFAULT_SEQUENCE_TAG,
+        YAMLFrozenLoader._construct_sequence,
+    )
+    YAMLFrozenLoader.add_constructor(_INCLUDE_TAG, _construct_include)
+    return YAMLFrozenLoader
 
 
 _S = typing.TypeVar('_S', bound=specs.SpecBase)
@@ -206,7 +210,7 @@ def decode_from_yaml_file(
     """
 
     with open(path) as f:
-        obj = yaml.load(f, _YAMLFrozenLoader)
+        obj = yaml.load(f, _frozen_loader())
 
     if issubclass(type, dict):
         return obj
