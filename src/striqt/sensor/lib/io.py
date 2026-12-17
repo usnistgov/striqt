@@ -9,9 +9,8 @@ from __future__ import annotations as __
 import contextlib
 import json
 import shutil
-import sys
 from pathlib import Path
-from typing import TYPE_CHECKING, Annotated, Any, Optional, overload
+from typing import TYPE_CHECKING, Annotated, Any, Literal, Optional, overload
 
 from pydantic import Field
 
@@ -107,6 +106,7 @@ def read_yaml_spec(
     type: type[specs.ActionSpec] | None = None,
     output_path: Optional[str] = None,
     store_backend: Optional[str] = None,
+    extensions: Literal['reload', 'keep'] = 'reload',
 ) -> specs.ActionSpec:
     """decode the action spec in the yaml file at `path`.
 
@@ -119,6 +119,9 @@ def read_yaml_spec(
             bound under the ``sensor_binding`` tag
         output_path: replaces `sink.path` in the returned spec when given
         store_backend: replaces `sink.store` of a `Sweep` spec when given
+        extensions: ``'reload'`` imports the `extensions` block in place of a module
+            loaded under the same name from another directory; ``'keep'`` leaves
+            the loaded module in place
 
     Returns:
         an instance of `type`, of the bound class when `type` is None, or of the
@@ -126,7 +129,7 @@ def read_yaml_spec(
 
     Raises:
         ValidationError: if the file does not validate as the spec class, or
-            if the tag names no registered binding
+            if `type` is None and the tag is not the key of a registered binding
         TypeError: if `store_backend` is given and the `sink` of the spec is not a
             `ZarrSink`
         FileNotFoundError: if `extensions.import_path` does not exist
@@ -139,6 +142,7 @@ def read_yaml_spec(
         type=type,
         output_path=output_path,
         store_backend=store_backend,
+        extensions=extensions,
     )
 
 
@@ -148,6 +152,7 @@ def read_json_spec(
     type: type[specs.ActionSpec] | None = None,
     output_path: Optional[str] = None,
     store_backend: Optional[str] = None,
+    extensions: Literal['reload', 'keep'] = 'reload',
 ) -> specs.ActionSpec:
     """decode the action spec in the json file at `path`.
 
@@ -161,6 +166,9 @@ def read_json_spec(
             bound under the ``sensor_binding`` tag
         output_path: replaces `sink.path` in the returned spec when given
         store_backend: replaces `sink.store` of a `Sweep` spec when given
+        extensions: ``'reload'`` imports the `extensions` block in place of a module
+            loaded under the same name from another directory; ``'keep'`` leaves
+            the loaded module in place
 
     Returns:
         an instance of `type`, of the bound class when `type` is None, or of the
@@ -168,7 +176,7 @@ def read_json_spec(
 
     Raises:
         ValidationError: if the file does not validate as the spec class, or
-            if the tag names no registered binding
+            if `type` is None and the tag is not the key of a registered binding
         TypeError: if `store_backend` is given and the `sink` of the spec is not a
             `ZarrSink`
         FileNotFoundError: if `extensions.import_path` does not exist
@@ -182,6 +190,7 @@ def read_json_spec(
         type=type,
         output_path=output_path,
         store_backend=store_backend,
+        extensions=extensions,
     )
 
 
@@ -191,6 +200,7 @@ def read_spec(
     type: type[specs.ActionSpec] | None = None,
     output_path: Optional[str] = None,
     store_backend: Optional[str] = None,
+    extensions: Literal['reload', 'keep'] = 'reload',
 ) -> specs.ActionSpec:
     """decode the action spec in the yaml or json file at `path` by its suffix.
 
@@ -203,6 +213,9 @@ def read_spec(
             bound under the ``sensor_binding`` tag
         output_path: replaces `sink.path` in the returned spec when given
         store_backend: replaces `sink.store` of a `Sweep` spec when given
+        extensions: ``'reload'`` imports the `extensions` block in place of a module
+            loaded under the same name from another directory; ``'keep'`` leaves
+            the loaded module in place
 
     Returns:
         an instance of `type`, of the bound class when `type` is None, or of the
@@ -212,7 +225,7 @@ def read_spec(
         ValueError: if the suffix of `path` is none of ``.yaml``, ``.yml``, or
             ``.json``
         ValidationError: if the file does not validate as the spec class, or
-            if the tag names no registered binding
+            if `type` is None and the tag is not the key of a registered binding
         TypeError: if `store_backend` is given and the `sink` of the spec is not a
             `ZarrSink`
         FileNotFoundError: if `extensions.import_path` does not exist
@@ -224,7 +237,13 @@ def read_spec(
         reader = read_json_spec
     else:
         raise ValueError(f'expected a .yaml, .yml, or .json spec file, not {suffix!r}')
-    return reader(path, type=type, output_path=output_path, store_backend=store_backend)
+    return reader(
+        path,
+        type=type,
+        output_path=output_path,
+        store_backend=store_backend,
+        extensions=extensions,
+    )
 
 
 def read_zarr_spec(
@@ -234,6 +253,7 @@ def read_zarr_spec(
     output_path: Optional[str] = None,
     store_backend: Optional[str] = None,
     extension_root: str | Path | None = None,
+    extensions: Literal['reload', 'keep'] = 'reload',
 ) -> specs.ActionSpec:
     """decode the sweep spec saved in the attrs of the zarr store at `path`.
 
@@ -251,6 +271,9 @@ def read_zarr_spec(
         extension_root: the directory against which a relative
             `extensions.import_path` is resolved; None selects the directory that
             contains the store
+        extensions: ``'reload'`` imports the `extensions` block in place of a module
+            loaded under the same name from another directory; ``'keep'`` leaves
+            the loaded module in place
 
     Returns:
         an instance of `type`, of the bound sweep class when `type` is None, or of
@@ -258,7 +281,7 @@ def read_zarr_spec(
 
     Raises:
         ValidationError: if the attrs do not validate as the sweep class, or
-            if the tag names no registered binding
+            if `type` is None and the tag is not the key of a registered binding
         TypeError: if `store_backend` is given and the `sink` of the spec is not a
             `ZarrSink`
         FileNotFoundError: if `extensions.import_path` or `extension_root` does not
@@ -269,7 +292,9 @@ def read_zarr_spec(
     if extension_root is None:
         extension_root = Path(path).resolve().parent
 
-    sweep_cls = _resolve_sweep_cls(attrs, extension_root, type=type)
+    sweep_cls = _resolve_sweep_cls(
+        attrs, extension_root, type=type, extensions=extensions
+    )
 
     # without a registered binding, the `Sweep` fields select the attrs and the
     # tagged union decode reports the unknown tag
@@ -290,13 +315,16 @@ def _decode_spec_tree(
     type: type[specs.ActionSpec] | None = None,
     output_path: Optional[str] = None,
     store_backend: Optional[str] = None,
+    extensions: Literal['reload', 'keep'] = 'reload',
 ) -> specs.ActionSpec:
     """decode an action spec from the dict form of a YAML or JSON file.
 
     The `extensions` block of `tree` is imported before decoding. A ``mock_source``
     entry rewrites ``tree['sensor_binding']`` in place.
     """
-    sweep_cls = _resolve_sweep_cls(tree, extension_root, type=type)
+    sweep_cls = _resolve_sweep_cls(
+        tree, extension_root, type=type, extensions=extensions
+    )
     return _decode_sweep(
         tree, sweep_cls, output_path=output_path, store_backend=store_backend
     )
@@ -307,6 +335,7 @@ def _resolve_sweep_cls(
     extension_root: str | Path,
     *,
     type: type[specs.ActionSpec] | None = None,
+    extensions: Literal['reload', 'keep'] = 'reload',
 ) -> type[specs.ActionSpec] | None:
     """return the spec class of `tree` after importing the `extensions` block of `tree`.
 
@@ -321,10 +350,11 @@ def _resolve_sweep_cls(
             exist
     """
     from .bindings import get_controller, get_registry
+    from .extensions import load_extension
 
     if 'extensions' in tree:
         ext = specs.Extension.from_dict(tree['extensions'])
-        _import_extensions_from_spec(ext, root_dir=extension_root)
+        load_extension(ext, extension_root, on_change=extensions)
 
     tag = tree.get(specs.structs.SWEEP_TAG_FIELD, None)
     mock_source = tree.get('mock_source', None)
@@ -476,68 +506,3 @@ def save_calibration(path: str | Path, corrections: xr.Dataset) -> None:
     cached_read.cache_clear()
     cal_lookups.lookup_power_correction.cache_clear()
     cal_lookups.lookup_system_noise_power.cache_clear()
-
-
-def _import_extensions_from_spec(
-    spec: specs.Extension,
-    format_path: specs.paths.PathFormatter | None = None,
-    root_dir: Path | str = '.',
-) -> None:
-    """insert `spec.import_path` into ``sys.path`` and import `spec.import_name`.
-
-    The insertion is skipped when `import_path` is None or already first on
-    ``sys.path``, and the import when `import_name` is None. A WARNING is logged on
-    the ``sweep`` logger when the imported module registers no sensor binding.
-
-    Args:
-        spec: the `extensions` block of an action spec
-        format_path: expands the ``{fields}`` of `import_path` when given
-        root_dir: the directory against which a relative `import_path` is resolved
-
-    Raises:
-        FileNotFoundError: if `root_dir` or the resolved `import_path` does not
-            exist
-        IOError: if `root_dir` is not a directory
-        ModuleNotFoundError: if `import_name` cannot be imported
-    """
-
-    import importlib
-
-    from .bindings import get_registry
-
-    if spec.import_path is None:
-        pass
-    else:
-        if format_path is None:
-            p = Path(spec.import_path)
-        else:
-            p = Path(format_path(spec.import_path))
-
-        if not p.is_absolute():
-            root = Path(root_dir)
-            if not root.exists():
-                raise FileNotFoundError(f'root_path {root_dir!r} does not exist')
-            elif not root.is_dir():
-                raise OSError(f'root_path {root_dir!r} is not a directory')
-            p = root / p
-
-        if not p.is_dir():
-            raise FileNotFoundError(
-                f'extension import_path {str(p)!r} is not a directory'
-            )
-
-        if p != Path(sys.path[0]):
-            assert isinstance(p, (str, Path))
-            sys.path.insert(0, str(p))
-
-    if spec.import_name is None:
-        return
-
-    start_count = len(get_registry())
-    importlib.import_module(spec.import_name)
-    if len(get_registry()) - start_count == 0:
-        logger = sa.util.get_logger('sweep')
-        import_name = spec.import_name
-        logger.warning(
-            f'imported extension module {import_name!r}, but it did not bind a sensor'
-        )

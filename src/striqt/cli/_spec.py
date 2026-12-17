@@ -23,10 +23,13 @@ def read_spec_or_exit(
         click.ClickException: if `read_spec` raises a `ValueError`, e.g., for a
             suffix of `path` other than ``.yaml``, ``.yml``, or ``.json``, or for a
             file that does not validate
+        click.ClickException: if `path` or the `extensions` directory does not
+            exist, or the extension module cannot be imported or raises a
+            `TypeError`
     """
     import striqt.sensor as ss
 
     try:
         return ss.read_spec(path, output_path=output_path)
-    except ValueError as ex:
+    except (ValueError, OSError, ImportError, TypeError) as ex:
         raise click.ClickException(str(ex)) from ex

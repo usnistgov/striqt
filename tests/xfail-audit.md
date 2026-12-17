@@ -71,7 +71,6 @@ consequence. No Tier A item is open. A not-planned item has no priority.
 | # | Defect | Confidence | Impact | Fix |
 | --- | --- | --- | --- | --- |
 | 82 | `ZarrIQSource.get_resampler` lets the design pick a rate the file cannot supply | High | C | design |
-| 23 | A second extensions directory with the same module name is never imported | High | C | design |
 
 ## Tier C: Python API only, dead code, or GPU-latent
 
@@ -96,19 +95,6 @@ consequence. No Tier A item is open. A not-planned item has no priority.
   `backend_sample_rate`, yet the overlap machinery has no access to the backend.
   Design decision; the xfail is kept whole so that it records that file
   resampling is broken end to end, not only the design.
-
-### 23. A second extensions directory with the same module name is never imported
-
-`tests/sensor/test_sensor_io.py::test_second_directory_with_the_same_import_name_is_imported`
-
-- **Mechanism.** `sensor/lib/io.py:248` `importlib.import_module` returns the
-  cached module; the "did not bind a sensor" warning then fires.
-- **Why the test is right.** The behavior is undocumented either way; the
-  warning encodes the current heuristic. A real reload would also collide with
-  `bind_sensor`'s "already registered" check.
-- **Impact.** The CLIs read one spec per process. Notebook and test sessions
-  that load two sites are affected.
-- **Fix.** Needs a registry replace-or-namespace policy first. Design decision.
 
 ## Observations without an xfail
 
@@ -140,10 +126,3 @@ consequence. No Tier A item is open. A not-planned item has no priority.
   one extra period (up to `min_holdoff + 2*strobe`). Pinned as current
   behavior in `test_sensor_sources_buffers.py`; alignment within one sample and
   the lower bound are the asserted contract.
-
-- **`isolated_extension_import` does not restore `ss.lib.bindings.registry`.**
-  `tests/conftest.py` snapshots `sys.path` and `sys.modules` around an extension
-  import but not the binding registry, so a binding registered by one test stays
-  registered for the rest of the session. `tests/sensor/site_strategies.py` is
-  coupled to that leak: it guards its own registration with
-  `if 'site_single_tone' not in ss.lib.bindings.registry`.

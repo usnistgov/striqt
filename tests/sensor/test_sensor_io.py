@@ -129,12 +129,6 @@ def test_missing_import_path_raises_file_not_found(
         ss.read_yaml_spec(spec)
 
 
-@pytest.mark.xfail(
-    strict=True,
-    raises=AssertionError,
-    reason='importlib.import_module returns the cached module from the first spec, '
-    'so a second sensor directory with the same import_name is never imported',
-)
 def test_second_directory_with_the_same_import_name_is_imported(
     write_yaml, isolated_extension_import
 ):
