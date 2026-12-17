@@ -9,7 +9,7 @@ import threading
 import time
 from collections.abc import Generator, Iterable
 from pathlib import Path
-from typing import TYPE_CHECKING, Any, ClassVar, cast
+from typing import TYPE_CHECKING, Any, cast
 
 import striqt.analysis as sa
 from striqt.waveform.lib.util import lazy_import as lazy_import
@@ -390,8 +390,6 @@ def log_capture_context(
 
 
 class _JSONFormatter(logging.Formatter):
-    _last: ClassVar[list] = []
-
     def __init__(self):
         super().__init__(style='{')
         self.t0 = time.time()
@@ -436,8 +434,6 @@ class _JSONFormatter(logging.Formatter):
 
             msg['exception'] = traceback.format_exception_only(etype, einst)[0].rstrip()
             msg['traceback'] = ''.join(traceback.format_tb(exc_tb)).splitlines()
-
-        self._last.append((record, msg))
 
         return json.dumps(msg, indent=True, default=self.json_serialize_dates)
 

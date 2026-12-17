@@ -8,7 +8,6 @@ from __future__ import annotations as __
 
 import dataclasses
 import fractions
-import json
 import typing
 from typing import Any, Literal, Optional, Union, get_args, get_origin
 
@@ -457,7 +456,8 @@ def schema_json(spec_cls: type[structs.ActionSpec]) -> dict[str, Any]:
     """return `spec_schema(spec_cls)` as a dict of JSON-able values.
 
     Returns:
-        the `dataclasses.asdict` form of the schema after a round trip through
-        JSON text, so tuples are lists and every leaf is a JSON value
+        the `dataclasses.asdict` form of the schema, with a list in place of each
+        tuple and a `str` in place of each non-finite float
     """
-    return json.loads(json.dumps(dataclasses.asdict(spec_schema(spec_cls))))
+    schema = dataclasses.asdict(spec_schema(spec_cls))
+    return helpers.to_jsonable(schema, nonfinite='str')

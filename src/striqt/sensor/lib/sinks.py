@@ -100,8 +100,7 @@ class Zipper:
                 for file in files:
                     file_path = os.path.join(root, file)
                     arcname = os.path.relpath(file_path, self.temp_dir)
-                    with open(file_path, 'rb', buffering=self.BUFFER_SIZE) as zstream:
-                        zf.writestr(arcname, zstream.read())
+                    zf.write(file_path, arcname)
             stream.flush()
             os.fsync(stream.fileno())
 

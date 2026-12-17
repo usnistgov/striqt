@@ -71,7 +71,7 @@ def _eth0_mac() -> str:
         raise OSError('no eth0 network interface')
 
     for snic_addr in if_addrs:
-        if snic_addr.address[2] == ':':
+        if snic_addr.family == psutil.AF_LINK:
             return snic_addr.address.replace(':', '')
 
     raise OSError('no MAC address reported for the eth0 interface')
