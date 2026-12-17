@@ -197,6 +197,58 @@ class TestBinnedMean:
         assert_close(first, last.T, atol=arrays.mean_atol(x, 4))
 
 
+# %% histogram_last_axis
+HISTOGRAM_EDGES = np.array([-5, -1, -0.5, 0, 0.25, 2, 9], dtype=np.float32)
+
+
+def _interval_counts(x: np.ndarray, edges: np.ndarray) -> np.ndarray:
+    lower, upper = edges[:-1], edges[1:]
+    values = x[..., np.newaxis]
+    inside = (lower <= values) & (values < upper)
+    inside[..., -1] |= values[..., 0] == edges[-1]
+    return inside.sum(axis=-2)
+
+
+class TestHistogramLastAxis:
+    def test_counts_follow_the_interval_rule_for_each_leading_index(self, xp):
+        rng = np.random.default_rng(7)
+        x = rng.normal(0, 4, (2, 3, 500)).astype(np.float32)
+        x[0, 0, :8] = [np.nan, np.inf, -np.inf, -5, 9, 0, -6, 9.5]
+        x[1, 2] = np.nan
+        x[1, 1] = 9
+
+        counts, edges = arrays.histogram_last_axis(
+            as_xp(xp, x), as_xp(xp, HISTOGRAM_EDGES)
+        )
+
+        counts = to_numpy(counts)
+        assert counts.dtype.kind == 'i'
+        assert_array_equal(counts, _interval_counts(x, HISTOGRAM_EDGES))
+        assert_array_equal(counts[1, 2], 0)
+        assert_array_equal(counts[1, 1], [0, 0, 0, 0, 0, 500])
+        assert_array_equal(to_numpy(edges), HISTOGRAM_EDGES)
+
+    def test_int_bins_divide_the_range_into_equal_intervals(self, xp):
+        rng = np.random.default_rng(8)
+        x = rng.uniform(-3, 3, (4, 200)).astype(np.float32)
+
+        counts, edges = arrays.histogram_last_axis(as_xp(xp, x), 8, range=(-2, 2))
+
+        expected_edges = np.linspace(-2, 2, 9)
+        assert_array_equal(to_numpy(edges), expected_edges)
+        assert_array_equal(to_numpy(counts), _interval_counts(x, expected_edges))
+
+    def test_int_bins_without_range_count_every_value(self, xp):
+        rng = np.random.default_rng(9)
+        x = rng.normal(0, 1, (3, 100)).astype(np.float32)
+
+        counts, edges = arrays.histogram_last_axis(as_xp(xp, x), 5)
+
+        edges = to_numpy(edges)
+        assert (edges[0], edges[-1]) == (x.min(), x.max())
+        assert_array_equal(to_numpy(counts).sum(axis=-1), 100)
+
+
 # %% round_mantissa
 
 
