@@ -10,6 +10,7 @@ unit in a module-scoped fixture.
 
 from __future__ import annotations
 
+import dataclasses
 import gc
 import weakref
 from typing import Any, Callable, ClassVar, Optional
@@ -515,6 +516,92 @@ def test_to_xarray_leaves_the_delayed_attrs_as_the_form(
 
     assert da.attrs['units'] == 'dBFS'
     assert delayed.attrs['units'] == sa.units.DB_POWER
+
+
+# %% build_dataarray and DelayedDataArray.compute
+
+
+def test_the_dataarray_of_iq_waveform_does_not_share_memory_with_the_input(
+    iq: np.ndarray,
+) -> None:
+    ds = sa.analyze_by_spec(iq, GROUP, CAPTURE)
+
+    assert np.array_equal(ds.iq_waveform.values, iq)
+    assert not np.shares_memory(ds.iq_waveform.values, iq)
+
+
+class BuildSpec(sa.specs.Analysis):
+    count: int = 2
+
+
+def register_build_toy() -> Callable[..., Any]:
+    """register a `BuildSpec` measurement with 3 coordinates."""
+
+    @sa.register.coordinates('uint16', standard_name='Build index')
+    def build_index(capture: sa.specs.Capture, spec: BuildSpec) -> np.ndarray:
+        return np.arange(spec.count)
+
+    @sa.register.coordinates('uint8', standard_name='Build aux', dims='build_label')
+    def build_aux(capture: sa.specs.Capture, spec: BuildSpec) -> list[int]:
+        return [7, 8, 9]
+
+    @sa.register.coordinates('str', standard_name='Build label')
+    def build_label(capture: sa.specs.Capture, spec: BuildSpec) -> list[str]:
+        return ['a', 'bc', 'def']
+
+    @sa.register.measurement(
+        BuildSpec,
+        dtype='float32',
+        standard_name='Build toy',
+        long_name='Build toy',
+        coord_factories=[build_index, build_aux, build_label],
+    )
+    def build_toy(
+        x: np.ndarray, capture: sa.specs.Capture, **kwargs: Any
+    ) -> np.ndarray:
+        return np.arange(6.0).reshape(1, 2, 3)
+
+    return build_toy
+
+
+@pytest.mark.usefixtures('isolated_analysis_registry')
+def test_build_dataarray_takes_the_registered_dtypes_and_indexes_the_dims() -> None:
+    toy = register_build_toy()
+
+    da = toy(np.zeros((1, 100), dtype='complex64'), CAPTURE)
+
+    assert da.dtype == np.dtype('float32')
+    assert da.dims == ('port', 'build_index', 'build_label')
+    assert da.values.tolist() == [[[0, 1, 2], [3, 4, 5]]]
+    assert da.build_index.dtype == np.dtype('uint16')
+    assert da.build_aux.dtype == np.dtype('uint8')
+    assert da.build_aux.dims == ('build_label',)
+    assert da.build_label.values.tolist() == ['a', 'bc', 'def']
+    assert set(da.indexes) == {'build_index', 'build_label'}
+    assert da.sel(build_index=1, build_label='bc').item() == 4
+
+
+@pytest.mark.usefixtures('isolated_analysis_registry')
+def test_build_dataarray_rejects_coordinate_values_of_another_length() -> None:
+    toy = register_build_toy()
+
+    with pytest.raises(ValueError):
+        toy(np.zeros((1, 100), dtype='complex64'), CAPTURE, count=3)
+
+
+def test_compute_replaces_only_the_result(iq: np.ndarray) -> None:
+    acquired = sa.AcquiredIQ(iq, CAPTURE, power_units='FS', dynamic_range_dB=None)
+    delayed = sa.channel_power_time_series(
+        acquired, CAPTURE, as_xarray='delayed', detector_period=1e-4
+    )
+
+    computed = delayed.compute()
+
+    assert computed is not delayed
+    assert computed.result is delayed.result
+    for field in dataclasses.fields(delayed):
+        assert getattr(computed, field.name) is getattr(delayed, field.name)
+    assert computed.power_units == 'FS'
 
 
 # %% measurement_attrs

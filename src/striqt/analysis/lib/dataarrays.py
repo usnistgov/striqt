@@ -2,7 +2,6 @@
 
 from __future__ import annotations as __
 
-import collections
 import dataclasses
 import typing
 import weakref
@@ -118,87 +117,6 @@ def _results_as_arrays(
     raise TypeError(f'obj type {type(obj)} is unrecognized')
 
 
-def _empty_stub(dims, dtype, attrs: dict[str, typing.Any] | None = None):
-    x = np.empty(len(dims) * (1,), dtype=dtype)
-    return xr.DataArray(x, dims=dims, attrs=attrs)
-
-
-@util.lru_cache()
-def dataarray_stub(
-    dims: tuple[str, ...],
-    coord_factories: tuple[AnyCoordFunc, ...],
-    dtype: str,
-    expand_dims: tuple[str, ...] | None = None,
-) -> xr.DataArray:
-    """return a `DataArray` with length 0 along each dimension of a measurement.
-
-    Args:
-        dims: the dimension names of the measurement after the port axis
-        coord_factories: the registered coordinate factories, each of which sets
-            the name, dims, dtype, and attrs of one coordinate
-        dtype: numpy dtype name of the data
-        expand_dims: names of leading dimensions inserted before `dims`; None
-            inserts no dimension
-
-    Returns:
-        an array of dims `expand_dims` then `dims`, with a coordinate for each
-        entry of `coord_factories`; the same object is returned for equal arguments
-    """
-
-    coord_stubs = {}
-    for func in coord_factories:
-        info = register.registry.coordinates[func]
-        coord_stubs[info.name] = _empty_stub(info.dims, info.dtype, attrs=info.attrs)
-
-    data_stub = _empty_stub(dims, dtype)
-    stub = xr.DataArray(data=data_stub, dims=dims, coords=coord_stubs)
-
-    slices = dict.fromkeys(stub.dims, slice(None, 0))
-    stub = stub.isel(slices)
-
-    if expand_dims is not None:
-        stub = stub.expand_dims(dict.fromkeys(expand_dims, 0), axis=0)
-
-    return stub
-
-
-def _reraise_coord_error(
-    *,
-    exc: ValueError,
-    sizes: typing.Mapping[typing.Hashable, int],
-    factory_info: register.CoordInfo,
-    data: np.ndarray,
-    name: str,
-) -> typing.NoReturn:
-    template_shape = tuple(sizes[d] for d in factory_info.dims)
-
-    data_shape = np.array(data).shape
-
-    if template_shape == data_shape:
-        exc.args = (f'in coordinate {name!r}, {exc.args[0]}',) + exc.args[1:]
-        raise exc
-    else:
-        problem = f'unexpected shape in coordinate {name!r}: data dimensions {factory_info.dims!r} have shape {template_shape}, but coordinate factory gave {data_shape}'
-        raise ValueError(problem) from exc
-
-
-def _restore_padded_coord_dtype(da: xr.DataArray, info: register.CoordInfo) -> None:
-    """restore the integer or bool dtype declared for coordinate `info.name` of `da`.
-
-    The coordinate is replaced in place with zeros of `info.dtype` when `info.dtype`
-    is an integer or bool dtype and the coordinate dtype differs.
-    """
-
-    dtype = np.dtype(info.dtype)
-    coord = da[info.name]
-
-    if dtype.kind not in 'iub' or coord.dtype == dtype:
-        return
-
-    # `DataArray.pad` fills with nan and promotes integer and bool coordinates to float
-    da[info.name] = xr.zeros_like(coord, dtype=dtype)
-
-
 def _coord_storage_dtype(dtype: DTypeLike) -> np.dtype:
     """return the dtype of the stored values of a coordinate registered with `dtype`.
 
@@ -209,6 +127,11 @@ def _coord_storage_dtype(dtype: DTypeLike) -> np.dtype:
     if dtype.kind in 'biufc':
         return dtype
     return np.dtype(object)
+
+
+def _is_index_coordinate(factory: AnyCoordFunc) -> bool:
+    info = register.registry.coordinates[factory]
+    return info.dims == (info.name,)
 
 
 def measurement_dims(info: register.AnalysisInfo) -> tuple[str, ...]:
@@ -409,71 +332,45 @@ def build_dataarray(
             registered dtype, or differ in shape from the dims of the coordinate
     """
 
-    template = dataarray_stub(
-        measurement_dims(delayed.info),
-        delayed.info.coord_factories,
-        delayed.info.dtype,
-        expand_dims=expand_dims,
-    )
-
-    data = np.asarray(delayed.result)
-
+    info = delayed.info
     _validate_delayed_ndim(delayed)
+
+    # `iq_waveform` returns a view of the input buffer, so `delayed.result` is copied
+    data = np.array(delayed.result, dtype=info.dtype)
     _validate_delayed_dim_sizes(delayed, data.shape)
 
-    # grow from the empty template to bypass initialization overhead
-    pad = {dim: (0, data.shape[i]) for i, dim in enumerate(template.dims)}
-    da = template.pad(pad)
-
-    try:
-        if da.values.ndim == 0:
-            da.data = data
-        else:
-            da.data[:] = data
-    except ValueError:
-        exc = ValueError(
-            f'{delayed.info.name} measurement data has unexpected '
-            f'shape {data.shape} -- expected {da.data.shape}'
+    dims = (*(expand_dims or ()), *measurement_dims(info))
+    if len(dims) != data.ndim:
+        raise ValueError(
+            f'{info.name} measurement data has shape {data.shape}, but the '
+            f'dimensions are {dims!r}'
         )
-    else:
-        exc = None
-
-    if exc is not None:
-        raise exc
+    sizes = dict(zip(dims, data.shape))
 
     coords = _measurement_coords(
-        delayed.info, delayed.capture, delayed.spec, delayed.power_units, delayed.radio
+        info, delayed.capture, delayed.spec, delayed.power_units, delayed.radio
     )
 
-    for coord_factory in delayed.info.coord_factories:
+    coord_vars: dict[str, tuple[tuple[str, ...], np.ndarray, dict[str, typing.Any]]]
+    coord_vars = {}
+    # the coordinates that index a dimension follow the other coordinates
+    for coord_factory in sorted(info.coord_factories, key=_is_index_coordinate):
         factory_info = register.registry.coordinates[coord_factory]
-        _restore_padded_coord_dtype(da, factory_info)
-        coord = da[factory_info.name]
         values, attrs = coords[factory_info.name]
-        qualname = f'{delayed.info.name}.{factory_info.name}'
-
-        try:
-            if factory_info.dims == (factory_info.name,):
-                # xarray builds an index for a coordinate assigned with the name of
-                # its dim, so the values are written into the index of the padded
-                # template
-                coord.indexes[factory_info.name]._values[:] = values
-                da[factory_info.name] = coord.assign_attrs(attrs)
-            else:
-                da.coords[factory_info.name] = (factory_info.dims, values, attrs)
-        except ValueError as ex:
-            _reraise_coord_error(
-                exc=ex,
-                sizes=da.sizes,
-                factory_info=factory_info,
-                data=values,
-                name=qualname,
+        expected = tuple(sizes[dim] for dim in factory_info.dims)
+        if values.shape != expected:
+            raise ValueError(
+                f'unexpected shape in coordinate {info.name}.{factory_info.name}: '
+                f'data dimensions {factory_info.dims!r} have shape {expected}, but '
+                f'the coordinate factory gave {values.shape}'
             )
+        coord_vars[factory_info.name] = (factory_info.dims, values, attrs)
 
-    return da.assign_attrs(
-        measurement_attrs(
-            delayed.info, delayed.spec, delayed.attrs, delayed.power_units
-        )
+    return xr.DataArray(
+        data,
+        dims=dims,
+        coords=coord_vars,
+        attrs=measurement_attrs(info, delayed.spec, delayed.attrs, delayed.power_units),
     )
 
 
@@ -510,7 +407,7 @@ def _validate_delayed_ndim(delayed: DelayedDataArray) -> None:
 
 
 @dataclasses.dataclass
-class DelayedDataArray(collections.UserDict):
+class DelayedDataArray:
     """the result of one measurement before conversion to `xarray.DataArray`."""
 
     capture: specs.Capture
@@ -536,16 +433,7 @@ class DelayedDataArray(collections.UserDict):
         Raises:
             TypeError: when `result` is not a numpy, cupy, or torch array
         """
-        return DelayedDataArray(
-            # datacls=self.datacls,
-            capture=self.capture,
-            spec=self.spec,
-            result=_results_as_arrays(self.result),
-            info=self.info,
-            attrs=self.attrs,
-            power_units=self.power_units,
-            radio=self.radio,
-        )
+        return dataclasses.replace(self, result=_results_as_arrays(self.result))
 
     def to_xarray(self, expand_dims=None) -> xr.DataArray:
         """return the `xarray.DataArray` of `result` with the coordinates of `info`.
