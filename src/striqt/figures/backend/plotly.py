@@ -25,27 +25,14 @@ if TYPE_CHECKING:
     from collections.abc import Iterator
 
     import plotly.graph_objects as go
-    from plotly import subplots
+    from plotly import colors, subplots
     from xarray.core.types import ScaleOptions
 
     from .protocol import StepStyle
 else:
+    colors = sw.util.lazy_import('plotly.colors')
     go = sw.util.lazy_import('plotly.graph_objects')
     subplots = sw.util.lazy_import('plotly.subplots')
-
-_PALETTE = (
-    '#636EFA',
-    '#EF553B',
-    '#00CC96',
-    '#AB63FA',
-    '#FFA15A',
-    '#19D3F3',
-    '#FF6692',
-    '#B6E880',
-    '#FF97FF',
-    '#FECB52',
-)
-"""the plotly default qualitative colors, indexed by hue position"""
 
 _STEP_SHAPES: dict[str, str] = {'post': 'hv', 'pre': 'vh', 'mid': 'hvh'}
 
@@ -61,7 +48,7 @@ def _to_numpy(arr: Any) -> np.ndarray:
 
 def _rgba(hex_color: str, alpha: float) -> str:
     """return `hex_color` (``'#rrggbb'``) as ``'rgba(r,g,b,a)'`` with opacity `alpha`"""
-    r, g, b = (int(hex_color.lstrip('#')[i : i + 2], 16) for i in (0, 2, 4))
+    r, g, b = colors.hex_to_rgb(hex_color)
     return f'rgba({r},{g},{b},{alpha})'
 
 
@@ -541,6 +528,7 @@ class PlotlyBackend(PlotBackend['go.Figure']):
         x_data = _axis_values(low[x].values)
         shape = None if step is None else _STEP_SHAPES[step]
 
+        palette = colors.qualitative.Plotly
         traces: list[go.Scattergl] = []
         bands = zip(_split_hue(low, hue), _split_hue(high, hue))
         for i, ((name, lo), (_, hi)) in enumerate(bands):
@@ -563,7 +551,7 @@ class PlotlyBackend(PlotBackend['go.Figure']):
                 legendgroup=group,
                 showlegend=False,
                 fill='tonexty',
-                fillcolor=_rgba(_PALETTE[i % len(_PALETTE)], alpha),
+                fillcolor=_rgba(palette[i % len(palette)], alpha),
                 line=go.scattergl.Line(width=0, shape=shape),
             )
             traces.extend((lower, upper))
@@ -585,9 +573,10 @@ class PlotlyBackend(PlotBackend['go.Figure']):
         mode = 'markers' if x_data.size == 1 else 'lines'
         shape = None if step is None else _STEP_SHAPES[step]
 
+        palette = colors.qualitative.Plotly
         traces: list[go.Scattergl] = []
         for i, (name, sub) in enumerate(_split_hue(data, hue)):
-            color = _PALETTE[i % len(_PALETTE)]
+            color = palette[i % len(palette)]
             traces.append(
                 go.Scattergl(
                     x=x_data,
@@ -766,6 +755,30 @@ def _colorbar_title(da: xr.DataArray) -> str:
     return sa.labels.units_label(labels._measurand(da)) or ''
 
 
+@functools.lru_cache(maxsize=32)
+def _colormap_rgb(cmap: str, count: int, resample: bool) -> tuple[str, ...]:
+    """return `count` ``'rgb(r,g,b)'`` colors at evenly spaced positions of `cmap`.
+
+    Args:
+        cmap: a matplotlib colormap name
+        count: the number of colors; the positions are ``i / (count - 1)``, and
+            the one position for a `count` of 1 is 0.5
+        resample: whether the colormap is resampled to `count` entries before the
+            colors are read
+
+    Raises:
+        KeyError: if matplotlib does not define `cmap`
+    """
+    import matplotlib
+
+    mpl_cmap = matplotlib.colormaps[cmap]
+    if resample:
+        mpl_cmap = mpl_cmap.resampled(count)
+    positions = np.arange(count) / (count - 1) if count > 1 else np.array([0.5])
+    rgb = mpl_cmap(positions, bytes=True)[:, :3].tolist()
+    return tuple(f'rgb({r},{g},{b})' for r, g, b in rgb)
+
+
 def _mpl_to_plotly_colorscale(cmap: str) -> Any:
     """return the Plotly colorscale for the matplotlib colormap name `cmap`.
 
@@ -774,8 +787,6 @@ def _mpl_to_plotly_colorscale(cmap: str) -> Any:
         ``[position, 'rgb(r,g,b)']`` pairs sampled from matplotlib; ``'Viridis'``
         for a name matplotlib does not define
     """
-    import matplotlib.pyplot as plt
-
     plotly_builtins = {
         'viridis': 'Viridis',
         'plasma': 'Plasma',
@@ -791,20 +802,13 @@ def _mpl_to_plotly_colorscale(cmap: str) -> Any:
     if cmap_lower in plotly_builtins:
         return plotly_builtins[cmap_lower]
 
+    n_colors = 256
     try:
-        mpl_cmap = plt.get_cmap(cmap)
-    except ValueError:
+        rgb = _colormap_rgb(cmap, n_colors, False)
+    except KeyError:
         return 'Viridis'
 
-    n_colors = 256
-    colorscale: list[list[Any]] = []
-    for i in range(n_colors):
-        pos = i / (n_colors - 1)
-        rgba = mpl_cmap(pos)
-        r, g, b = int(rgba[0] * 255), int(rgba[1] * 255), int(rgba[2] * 255)
-        colorscale.append([pos, f'rgb({r},{g},{b})'])
-
-    return colorscale
+    return [[i / (n_colors - 1), color] for i, color in enumerate(rgb)]
 
 
 def _make_quantized_colorscale(cmap: str, n_bands: int) -> list[list[Any]]:
@@ -817,29 +821,20 @@ def _make_quantized_colorscale(cmap: str, n_bands: int) -> list[list[Any]]:
     Returns:
         a list of ``[position, color]`` pairs with 2 entries per band
     """
-    import matplotlib.pyplot as plt
-
     n_levels = max(n_bands, 1)
 
     try:
-        mpl_cmap = plt.get_cmap(cmap).resampled(n_levels)
-    except ValueError:
-        mpl_cmap = plt.get_cmap('viridis').resampled(n_levels)
+        rgb = _colormap_rgb(cmap, n_levels, True)
+    except KeyError:
+        rgb = _colormap_rgb('viridis', n_levels, True)
 
     # each band has 2 entries of the same color, so the colorscale is flat
     # within a band
     colorscale: list[list[Any]] = []
-    for i in range(n_levels):
-        pos_start = i / n_levels
-        pos_end = (i + 1) / n_levels
-
-        rgba = mpl_cmap(i / (n_levels - 1) if n_levels > 1 else 0.5)
-        r, g, b = int(rgba[0] * 255), int(rgba[1] * 255), int(rgba[2] * 255)
-        color = f'rgb({r},{g},{b})'
-
-        colorscale.append([pos_start, color])
+    for i, color in enumerate(rgb):
+        colorscale.append([i / n_levels, color])
         if i < n_levels - 1:
-            colorscale.append([pos_end, color])
+            colorscale.append([(i + 1) / n_levels, color])
         else:
             colorscale.append([1.0, color])
 

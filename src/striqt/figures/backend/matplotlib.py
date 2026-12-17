@@ -21,7 +21,6 @@ if typing.TYPE_CHECKING:
     import matplotlib as mpl
     import matplotlib.axes
     import xarray.plot
-    from typing_extensions import Self
     from xarray.core.types import ScaleOptions
 
     from .protocol import StepStyle
@@ -97,14 +96,6 @@ def term_graphics_notice(interactive: str | None) -> None:
         )
 
 
-class _FakeLock:
-    def __enter__(self) -> Self:
-        return self
-
-    def __exit__(self, *args: object) -> None:
-        pass
-
-
 @contextlib.contextmanager
 def batch_term_images(
     interactive: TerminalGraphics | None,
@@ -144,7 +135,7 @@ class MatplotlibBackend(PlotBackend['xarray.plot.FacetGrid']):
     - a `TerminalGraphics` name: the figure is shown in the terminal and closed
     - False or `None`: the figure is not displayed
     """
-    lock: RLock | _FakeLock
+    lock: RLock | contextlib.nullcontext[None]
     """serializes the terminal image writes of `finish` across processes"""
     last_grid: xarray.plot.FacetGrid | None = None
     """the grid of the most recent `finish` call, or `None` before the first"""
@@ -177,7 +168,7 @@ class MatplotlibBackend(PlotBackend['xarray.plot.FacetGrid']):
         self.interactive = interactive
 
         if lock is None:
-            self.lock = _FakeLock()
+            self.lock = contextlib.nullcontext()
         else:
             self.lock = lock
 
