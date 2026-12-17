@@ -6,6 +6,7 @@ from __future__ import annotations
 
 import functools
 
+import array_api_compat.numpy
 import numpy as np
 import pytest
 from conftest import (
@@ -28,6 +29,7 @@ from numpy.testing import assert_array_equal
 
 from striqt.waveform.lib.arrays import float_dtype_like
 from striqt.waveform.lib.power import (
+    convert,
     dB_tolerance,
     dBlinmean,
     dBlinsum,
@@ -302,6 +304,21 @@ class TestAbsAndBoundedBranches:
         expected[~zero] = scale * np.log10(power[~zero])
         tol = log_conversion_tol(np.float64, scale, n_impl=2)
         assert_close(result, expected, **tol)
+
+
+# %% _evaluate
+
+
+def test_evaluate_fallback_has_no_builtins():
+    """check that the `eval` path of `_evaluate` does not define the builtin `len`"""
+    # `_evaluate` takes the `eval` path for `out=None` and a namespace that is not the
+    # `numpy` module
+    xp = array_api_compat.numpy
+    assert_array_equal(
+        convert._evaluate('abs(x)**2', {'x': LEVELS}, None, xp), LEVELS**2
+    )
+    with pytest.raises(NameError):
+        convert._evaluate('len(x)', {'x': LEVELS}, None, xp)
 
 
 @pytest.mark.namespaces('dask')

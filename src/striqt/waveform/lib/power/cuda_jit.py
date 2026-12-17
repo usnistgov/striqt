@@ -5,6 +5,8 @@ The fused conversion kernels assign through ``out[:]`` and require ``out.ndim > 
 
 from __future__ import annotations as __
 
+import functools
+import hashlib
 import typing
 
 import cupy  # ty: ignore[import-not-found]
@@ -14,48 +16,39 @@ if typing.TYPE_CHECKING:
     from typing import Callable, Literal
 
 
-@cupy.fuse()
-def _envtopow(x: cupy.ndarray, out: cupy.ndarray) -> cupy.ndarray:
-    out[:] = cupy.abs(x) ** 2
-    return out
+@functools.cache
+def fused_kernel(expr: str, names: tuple[str, ...]) -> Callable[..., cupy.ndarray]:
+    """return the fused kernel that assigns the elementwise expression `expr` to ``out``.
 
+    The kernel is built once per argument set and held for the life of the process.
 
-@cupy.fuse()
-def _lin_to_dB(
-    x: cupy.ndarray, out: cupy.ndarray, scale_ln: np.floating
-) -> cupy.ndarray:
-    out[:] = scale_ln * cupy.log(cupy.abs(x))
-    return out
+    Args:
+        expr: an expression of `names`, arithmetic operators, and the functions
+            ``abs``, ``log``, ``sqrt``, and ``power``
+        names: the operand names in `expr`, in the order of the kernel arguments
 
-
-@cupy.fuse()
-def _lin_to_dB_noabs(
-    x: cupy.ndarray, out: cupy.ndarray, scale_ln: np.floating
-) -> cupy.ndarray:
-    out[:] = scale_ln * cupy.log(x)
-    return out
-
-
-@cupy.fuse()
-def _lin_to_dB_eps(
-    x: cupy.ndarray, out: cupy.ndarray, scale_ln: np.floating, eps: np.floating
-) -> cupy.ndarray:
-    out[:] = scale_ln * cupy.log(cupy.abs(x) + eps)
-    return out
-
-
-@cupy.fuse()
-def _lin_to_dB_eps_noabs(
-    x: cupy.ndarray, out: cupy.ndarray, scale_ln: np.floating, eps: np.floating
-) -> cupy.ndarray:
-    out[:] = scale_ln * cupy.log(x + eps)
-    return out
-
-
-@cupy.fuse()
-def _dBtopow(x: cupy.ndarray, out: cupy.ndarray) -> cupy.ndarray:
-    out[:] = cupy.power(10.0, x / 10)
-    return out
+    Returns:
+        a kernel called as ``(*operands, out)`` that returns ``out``, an array of 1
+        or more dimensions
+    """
+    # cupy keys the kernel cache on disk on the CUDA source. The CUDA source contains
+    # the function name `name`, so `name` depends only on `expr`.
+    digest = hashlib.sha1(expr.encode()).hexdigest()[:8]
+    name = f'_striqt_fused_{digest}'
+    source = (
+        f'def {name}({", ".join(names)}, out):\n    out[:] = {expr}\n    return out'
+    )
+    namespace = {
+        # on the first call of a ufunc, cupy 12 calls the `__import__` of the
+        # builtins of the calling frame
+        '__builtins__': {'__import__': __import__},
+        'abs': cupy.abs,
+        'log': cupy.log,
+        'sqrt': cupy.sqrt,
+        'power': cupy.power,
+    }
+    exec(source, namespace)
+    return cupy.fuse()(namespace[name])
 
 
 _BIN_POWER_KERNELS: dict[tuple[str, bool, str], cupy.ReductionKernel] = {}
@@ -108,31 +101,3 @@ def bin_power_kernel(
     )
     _BIN_POWER_KERNELS[key] = kernel
     return kernel
-
-
-def get_kernel(
-    conversion: Literal['lin_to_dB', 'envtopow', 'dBtopow'],
-    *,
-    abs: bool = True,
-    bounded: bool = False,
-) -> Callable[..., cupy.ndarray]:
-    """return the fused kernel for `conversion`.
-
-    Args:
-        conversion: the conversion evaluated by the kernel
-        abs: True selects the ``lin_to_dB`` variant that converts ``abs(x)``; ignored
-            for the other conversions
-        bounded: True selects the ``lin_to_dB`` variant with a trailing ``eps``
-            argument; ignored for the other conversions
-
-    Returns:
-        a kernel called as ``(x, out, scale_ln)`` or ``(x, out, scale_ln, eps)`` for
-        ``lin_to_dB``, and as ``(x, out)`` for ``envtopow`` and ``dBtopow``
-    """
-    if conversion == 'envtopow':
-        return _envtopow
-    if conversion == 'dBtopow':
-        return _dBtopow
-    if bounded:
-        return _lin_to_dB_eps if abs else _lin_to_dB_eps_noabs
-    return _lin_to_dB if abs else _lin_to_dB_noabs

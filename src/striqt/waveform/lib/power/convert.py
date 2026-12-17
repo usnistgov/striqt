@@ -1,8 +1,10 @@
 """Elementwise conversions between linear and dB scales for numbers, arrays, and the
 pandas and xarray objects that wrap an array, with the roundoff models that bound the
-results.
+error of the converted values.
 
-The conversions evaluate through numexpr on numpy and through fused kernels on cupy.
+Each conversion is one expression. numexpr evaluates the expression on numpy, a fused
+kernel evaluates the expression on a cupy array of 1 or more dimensions, and the
+functions of the array namespace evaluate the expression otherwise.
 """
 
 from __future__ import annotations as __
@@ -235,6 +237,83 @@ def off_peak_dB_tolerance(depth_dBc: float | Array, err: float) -> float | Array
         return -20 * np.log10(np.clip(1 - r, 0, None))
 
 
+# the expressions of `_lin_to_dB`, keyed by (abs, bounded). numexpr and
+# `cuda_jit.fused_kernel` cache a compiled kernel by the expression string, so each
+# expression is a constant.
+_LIN_TO_DB_EXPR = {
+    (True, False): 'scale_ln*log(abs(x))',
+    (True, True): 'scale_ln*log(abs(x)+eps)',
+    (False, False): 'scale_ln*log(x)',
+    (False, True): 'scale_ln*log(x+eps)',
+}
+# the numexpr expressions of `_lin_to_dB` for complex input, keyed by `bounded`. The
+# `1.0` factors promote the squares to float64, so the square of a float32 part below
+# 1e-19 or above 1e19 does not underflow or overflow
+_LIN_TO_DB_COMPLEX_NUMEXPR = {
+    False: '0.5*scale_ln*log(1.0*re*re+1.0*im*im)',
+    True: 'scale_ln*log(sqrt(1.0*re*re+1.0*im*im)+eps)',
+}
+_EVAL_FUNCTIONS = ('abs', 'log', 'sqrt', 'power')
+
+
+def _evaluate(
+    expr: str,
+    operands: dict[str, Any],
+    out: Optional[Array],
+    xp: ModuleType,
+    *,
+    numexpr_expr: Optional[str] = None,
+) -> Array:
+    """evaluate the elementwise expression `expr` of the operands.
+
+    numpy operands are evaluated by numexpr, and cupy operands by a fused kernel
+    when `out` has 1 or more dimensions. Otherwise, the functions of `xp` evaluate
+    the expression into a new array, so `out` is not written.
+
+    Args:
+        expr: an expression of the operand names, arithmetic operators, and the
+            functions ``abs``, ``log``, ``sqrt``, and ``power``; a constant of the
+            calling module
+        operands: the arrays and the numpy scalars of the computation dtype, keyed
+            by the names in `expr`
+        out: the real buffer for the values, or the complex buffer with the real
+            view that receives the values; required on numpy, and None selects
+            the functions of `xp` on any other namespace
+        xp: the array namespace of the operands
+        numexpr_expr: the expression evaluated in place of `expr` on numpy, in
+            the numexpr dialect, with ``re`` and ``im`` for the real and imaginary
+            parts of a complex operand ``x``; None selects `expr`
+
+    Returns:
+        the real values, in `out` or its real view on numpy and for a fused kernel
+    """
+    if xp is np:
+        assert out is not None
+        x = operands.get('x')
+        if numexpr_expr is not None and x is not None and x.dtype.kind == 'c':
+            # numexpr evaluates `abs` of a complex operand in complex128
+            operands = {**operands, 're': x.real, 'im': x.imag}
+        return ne.evaluate(
+            numexpr_expr or expr,
+            local_dict=operands,
+            global_dict={},
+            out=_real_buffer(out),
+            casting='unsafe',
+        )
+
+    if out is not None and _use_cuda_kernels(out):
+        from . import cuda_jit
+
+        kernel = cuda_jit.fused_kernel(expr, tuple(operands))
+        return kernel(*operands.values(), _real_buffer(out))
+
+    functions = {name: getattr(xp, name) for name in _EVAL_FUNCTIONS}
+    # on the first call of a ufunc, cupy 12 calls the `__import__` of the builtins
+    # of the calling frame, so `__import__` is the one builtin kept
+    builtins = {'__import__': __import__}
+    return eval(expr, {'__builtins__': builtins, **functions}, operands)
+
+
 def _lin_to_dB(
     x: _ALN,
     *,
@@ -266,45 +345,15 @@ def _lin_to_dB(
     else:
         eps = None
 
-    if xp is np:
-        # the expression is one of 6 constant strings so the numexpr compile cache
-        # hits. numexpr looks up the operands from this frame by name. The dB
-        # value of complex input is computed from the magnitude for either value of
-        # `abs`. The magnitude is computed from the real
-        # and imaginary views, because numexpr evaluates `abs` of a complex operand in
-        # complex128. The `1.0` factors promote the squares to float64, so the square
-        # of a float32 part below 1e-19 or above 1e19 does not underflow or overflow.
-        eps_str = '' if eps is None else '+eps'
-        if np.iscomplexobj(values):
-            re, im = values.real, values.imag  # noqa: F841 operands of `expr`
-            if eps is None:
-                expr = '0.5*scale_ln*log(1.0*re*re+1.0*im*im)'
-            else:
-                expr = 'scale_ln*log(sqrt(1.0*re*re+1.0*im*im)+eps)'
-        elif abs:
-            expr = f'scale_ln*log(abs(values){eps_str})'
-        else:
-            expr = f'scale_ln*log(values{eps_str})'
-        out = _real_buffer(out)
-        values = ne.evaluate(expr, out=out, casting='unsafe')
-    elif _use_cuda_kernels(values):
-        from . import cuda_jit
-
-        out = _real_buffer(out)
-        use_abs = abs or xp.iscomplexobj(values)
-        kernel = cuda_jit.get_kernel('lin_to_dB', abs=use_abs, bounded=eps is not None)
-        if eps is None:
-            kernel(values, out, scale_ln)
-        else:
-            kernel(values, out, scale_ln, eps)
-        values = out
-    else:
-        if abs:
-            values = xp.abs(values, out=out)
-        if eps is not None:
-            values += eps
-        values = xp.log(values, out=out)
-        values *= scale_ln
+    # the dB value of complex input is computed from the magnitude for either value
+    # of `abs`
+    is_complex = values.dtype.kind == 'c'
+    operands = {'x': values, 'scale_ln': scale_ln}
+    if eps is not None:
+        operands['eps'] = eps
+    expr = _LIN_TO_DB_EXPR[abs or is_complex, eps is not None]
+    numexpr_expr = _LIN_TO_DB_COMPLEX_NUMEXPR[eps is not None] if is_complex else None
+    values = _evaluate(expr, operands, out, xp, numexpr_expr=numexpr_expr)
 
     return _repackage_arraylike(
         values,
@@ -394,22 +443,11 @@ def dBtopow(
 
     values, out, xp = _arraylike_with_buffer(x, overwrite_x, min_dtype=min_dtype)
 
-    if xp is np:
-        expr = '10**(values/10)'
-        values = ne.evaluate(expr, out=out, casting='unsafe')
-    elif _use_cuda_kernels(values):
-        from . import cuda_jit
-
-        out = _real_buffer(out)
-        cuda_jit.get_kernel('dBtopow')(values, out)
-        values = out
-    else:
-        values = xp.divide(
-            values,
-            10,
-            out=out,
-        )
-        values = xp.power(10, values, out=out)
+    # `cupy.fuse` does not trace the `**` operator with an array exponent, so `expr`
+    # calls `power`. numexpr has no `power` function, so `numexpr_expr` uses `**`.
+    values = _evaluate(
+        'power(10.0, x/10)', {'x': values}, out, xp, numexpr_expr='10**(x/10)'
+    )
 
     return _repackage_arraylike(values, x, unit_transform=units.to_linear)
 
@@ -447,24 +485,14 @@ def envtopow(
 
     values, out, xp = _arraylike_with_buffer(x, overwrite_x, min_dtype=min_dtype)
 
-    if xp is np:
-        # numpy, pandas
-        if np.iscomplexobj(values):
-            # numexpr evaluates `abs` of a complex operand in complex128
-            re, im = values.real, values.imag  # noqa: F841 operands of `expr`
-            expr = 're*re+im*im'
-        else:
-            expr = 'real(abs(values)**2)'
-        values = ne.evaluate(expr, out=_real_buffer(out), casting='unsafe')
-    elif _use_cuda_kernels(values):
-        from . import cuda_jit
-
-        out = _real_buffer(out)
-        cuda_jit.get_kernel('envtopow')(values, out)
-        values = out
-    else:
-        values = xp.abs(values, out=out)
-        values *= values
+    is_complex = values.dtype.kind == 'c'
+    values = _evaluate(
+        'abs(x)**2',
+        {'x': values},
+        out,
+        xp,
+        numexpr_expr='re*re+im*im' if is_complex else 'real(abs(x)**2)',
+    )
 
     return _repackage_arraylike(values, x, unit_transform=units.to_linear)
 
