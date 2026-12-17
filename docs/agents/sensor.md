@@ -403,8 +403,12 @@ the `extensions:` block of a sweep spec, which inserts a path and imports a modu
 before the rest of the spec is decoded (`sensor/lib/extensions.py:load_extension`).
 
 `load_extension` records each import as a `LoadedExtension`: the resolved directory,
-a hash of the source files, and the registrations made by the import (sensor
-bindings, measurements, coordinates, dimensions, signal triggers, action runners).
+a hash of the source files, and the keys that the import added to each named
+`sw.util.Registry` (sensor bindings, mock bindings, measurements, measurement
+caches, coordinates, dimensions, signal triggers, action runners, plot functions).
+The keys are the difference between 2 calls of `sw.util.snapshot_registries`, so a
+registry created as a named `sw.util.Registry` is unloaded without a change to the
+loader.
 The record is selected by 3 cases:
 
 - the module is loaded from the same directory: nothing is imported;
@@ -415,13 +419,28 @@ The record is selected by 3 cases:
 - the import raises: the registrations made before the exception are removed, and a
   failed reload imports the previous directory again.
 
-`bindings.unregister` rebuilds the tagged union of sweep classes, so the union has
-one class for each registry key. A spec decoded before an unload keeps its class
+`get_tagged_sweep_type` builds the tagged union of sweep classes from the binding
+registry at each call, so the union has one class for each registry key.
+`mock_binding` keeps one mock for each origin controller and target controller, and
+`bindings.unregister` removes the mocks of a removed origin or target. A `mock_source`
+that names a key bound again after an unload therefore opens the source of the
+second binding. A spec decoded before an unload keeps its class
 and its controller, and is not an instance of the class bound by the next import.
 The readers take `extensions='keep'` to leave a loaded module in place.
 `reload_extension` imports an edited module again, and `pending_change` reports a
 spec that names another directory or a module with an edited source file. The
 classes of an unloaded module are not garbage collected.
+
+Four other mechanisms were measured for these registries and are not used:
+
+- entry points: a site `extensions.py` is not an installed distribution, and several
+  sites bind the same `site_sensor` key;
+- `functools.singledispatch`: a second registration replaces the first without an
+  error, and the public API has no removal;
+- registries in a `contextvars.ContextVar`: a value set in the main thread is not
+  visible in a `ThreadPoolExecutor` worker or a new `Thread`;
+- the union from `__subclasses__()`: an unregistered binding and the class of an
+  unloaded module are subclasses too.
 
 `bind_sensor` records the module of the caller on the controller class (`module=`
 overrides that), so that the API docs group derived bindings with the extension that

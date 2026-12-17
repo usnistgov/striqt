@@ -128,13 +128,14 @@ grid measurements.
 ## The measurement registry
 
 `analysis/lib/register.py` defines the state of the registry and the functions that
-read and write that state. `Registry` is a dataclass with 6 containers and no methods,
-and `registry` is the only instance. `measurements` is keyed by spec type,
-`coordinates` by coordinate factory, and `signal_trigger` by both the measurement
-wrapper and the measurement name. The functions modify the containers of `registry` in
-place, do not take a registry argument, and do not rebind `registry`. A test that
-registers a measurement requests the `isolated_analysis_registry` fixture, which
-restores the containers at teardown.
+read and write that state. `Registry` is a dataclass with 5 containers, and `registry`
+is the only instance. Each container is a named `sw.util.Registry`. `measurements` is
+keyed by spec type, `coordinates` by coordinate factory, and `signal_trigger` by both
+the measurement wrapper and the measurement name. `names` is a property computed from
+`measurements`. The functions modify the containers of `registry` in place, do not
+take a registry argument, and do not rebind `registry`. A test that registers a
+measurement requests the `isolated_analysis_registry` fixture, so the contents of
+every named `sw.util.Registry` are restored at teardown.
 
 The decorators are `measurement`, `coordinates`, `dimension`, `signal_trigger`, and
 `hint_keywords`.

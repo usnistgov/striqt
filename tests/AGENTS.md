@@ -114,8 +114,10 @@ same thing is invisible until the two drift. Look here before writing setup:
 
 - `tests/conftest.py`: fixtures (`xp`, `cupy_available`, `real_soapy`, `armed_tone_controller`,
   the autouse `restore_logging_state`, and
-  `isolated_bindings`/`isolated_analysis_registry` for a test that binds a sensor or
-  registers a measurement with the live registries), the array and scalar
+  `isolated_registries` for a test that binds a sensor, registers a measurement, or
+  registers an action runner with the live registries; `isolated_bindings` and
+  `isolated_analysis_registry` request that fixture and return the bindings module
+  and the analysis registry), the array and scalar
   hypothesis primitives (`float_arrays`, `iq_waveforms`, `scalars`), the sweep-file path
   constants (`SWEEP_DIR`, `SITE_DIR`, `SITE_SPEC`, `FAKE_SOAPY_SPEC`), and
   `gaussian_iq`, the shape-addressed noise primitive of the kernel tests
