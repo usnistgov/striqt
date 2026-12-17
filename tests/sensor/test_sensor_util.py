@@ -8,14 +8,13 @@ import concurrent.futures
 import logging
 import threading
 
-import exceptiongroup
 import pytest
 import yaml
 
 import striqt.analysis as sa
 from striqt.sensor.lib import util
 
-ExceptionGroup = exceptiongroup.ExceptionGroup
+ExceptionGroup = util.exceptiongroup.ExceptionGroup
 
 
 @pytest.fixture(autouse=True)
