@@ -213,6 +213,111 @@ def test_plot_message_arrays_start_at_a_multiple_of_8_bytes(extra):
     assert payload[start + 8 :] == arrays[1].tobytes()
 
 
+# %% the dataset prepared for a plot
+
+
+def repeated_acquisitions(ports=(0, 1), offset=250e3, count=3):
+    """return `count` acquisitions of one noisy single-tone capture at `ports`."""
+    capture = tone_capture({**ONE_PORT, 'port': ports}, frequency_offset=offset, snr=20)
+    sweep = preset_sweep(
+        'single_tone',
+        (capture,),
+        analysis=PLOTTED,
+        loops=(ss.specs.Repeat(count=count),),
+    )
+    return run_in_memory(sweep, delayed=True)
+
+
+PLOTTED = ss.specs.BundledAnalysis.from_dict({
+    'spectrogram': {'window': 'hann', 'frequency_resolution': 15e3},
+    'channel_power_time_series': {'detector_period': 1 / 8000},
+})
+WINDOW = {'spectrogram_time': slice(0, 5e-4)}
+
+
+def plot_payload(acquisition, variable, data_select, prepared) -> bytes:
+    from striqt.figures.backend import PlotlyBackend
+
+    plotter = PlotlyBackend(session._default_plot_options().plotter)
+    figures = server._prepare_plot_data_sync(
+        acquisition, plotter, variable, data_select, prepared
+    )
+    state = session.StudioSession(selected_variable=variable)
+    return server._serialize_plot_message(figures, {}, state)
+
+
+@pytest.mark.parametrize('variable', sorted(PLOTTED.to_dict()))
+@pytest.mark.parametrize('ports', [0, (0, 1)], ids=['1_port', '2_ports'])
+def test_a_refilled_dataset_draws_the_plot_of_each_acquisition(ports, variable):
+    prepared = {}
+    payloads = []
+    for acquisition in repeated_acquisitions(ports):
+        reused = plot_payload(acquisition, variable, WINDOW, prepared)
+        assert reused == plot_payload(acquisition, variable, WINDOW, None)
+        payloads.append(reused)
+
+    assert len(set(payloads)) == 3
+    assert len(prepared) == 1
+    assert all(target is not None for target in prepared.values())
+
+
+def test_plot_dataset_keeps_one_entry_per_variable_capture_and_selection():
+    first = repeated_acquisitions(count=1)[0]
+    other_capture = repeated_acquisitions(offset=500e3, count=1)[0]
+    prepared = {}
+
+    kept = server._plot_dataset(first, 'spectrogram', WINDOW, prepared)
+    assert server._plot_dataset(first, 'spectrogram', WINDOW, prepared) is kept
+    assert len(prepared) == 1
+
+    server._plot_dataset(first, 'channel_power_time_series', WINDOW, prepared)
+    server._plot_dataset(first, 'spectrogram', {}, prepared)
+    server._plot_dataset(other_capture, 'spectrogram', WINDOW, prepared)
+    assert len(prepared) == 4
+    assert kept.sizes['spectrogram_time'] < next(
+        target.dataset.sizes['spectrogram_time']
+        for key, target in prepared.items()
+        if key[0] == 'spectrogram' and not key[2]
+    )
+
+
+def test_plot_dataset_drops_the_entry_of_the_least_recent_key():
+    first = repeated_acquisitions(count=1)[0]
+    prepared = {}
+    windows = [{'spectrogram_time': slice(0, 1e-4 * (1 + i))} for i in range(9)]
+
+    for window in windows[:8]:
+        server._plot_dataset(first, 'spectrogram', window, prepared)
+    oldest, second = list(prepared)[:2]
+    server._plot_dataset(first, 'spectrogram', windows[8], prepared)
+
+    assert len(prepared) == 8
+    assert oldest not in prepared
+    assert second in prepared
+
+
+def test_plot_dataset_draws_a_selection_that_refill_cannot_repeat(monkeypatch):
+    import xarray as xr
+
+    from striqt.sensor.lib import compute
+
+    calls = []
+
+    def unrepeatable(dd, select=None):
+        calls.append(dd)
+
+    monkeypatch.setattr(compute, 'refillable', unrepeatable)
+    prepared = {}
+    for acquisition in repeated_acquisitions():
+        ds = server._plot_dataset(acquisition, 'spectrogram', WINDOW, prepared)
+        delayed = server._select_delayed_variable(acquisition, 'spectrogram')
+        expected = server._plot_selection(compute.from_delayed(delayed), WINDOW)
+        xr.testing.assert_identical(ds, expected)
+
+    assert len(calls) == 1
+    assert list(prepared.values()) == [None]
+
+
 @pytest.mark.parametrize('title', ['NaN', 'Infinity', '\x00', '"\\u0000'])
 def test_plot_message_keeps_a_title_with_reserved_text(title):
     import plotly.graph_objects as go
@@ -674,7 +779,7 @@ def test_data_ready_returns_during_a_draw_and_the_latest_dataset_is_drawn_next(
     release = threading.Event()
     redrawn = threading.Event()
 
-    def blocked_draw(result, plotter, variable, data_select):
+    def blocked_draw(result, plotter, variable, data_select, prepared):
         draws.append(result)
         started.set()
         if len(draws) == 2:

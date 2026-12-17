@@ -132,6 +132,9 @@ class OpenSpec:
     """the backend that draws the selected variable"""
     data_select: dict[str, Any]
     """the ``plot_opts.data.select`` indexers"""
+    prepared: dict[Any, Any] = dataclasses.field(default_factory=dict)
+    """the `RefillableDataset` of each plotted variable, capture, and selection, or
+    None for a selection that `refill` cannot repeat; at most 8 entries"""
 
 
 @dataclasses.dataclass
