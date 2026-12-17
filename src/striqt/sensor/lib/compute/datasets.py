@@ -182,6 +182,259 @@ def from_delayed(dd: DelayedDataset) -> xr.Dataset:
     return analysis
 
 
+# `refillable` stores the positions of the variable `name` in a variable named
+# ``_POSITION + name``
+_POSITION = '__position__.'
+
+
+@dataclasses.dataclass
+class RefillableDataset:
+    """a selected dataset of one capture, updated by `refill` at each acquisition.
+
+    An instance is built by `refillable`.
+    """
+
+    dataset: xr.Dataset
+    """the selected dataset, with the values of the acquisition given to
+    `refillable` or of the last acquisition accepted by `refill`"""
+    static: tuple[Any, ...]
+    """the return value of `_static_part` for the acquisition given to
+    `refillable`"""
+    positions: dict[str, np.ndarray]
+    """for each variable of `dataset` that changes with the acquisition, the flat
+    index into the unselected array for each selected value"""
+    shapes: dict[str, tuple[int, ...]]
+    """the shape of the unselected array of each variable in `positions`"""
+    coords: xr.Coordinates | None
+    """the unselected ``capture`` coordinates filled with defaults, or None for a
+    capture without ports"""
+
+
+def _static_part(dd: DelayedDataset) -> tuple[Any, ...]:
+    """return the part of `dd` that is equal for every acquisition of one capture.
+
+    The call blocks until a pending peripheral read completes.
+    """
+    variables = tuple(
+        (name, res.spec, res.info, res.power_units, res.radio, dict(res.attrs))
+        for name, res in dd.delayed.items()
+    )
+    return (
+        dd.capture,
+        dd.config.sweep_spec,
+        dict(dd.config.extra_attrs),
+        type(dd.extra_coords),
+        variables,
+        tuple(sorted(resolve_extra_data(dd))),
+    )
+
+
+def _equal(a: Any, b: Any) -> bool:
+    """return whether ``a == b``, and False for a comparison without one answer."""
+    try:
+        return bool(a == b)
+    except (TypeError, ValueError):
+        # the `==` of 2 dicts raises `ValueError` when both hold a numpy array with
+        # 2 or more elements under the same key
+        return False
+
+
+def _acquisition_arrays(
+    dd: DelayedDataset, coords: xr.Coordinates | None
+) -> dict[str, np.ndarray]:
+    """return the unselected values of each variable that changes with the acquisition.
+
+    Args:
+        dd: the acquisition
+        coords: the return value of `_capture_coords_template` for `dd`; None omits
+            the fields of ``dd.extra_coords``
+
+    Returns:
+        the arrays keyed by the name of each measurement in `dd`, each field of
+        ``dd.extra_coords`` among `coords` other than ``port``, and each key of the
+        extra data; a measurement array has the dtype of `DelayedDataArray.result`
+    """
+    layout = port_layout(dd.config.sweep_spec)
+    port_count = len(specs.captures.ensure_tuple(dd.capture.port))
+    arrays = {
+        name: np.asarray(res.compute().result) for name, res in dd.delayed.items()
+    }
+
+    if coords is not None:
+        for name, value in dd.extra_coords.to_dict().items():
+            if name not in coords or name == PORT_DIM:
+                continue
+            data = coords.variables[name].values.copy()
+            if layout is None:
+                data[:] = np.array([value] * port_count)
+            elif PORT_DIM in coords.variables[name].dims:
+                data[0, :] = _port_values(name, value, port_count)
+            else:
+                data[:] = np.array([_scalar_value(name, value)])
+            arrays[name] = data
+
+    extra_data = resolve_extra_data(dd)
+    for name, value in extra_data_arrays(extra_data, port_count, layout).items():
+        arrays[name] = value.values
+    return arrays
+
+
+def refillable(
+    dd: DelayedDataset, select: Callable[[xr.Dataset], xr.Dataset] | None = None
+) -> RefillableDataset | None:
+    """return ``select(from_delayed(dd))`` with the position of each value that
+    changes with the acquisition.
+
+    `select` is applied to the dataset of `dd`, and to a second dataset that holds
+    the position of each value. The return value is None when the positions do not
+    reproduce the selected values, for example when `select` computes values or
+    selects by a field of ``dd.extra_coords``.
+
+    Args:
+        dd: the acquisition with the values of the returned dataset
+        select: a selection from the dataset, such as `Dataset.sel` and
+            `Dataset.isel` calls; None selects the whole dataset
+
+    Returns:
+        the selected dataset with the positions of its values, or None when `refill`
+        cannot update the selection
+
+    Raises:
+        ValueError: if `from_delayed` rejects `dd`
+        TypeError: if the peripheral read returned an object other than a dict
+    """
+    full = from_delayed(dd)
+    selected = full if select is None else select(full)
+
+    layout = port_layout(dd.config.sweep_spec)
+    template = _capture_coords_template(dd, layout)
+    arrays = _acquisition_arrays(dd, template)
+
+    probe = full.copy(deep=False)
+    for name, values in arrays.items():
+        variable = full.variables[name]
+        if variable.size != values.size:
+            return None
+        # `variable` holds the elements of `values` in the same flat order. In a
+        # dataset with a ``port`` dimension, `variable` has a leading ``capture``
+        # axis of 1 entry.
+        index = np.arange(values.size).reshape(variable.shape)
+        probe[_POSITION + name] = (variable.dims, index)
+    picked = probe if select is None else select(probe)
+
+    positions: dict[str, np.ndarray] = {}
+    for name, values in arrays.items():
+        if name not in selected.variables:
+            continue
+        if name in selected.xindexes or _POSITION + name not in picked.variables:
+            return None
+        index = picked.variables[_POSITION + name].values
+        variable = selected.variables[name]
+        if index.dtype.kind != 'i' or index.shape != variable.shape:
+            return None
+        if index.size and not 0 <= index.min() <= index.max() < values.size:
+            return None
+        gathered = np.asarray(values.reshape(-1)[index], dtype=variable.dtype)
+        if not _same_values(gathered, variable.values):
+            return None
+        positions[name] = index
+
+    shapes = {name: arrays[name].shape for name in positions}
+    return RefillableDataset(selected, _static_part(dd), positions, shapes, template)
+
+
+def refill(target: RefillableDataset, dd: DelayedDataset) -> xr.Dataset | None:
+    """assign the values of the acquisition `dd` to the dataset of `target`.
+
+    The dataset then equals the selection from ``from_delayed(dd)``. Each variable
+    in ``target.positions`` is assigned a new array, so an array of an earlier
+    acquisition is not modified. The call
+    blocks until a pending peripheral read of `dd` completes.
+
+    Args:
+        target: the return value of `refillable` for an acquisition of the capture
+        dd: another acquisition of the same capture
+
+    Returns:
+        ``target.dataset``, or None with `target` unchanged when the return value
+        of `_static_part` or the shape of a result differs between `dd` and the
+        acquisition of `target`
+    """
+    if not _equal(target.static, _static_part(dd)):
+        return None
+
+    arrays = _acquisition_arrays(dd, target.coords)
+    for name in target.positions:
+        if name not in arrays or arrays[name].shape != target.shapes[name]:
+            return None
+
+    for name, index in target.positions.items():
+        variable = target.dataset.variables[name]
+        values = arrays[name].reshape(-1)[index]
+        variable.data = np.asarray(values, dtype=variable.dtype)
+    return target.dataset
+
+
+def _same_values(a: np.ndarray, b: np.ndarray) -> bool:
+    """return whether `a` and `b` have equal values, with NaN equal to NaN."""
+    if a.shape != b.shape:
+        return False
+    if a.dtype.kind in 'fc':
+        return bool(np.array_equal(a, b, equal_nan=True))
+    return bool(np.array_equal(a, b))
+
+
+def _capture_coords_template(
+    dd: DelayedDataset, layout: PortLayout | None
+) -> xr.Coordinates | None:
+    """return the ``capture`` coordinates of `dd` filled with defaults, or None for a
+    capture without ports."""
+    port_info = dd.config.sweep_spec.ports
+    ports = specs.captures.ensure_tuple(dd.capture.port)
+    if layout is not None:
+        return _coords_template(
+            type(dd.capture),
+            type(dd.extra_coords),
+            port_info,
+            port_count=len(ports),
+            layout=layout,
+        )
+    captures = specs.captures.split_capture_ports(dd.capture)
+    if len(captures) == 0:
+        return None
+    return _coords_template(
+        type(captures[0]), type(dd.extra_coords), port_info, port_count=len(captures)
+    )
+
+
+def _port_values(name: str, value: Any, port_count: int) -> np.ndarray:
+    """return the value of the field `name` at each of `port_count` ports.
+
+    Raises:
+        ValueError: if `value` is a tuple with a length other than 1 or `port_count`
+    """
+    values = specs.captures.ensure_tuple(value, size=port_count)
+    if len(values) != port_count:
+        raise ValueError(
+            f'the field {name!r} has {len(values)} values for {port_count} ports'
+        )
+    return np.array(values)
+
+
+def _scalar_value(name: str, value: Any) -> Any:
+    """return `value`.
+
+    Raises:
+        ValueError: if `value` is a tuple
+    """
+    if isinstance(value, tuple):
+        raise ValueError(
+            f'the field {name!r} is a tuple, but no capture of the sweep '
+            'sets the field for each port'
+        )
+    return value
+
+
 def extra_data_arrays(
     extra_data: dict[str, Any], port_count: int, layout: PortLayout | None = None
 ) -> dict[str, xr.DataArray]:
@@ -349,20 +602,9 @@ def _build_port_coords(
         if name not in coords or name == PORT_DIM:
             continue
         if PORT_DIM in coords[name].dims:
-            values = specs.captures.ensure_tuple(value, size=len(ports))
-            if len(values) != len(ports):
-                raise ValueError(
-                    f'the field {name!r} has {len(values)} values for '
-                    f'{len(ports)} ports'
-                )
-            coords[name].data[0, :] = np.array(values)
-        elif isinstance(value, tuple):
-            raise ValueError(
-                f'the field {name!r} is a tuple, but no capture of the sweep '
-                'sets the field for each port'
-            )
+            coords[name].data[0, :] = _port_values(name, value, len(ports))
         else:
-            coords[name].data[:] = np.array([value])
+            coords[name].data[:] = np.array([_scalar_value(name, value)])
 
     for name, values in specs.captures.port_info_values(port_info, ports).items():
         coords[name].data[:] = np.array(values)

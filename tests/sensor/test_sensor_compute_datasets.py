@@ -186,6 +186,161 @@ def test_from_delayed_joins_a_pending_peripheral_read():
     assert ds.temperature.values.tolist() == [21.5]
 
 
+# %% refillable / refill
+
+
+REPEATS = (ss.specs.Repeat(count=3),)
+REFILL_ANALYSIS = ss.specs.BundledAnalysis.from_dict({
+    'iq_waveform': {},
+    'spectrogram': {'window': 'hann', 'frequency_resolution': 15e3},
+    'channel_power_time_series': {
+        'detector_period': 1 / 8000,
+        'power_detectors': ('rms', 'peak'),
+    },
+})
+
+
+@functools.lru_cache
+def repeated_run(ports) -> list[compute.DelayedDataset]:
+    """return 3 acquisitions of one noisy single-tone capture at `ports`.
+
+    With a tuple of 2 ports, `external_lo_frequency` of the capture is set to one
+    value per port.
+    """
+    fields = {**SCALE_ONLY, 'port': ports, 'snr': 20.0}
+    if isinstance(ports, tuple):
+        fields['external_lo_frequency'] = LO_FREQUENCIES
+    capture = preset_capture('single_tone', **fields, frequency_offset=OFFSETS[0])
+    sweep = preset_sweep(
+        'single_tone', (capture,), analysis=REFILL_ANALYSIS, loops=REPEATS
+    )
+    return delayed_results(sweep)
+
+
+def whole(ds):
+    return ds
+
+
+def plot_window(ds):
+    ds = datasets.index_dataset(ds, ['port'])
+    ds = ds.sel(spectrogram_time=slice(0, 5e-4))
+    return ds.isel(capture=0) if 'port' in ds.dims else ds
+
+
+def first_frequency_bins(ds):
+    return ds.isel(spectrogram_baseband_frequency=slice(3, 40, 2), capture=0)
+
+
+@pytest.mark.parametrize('select', [None, whole, plot_window, first_frequency_bins])
+@pytest.mark.parametrize('ports', [0, (0, 1)], ids=['1_port', '2_ports'])
+def test_refill_equals_the_selection_from_each_acquisition(ports, select):
+    import xarray as xr
+
+    first, *later = repeated_run(ports)
+    target = datasets.refillable(first, select)
+    assert target is not None
+    assert set(first.delayed) <= set(target.positions)
+
+    values = [np.array(target.dataset['spectrogram'].values)]
+    for dd in later:
+        ds = datasets.refill(target, dd)
+        assert ds is target.dataset
+        full = datasets.from_delayed(dd)
+        xr.testing.assert_identical(ds, full if select is None else select(full))
+        values.append(np.array(ds['spectrogram'].values))
+
+    assert not np.array_equal(values[0], values[1])
+    assert target.dataset.sweep_index.values.max() == 2
+
+
+def test_refill_assigns_new_arrays_and_keeps_the_arrays_of_the_earlier_fill():
+    first, second, _ = repeated_run((0, 1))
+    target = datasets.refillable(first, plot_window)
+    held = {name: target.dataset.variables[name].values for name in target.positions}
+    copies = {name: np.array(values) for name, values in held.items()}
+
+    datasets.refill(target, second)
+
+    for name, values in held.items():
+        assert target.dataset.variables[name].values is not values
+        np.testing.assert_array_equal(values, copies[name])
+
+
+def test_refill_follows_extra_data_that_changes_with_the_acquisition():
+    import xarray as xr
+
+    acquisitions = [
+        dataclasses.replace(
+            dd,
+            extra_data={'temperature': 21.5 + i, 'per_port': np.array([1.0, 2.0]) * i},
+        )
+        for i, dd in enumerate(repeated_run((0, 1)))
+    ]
+    target = datasets.refillable(acquisitions[0], plot_window)
+
+    for dd in acquisitions[1:]:
+        ds = datasets.refill(target, dd)
+        xr.testing.assert_identical(ds, plot_window(datasets.from_delayed(dd)))
+    assert float(ds.temperature) == 23.5
+
+
+def other_capture(dd):
+    capture = dd.capture.replace(frequency_offset=OFFSETS[1])
+    delayed = {
+        name: dataclasses.replace(res, capture=capture)
+        for name, res in dd.delayed.items()
+    }
+    return dataclasses.replace(dd, capture=capture, delayed=delayed)
+
+
+def changed_variable(dd, changes):
+    res = dd.delayed['spectrogram']
+    replaced = dataclasses.replace(res, **changes(res))
+    return dataclasses.replace(dd, delayed={**dd.delayed, 'spectrogram': replaced})
+
+
+CHANGES = {
+    'capture': other_capture,
+    'analysis_spec': lambda dd: changed_variable(
+        dd, lambda res: {'spec': res.spec.replace(window='blackman')}
+    ),
+    'attrs': lambda dd: changed_variable(
+        dd, lambda res: {'attrs': {**res.attrs, 'added': 1}}
+    ),
+    'result_shape': lambda dd: changed_variable(
+        dd, lambda res: {'result': np.asarray(res.result)[..., :-1]}
+    ),
+    'extra_data_keys': lambda dd: dataclasses.replace(dd, extra_data={'added': 1.0}),
+    'extra_attrs': lambda dd: dataclasses.replace(
+        dd, config=dataclasses.replace(dd.config, extra_attrs={'added': 1})
+    ),
+}
+
+
+@pytest.mark.parametrize('change', sorted(CHANGES))
+def test_refill_declines_an_acquisition_with_another_static_part(change):
+    first, second, _ = repeated_run((0, 1))
+    target = datasets.refillable(first, plot_window)
+    before = target.dataset.copy(deep=True)
+
+    assert datasets.refill(target, CHANGES[change](second)) is None
+    assert target.dataset.identical(before)
+    assert datasets.refill(target, second) is target.dataset
+
+
+@pytest.mark.parametrize(
+    'select',
+    [
+        lambda ds: ds * 2,
+        lambda ds: ds.set_xindex('sweep_index'),
+        lambda ds: ds[['channel_power_time_series']],
+    ],
+    ids=['computes', 'indexes_an_acquisition_field', 'drops_the_positions'],
+)
+def test_refillable_is_none_for_a_selection_that_refill_cannot_repeat(select):
+    assert datasets.refillable(repeated_run((0, 1))[0], select) is None
+
+
 # %% resolve_extra_data
 
 

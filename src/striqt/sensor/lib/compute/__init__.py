@@ -16,9 +16,12 @@ from .corrections import (
 from .datasets import (
     DelayedDataset,
     EvaluationOptions,
+    RefillableDataset,
     from_delayed,
     get_looped_coords,
     index_dataset,
+    refill,
+    refillable,
     unstack_dataset,
 )
 from .tolerance import (
