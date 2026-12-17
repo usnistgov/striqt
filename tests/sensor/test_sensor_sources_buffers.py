@@ -4,6 +4,7 @@ transport casting, IQ reuse, and receive buffer allocation
 
 from __future__ import annotations
 
+from fractions import Fraction
 from math import ceil
 from types import SimpleNamespace
 
@@ -121,21 +122,29 @@ def test_get_read_count_rejects_invalid_overlap(overlap):
 # %% find_trigger_holdoff
 
 
+@pytest.mark.parametrize(
+    'fields',
+    [{}, {'sample_rate': 15.36e6, 'analysis_bandwidth': float('inf')}],
+    ids=['whole_strobe', 'fractional_strobe'],
+)
 @given(
     start_time_ns=st.integers(min_value=0, max_value=10**13),
     strobe_us=st.integers(min_value=1, max_value=200),
     start_overlap=st.integers(min_value=0, max_value=5000).map(lambda k: 2 * k),
     rearmed=st.booleans(),
 )
-def test_find_trigger_holdoff_aligns_to_the_strobe(
-    start_time_ns, strobe_us, start_overlap, rearmed
+def test_find_trigger_holdoff_ends_on_the_first_strobe_edge_past_the_minimum(
+    fields, start_time_ns, strobe_us, start_overlap, rearmed
 ):
-    """the holdoff ends on the first strobe edge (to within one sample) that covers
-    the overlap and, on a fresh arm, the transient holdoff"""
+    """end the holdoff at the sample nearest the first strobe edge past the minimum.
+
+    The minimum is the overlap plus, on a fresh arm, the transient holdoff. With the
+    15.36 MS/s capture, a strobe period of 1 µs is 15.36 source samples.
+    """
     strobe = strobe_us * 1e-6
     source = source_spec(transient_holdoff_time=HOLDOFF_TIME, trigger_strobe=strobe)
-    capture = soapy_capture()
-    fs = fs_sdr(capture, source)
+    capture = soapy_capture(**fields)
+    fs = Fraction(fs_sdr(capture, source))
     state = SimpleNamespace(start_time_ns=0 if rearmed else None)
 
     holdoff = buffers.find_trigger_holdoff(
@@ -144,12 +153,14 @@ def test_find_trigger_holdoff_aligns_to_the_strobe(
 
     min_holdoff = start_overlap + (0 if rearmed else round(HOLDOFF_TIME * fs))
     strobe_ns = strobe_us * 1000
+    # a strobe edge up to half a sample before sample `min_holdoff` rounds to
+    # `min_holdoff`
+    min_time_ns = start_time_ns + (min_holdoff - Fraction(1, 2)) * 10**9 / fs
+    edge_ns = ceil(min_time_ns / strobe_ns) * strobe_ns
+    edge = (edge_ns - start_time_ns) * fs / 10**9
+
     assert holdoff >= min_holdoff
-    # the first edge at or past the minimum is less than one strobe period away
-    assert holdoff < min_holdoff + round(strobe * fs) + 1
-    end_ns = start_time_ns + round(holdoff * 1e9 / fs)
-    excess_ns = end_ns % strobe_ns
-    assert min(excess_ns, strobe_ns - excess_ns) <= 1e9 / fs
+    assert abs(holdoff - edge) <= Fraction(1, 2)
 
 
 @pytest.mark.parametrize('trigger_strobe', [None, 0], ids=['none', 'zero'])

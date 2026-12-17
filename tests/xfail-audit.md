@@ -88,9 +88,3 @@ No item is open: the suite has no strict xfail.
   under both generations. The coordinate
   agreed with the data in 267 runs through `as_xarray=True` over 7 sample rates,
   both generations, and 11 `subcarrier_spacings` values. Nothing pinned.
-
-- **`find_trigger_holdoff` is not minimal.** When the first strobe edge falls
-  short of the minimum holdoff it adds `ceil(min/strobe)*strobe` and can skip
-  one extra period (up to `min_holdoff + 2*strobe`). Pinned as current
-  behavior in `test_sensor_sources_buffers.py`; alignment within one sample and
-  the lower bound are the asserted contract.

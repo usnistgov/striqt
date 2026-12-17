@@ -2,6 +2,7 @@ from __future__ import annotations as __
 
 import types
 import typing
+from fractions import Fraction
 from math import ceil, isfinite
 from typing import TYPE_CHECKING, cast
 
@@ -266,7 +267,26 @@ def find_trigger_holdoff(
     buffers: ReceiveBuffers,
     start_time_ns: int,
     start_overlap: int = 0,
-):
+) -> int:
+    """return the count of source samples from the first sample read to the record.
+
+    The minimum count is `start_overlap`, plus the transient holdoff of the source
+    when `buffers` has no carryover. With a `trigger_strobe`, the count is the
+    index of the sample nearest a strobe edge, and is the lowest such index at or
+    above the minimum count.
+
+    Args:
+        source_spec: the source with the `trigger_strobe` (s) and the
+            `transient_holdoff_time` (s); a `trigger_strobe` of None or 0 selects
+            the minimum count
+        capture_spec: the capture with the resampler design that sets the source
+            sample rate
+        buffers: the receive buffers; the transient holdoff is added to the
+            minimum count when `buffers.start_time_ns` is None
+        start_time_ns: the time (in ns) of the first sample read; the strobe edges
+            are the whole multiples of `trigger_strobe`
+        start_overlap: the lead overlap (in source samples) before the record
+    """
     from ..compute import design_resampler
 
     resampler = design_resampler(capture_spec, source_spec.master_clock_rate)
@@ -285,18 +305,13 @@ def find_trigger_holdoff(
 
     trigger_strobe_ns = round(trigger_strobe * 1e9)
 
-    # integer ns arithmetic avoids the float rounding error in the modulo
-    excess_time_ns = start_time_ns % trigger_strobe_ns
-    holdoff_ns = (trigger_strobe_ns - excess_time_ns) % trigger_strobe_ns
-    holdoff = round(holdoff_ns / 1e9 * sample_rate)
+    # a strobe edge up to half a sample before sample min_holdoff rounds to
+    # min_holdoff. `Fraction` keeps the time of that half sample exact, because the
+    # float quotient can round to the other side of a whole ns.
+    min_ns = ceil(Fraction(2 * min_holdoff - 1, 2) * 10**9 / Fraction(sample_rate))
+    edge_ns = min_ns + (-(start_time_ns + min_ns)) % trigger_strobe_ns
 
-    if holdoff < min_holdoff:
-        # the first strobe edge at or past min_holdoff
-        trigger_strobe_samples = round(trigger_strobe * sample_rate)
-        strobes = ceil((min_holdoff - holdoff) / trigger_strobe_samples)
-        holdoff += strobes * trigger_strobe_samples
-
-    return holdoff
+    return max(min_holdoff, round(edge_ns * sample_rate / 1e9))
 
 
 def cast_iq(
