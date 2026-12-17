@@ -172,6 +172,52 @@ def test_revalidate_reports_the_path_of_a_bad_value(sweeps_copy):
     assert '/captures/0' in [error['path'], *error['locations']]
 
 
+EXTENSION_SPEC = """
+sensor_binding: single_tone
+extensions:
+  import_path: {import_path}
+  import_name: studio_ext
+source:
+  master_clock_rate: 125e6
+  num_rx_ports: 2
+captures:
+  - port: 0
+    duration: 1e-3
+    sample_rate: 1e6
+"""
+
+
+@pytest.mark.parametrize('change', ['directory', 'source_file'])
+def test_revalidate_rejects_a_changed_extension_without_a_reload(
+    write_yaml, isolated_extension_import, change
+):
+    import sys
+
+    module = write_yaml('a/ext/studio_ext.py', "MARKER = 'a'\n")
+    write_yaml('b/ext/studio_ext.py', "MARKER = 'b'\n")
+    path = write_yaml('a/sub/spec.yaml', EXTENSION_SPEC.format(import_path='../ext'))
+    state = session.StudioSession(spec_path=str(path))
+
+    session.revalidate(state)
+    session.revalidate(state)
+    assert state.validation_errors == []
+    assert state.edited_spec is not None
+
+    if change == 'directory':
+        path.write_text(EXTENSION_SPEC.format(import_path='../../b/ext'))
+        cause = 'is loaded from'
+    else:
+        module.write_text("MARKER = 'edited'\n")
+        cause = 'changed after the import'
+    session.revalidate(state)
+
+    assert state.edited_spec is None
+    (error,) = state.validation_errors
+    assert error['path'] == '/extensions'
+    assert cause in error['message']
+    assert sys.modules['studio_ext'].MARKER == 'a'
+
+
 def test_revalidate_reports_every_bad_value(sweeps_copy):
     path = sweeps_copy / 'synthetic.yaml'
     state = session.StudioSession(spec_path=str(path))
