@@ -13,6 +13,7 @@ import dataclasses
 import json
 import logging
 import os
+import re
 import socket
 import threading
 from contextlib import asynccontextmanager
@@ -549,6 +550,29 @@ def _prepare_plot_data_sync(
         return plotter.get_plot_data()
 
 
+_ARRAY_MARK = '\x00striqt-array-{}\x00'
+_ARRAY_MARK_JSON = re.compile(r'\\u0000striqt-array-(\d+)\\u0000')
+
+
+def _detach_arrays(obj: Any, arrays: list[str]) -> Any:
+    """return a copy of `obj` with the ``bdata`` text of each base64 typed array
+    replaced by `_ARRAY_MARK` with the index of that text in `arrays`.
+
+    Args:
+        obj: a value in the return value of `Figure.to_dict`
+        arrays: the list to which each ``bdata`` text is appended
+    """
+    if isinstance(obj, dict):
+        bdata = obj.get('bdata')
+        if isinstance(bdata, str) and 'dtype' in obj:
+            arrays.append(bdata)
+            return {**obj, 'bdata': _ARRAY_MARK.format(len(arrays) - 1)}
+        return {key: _detach_arrays(value, arrays) for key, value in obj.items()}
+    if isinstance(obj, (list, tuple)):
+        return [_detach_arrays(value, arrays) for value in obj]
+    return obj
+
+
 def _figure_json(fig: go.Figure) -> str:
     """return `fig` as the JSON text of `Figure.to_json`, with ``/`` unescaped.
 
@@ -559,9 +583,24 @@ def _figure_json(fig: go.Figure) -> str:
     fig_dict = fig.to_dict()
     for trace in fig_dict.get('data', []):
         trace.pop('uid', None)
+
     # `Figure.to_json` escapes each `/` as `\u002f` for embedding in HTML. The escape
     # adds 5% (dB values) to 28% (unit normal values) to the text of a float32 array.
-    return json.dumps(fig_dict, cls=PlotlyJSONEncoder, separators=(',', ':'))
+    #
+    # The base64 text of an array is inserted after the encoder runs. The encoder
+    # otherwise scans the base64 text for a quote, a backslash, or a control
+    # character, but base64 text contains none of those characters.
+    # `PlotlyJSONEncoder` also decodes and encodes the output again when the output
+    # contains ``NaN``. The base64 text of a 1 MB array contains ``NaN`` by chance.
+    arrays: list[str] = []
+    detached = _detach_arrays(fig_dict, arrays)
+    text = json.dumps(detached, cls=PlotlyJSONEncoder, separators=(',', ':'))
+    parts = _ARRAY_MARK_JSON.split(text)
+    if len(parts) != 2 * len(arrays) + 1:
+        # a string in the figure matches `_ARRAY_MARK`
+        return json.dumps(fig_dict, cls=PlotlyJSONEncoder, separators=(',', ':'))
+    parts[1::2] = [arrays[int(index)] for index in parts[1::2]]
+    return ''.join(parts)
 
 
 def _serialize_plot_message(

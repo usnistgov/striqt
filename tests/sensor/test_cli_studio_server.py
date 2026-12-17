@@ -107,6 +107,27 @@ def test_plot_message_is_strict_json_of_the_figures_in_drawing_order():
     )
 
 
+@pytest.mark.parametrize(
+    'title',
+    ['NaN', 'Infinity', '\x00', '\x00striqt-array-0\x00', '"\\u0000'],
+    ids=['nan', 'infinity', 'nul', 'array_mark', 'escapes'],
+)
+def test_plot_message_keeps_the_arrays_and_a_title_with_reserved_text(title):
+    import numpy as np
+    import plotly.graph_objects as go
+
+    z = np.arange(6, dtype='float32').reshape(2, 3)
+    figure = go.Figure(
+        [go.Heatmap(z=z), go.Scatter(x=np.arange(3), y=z[0])],
+        layout={'title': {'text': title}},
+    )
+    state = session.StudioSession(selected_variable='spectrogram')
+
+    text = server._serialize_plot_message([figure], {}, state)
+
+    assert json.loads(text)['data'] == [json.loads(figure.to_json())]
+
+
 # %% websocket endpoint
 
 
