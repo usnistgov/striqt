@@ -79,6 +79,34 @@ def test_state_message_encodes_to_json_text(analyzed):
     assert status['validation'] == {'ok': True, 'errors': []}
 
 
+def test_plot_message_is_strict_json_of_the_figures_in_drawing_order():
+    import numpy as np
+    import plotly.graph_objects as go
+
+    def reject(token):
+        raise AssertionError(token)
+
+    z = np.array([[np.nan, 1.0], [np.inf, 2.0]], dtype='float32')
+    figures = [
+        go.Figure(go.Heatmap(z=z, zmin=float('nan'), uid='first')),
+        go.Figure(go.Scatter(x=[0.0, float('nan')], y=[float('-inf'), 1.0])),
+    ]
+    coordinates = {'num_ports': 1, 'fields': [{'name': 'gain', 'values': [3.0]}]}
+    state = session.StudioSession(selected_variable='spectrogram')
+
+    text = server._serialize_plot_message(figures, coordinates, state)
+
+    assert json.loads(text, parse_constant=reject) == {
+        'type': 'plot_data',
+        'data': [json.loads(fig.to_json()) for fig in figures],
+        'coordinates': coordinates,
+        'selected_variable': 'spectrogram',
+    }
+    assert (
+        json.loads(server._serialize_plot_message([], coordinates, state))['data'] == []
+    )
+
+
 # %% websocket endpoint
 
 
@@ -134,6 +162,44 @@ def test_websocket_serves_the_state_the_plot_and_a_selection(analyzed, monkeypat
     assert paused['type'] == 'state'
     assert paused['running'] is False
     assert state.preview_enabled is False
+
+
+def test_index_route_serves_the_page_as_html():
+    from fastapi.testclient import TestClient
+
+    with TestClient(server.app) as client:
+        response = client.get('/')
+
+    assert response.status_code == 200
+    assert response.headers['content-type'].split(';')[0] == 'text/html'
+    assert response.content == (server._STATIC_DIR / 'index.html').read_bytes()
+
+
+# %% cli
+
+
+@pytest.mark.parametrize(('port', 'accepted'), [(1, True), (65535, True), (0, False)])
+def test_cli_accepts_a_port_from_1_to_65535(port, accepted, tmp_path, monkeypatch):
+    import click
+    from click.testing import CliRunner
+
+    from striqt.cli import studio
+
+    calls = []
+    monkeypatch.setattr(
+        server, 'run_server', lambda path, **kwargs: calls.append((path, kwargs))
+    )
+    path = tmp_path / 'sweep.yaml'
+    path.touch()
+
+    result = CliRunner().invoke(studio.cli, [str(path), '-p', str(port)])
+
+    if accepted:
+        assert result.exit_code == 0
+        assert calls == [(str(path), {'host': '0.0.0.0', 'port': port})]
+    else:
+        assert result.exit_code == click.UsageError.exit_code
+        assert calls == []
 
 
 # %% serving_urls
@@ -379,3 +445,61 @@ def test_data_ready_returns_during_a_draw_and_the_latest_dataset_is_drawn_next(
     assert len(draws) == 2
     assert draws[0] is datasets[0]
     assert draws[1] is datasets[-1]
+
+
+# %% handle_message
+
+
+@pytest.mark.parametrize(
+    ('malformed', 'command'),
+    [
+        ({'type': 'prompt_answer', 'id': 'first', 'text': 'yes'}, 'prompt_answer'),
+        ({'type': 'prompt_answer', 'text': 'yes'}, 'prompt_answer'),
+        ({'type': 'select_variable'}, 'select_variable'),
+        ({'type': 'set_running'}, 'set_running'),
+        ({'type': 'select_captures', 'capture': 'first'}, 'select_captures'),
+        ({'type': 'select_captures', 'capture': 0, 'loops': 3}, 'select_captures'),
+        ({'type': 'edit'}, 'edit'),
+        ({'type': 'edit', 'edits': [{'op': 'set'}]}, 'edit'),
+        ({'type': 'edit', 'edits': 3}, 'edit'),
+        ({'running': False}, None),
+        (['set_running'], None),
+    ],
+)
+def test_handle_message_answers_a_malformed_message_with_an_error(
+    malformed, command, sweeps_copy, monkeypatch
+):
+    import asyncio
+
+    from striqt.analysis.lib import yaml as spec_yaml
+
+    state = server.SESSION
+    configured = preview_session(looped_sweep(), available_variables=('spectrogram',))
+    path = sweeps_copy / 'synthetic.yaml'
+    socket = RecordingSocket()
+    monkeypatch.setattr(state, 'spec_path', str(path))
+    monkeypatch.setattr(state, 'provenance', spec_yaml.load_yaml_provenance(path))
+    monkeypatch.setattr(state, 'open', configured.open)
+    monkeypatch.setattr(state, 'applied_spec', configured.open.sweep)
+    monkeypatch.setattr(state, 'selected_variable', 'spectrogram')
+    monkeypatch.setattr(state, 'selected_capture', configured.selected_capture)
+    monkeypatch.setattr(state, 'selected_loops', configured.selected_loops)
+    monkeypatch.setattr(state, 'preview_enabled', True)
+    monkeypatch.setattr(state, 'dataset', None)
+    monkeypatch.setattr(server.CLIENTS, 'websockets', {socket})
+
+    async def exchange():
+        await server.handle_message(socket, malformed)
+        await server.handle_message(socket, {'type': 'set_running', 'running': False})
+
+    asyncio.run(exchange())
+
+    refused, *after_refusal, paused = [json.loads(m) for m in socket.messages]
+    assert refused['type'] == 'error'
+    assert refused.get('command') == command
+    assert [m['type'] for m in after_refusal] == ([] if command is None else ['state'])
+    assert all(m['running'] is True for m in after_refusal)
+    assert (paused['type'], paused['running']) == ('state', False)
+    assert state.selected_variable == 'spectrogram'
+    assert state.selected_capture == configured.selected_capture
+    assert state.selected_loops == configured.selected_loops

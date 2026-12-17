@@ -17,10 +17,10 @@ import socket
 import threading
 from contextlib import asynccontextmanager
 from pathlib import Path
-from typing import TYPE_CHECKING, Any, Optional, cast
+from typing import TYPE_CHECKING, Any, Optional
 
 from fastapi import FastAPI, WebSocket, WebSocketDisconnect
-from fastapi.responses import FileResponse, HTMLResponse
+from fastapi.responses import FileResponse
 from fastapi.staticfiles import StaticFiles
 
 import striqt.analysis as sa
@@ -256,9 +256,9 @@ app = FastAPI(
 app.mount('/static', StaticFiles(directory=str(_STATIC_DIR)), name='static')
 
 
-@app.get('/', response_class=HTMLResponse)
-async def get_index() -> str:
-    return (_STATIC_DIR / 'index.html').read_text()
+@app.get('/')
+async def get_index() -> FileResponse:
+    return FileResponse(_STATIC_DIR / 'index.html')
 
 
 @app.get('/vendor/plotly.min.js')
@@ -363,8 +363,22 @@ async def handle_revert(websocket: WebSocket, msg: dict[str, Any]) -> None:
     await broadcast_state()
 
 
-async def handle_message(websocket: WebSocket, msg: dict[str, Any]) -> None:
-    """act on one message from a client."""
+async def handle_message(websocket: WebSocket, msg: Any) -> None:
+    """run the command named by the ``type`` key of one client message.
+
+    A message with a missing or malformed key is answered with an ``error`` message.
+    """
+    try:
+        await _dispatch(websocket, msg)
+    except (KeyError, ValueError, TypeError) as ex:
+        kind = msg.get('type') if isinstance(msg, dict) else None
+        command = kind if isinstance(kind, str) else None
+        await _error(
+            websocket, f'malformed message: {type(ex).__name__}: {ex}', command
+        )
+
+
+async def _dispatch(websocket: WebSocket, msg: dict[str, Any]) -> None:
     kind = msg['type']
     if kind == 'get_state':
         await websocket.send_text(_encode(state_message(SESSION)))
@@ -535,6 +549,21 @@ def _prepare_plot_data_sync(
         return plotter.get_plot_data()
 
 
+def _figure_json(fig: go.Figure) -> str:
+    """return `fig` as the JSON text of `Figure.to_json`, with ``/`` unescaped.
+
+    A nan or inf float is encoded as null.
+    """
+    from plotly.utils import PlotlyJSONEncoder
+
+    fig_dict = fig.to_dict()
+    for trace in fig_dict.get('data', []):
+        trace.pop('uid', None)
+    # `Figure.to_json` escapes each `/` as `\u002f` for embedding in HTML. The escape
+    # adds 5% (dB values) to 28% (unit normal values) to the text of a float32 array.
+    return json.dumps(fig_dict, cls=PlotlyJSONEncoder, separators=(',', ':'))
+
+
 def _serialize_plot_message(
     plot_data: list[go.Figure],
     coordinates: dict[str, Any],
@@ -545,14 +574,12 @@ def _serialize_plot_message(
     Numpy arrays in each figure are encoded as base64 typed arrays by
     `Figure.to_json`. ``selected_variable`` names the variable the figures show.
     """
-    serialized_plots = [json.loads(cast(str, fig.to_json())) for fig in plot_data]
-
-    return _encode({
-        'type': 'plot_data',
-        'data': serialized_plots,
+    figures = ', '.join(_figure_json(fig) for fig in plot_data)
+    fields = _encode({
         'coordinates': coordinates,
         'selected_variable': session.selected_variable,
     })
+    return f'{{"type": "plot_data", "data": [{figures}], {fields[1:]}'
 
 
 async def _do_broadcast() -> None:

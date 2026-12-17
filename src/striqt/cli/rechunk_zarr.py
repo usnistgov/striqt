@@ -21,7 +21,7 @@ import click
 )
 @click.option(
     '--compression',
-    type=int,
+    type=click.IntRange(0, 9),
     required=False,
     show_default=True,
     default=1,

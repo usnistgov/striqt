@@ -34,7 +34,7 @@ worker_ctx: WorkerData | None = None
     default=None,
 )
 @click.option(
-    '--interactive/',
+    '--interactive',
     '-i',
     type=click.Choice(['sixel', 'kitty']),
     default=None,
@@ -42,7 +42,7 @@ worker_ctx: WorkerData | None = None
     help='render the plots in the terminal through this graphics protocol',
 )
 @click.option(
-    '--no-save/',
+    '--no-save',
     '-n',
     is_flag=True,
     show_default=True,
