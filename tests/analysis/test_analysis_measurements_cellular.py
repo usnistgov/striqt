@@ -636,18 +636,28 @@ def test_cellular_resource_power_histogram_extended_prefix_slot_has_12_symbols()
     assert_close(da.values[0].sum(axis=-1), (12 / 23, 11 / 23), rtol=RTOL)
 
 
-# the 150 kHz analysis band spans 10 subcarriers, and `binned_mean` keeps the odd
-# count of 9 whole bins centered on DC: -60 kHz to 60 kHz. A guard nulls the bins
-# within its width of each band edge, and the retained band is half-open at the upper
-# edge: [-60, 60) kHz keeps 8 subcarriers with 15 kHz guards and [-45, 45) kHz keeps 6
-# with 30 kHz guards
-RETAINED_SUBCARRIERS = {(0, 0): 9, (15e3, 15e3): 8, (30e3, 30e3): 6}
+# 18 of the 20 DFT bins in the 150 kHz analysis band are summed in pairs into 9
+# subcarriers, centered on -60 kHz to 60 kHz in steps of 15 kHz. `apply_mask` nulls
+# each subcarrier with a center inside a guard band or on the edge of a guard band.
+RETAINED_SUBCARRIERS = {
+    (0, 0): 9,
+    (22.5e3, 22.5e3): 7,
+    (37.5e3, 37.5e3): 5,
+    (22.5e3, 37.5e3): 6,
+    (15e3, 15e3): 7,
+}
 
 
 @pytest.mark.parametrize(
     'guard_bandwidths',
     list(RETAINED_SUBCARRIERS),
-    ids=['no_guard', 'guard15kHz', 'guard30kHz'],
+    ids=[
+        'no_guard',
+        'guard_1_subcarrier',
+        'guard_2_subcarriers',
+        'guard_1_below_2_above',
+        'guard_edge_on_a_subcarrier_center',
+    ],
 )
 def test_cellular_resource_power_histogram_guard_bandwidths(guard_bandwidths):
     """a guard band masks the frequency bins at the edges of the analysis band with

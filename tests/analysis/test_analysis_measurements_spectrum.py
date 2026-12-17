@@ -85,26 +85,70 @@ class TestSpectrogram:
         isnan = np.isnan(levels(da))
         assert np.array_equal(isnan, np.broadcast_to(expected, isnan.shape))
 
+    @pytest.mark.parametrize('frequency_bins', [2, 4], ids='count{}'.format)
+    def test_tone_at_the_center_of_an_even_bin_count_leaks_equally_to_both_sides(
+        self, frequency_bins
+    ):
+        step = frequency_bins * RES
+        binning = {'window': 'hann', 'integration_bandwidth': step}
+        iq = testing.tone(DURATION, FS, frequency=3 * step)
+        da = spg_of(iq, as_xarray=True, **binning)
+
+        freqs = da.spectrogram_baseband_frequency.values
+        assert_close(freqs / step, np.round(freqs / step), rtol=0, atol=ATOL)
+
+        spg = levels(da)
+        peak = int(np.argmax(spg[0, 0]))
+        assert freqs[peak] == 3 * step
+        # each side has its own quantization and roundoff budget
+        atol = 2 * registered_tolerance(CAPTURE, spg_spec(**binning)).on_peak.peak
+        assert_close(spg[..., peak - 1], spg[..., peak + 1], atol=atol)
+
+    def test_even_bin_count_nulls_and_trims_bands_centered_on_0_Hz(self):
+        capture = CAPTURE.replace(analysis_bandwidth=FS / 2)
+        iq = testing.circular_awgn(DURATION, FS, power=1.0)
+        da = spg_of(
+            iq,
+            capture,
+            integration_bandwidth=2 * RES,
+            lo_bandstop=2 * RES,
+            as_xarray=True,
+        )
+
+        # 30 of the 32 DFT bins in the analysis bandwidth are summed in pairs into 15
+        # spectrogram bins
+        freqs = da.spectrogram_baseband_frequency.values
+        assert_close(freqs, 2 * RES * np.arange(-7, 8), rtol=RTOL_FLOAT64, atol=0)
+
+        # the spectrogram bin at 0 Hz is NaN with a `lo_bandstop` of ``2 * RES``
+        isnan = np.isnan(levels(da))
+        assert np.array_equal(isnan, np.broadcast_to(freqs == 0, isnan.shape))
+
     def test_binning_reduces_both_axes_and_sums_over_frequency(self):
         tone_bin = 5
         frequency_bins = 4
         time_bins = 2
-        iq = testing.tone(DURATION, FS, frequency=tone_bin * RES)
 
         binning = {
             'integration_bandwidth': frequency_bins * RES,
             'time_aperture': time_bins * NFFT / FS,
         }
+        iq = testing.tone(DURATION, FS, frequency=tone_bin * RES)
         reference, ref_metadata = spg_of(iq, as_xarray=False)
-        da = spg_of(iq, as_xarray=True, **binning)
+        # `(tone_bin + 0.5) * RES` is the center of a DFT bin when
+        # `integration_bandwidth` is an even count of DFT bins
+        iq_binned = testing.tone(DURATION, FS, frequency=(tone_bin + 0.5) * RES)
+        da = spg_of(iq_binned, as_xarray=True, **binning)
 
         assert da.sizes['spectrogram_time'] == NWINDOW // time_bins
-        # `binned_mean` centers one 4-bin bin on DC and keeps whole bins: 7 on each
-        # side of the remaining 30 of the 64 FFT bins
+        # 60 of the 64 DFT bins are summed in blocks of 4 into 15 spectrogram bins,
+        # with one spectrogram bin centered on 0 Hz
         assert da.sizes['spectrogram_baseband_frequency'] == 15
 
         freqs = da.spectrogram_baseband_frequency.values
-        assert_close(np.diff(freqs), frequency_bins * RES, rtol=RTOL_FLOAT64)
+        assert_close(
+            freqs, frequency_bins * RES * np.arange(-7, 8), rtol=RTOL_FLOAT64, atol=0
+        )
 
         # the frequency bins are summed, not averaged, so a tone inside one bin keeps
         # the level of the finer resolution while the noise_bandwidth grows

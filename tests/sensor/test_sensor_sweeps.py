@@ -63,26 +63,31 @@ def port_rows(ds):
 # %% oracles
 
 
-def tone_bin_powers(window, nfft, nzero, tone_bin, bin_centers, half_width):
-    """return the fraction of the power of a unit tone that each reported PSD bin
-    receives.
+def tone_bin_powers(
+    window, nfft, nzero, tone_bin, bin_centers, half_width, bin_offset=0.0
+):
+    """return the fraction of the power of a unit tone in each reported PSD bin.
 
     Args:
-        window: the window name or ``(name, parameter)`` of `sw.get_window`
-        nfft: the fine-bin count of the zero-padded window
-        nzero: the zero-padded samples, as `sw.spectrogram` adds for
-            ``window_fill < 1``
+        window: the taper name or ``(name, parameter)`` pair passed to
+            `sw.get_window`
+        nfft: the number of fine bins, equal to the length (in samples) of the
+            taper with its zero padding
+        nzero: the number of zero samples that pad the taper
         tone_bin: the tone position, in fine bins
         bin_centers: the center of each reported bin, in fine bins
         half_width: the half-width of a reported bin, in fine bins
+        bin_offset: the displacement of each fine bin above a whole fine bin
+            index, in fine bins
 
     Returns:
-        the power fraction of each entry of `bin_centers`, as a float64 array
+        a float64 array with one power fraction for each entry in `bin_centers`
     """
     w = np.zeros(nfft)
     w[: nfft - nzero] = np.asarray(sw.get_window(window, nfft - nzero), dtype='float64')
-    spectrum = np.abs(np.fft.fft(w)) ** 2 / (nfft * np.sum(w**2))
-    fine_bins = np.fft.fftfreq(nfft, 1 / nfft).round().astype(int)
+    ramp = np.exp(-2j * np.pi * bin_offset * np.arange(nfft) / nfft)
+    spectrum = np.abs(np.fft.fft(w * ramp)) ** 2 / (nfft * np.sum(w**2))
+    fine_bins = np.fft.fftfreq(nfft, 1 / nfft).round().astype(int) + bin_offset
     powers = []
     for center in bin_centers:
         members = np.abs(fine_bins + tone_bin - center) < half_width
@@ -119,8 +124,11 @@ def check_tone_psd(psd, freqs, attrs, capture, frequency_offset, snr, err_msg=''
     window = attrs['window']
     if isinstance(window, list):
         window = tuple(window)
-    assert sw.isroundmod(frequency_offset, res), 'the test tone must be bin-centered'
+    assert sw.isroundmod(frequency_offset, res), 'the test tone must be on the grid'
 
+    # the fine bins are half a fine bin above the `fftfreq` grid when a reported bin
+    # sums an even count of fine bins
+    fine_count = round(attrs['noise_bandwidth'] / res)
     tone = tone_bin_powers(
         window,
         nfft,
@@ -128,6 +136,7 @@ def check_tone_psd(psd, freqs, attrs, capture, frequency_offset, snr, err_msg=''
         tone_bin=round(frequency_offset / res),
         bin_centers=freqs / res,
         half_width=attrs['noise_bandwidth'] / res / 2,
+        bin_offset=0.5 if fine_count % 2 == 0 else 0.0,
     )
     if snr is None:
         noise_bin = 0.0

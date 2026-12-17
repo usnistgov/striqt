@@ -35,6 +35,9 @@ class SpectrogramSizing:
     """time (in s) between consecutive window starts"""
     frequency_bin_averaging: Optional[int]
     """bins summed per `integration_bandwidth`, or None when that field is unset"""
+    bin_offset: float
+    """displacement (in DFT bins) of the STFT frequency grid above the `fftfreq`
+    grid: 0.5 when `frequency_bin_averaging` is even, and 0 otherwise"""
     time_bin_averaging: Optional[int]
     """windows averaged per `time_aperture`, or None when that field is unset"""
     noise_bandwidth: float
@@ -84,14 +87,43 @@ def validated_spectrogram_sizing(
             f'samples: {samples}, nfft: {nfft})'
         )
 
+    if spec.integration_bandwidth is None:
+        frequency_bin_averaging = None
+    elif sw.isroundmod(spec.integration_bandwidth, spec.frequency_resolution):
+        frequency_bin_averaging = round(
+            spec.integration_bandwidth / spec.frequency_resolution
+        )
+    else:
+        raise ValueError(
+            'when specified, integration_bandwidth must be a multiple of frequency_resolution '
+            f'(integration_bandwidth: {spec.integration_bandwidth}, '
+            f'frequency_resolution: {spec.frequency_resolution})'
+        )
+
+    # A block with an even count of DFT bins has no center DFT bin. With the STFT
+    # frequency grid displaced by half a DFT bin, each block is centered on a
+    # multiple of `integration_bandwidth`.
+    even_count = (
+        frequency_bin_averaging is not None and frequency_bin_averaging % 2 == 0
+    )
+    bin_offset = 0.5 if even_count else 0.0
+
     if spec.lo_bandstop is not None:
         shared.check_frequency_band(
-            'lo_bandstop', nfft, capture.sample_rate, spec.lo_bandstop
+            'lo_bandstop',
+            nfft,
+            capture.sample_rate,
+            spec.lo_bandstop,
+            bin_offset=bin_offset,
         )
 
     if spec.trim_stopband and math.isfinite(capture.analysis_bandwidth):
         kept_bins = shared.check_frequency_band(
-            'analysis_bandwidth', nfft, capture.sample_rate, capture.analysis_bandwidth
+            'analysis_bandwidth',
+            nfft,
+            capture.sample_rate,
+            capture.analysis_bandwidth,
+            bin_offset=bin_offset,
         )
     else:
         kept_bins = nfft
@@ -108,19 +140,6 @@ def validated_spectrogram_sizing(
             f'(1-window_fill)*nfft: {nzero})'
         )
     nzero = nzero.numerator
-
-    if spec.integration_bandwidth is None:
-        frequency_bin_averaging = None
-    elif sw.isroundmod(spec.integration_bandwidth, spec.frequency_resolution):
-        frequency_bin_averaging = round(
-            spec.integration_bandwidth / spec.frequency_resolution
-        )
-    else:
-        raise ValueError(
-            'when specified, integration_bandwidth must be a multiple of frequency_resolution '
-            f'(integration_bandwidth: {spec.integration_bandwidth}, '
-            f'frequency_resolution: {spec.frequency_resolution})'
-        )
 
     if frequency_bin_averaging is not None and frequency_bin_averaging > kept_bins:
         raise ValueError(
@@ -165,6 +184,7 @@ def validated_spectrogram_sizing(
         dtype=np.dtype('complex64'),
         norm=True,
         fftshift=True,
+        bin_offset=bin_offset,
     )
 
     if spec.integration_bandwidth is None:
@@ -186,6 +206,7 @@ def validated_spectrogram_sizing(
         hop_size=hop_size,
         hop_period=hop_period,
         frequency_bin_averaging=frequency_bin_averaging,
+        bin_offset=bin_offset,
         time_bin_averaging=time_bin_averaging,
         noise_bandwidth=noise_bandwidth,
         resolution_bandwidth=resolution_bandwidth,
@@ -241,10 +262,17 @@ def _cached_spectrogram(
         nzero=sizing.nzero,
         axis=1,
         return_axis_arrays=False,
+        bin_offset=sizing.bin_offset,
     )
 
     if spec.lo_bandstop is not None:
-        sw.fourier.null_lo(spg, capture.sample_rate, spec.lo_bandstop, axis=2)
+        sw.fourier.null_lo(
+            spg,
+            capture.sample_rate,
+            spec.lo_bandstop,
+            axis=2,
+            bin_offset=sizing.bin_offset,
+        )
 
     if spec.trim_stopband and np.isfinite(capture.analysis_bandwidth):
         spg = sw.fourier.truncate_freqs(
@@ -253,6 +281,7 @@ def _cached_spectrogram(
             capture.sample_rate,
             bandwidth=capture.analysis_bandwidth,
             axis=2,
+            bin_offset=sizing.bin_offset,
         )
 
     if sizing.frequency_bin_averaging is not None:
@@ -280,11 +309,16 @@ def spectrogram_freqs(capture: specs.Capture, spec: specs.Spectrogram) -> np.nda
 
     # sw.fftfreq is exact. Spectra with different sampling parameters then merge
     # without rounding mismatches in the frequency coordinates.
-    freqs = sw.fftfreq(nfft, capture.sample_rate)
+    freqs = sw.fftfreq(nfft, capture.sample_rate, bin_offset=sizing.bin_offset)
 
     if spec.trim_stopband and np.isfinite(capture.analysis_bandwidth):
         freqs = sw.fourier.truncate_freqs(
-            freqs, nfft, capture.sample_rate, capture.analysis_bandwidth, axis=0
+            freqs,
+            nfft,
+            capture.sample_rate,
+            capture.analysis_bandwidth,
+            axis=0,
+            bin_offset=sizing.bin_offset,
         )
 
     if spec.integration_bandwidth is not None:
@@ -297,9 +331,9 @@ def spectrogram_freqs(capture: specs.Capture, spec: specs.Spectrogram) -> np.nda
 def spectrogram_baseband_frequency(
     capture: specs.Capture, spec: specs.Spectrogram
 ) -> np.ndarray:
-    """baseband frequency of each bin, in steps of `frequency_resolution` about DC
-    or of `integration_bandwidth` when set, truncated to a finite
-    `analysis_bandwidth` when `trim_stopband` is set"""
+    """baseband frequency of each bin, at multiples of `frequency_resolution`, or
+    of `integration_bandwidth` when set, truncated to a finite `analysis_bandwidth`
+    when `trim_stopband` is set"""
     return spectrogram_freqs(capture, spec)
 
 
@@ -455,9 +489,9 @@ def time_statistic(
 
 @register.coordinates(dtype='float64', standard_name='Baseband frequency', units='Hz')
 def baseband_frequency(capture: specs.Capture, spec: specs.Spectrogram) -> np.ndarray:
-    """baseband frequency of each bin, in steps of `frequency_resolution` about DC
-    or of `integration_bandwidth` when set, truncated to a finite
-    `analysis_bandwidth` when `trim_stopband` is set"""
+    """baseband frequency of each bin, at multiples of `frequency_resolution`, or
+    of `integration_bandwidth` when set, truncated to a finite `analysis_bandwidth`
+    when `trim_stopband` is set"""
     return spectrogram_baseband_frequency(capture, spec)
 
 
