@@ -252,6 +252,25 @@ class TestLookupPowerCorrection:
             _lookup_pc(calibration_nc, soapy_capture(center_frequency=0.5e9))
 
 
+def test_lookup_interpolates_over_the_finite_points_of_an_unsorted_row():
+    dims = ('port', 'gain', 'lo_shift', 'backend_sample_rate', 'analysis_bandwidth')
+    cal_var = xr.DataArray(
+        np.array([30.0, np.nan, 10.0], 'float32').reshape(1, 1, 1, 1, 1, 3),
+        dims=(*dims, 'center_frequency'),
+        coords={
+            **dict(zip(dims, ([0], [0.0], ['none'], [15.36e6], [10e6]))),
+            'center_frequency': [3e9, 2e9, 1e9],
+        },
+    )
+    rows = [
+        cal_lookups._CalibrationRow(0, 0.0, 'none', 15.36e6, 10e6, fc)
+        for fc in (1e9, 2e9, 2.5e9, 3e9)
+    ]
+    values = cal_lookups._lookup_calibration_var(cal_var, rows, xp=np)
+    assert values.dtype == np.float32
+    assert values.tolist() == [10.0, 20.0, 25.0, 30.0]
+
+
 class TestLookupSystemNoisePower:
     def _lookup(self, path, capture, **kws):
         return cal_lookups.lookup_system_noise_power(path, capture, MCR, **kws)
