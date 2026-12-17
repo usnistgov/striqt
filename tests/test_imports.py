@@ -15,6 +15,15 @@ LAZY_IMPORT_CHECK = textwrap.dedent(
     import striqt.sensor
     import numpy as np
 
+    # read before any spec is constructed, since construction builds the schema
+    unbuilt_classes = (
+        striqt.analysis.specs.Capture,
+        striqt.analysis.specs.Analysis,
+        striqt.sensor.specs.SoapyCapture,
+        striqt.sensor.specs.Sweep,
+    )
+    built = [cls.__name__ for cls in unbuilt_classes if cls.__pydantic_complete__]
+
     class ToySpec(striqt.analysis.specs.Analysis):
         pass
 
@@ -36,8 +45,9 @@ LAZY_IMPORT_CHECK = textwrap.dedent(
     toy(np.zeros((1, 100), dtype='complex64'), capture, as_xarray='delayed')
 
     # zarr is not checked because some pytest plugins reify it
-    names = ('scipy', 'xarray', 'pandas', 'ruamel.yaml', 'dask', 'dask.array')
-    print(json.dumps({n: repr(type(sys.modules.get(n))) if n in sys.modules else None for n in names}))
+    names = ('scipy', 'xarray', 'pandas', 'yaml', 'ruamel.yaml', 'dask', 'dask.array')
+    types = {n: repr(type(sys.modules.get(n))) if n in sys.modules else None for n in names}
+    print(json.dumps({**types, 'built spec classes': built}))
     """
 )
 
@@ -86,8 +96,16 @@ def assert_absent(subtests, types: dict, names):
 
 def test_lazy_import(subtests):
     types = module_types_in_fresh_interpreter(LAZY_IMPORT_CHECK)
-    assert_lazy(subtests, types, ('scipy', 'xarray', 'pandas', 'ruamel.yaml'))
+    assert_lazy(subtests, types, ('scipy', 'xarray', 'pandas', 'yaml', 'ruamel.yaml'))
     assert_absent(subtests, types, ('dask', 'dask.array'))
+
+
+def test_spec_schemas_are_not_built_at_import():
+    # `SpecBase` defers the schema build of a spec class to the first validation,
+    # so the import of the striqt packages does not build the schema of a class in
+    # `unbuilt_classes`
+    types = module_types_in_fresh_interpreter(LAZY_IMPORT_CHECK)
+    assert types['built spec classes'] == []
 
 
 def test_striqt_figures(subtests):
