@@ -305,60 +305,6 @@ def _block_nanmean_kernel() -> cupy.ElementwiseKernel:
     )
 
 
-def centered_pair_sum(x: Array, *, axis: int = 0) -> Array:
-    """return the weighted sum of `x` about every second element along `axis`.
-
-    Element ``x.shape[axis] // 2`` is a center for every even length, so the zero
-    frequency of an fftshift layout is a center. Each returned value is the center
-    plus half of each of the 2 adjacent elements. The neighbors are circular, so
-    the first and last elements along `axis` are adjacent. Each element between 2
-    centers has half of its value in each of the 2 adjacent sums, so the sum of the
-    returned values along `axis` equals the sum of `x` when `x` has no NaN element.
-
-    A NaN element is excluded from a sum. The sum of the remaining elements is then
-    scaled by 2 over the total weight of those elements, with weight 1 for the
-    center and 1/2 for each neighbor.
-
-    Args:
-        x: a real floating-point array with an even length along `axis`
-        axis: the axis of `x` to sum
-
-    Returns:
-        the sums in the dtype and the array namespace of `x`, with the shape of `x`
-        other than half the length along `axis`; a sum is NaN where the center and
-        both neighbors are NaN
-
-    Raises:
-        ValueError: if ``x.shape[axis]`` is odd
-    """
-    xp = array_namespace(x)
-    size = x.shape[axis]
-    if size % 2 != 0:
-        raise ValueError(f'the length along axis {axis} must be even (length: {size})')
-
-    first_center = (size // 2) % 2
-    center = axis_slice(x, first_center, None, 2, axis=axis)
-    between = axis_slice(x, 1 - first_center, None, 2, axis=axis)
-    if first_center == 0:
-        below, above = xp.roll(between, 1, axis=axis), between
-    else:
-        below, above = between, xp.roll(between, -1, axis=axis)
-
-    total = xp.zeros(center.shape, dtype=x.dtype)
-    weight = xp.zeros(center.shape, dtype=x.dtype)
-    for part, part_weight in ((below, 0.5), (center, 1.0), (above, 0.5)):
-        valid = ~xp.isnan(part)
-        total += part_weight * xp.where(valid, part, 0)
-        weight += part_weight * valid.astype(x.dtype)
-
-    # the divisor is set to NaN where the 3 elements are NaN, so the quotient is NaN
-    # and numpy does not warn of a division by 0
-    weight = xp.where(weight > 0, weight, float('nan'))
-    total *= 2
-    total /= weight
-    return total
-
-
 def nonnegative_quantile(x: Array, q: Sequence[float], *, axis: int) -> Array:
     """return the quantiles `q` of `x` along `axis`, for `x` without a negative or a
     NaN element.

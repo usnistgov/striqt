@@ -526,14 +526,6 @@ def _ssb_spectrogram_spec(spec: specs.Cellular5GNRSSBSpectrogram) -> specs.Spect
     )
 
 
-@util.lru_cache()
-def _ssb_stft_spec(spec: specs.Cellular5GNRSSBSpectrogram) -> specs.Spectrogram:
-    """return a copy of the `_ssb_spectrogram_spec` return value with `integration_bandwidth` set to None"""
-    return specs.Spectrogram.from_spec(
-        _ssb_spectrogram_spec(spec), integration_bandwidth=None
-    )
-
-
 @dataclasses.dataclass(frozen=True)
 class SSBSpectrogramSizing:
     """the OFDM symbol and IQ sample counts of the burst sets in one capture."""
@@ -546,6 +538,11 @@ class SSBSpectrogramSizing:
     """the number of IQ samples in one `discovery_periodicity`"""
     span_size: int
     """the number of samples read by the STFT of one burst set"""
+    band_start: int
+    """the index of the lowest subcarrier in the `sample_rate` band, counted on the
+    frequency axis of the STFT"""
+    band_count: int
+    """the number of subcarriers in the `sample_rate` band"""
 
 
 def validated_ssb_spectrogram_sizing(
@@ -553,21 +550,23 @@ def validated_ssb_spectrogram_sizing(
     spec: specs.Cellular5GNRSSBSpectrogram,
     radio: specs.CellularContext,
 ) -> SSBSpectrogramSizing:
-    """return the burst-set spans of the SSB spectrogram computed from `capture`.
+    """return the burst-set and subcarrier-band sizing of the SSB spectrogram for `capture`.
 
     Raises:
         ValueError: if the STFT does not fit the capture (as
             `spectrum.validated_spectrogram_sizing`), if
             `radio.ssb_frequency_offset` is not a multiple of `subcarrier_spacing`,
             if the `sample_rate` band about `radio.ssb_frequency_offset` lies
-            outside the capture bandwidth, if `discovery_periodicity` is shorter
+            outside the capture bandwidth or includes a subcarrier absent from the
+            STFT (the subcarrier at ``-capture.sample_rate / 2``), if
+            `discovery_periodicity` is shorter
             than the burst set, or if the capture ends neither on a discovery period
             nor after a complete burst set
     """
     sizing = spectrum.validated_spectrogram_sizing(capture, _ssb_spectrogram_spec(spec))
 
     # the frequency axis is binned to one bin per subcarrier before the band is cut
-    shared.check_frequency_band(
+    band_count = shared.check_frequency_band(
         'sample_rate',
         round(capture.sample_rate / spec.subcarrier_spacing),
         capture.sample_rate,
@@ -575,6 +574,17 @@ def validated_ssb_spectrogram_sizing(
         offset=radio.ssb_frequency_offset,
         offset_field='ssb_frequency_offset',
     )
+    stft_freqs = spectrum.spectrogram_freqs(capture, _ssb_spectrogram_spec(spec))
+    lowest = radio.ssb_frequency_offset - (band_count // 2) * spec.subcarrier_spacing
+    band_start = round((lowest - stft_freqs[0]) / spec.subcarrier_spacing)
+    if band_start < 0 or band_start + band_count > stft_freqs.size:
+        raise ValueError(
+            'sample_rate must select a band of subcarriers between '
+            f'{stft_freqs[0]} Hz and {stft_freqs[-1]} Hz '
+            f'(sample_rate: {spec.sample_rate}, '
+            f'ssb_frequency_offset: {radio.ssb_frequency_offset}, '
+            f'subcarrier_spacing: {spec.subcarrier_spacing})'
+        )
 
     symbol_count = _burst_symbol_count(spec.subcarrier_spacing)
     discovery_symbols = _discovery_symbol_count(spec)
@@ -604,6 +614,8 @@ def validated_ssb_spectrogram_sizing(
         block_count=kept // symbol_count,
         block_size=discovery_symbols * sizing.hop_size,
         span_size=(symbol_count - 1) * sizing.hop_size + sizing.nfft,
+        band_start=band_start,
+        band_count=band_count,
     )
 
 
@@ -653,10 +665,9 @@ def cellular_5g_ssb_spectrogram(
     """evaluate the spectrogram computed from each 5G NR SSB burst set, by OFDM symbol and subcarrier.
 
     The input is the IQ before the `analysis_bandwidth` filter and after trigger
-    alignment. The STFT hops once per OFDM symbol, with one DFT bin per half of
-    `subcarrier_spacing`. Each value is the power in the DFT bin at the center of
-    one subcarrier plus half of the power in each of the 2 adjacent DFT bins. Only
-    the OFDM symbols of the burst set in the first 2 ms of each
+    alignment. The STFT hops once per OFDM symbol. Each value is the power summed
+    from the 2 DFT bins a quarter of `subcarrier_spacing` below and above the center
+    of one subcarrier. Only the OFDM symbols of the burst set in the first 2 ms of each
     `discovery_periodicity` are kept (3GPP TS 38.213 §4.1). The band of width
     `sample_rate` is centered at `radio.ssb_frequency_offset` (in Hz from the
     capture center).
@@ -699,25 +710,16 @@ def cellular_5g_ssb_spectrogram(
         analysis_bandwidth=capture.analysis_bandwidth,
     )
 
-    # the linear STFT may be an entry of `spectrum.spectrogram_cache`, so the entry
-    # is read here and not modified
-    stft, stft_attrs = spectrum.evaluate_spectrogram(
+    # the linear spectrogram may be an entry of `spectrum.spectrogram_cache`, so the
+    # entry is read here and not modified
+    spg, stft_attrs = spectrum.evaluate_spectrogram(
         spans.reshape(-1, span_size),
         capture=span_capture,
-        spec=_ssb_stft_spec(spec),
+        spec=_ssb_spectrogram_spec(spec),
         dB=False,
     )
-    assert stft.shape[1] == symbol_count
-
-    spg = sw.centered_pair_sum(stft, axis=2)
-    spg = sw.fourier.truncate_freqs(
-        spg,
-        round(capture.sample_rate / spec.subcarrier_spacing),
-        capture.sample_rate,
-        spec.sample_rate,
-        offset=radio.ssb_frequency_offset,
-        axis=2,
-    )
+    assert spg.shape[1] == symbol_count
+    spg = spg[:, :, sizing.band_start : sizing.band_start + sizing.band_count]
 
     limit_digits = 3
     spg = sw.powtodB(spg, bounded=True)
