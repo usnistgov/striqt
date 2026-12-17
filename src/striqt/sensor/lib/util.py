@@ -12,23 +12,26 @@ from pathlib import Path
 from typing import TYPE_CHECKING, Any, cast
 
 import striqt.analysis as sa
+from striqt.analysis.lib.util import cached_property as cached_property
 from striqt.waveform.lib.util import lazy_import as lazy_import
 
 if TYPE_CHECKING:
     import concurrent.futures
     from typing import Callable
 
-    import exceptiongroup
-
     from .typing import P, PassThroughWrapper, R, TypeVar
-
-    cached_property = property
 
     _T = TypeVar('_T')
 
-else:
-    from functools import cached_property as cached_property
 
+# `exceptiongroup` is annotated `Any`, because the `exceptiongroup` package is not
+# installed on Python 3.11 and later
+exceptiongroup: Any
+if sys.version_info >= (3, 11):
+    import builtins
+
+    exceptiongroup = builtins
+else:
     exceptiongroup = sa.util.lazy_import('exceptiongroup')
 
 
@@ -144,7 +147,7 @@ class ExceptionStack:
         if len(non_ints) == 1:
             raise non_ints[0]
         elif len(non_ints) > 1:
-            raise exceptiongroup.ExceptionGroup(self.group_label, non_ints)  # ty: ignore[invalid-argument-type]
+            raise exceptiongroup.ExceptionGroup(self.group_label, non_ints)
         else:
             for int in ints:
                 # prefer keyboardinterrupts

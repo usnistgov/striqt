@@ -160,9 +160,8 @@ shim is `striqt.waveform.fourier`.
   one lock with `register` and `unregister`.
 - `lib/util.py` also provides `persistent_cache`, a `shelve` file named per Python
   version under `cache_dir()`: `STRIQT_CACHE_DIR` when set, else the platformdirs
-  cache directory. The window design searches (`get_window`,
-  `find_window_param_from_enbw`) use the shelf so that a design survives across
-  processes. Two processes that share the file corrupt it on macOS Python 3.9
+  cache directory. `get_window` and `design_fir_lpf` use the shelf so that a design
+  survives across processes; `find_window_param_from_enbw` has only an `lru_cache`. Two processes that share the file corrupt it on macOS Python 3.9
   (dbm.ndbm), so concurrent scripts set distinct `STRIQT_CACHE_DIR` values.
 - `persistent_cache` sits under `lru_cache` in `windows.py` but is not itself LRU.
   The access order is rebuilt from the shelf keys on every call, so the entry

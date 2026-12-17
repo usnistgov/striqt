@@ -255,33 +255,6 @@ def _port_extra_data(key: str, value: Any, port_count: int) -> xr.DataArray:
     return value.expand_dims(CAPTURE_DIM, axis=0)
 
 
-def concat_time_dim(datasets: list[xr.Dataset], time_dim: str) -> xr.Dataset:
-    """concatenate the datasets of consecutive captures along `time_dim`.
-
-    Every dataset must share the dimensions and dtypes of the first and have a
-    uniformly spaced `time_dim` coordinate. The `time_dim` coordinate of the result
-    starts at 0 with the step of the first dataset.
-    """
-    pad_dims = {time_dim: (0, len(datasets[0][time_dim]) * (len(datasets) - 1))}
-    ds = datasets[0].pad(pad_dims, constant_values=float('nan'))
-
-    for data_name, var in ds.data_vars.items():
-        if time_dim not in var.dims:
-            continue
-        axis = var.dims.index(time_dim)
-        np.concatenate(
-            [sub[data_name].data for sub in datasets], axis=axis, out=var.data
-        )
-
-    for coord_name, coord in ds.coords.items():
-        if time_dim not in coord.dims:
-            continue
-        time_step = float(coord[1] - coord[0])
-        ds[coord_name] = pd.RangeIndex(ds.sizes[coord_name]) * time_step
-
-    return ds
-
-
 def build_capture_coords(
     capture: specs.SensorCapture,
     extras: specs.AcquisitionInfo,
