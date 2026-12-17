@@ -566,6 +566,22 @@ apply. `revalidate` runs while the preview holds the hardware open, so it reads 
 extension directory, or an extension with an edited source file, fails to validate at
 `/extensions`, and the page offers no Apply until `striqt-studio` is restarted.
 
+A plot of the same variable, capture, and selection reuses the dataset of the earlier
+plot. `compute/datasets.py:refillable` applies `server.py:_plot_selection` (the index on
+`port`, the `plot_opts.data.select` window, and the one capture) to the dataset of an
+acquisition and to a second dataset that holds the flat position of each value, and
+keeps the positions of the variables that change with the acquisition: the measurement
+results, the fields of the `AcquisitionInfo`, and the extra data. `refill` gathers the
+values of a later acquisition through those positions and assigns each variable a new
+array, because the figures of the earlier plot hold the earlier arrays without a copy.
+`refill` returns None for an acquisition with another capture, sweep spec, measurement
+spec, attrs, extra data keys, or result shape, and `refillable` returns None for a
+selection that the positions do not reproduce (a computed value, or a selection by a
+field of the `AcquisitionInfo`); the server then prepares the dataset through
+`from_delayed`. The `RefillableDataset` objects are in `OpenSpec.prepared`, at most 8,
+so an apply drops the objects with the `OpenSpec`. `from_delayed` returns a dataset that
+its other callers keep, so `from_delayed` does not reuse a dataset.
+
 The server sends 2 kinds of websocket message. The state, schema, spec, error, and log
 messages are JSON text frames. A plot is one binary frame, built by
 `server.py:_serialize_plot_message`: the byte length of the header as a little-endian
