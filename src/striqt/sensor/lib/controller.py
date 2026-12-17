@@ -728,19 +728,20 @@ class Controller(Generic[SS, SP, SC, SA, PS, PC]):
             burst_index: the index of the segment within the burst of the armed
                 capture, from 0 to ``capture.burst - 1``
             resume: if True, segment `burst_index` is read as the first segment after
-                a stream error, with no carryover
+                a stream error
 
         Returns:
             ``(samples, start_time_ns)``: the samples as a C-contiguous complex64
             array with shape (ports, count) in the namespace of the source
             `array_backend`, and the time (in ns) of the first record sample, or
-            None when the record is filled from the carryover without a backend read
+            None without a carryover when the backend does not return a time stamp
 
         Raises:
             ValueError: if `overlaps` is not 2 non-negative integers
             OverflowError: on a stream overflow after the first read of a segment, or
                 on any read of a segment that continues the stream
-            MemoryError: if the backend reports more samples than requested
+            MemoryError: if the trigger holdoff and the record exceed the sample
+                count of the receive buffer
         """
         assert self._capture is not None, 'source must be armed to read IQ'
         first = burst_index == 0 or resume
@@ -799,9 +800,12 @@ class Controller(Generic[SS, SP, SC, SA, PS, PC]):
             request_count = min(chunk_count, remaining)
 
             if (received_count + request_count) > buffer_count:
-                # a slight mismatch between the requested and realized sample rate
-                # can push the request past the buffer
-                break
+                # `get_read_count` pads the buffer for a trigger holdoff of up to
+                # 2 strobe periods after the transient holdoff
+                raise MemoryError(
+                    f'a read of {request_count} samples after {received_count} '
+                    f'exceeds the receive buffer of {buffer_count} samples'
+                )
 
             this_count, ret_time_ns = self.backend.read(
                 stream_bufs,

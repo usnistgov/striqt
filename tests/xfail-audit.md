@@ -64,51 +64,11 @@ Every xfail reason was found to be accurate.
 
 Priority is the joint ranking of the planned items: A before B before C before
 D, and within a tier High confidence before Medium, then by severity of the
-consequence. No Tier A item is open. A not-planned item has no priority.
+consequence. A not-planned item has no priority.
 
 ## Summary table
 
-| # | Defect | Confidence | Impact | Fix |
-| --- | --- | --- | --- | --- |
-| 82 | `ZarrIQSource.get_resampler` lets the design pick a rate the file cannot supply | High | C | design |
-| 23 | A second extensions directory with the same module name is never imported | High | C | design |
-
-## Tier C: Python API only, dead code, or GPU-latent
-
-### 82. `ZarrIQSource.get_resampler` lets the design pick a rate the file cannot supply
-
-`tests/sensor/test_sensor_sources_file.py::test_zarr_resampler_pins_file_rate`
-
-- **Mechanism.** `file.py` `ZarrIQSource.get_resampler` calls
-  `design_resampler(capture, file_rate)` without `backend_sample_rate=`, so for
-  `sample_rate = FS/2` the design chooses `fs_sdr = FS/2`, `nfft = nfft_out =
-  258` as if the SDR decimated, while the file only holds `FS`. TDMS and MAT pin
-  `backend_sample_rate`.
-- **Why the test is right.** A file has one rate; with it pinned the design is
-  `fs_sdr = FS`, `nfft = 516`, `nfft_out = 258`.
-- **Impact.** C. Any host-resampled `zarr_iq` capture yields wrong timing and
-  frequency.
-- **Fix.** The one-line `design_resampler(capture, fs, backend_sample_rate=fs)`
-  fixes the design, but `_get_resample_overlap` (`corrections.py:430`) and
-  `buffers.get_read_count` (`buffers.py:136`) derive `nfft`/`fs_sdr` from
-  `design_resampler(capture, setup.master_clock_rate)` and would then disagree
-  with the backend's design. `FileCapture` forbids
-  `backend_sample_rate`, yet the overlap machinery has no access to the backend.
-  Design decision; the xfail is kept whole so that it records that file
-  resampling is broken end to end, not only the design.
-
-### 23. A second extensions directory with the same module name is never imported
-
-`tests/sensor/test_sensor_io.py::test_second_directory_with_the_same_import_name_is_imported`
-
-- **Mechanism.** `sensor/lib/io.py:248` `importlib.import_module` returns the
-  cached module; the "did not bind a sensor" warning then fires.
-- **Why the test is right.** The behavior is undocumented either way; the
-  warning encodes the current heuristic. A real reload would also collide with
-  `bind_sensor`'s "already registered" check.
-- **Impact.** The CLIs read one spec per process. Notebook and test sessions
-  that load two sites are affected.
-- **Fix.** Needs a registry replace-or-namespace policy first. Design decision.
+No item is open: the suite has no strict xfail.
 
 ## Observations without an xfail
 
@@ -128,22 +88,3 @@ consequence. No Tier A item is open. A not-planned item has no priority.
   under both generations. The coordinate
   agreed with the data in 267 runs through `as_xarray=True` over 7 sample rates,
   both generations, and 11 `subcarrier_spacings` values. Nothing pinned.
-
-- **`read_iq`'s silent `break` is unreachable today.** `controller.py:501-504`
-  drops the tail of the buffer if `received + request > buffer_count`. With the
-  virtual sources `buffer_count == output_count` and the loop invariant keeps
-  the sum in range, so the branch only fires if `find_trigger_holdoff` returns
-  more than the `2*trigger_strobe` padding. Nothing pinned.
-
-- **`find_trigger_holdoff` is not minimal.** When the first strobe edge falls
-  short of the minimum holdoff it adds `ceil(min/strobe)*strobe` and can skip
-  one extra period (up to `min_holdoff + 2*strobe`). Pinned as current
-  behavior in `test_sensor_sources_buffers.py`; alignment within one sample and
-  the lower bound are the asserted contract.
-
-- **`isolated_extension_import` does not restore `ss.lib.bindings.registry`.**
-  `tests/conftest.py` snapshots `sys.path` and `sys.modules` around an extension
-  import but not the binding registry, so a binding registered by one test stays
-  registered for the rest of the session. `tests/sensor/site_strategies.py` is
-  coupled to that leak: it guards its own registration with
-  `if 'site_single_tone' not in ss.lib.bindings.registry`.

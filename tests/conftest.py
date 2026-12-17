@@ -388,7 +388,12 @@ def sweeps_copy(tmp_path) -> Path:
     """a copy of the fixture sweep tree under `tmp_path`, for tests that edit or write
     beside a spec file"""
     dest = tmp_path / 'sweeps'
-    shutil.copytree(SWEEP_DIR, dest, ignore=shutil.ignore_patterns('__pycache__'))
+    shutil.copytree(
+        SWEEP_DIR, dest, ignore=shutil.ignore_patterns('__pycache__', 'src')
+    )
+    # `import_path` in a copied spec resolves to the directory of the loaded
+    # extension, so `load_extension` does not import the extension again
+    (dest / 'src').symlink_to(SWEEP_DIR / 'src', target_is_directory=True)
     return dest.resolve()
 
 
@@ -473,6 +478,7 @@ def isolated_bindings(monkeypatch):
     bindings = ss.lib.bindings
     monkeypatch.setattr(bindings, 'registry', dict(bindings.registry))
     monkeypatch.setattr(bindings, 'tagged_sweeps', bindings.tagged_sweeps)
+    monkeypatch.setattr(bindings, '_mock_sources', dict(bindings._mock_sources))
     return bindings
 
 
@@ -487,17 +493,12 @@ def isolated_analysis_registry():
     contents.
     """
     import striqt.waveform as sw
-    from striqt.analysis.lib.register import registry
+    from striqt.analysis.lib import register
 
-    containers = {
-        f.name: getattr(registry, f.name) for f in dataclasses.fields(registry)
-    }
-    saved = {name: type(value)(value) for name, value in containers.items()}
+    saved = register.registry_snapshot()
     sw.util.clear_caches()
-    yield registry
-    for name, value in containers.items():
-        value.clear()
-        value.update(saved[name])
+    yield register.registry
+    register.registry_restore(saved)
     sw.util.clear_caches()
 
 
@@ -618,24 +619,45 @@ def write_yaml(tmp_path):
 
 
 @pytest.fixture
-def isolated_extension_import():
-    """hide the `extensions` module of the test suite for one test.
+def isolated_extension_import(
+    monkeypatch, isolated_bindings, isolated_analysis_registry
+):
+    """hide the `extensions` module of the test suite for one test, and restore the
+    loaded extensions at teardown.
 
-    `sys.path` and ``sys.modules['extensions']`` are restored at teardown.
+    The test starts with no extension loaded. Teardown restores `sys.path`,
+    ``sys.modules``, the loaded extensions, and the registries of the sensor
+    bindings, the analysis, and the action runners.
     """
     import sys
 
-    src_dir = (SWEEP_DIR / 'src').resolve()
+    import striqt.sensor as ss
+    import striqt.waveform as sw
+
+    loader = ss.lib.extensions
+    actions = ss.lib.actions.registry
     saved_path = list(sys.path)
-    saved_module = sys.modules.pop('extensions', None)
-    sys.path[:] = [p for p in sys.path if Path(p or '.').resolve() != src_dir]
+    saved_modules = dict(sys.modules)
+    saved_actions = dict(actions)
+    saved_caches = dict(sw.util._caches)
+
+    hidden = {name for ext in loader._loaded.values() for name in ext.modules}
+    entries = {ext.path_entry for ext in loader._loaded.values()}
+    monkeypatch.setattr(loader, '_loaded', {})
+    for name in hidden | {'extensions'}:
+        sys.modules.pop(name, None)
+    sys.path[:] = [p for p in sys.path if p not in entries]
     try:
         yield
     finally:
         sys.path[:] = saved_path
-        sys.modules.pop('extensions', None)
-        if saved_module is not None:
-            sys.modules['extensions'] = saved_module
+        for name in set(sys.modules) - set(saved_modules):
+            del sys.modules[name]
+        sys.modules.update(saved_modules)
+        actions.clear()
+        actions.update(saved_actions)
+        sw.util._caches.clear()
+        sw.util._caches.update(saved_caches)
 
 
 # %% Fake SoapySDR

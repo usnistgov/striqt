@@ -843,6 +843,18 @@ def test_read_iq_rejects_invalid_overlaps(overlaps, armed_tone_controller):
         armed_tone_controller.read_iq(overlaps)
 
 
+def test_read_iq_rejects_a_holdoff_past_the_receive_buffer(
+    armed_tone_controller, monkeypatch
+):
+    ctrl = armed_tone_controller
+    record = round(ctrl.capture_spec.duration * ctrl.capture_spec.sample_rate)
+    monkeypatch.setattr(
+        ss.lib.sources.buffers, 'find_trigger_holdoff', lambda *a, **k: 2 * record
+    )
+    with pytest.raises(MemoryError):
+        ctrl.read_iq((0, 0))
+
+
 def test_acquire_rejects_a_list_of_overlaps(armed_tone_controller):
     with pytest.raises(ValueError):
         armed_tone_controller.acquire(overlaps=[0, 0])

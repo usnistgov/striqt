@@ -11,6 +11,7 @@ import dataclasses
 import functools
 import sys
 from typing import (
+    TYPE_CHECKING,
     Annotated,
     Any,
     Generic,
@@ -30,6 +31,9 @@ from .controller import Controller, bind_controller
 from .peripherals import NoPeripherals
 from .typing import PC, PS, SA, SC, SP, SS, Peripherals, SourceBackend, TypeVar
 
+if TYPE_CHECKING:
+    from collections.abc import Iterable
+
 TC2 = TypeVar('TC2', bound=specs.SensorCapture)
 TP2 = TypeVar('TP2', bound=specs.Peripherals)
 TS2 = TypeVar('TS2', bound=specs.Source)
@@ -37,6 +41,10 @@ TS2 = TypeVar('TS2', bound=specs.Source)
 
 registry: dict[str, type[Controller[Any, Any, Any, Any, Any, Any]]] = {}
 tagged_sweeps: Any = None
+
+# the origin and target controllers of each registered mock binding, keyed by the
+# registry key of the mock binding
+_mock_sources: dict[str, tuple[type[Controller], type[Controller]]] = {}
 
 
 @dataclasses.dataclass()
@@ -217,6 +225,32 @@ def get_registry() -> dict[str, type[Controller[Any, Any, Any, Any, Any, Any]]]:
     return dict(registry)
 
 
+def unregister(keys: Iterable[str]) -> None:
+    """remove the bindings registered under `keys` from the registry.
+
+    A mock binding is removed with its origin binding and with its target binding.
+    The union returned by `get_tagged_sweep_type` is rebuilt from the bindings that
+    remain. A spec decoded before the call keeps its class and its controller.
+
+    Args:
+        keys: registry keys; a key that is not registered is skipped
+    """
+    global tagged_sweeps
+
+    removed = {registry.pop(key) for key in keys if key in registry}
+    for mock_key, sources in list(_mock_sources.items()):
+        if mock_key not in registry:
+            del _mock_sources[mock_key]
+        elif removed.intersection(sources):
+            del _mock_sources[mock_key]
+            del registry[mock_key]
+
+    tagged = [cls.sensor.sweep_spec_cls for cls in registry.values()]
+    tagged_sweeps = (
+        functools.reduce(lambda a, b: Union[a, b], tagged) if tagged else None
+    )
+
+
 # functools rather than sw.util.lru_cache, which clear_caches() empties. A cleared
 # cache would bind a second controller and sweep class for the same origin
 @functools.lru_cache
@@ -241,6 +275,9 @@ def mock_binding(
         ctrl_cls = get_controller(target)
     else:
         ctrl_cls = target
+
+    if register:
+        _mock_sources[mock_name] = (origin, ctrl_cls)
 
     return bind_sensor(
         mock_name,

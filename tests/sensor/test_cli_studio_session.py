@@ -172,6 +172,52 @@ def test_revalidate_reports_the_path_of_a_bad_value(sweeps_copy):
     assert '/captures/0' in [error['path'], *error['locations']]
 
 
+EXTENSION_SPEC = """
+sensor_binding: single_tone
+extensions:
+  import_path: {import_path}
+  import_name: studio_ext
+source:
+  master_clock_rate: 125e6
+  num_rx_ports: 2
+captures:
+  - port: 0
+    duration: 1e-3
+    sample_rate: 1e6
+"""
+
+
+@pytest.mark.parametrize('change', ['directory', 'source_file'])
+def test_revalidate_rejects_a_changed_extension_without_a_reload(
+    write_yaml, isolated_extension_import, change
+):
+    import sys
+
+    module = write_yaml('a/ext/studio_ext.py', "MARKER = 'a'\n")
+    write_yaml('b/ext/studio_ext.py', "MARKER = 'b'\n")
+    path = write_yaml('a/sub/spec.yaml', EXTENSION_SPEC.format(import_path='../ext'))
+    state = session.StudioSession(spec_path=str(path))
+
+    session.revalidate(state)
+    session.revalidate(state)
+    assert state.validation_errors == []
+    assert state.edited_spec is not None
+
+    if change == 'directory':
+        path.write_text(EXTENSION_SPEC.format(import_path='../../b/ext'))
+        cause = 'is loaded from'
+    else:
+        module.write_text("MARKER = 'edited'\n")
+        cause = 'changed after the import'
+    session.revalidate(state)
+
+    assert state.edited_spec is None
+    (error,) = state.validation_errors
+    assert error['path'] == '/extensions'
+    assert cause in error['message']
+    assert sys.modules['studio_ext'].MARKER == 'a'
+
+
 def test_revalidate_reports_every_bad_value(sweeps_copy):
     path = sweeps_copy / 'synthetic.yaml'
     state = session.StudioSession(spec_path=str(path))
@@ -306,6 +352,46 @@ def test_configure_and_run_use_the_site_entry_of_the_open_source(sweeps_copy):
     (store,) = (sweeps_copy / 'outputs' / radio_id).glob('*.zarr.zip')
     ds = sa.load(store)
     assert ds.center_frequency.values.tolist() == [c.center_frequency for c in entry]
+
+
+def test_configure_reads_the_plot_hint_of_the_sweep(sweeps_copy):
+    import yaml
+
+    import striqt.sensor as ss
+
+    path = sweeps_copy / 'synthetic.yaml'
+    hint = yaml.safe_load((sweeps_copy / 'fragments/plot/synthetic.yaml').read_text())
+    spec = ss.read_yaml_spec(path)
+    state = session.StudioSession(spec_path=str(path))
+
+    with ss.open_resources(ss.specs.action.null_sink(spec), path) as resources:
+        session.configure(state, spec, None, resources)
+
+    opened = state.open
+    assert hint['data']['select'] == {'spectrogram_time': 'slice(0, 2e-3)'}
+    assert opened.data_select == {'spectrogram_time': slice(0, 2e-3)}
+    plotter = opened.plotter.opts.to_dict()
+    assert {name: plotter[name] for name in hint['plotter']} == hint['plotter']
+
+
+def test_worker_previews_a_spec_with_a_plot_hint(sweeps_copy):
+    import striqt.sensor as ss
+
+    path = sweeps_copy / 'synthetic.yaml'
+    spec = ss.read_yaml_spec(path)
+    assert spec.plot_hint is not None
+    state = session.StudioSession(applied_spec=spec, spec_path=str(path))
+    events, _, datasets, closed = recording_events(state)
+
+    thread = session.start(state, events)
+    try:
+        wait_for(lambda: datasets or closed.is_set(), what='the first preview dataset')
+        assert state.mode == 'preview'
+        assert state.open.data_select == {'spectrogram_time': slice(0, 2e-3)}
+    finally:
+        state.stop.set()
+        thread.join(60)
+    assert not thread.is_alive()
 
 
 def test_failed_apply_keeps_the_previous_spec(monkeypatch):

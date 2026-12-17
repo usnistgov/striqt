@@ -65,7 +65,8 @@ class TDMSSource(
     Raises:
         ImportError: if `nptdms` is not installed
         ValueError: if `spec.center_frequency` is not None and differs from the
-            `carrier_frequency` header of the file
+            `carrier_frequency` header of the file, or if `spec.master_clock_rate`
+            differs from the `IQ_samples_per_second` header of the file
     """
 
     acquisition_info_cls: ClassVar[type[specs.AcquisitionInfo]] = (
@@ -92,8 +93,16 @@ class TDMSSource(
                 f'the carrier_frequency header of the file ({stored!r} Hz)'
             )
 
+        stored_rate = float(header_fd['IQ_samples_per_second'][0])
+        if not np.isclose(stored_rate, spec.master_clock_rate, rtol=1e-9, atol=0):
+            raise ValueError(
+                f'the master_clock_rate of the source ({spec.master_clock_rate!r} '
+                'S/s) must equal the IQ_samples_per_second header of the file '
+                f'({stored_rate!r} S/s)'
+            )
+
         self._file_info = specs.FileAcquisitionInfo(
-            backend_sample_rate=header_fd['IQ_samples_per_second'][0],
+            backend_sample_rate=stored_rate,
             center_frequency=stored,
         )
 
@@ -134,15 +143,6 @@ class TDMSSource(
         float_dtype = np.finfo(np.dtype(dtype)).dtype
 
         return (iq * float_dtype.type(scale)).view(dtype)
-
-    def get_resampler(self, capture: specs.FileCapture) -> sw.ResamplerDesign:
-        from ..compute import design_resampler
-
-        return design_resampler(
-            capture,
-            master_clock_rate=self.setup_spec.master_clock_rate,
-            backend_sample_rate=self._file_info.backend_sample_rate,
-        )
 
     def close(self) -> None:
         pass
@@ -228,29 +228,18 @@ class MATSource(_FileInfoMixin, base.VirtualSource[specs.MATSource, specs.FileCa
         iq[:, fill:] = ret
         return iq
 
-    def get_resampler(self, capture) -> sw.ResamplerDesign:
-        from ..compute import design_resampler
-
-        return design_resampler(
-            capture,
-            master_clock_rate=self._file_info.backend_sample_rate,
-            backend_sample_rate=self._file_info.backend_sample_rate,
-        )
-
 
 class ZarrIQSource(
     _FileInfoMixin, base.VirtualSource[specs.ZarrIQSource, specs.FileCapture]
 ):
     """a source of IQ samples from the `iq_waveform` variable of a zarr store.
 
-    The selection of `spec` leaves one entry per receiver port, along ``capture``
-    or along the ``port`` dimension of one acquisition.
-
     Raises:
         ValueError: if the selection of `spec` has a number of dimensions other
-            than 2 after a ``capture`` dimension with 1 entry is dropped, or if the
+            than 2 after a ``capture`` dimension with 1 entry is dropped, if the
             `center_frequency` coordinate of the selection differs from
-            `spec.center_frequency`
+            `spec.center_frequency`, or if the `sample_rate` coordinate of the
+            selection differs from `spec.master_clock_rate`
     """
 
     acquisition_info_cls: ClassVar[type[specs.AcquisitionInfo]] = (
@@ -285,6 +274,14 @@ class ZarrIQSource(
                 f'capture ({stored.tolist()!r} Hz)'
             )
 
+        stored_rate = np.atleast_1d(waveform['sample_rate'])
+        if not np.allclose(stored_rate, spec.master_clock_rate, rtol=1e-9, atol=0):
+            raise ValueError(
+                f'the master_clock_rate of the source ({spec.master_clock_rate!r} '
+                'S/s) must equal the sample_rate coordinate of the selected '
+                f'capture ({stored_rate.tolist()!r} S/s)'
+            )
+
         self._waveform = waveform
 
     def get_id(self):
@@ -304,11 +301,6 @@ class ZarrIQSource(
 
     def close(self) -> None:
         pass
-
-    def get_resampler(self, capture) -> sw.ResamplerDesign:
-        from ..compute import design_resampler
-
-        return design_resampler(capture, self._read_coord('sample_rate'))
 
     def arm(self, capture):
         super().arm(capture)

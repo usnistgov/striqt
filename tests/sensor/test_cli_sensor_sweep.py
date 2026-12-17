@@ -99,6 +99,27 @@ def test_read_spec_or_exit_raises_a_click_exception_for_another_suffix(tmp_path)
         read_spec_or_exit(tmp_path / 'spec.txt')
 
 
+@pytest.mark.parametrize(
+    'extensions',
+    [
+        {'import_path': '../nope', 'import_name': 'missing_ext'},
+        {'import_path': '.', 'import_name': 'missing_ext'},
+    ],
+    ids=['missing_directory', 'missing_module'],
+)
+def test_read_spec_or_exit_raises_a_click_exception_for_a_failed_extension(
+    tmp_path, isolated_extension_import, extensions
+):
+    import yaml
+
+    tree = {'sensor_binding': 'single_tone', 'extensions': extensions}
+    path = tmp_path / 'spec.yaml'
+    path.write_text(yaml.safe_dump(tree))
+
+    with pytest.raises(click.ClickException):
+        read_spec_or_exit(path)
+
+
 # %% run
 
 

@@ -9,6 +9,7 @@ from __future__ import annotations
 import contextlib
 import dataclasses
 import itertools
+import json
 import logging
 import queue
 import threading
@@ -353,7 +354,7 @@ def configure(
     if sweep.plot_hint is None:
         plot_opts = _default_plot_options()
     else:
-        plot_opts = sf.specs.PlotOptions.from_spec(sweep.plot_hint)
+        plot_opts = sf.specs.PlotOptions.from_dict(sweep.plot_hint.to_dict())
 
     plotters = sf.data_var_plotters()
     labels = summary.analysis_labels(sweep.analysis)
@@ -628,15 +629,35 @@ def _load_failure(ex: Exception) -> dict[str, Any]:
     return {'path': '', 'locations': [], 'message': f'{type(ex).__name__}: {ex}'}
 
 
+def _extension_change(spec_path: str) -> Optional[str]:
+    """return how the `extensions` block of the file at `spec_path` differs from the
+    loaded extension, or None for no difference."""
+    from striqt.sensor.lib import extensions
+
+    path = Path(spec_path)
+    if path.suffix.lower() == '.json':
+        tree = json.loads(path.read_bytes())
+    else:
+        tree = sa.lib.io.decode_from_yaml_file(path)
+    if 'extensions' not in tree:
+        return None
+    block = ss.specs.Extension.from_dict(tree['extensions'])
+    return extensions.pending_change(block, path.resolve().parent)
+
+
 def revalidate(session: StudioSession) -> None:
     """reload the file at `spec_path` and set `edited_spec` and `validation_errors`.
 
-    A YAML spec is read twice: once for the provenance of each value and once as
-    the bound spec. `provenance` is set only for a YAML spec. `edited_spec` is None after a failure. `validation_errors` has
-    one entry for a file that fails to load, and one entry for each failure of a
+    `provenance` is set only for a YAML spec. `edited_spec` is None after a
+    failure. `validation_errors` has one entry for a file that fails to load, and one entry for each failure of a
     file that fails to validate. The entry for a validation failure has the JSON
     pointer of the failing field in ``'path'`` and the JSON pointers of the further
     locations named by the failure in ``'locations'``.
+
+    A loaded extension is not reloaded. The file fails to validate, with one entry
+    at ``/extensions``, when the `extensions` block names a directory other than the
+    directory of the loaded extension, or when a source file of the loaded extension
+    differs from its content at the import.
     """
 
     from striqt.analysis.lib import yaml as spec_yaml
@@ -649,7 +670,13 @@ def revalidate(session: StudioSession) -> None:
             session.validation_errors = [_load_failure(ex)]
             return
     try:
-        session.edited_spec = ss.read_spec(session.spec_path)
+        change = _extension_change(session.spec_path)
+        if change is not None:
+            raise sa.specs.ValidationError(
+                f'{change}; restart striqt-studio to load the extension',
+                ('.extensions',),
+            )
+        session.edited_spec = ss.read_spec(session.spec_path, extensions='keep')
     except sa.specs.ValidationError as ex:
         session.edited_spec = None
         session.validation_errors = []

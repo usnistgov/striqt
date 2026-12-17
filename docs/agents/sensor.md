@@ -390,11 +390,39 @@ a `CellCapture`, and `zarr_iq_cellular` with a `CellFileCapture`. The `air7101b`
 `SoapyCapture`. `bind_sensor` raises `TypeError` for a `FileSource` spec with a
 capture type that is not a `FileCapture` subclass.
 
+A `FileSource` spec gives the sample rate of the IQ samples in the file as
+`master_clock_rate`. `design_resampler` sets `fs_sdr` to `master_clock_rate` for a
+`FileCapture`, so a capture with another `sample_rate` is resampled on the host from
+the file rate. `TDMSSource` and `ZarrIQSource` raise `ValueError` at construction when
+`master_clock_rate` differs from the sample rate stored in the file.
+
 ## Extensions and the downstream project
 
 Built-in bindings are in `sensor/bindings.py`. Out-of-tree bindings are loaded through
 the `extensions:` block of a sweep spec, which inserts a path and imports a module
-before the rest of the spec is decoded (`sensor/lib/io.py:_import_extensions_from_spec`).
+before the rest of the spec is decoded (`sensor/lib/extensions.py:load_extension`).
+
+`load_extension` records each import as a `LoadedExtension`: the resolved directory,
+a hash of the source files, and the registrations made by the import (sensor
+bindings, measurements, coordinates, dimensions, signal triggers, action runners).
+The record is selected by 3 cases:
+
+- the module is loaded from the same directory: nothing is imported;
+- the module is loaded from another directory: `unload_extension` removes the
+  recorded registrations, the mock bindings derived from the removed bindings, the
+  module, and the `sys.path` entry, and the module in the other directory is
+  imported;
+- the import raises: the registrations made before the exception are removed, and a
+  failed reload imports the previous directory again.
+
+`bindings.unregister` rebuilds the tagged union of sweep classes, so the union has
+one class for each registry key. A spec decoded before an unload keeps its class
+and its controller, and is not an instance of the class bound by the next import.
+The readers take `extensions='keep'` to leave a loaded module in place.
+`reload_extension` imports an edited module again, and `pending_change` reports a
+spec that names another directory or a module with an edited source file. The
+classes of an unloaded module are not garbage collected.
+
 `bind_sensor` records the module of the caller on the controller class (`module=`
 overrides that), so that the API docs group derived bindings with the extension that
 defines the derived bindings.
@@ -514,7 +542,10 @@ the grid editor. `session.py:revalidate` reads the files through
 `analysis/lib/yaml.py:load_yaml_provenance` and `read_spec` after each edit, and the page
 writes each edit into the owning YAML file through `analysis/lib/yaml.py:apply_yaml_edits`;
 a `revert` restores one section through `tree_edits` against the tree kept at the last
-apply.
+apply. `revalidate` runs while the preview holds the hardware open, so it reads with
+`extensions='keep'` and never reloads an extension. A spec that names another
+extension directory, or an extension with an edited source file, fails to validate at
+`/extensions`, and the page offers no Apply until `striqt-studio` is restarted.
 
 `iterate_sweep(resources)` calls `resources['runner'].iterate`. Every runner ends in
 `actions/core.py:iterate_captures`. A dedicated acquisition thread (`striqt-acquire`)
@@ -717,8 +748,8 @@ than one source sample from a strobe edge (`Controller._log_record_start`).
 `Controller.read_iq` passes that stamp and `overlaps[0]` to
 `sources/buffers.py:find_trigger_holdoff`, which returns the number of source samples
 dropped before the record: at least the lead, plus `tweaks.transient_holdoff_time` after a
-re-arm (no carryover), rounded up to the next `trigger_strobe` edge when a strobe is
-set. The record start time is the stamp plus the holdoff. `sources/buffers.py:cast_iq`
+re-arm (no carryover), extended to the sample nearest the next `trigger_strobe` edge
+when a strobe is set. The record start time is the stamp plus the holdoff. `sources/buffers.py:cast_iq`
 copies the record and overlaps out of the host buffer from the end of the holdoff. The
 `x` of the acquisition is C-contiguous and contains no holdoff sample.
 
