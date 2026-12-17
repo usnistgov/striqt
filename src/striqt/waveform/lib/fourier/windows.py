@@ -163,6 +163,7 @@ def _design_window(
     fftbins: bool = True,
     norm: bool = True,
     dtype: DTypeLike = 'float32',
+    bin_offset: float = 0.0,
 ) -> Array:
     """design the window of `get_window` in numpy, without caching"""
 
@@ -199,6 +200,13 @@ def _design_window(
 
         w = delay * w
 
+    if bin_offset != 0:
+        # The phase from `scipy.ndimage.fourier_shift` is discontinuous at the middle
+        # sample for a fractional shift, because that function evaluates the phase
+        # over FFT-ordered indexes. Thus, the phase ramp for `bin_offset` is
+        # evaluated over the ascending sample index.
+        w = w * np.exp(-2j * np.pi * bin_offset * np.arange(ntotal) / ntotal)
+
     if dtype is not None:
         dtype_out = dtype_change_float(w.dtype, dtype)
         w = w.astype(dtype_out)
@@ -220,14 +228,15 @@ def get_window(
     fftbins: bool = True,
     norm: bool = True,
     dtype: DTypeLike = 'float32',
+    bin_offset: float = 0.0,
     xp: XpType = None,
 ) -> Array:
-    """return a window of `nwindow` samples for `xp`, zero-padded to `nwindow + nzero`.
+    """return a window of `nwindow` samples for `xp`, zero-padded to ``nwindow + nzero`` samples.
 
     The design is cached in memory and on disk. A call that misses both runs the
     scipy window design and writes to the disk cache. Equivalent spellings of the
     arguments (a dtype given as a string or a `numpy.dtype`, `xp` given or omitted,
-    positional or keyword `nzero`) share one cache entry. A numpy result is the
+    positional or keyword `nzero`) share the same cache entry. A numpy result is the
     cached array and must not be modified in place.
 
     Args:
@@ -235,7 +244,7 @@ def get_window(
             accepted by `scipy.signal.get_window`, or a name registered by
             `register_extra_windows`
         nwindow: the number of nonzero window samples
-        nzero: the number of zero samples appended to the window
+        nzero: the number of zero samples that pad the window
         fftshift: True modulates the window by the half-band shift that puts the FFT
             of a windowed signal in ascending frequency order; the window is then
             complex when ``nwindow + nzero`` is odd
@@ -245,7 +254,11 @@ def get_window(
             symmetric one, as in `scipy.signal.get_window`
         norm: True scales the window to unit time-averaged power
         dtype: the floating-point precision of the result (the complex counterpart
-            when `fftshift` makes the window complex); None keeps scipy's float64
+            when `fftshift` or `bin_offset` makes the window complex); None keeps
+            scipy's float64
+        bin_offset: the downward frequency shift (in DFT bins of
+            ``nwindow + nzero`` samples, possibly fractional) of a signal multiplied
+            by the window; a nonzero value makes the window complex
         xp: the array namespace of the result; None selects numpy
 
     Returns:
@@ -263,6 +276,7 @@ def get_window(
         fftbins=bool(fftbins),
         norm=bool(norm),
         dtype=dtype,
+        bin_offset=float(bin_offset),
     )
 
 

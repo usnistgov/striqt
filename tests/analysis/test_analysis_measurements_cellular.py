@@ -277,18 +277,18 @@ def ssb_of(duration, frequency=None, ssb_frequency_offset=0.0, **kwargs):
 
 
 def ssb_tone_level_dB() -> float:
-    """return the power (dB) summed for one subcarrier from a unit tone at the
-    subcarrier center.
+    """return the power (dB) summed for one subcarrier from a unit tone at the subcarrier center.
 
     The STFT taper is a boxcar of L = `SSB_WINDOW_FILL` * nfft samples zero-padded
-    to nfft, so the power in the DFT bin at the tone frequency is L/nfft. The power
-    in each adjacent DFT bin is sinc(L/nfft)**2 times that power. The power
-    summed for the subcarrier includes half of the power in each adjacent DFT bin,
-    so the sum is L/nfft * (1 + sinc(L/nfft)**2).
+    to nfft. The tone is half a DFT bin from each of the 2 DFT bins summed for the
+    subcarrier, so the power in each of the 2 DFT bins is L/nfft times the squared
+    Dirichlet kernel of L samples at half a DFT bin.
     """
     nfft = round(2 * SSB_SPECTROGRAM_FS / SSB_SPECTROGRAM_SCS)
     L = round(SSB_WINDOW_FILL * nfft)
-    return 10 * np.log10(L / nfft * (1 + np.sinc(L / nfft) ** 2))
+    half_bin = np.pi / (2 * nfft)
+    dirichlet = np.sin(L * half_bin) / (L * np.sin(half_bin))
+    return 10 * np.log10(2 * L / nfft * dirichlet**2)
 
 
 class TestCellular5GSSBSpectrogram:
@@ -368,7 +368,7 @@ class TestCellular5GSSBSpectrogram:
         assert freqs[2] is freqs[0]
         assert centered is not freqs[0]
 
-    def test_tone_level_sums_the_tone_bin_with_half_of_each_adjacent_bin(self):
+    def test_tone_level_sums_the_2_dft_bins_about_the_subcarrier_center(self):
         duration = 2 * SSB_SPECTROGRAM_PERIODICITY
         da = ssb_of(duration, frequency=SSB_SPECTROGRAM_SCS)
 
@@ -384,24 +384,23 @@ class TestCellular5GSSBSpectrogram:
             atol=tol.on_peak.peak,
         )
 
-    def test_subcarriers_across_the_capture_sum_to_the_power_of_the_tone(self):
-        # the power summed over the DFT bins of one boxcar DFT window is 0 dB for a
-        # unit tone at any frequency (Parseval relation). Each DFT bin has a total
-        # weight of 1 in the subcarrier sums, so the power summed over the
-        # subcarriers in the band of width `capture.sample_rate` is also 0 dB.
+    def test_tone_at_a_subcarrier_center_leaks_equally_into_both_adjacent_subcarriers(
+        self,
+    ):
         duration = SSB_SPECTROGRAM_PERIODICITY
-        full_band = {'sample_rate': SSB_SPECTROGRAM_FS}
-        da = ssb_of(duration, frequency=37e3, **full_band)
+        da = ssb_of(duration, frequency=-SSB_SPECTROGRAM_SCS, window='hann')
 
-        total = (10 ** (levels(da) / 10)).sum(axis=-1)
+        freqs = da.cellular_ssb_baseband_frequency.values
+        index = int(np.argmin(np.abs(freqs + SSB_SPECTROGRAM_SCS)))
+        spg = levels(da)
+        assert int(np.argmax(spg[0, 0, 0])) == index
         tol = registered_tolerance(
             ssb_spectrogram_capture(duration),
-            SSB_SPECTROGRAM_SPEC.replace(**full_band),
+            SSB_SPECTROGRAM_SPEC.replace(window='hann'),
         )
-        assert da.sizes['cellular_ssb_baseband_frequency'] == round(
-            SSB_SPECTROGRAM_FS / SSB_SPECTROGRAM_SCS
+        assert_close(
+            spg[..., index - 1], spg[..., index + 1], atol=2 * tol.on_peak.peak
         )
-        assert_close(10 * np.log10(total), 0.0, atol=tol.on_peak.peak)
 
     @pytest.mark.parametrize(
         ('duration', 'kwargs', 'token'),
@@ -414,6 +413,12 @@ class TestCellular5GSSBSpectrogram:
             (
                 SSB_SPECTROGRAM_PERIODICITY,
                 {'sample_rate': 2 * SSB_SPECTROGRAM_FS},
+                'sample_rate must',
+            ),
+            (
+                # the STFT does not return a subcarrier at -fs/2
+                SSB_SPECTROGRAM_PERIODICITY,
+                {'sample_rate': SSB_SPECTROGRAM_FS},
                 'sample_rate must',
             ),
             (
@@ -437,6 +442,7 @@ class TestCellular5GSSBSpectrogram:
         ids=[
             'frequency_offset_off_the_subcarrier_grid',
             'sample_rate_above_capture',
+            'band_includes_the_subcarrier_at_the_capture_edge',
             'partial_burst_set',
             'discovery_period_shorter_than_the_burst_set',
         ],
@@ -479,8 +485,8 @@ def test_pss_correlation_noise_bandwidth_is_one_subcarrier():
 
 
 def test_ssb_spectrogram_white_noise_reads_one_subcarrier():
-    # the weights of the 3 DFT bins summed for one subcarrier total 2, so the mean
-    # power in one subcarrier for white noise is N0 * subcarrier_spacing
+    # the 2 DFT bins summed for one subcarrier are `subcarrier_spacing` / 2 apart, so
+    # the mean power in one subcarrier for white noise is N0 * subcarrier_spacing
     periods = 10
     da = ssb_of(periods * SSB_SPECTROGRAM_PERIODICITY)
 
@@ -636,18 +642,28 @@ def test_cellular_resource_power_histogram_extended_prefix_slot_has_12_symbols()
     assert_close(da.values[0].sum(axis=-1), (12 / 23, 11 / 23), rtol=RTOL)
 
 
-# the 150 kHz analysis band spans 10 subcarriers, and `binned_mean` keeps the odd
-# count of 9 whole bins centered on DC: -60 kHz to 60 kHz. A guard nulls the bins
-# within its width of each band edge, and the retained band is half-open at the upper
-# edge: [-60, 60) kHz keeps 8 subcarriers with 15 kHz guards and [-45, 45) kHz keeps 6
-# with 30 kHz guards
-RETAINED_SUBCARRIERS = {(0, 0): 9, (15e3, 15e3): 8, (30e3, 30e3): 6}
+# 18 of the 20 DFT bins in the 150 kHz analysis band are summed in pairs into 9
+# subcarriers, centered on -60 kHz to 60 kHz in steps of 15 kHz. `apply_mask` nulls
+# each subcarrier with a center inside a guard band or on the edge of a guard band.
+RETAINED_SUBCARRIERS = {
+    (0, 0): 9,
+    (22.5e3, 22.5e3): 7,
+    (37.5e3, 37.5e3): 5,
+    (22.5e3, 37.5e3): 6,
+    (15e3, 15e3): 7,
+}
 
 
 @pytest.mark.parametrize(
     'guard_bandwidths',
     list(RETAINED_SUBCARRIERS),
-    ids=['no_guard', 'guard15kHz', 'guard30kHz'],
+    ids=[
+        'no_guard',
+        'guard_1_subcarrier',
+        'guard_2_subcarriers',
+        'guard_1_below_2_above',
+        'guard_edge_on_a_subcarrier_center',
+    ],
 )
 def test_cellular_resource_power_histogram_guard_bandwidths(guard_bandwidths):
     """a guard band masks the frequency bins at the edges of the analysis band with

@@ -115,6 +115,48 @@ class TestStft:
         sigma = fft_tolerance_rms(np.complex64, [nfft], n_elementwise=1)
         assert_close(X, expected, sigma=sigma)
 
+    @pytest.mark.parametrize('window', ['hann', 'array'])
+    @pytest.mark.parametrize('noverlap', [0, 24], ids=['no_overlap', 'overlap'])
+    def test_bin_offset_evaluates_the_dft_half_a_bin_above_each_bin(
+        self, window: str, noverlap: int
+    ) -> None:
+        # noise has power at every frequency, so an error in the phase ramp for
+        # `bin_offset` over part of the taper changes the power in every DFT bin
+        from scipy import signal
+
+        nfft, bin_offset = 64, 0.5
+        hop = nfft - noverlap
+        x = gaussian_iq(8 * nfft)
+        taper = signal.windows.get_window('hann', nfft, fftbins=True)
+        taper /= np.sqrt(np.mean(taper**2))
+
+        freqs, _, X = stft(
+            x,
+            fs=1.0,
+            window=window if window == 'hann' else taper.astype(np.float32),
+            nperseg=nfft,
+            noverlap=noverlap,
+            norm='power',
+            bin_offset=bin_offset,
+        )
+
+        n = np.arange(nfft)
+        bins = np.arange(nfft) - nfft // 2 + bin_offset
+        kernel = np.exp(-2j * np.pi * np.outer(bins, n) / nfft)
+        starts = np.arange(0, x.size - nfft + 1, hop)
+        segments = np.stack([x[s : s + nfft] for s in starts]).astype(np.complex128)
+        expected = (segments * taper) @ kernel.T / nfft
+
+        sigma = fft_tolerance_rms(np.complex64, [nfft], n_elementwise=2)
+        assert_close(X, expected, sigma=sigma)
+        assert_allclose(freqs, bins / nfft, rtol=1e-12)
+        assert_array_equal(freqs, fftfreq(nfft, 1.0, bin_offset=bin_offset))
+
+    def test_bin_offset_with_real_input_is_rejected(self):
+        x = np.ones(512, dtype=np.float32)
+        with pytest.raises(ValueError):
+            stft(x, fs=1.0, window='hann', nperseg=64, bin_offset=0.5)
+
     def test_unknown_norm_is_rejected(self):
         x = np.ones(512, dtype=np.complex64)
         with pytest.raises(TypeError):

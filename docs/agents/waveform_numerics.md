@@ -76,6 +76,17 @@ shim is `striqt.waveform.fourier`.
   window through `get_window(..., fftshift=True)`, so no `fftshift` follows the FFT.
 - `noverlap` must be 0 or `nperseg // 2`. Other values raise.
 - `fftfreq` computes the bin frequencies with `decimal`, so the grid is exact.
+- `bin_offset` displaces every DFT bin above the `fftfreq` grid by a fraction of a
+  DFT bin. `get_window` multiplies the window by the phase ramp, evaluated over the
+  sample index, and `fftfreq`, `slice_freqs`, `truncate_freqs`, and `null_lo` take the
+  same argument (0 or 0.5 for the 3 band helpers). `istft`, the resamplers, and the
+  filters use the default of 0.
+- `validated_spectrogram_sizing` in `striqt.analysis` sets `bin_offset` to 0.5 when
+  `integration_bandwidth` is an even count of DFT bins, and to 0 otherwise. A DFT bin
+  edge is then at 0 Hz, so `binned_mean(fft=True)` centers each integration block on
+  a multiple of `integration_bandwidth`, and `lo_bandstop` and the `analysis_bandwidth`
+  trim select an even count of DFT bins. A CW tone at a multiple of
+  `frequency_resolution` is then midway between 2 DFT bins.
 - Band selections through `_freq_band_edges` (`zero_stft_by_freq`,
   `downsample_stft`) are half-open, `[lo, hi)`, on that grid.
 - The `out=` arguments of `istft` and `downsample_stft` are honored through

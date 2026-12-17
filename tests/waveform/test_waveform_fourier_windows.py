@@ -89,6 +89,36 @@ class TestGetWindow:
         assert w2 is w1
         assert w1.shape == (nwindow + nzero,)
 
+    @pytest.mark.parametrize('nwindow', [16, 15], ids=['even', 'odd'])
+    def test_bin_offset_multiplies_the_window_by_a_phase_ramp(self, nwindow):
+        # a `bin_offset` of 0.5 decreases the phase by ``pi / (nwindow + nzero)``
+        # per sample
+        nzero = 4
+        kws = {'nzero': nzero, 'fftshift': True, 'dtype': 'float64'}
+        w0 = get_window('hann', nwindow, **kws)
+        w = get_window('hann', nwindow, bin_offset=0.5, **kws)
+
+        n = np.arange(nwindow + nzero)
+        assert w.dtype == np.complex128
+        assert_allclose(
+            w, w0 * np.exp(-1j * np.pi * n / (nwindow + nzero)), rtol=1e-12, atol=1e-12
+        )
+        assert get_window('hann', nwindow, bin_offset=0.5).dtype == np.complex64
+
+    def test_zero_bin_offset_shares_the_cache_entry_of_the_default(self):
+        get_window.cache_clear()
+
+        w1 = get_window('hann', 32)
+        before = get_window.cache_info()
+        w2 = get_window('hann', 32, bin_offset=0)
+        shared = get_window.cache_info()
+        get_window('hann', 32, bin_offset=0.5)
+        after = get_window.cache_info()
+
+        assert w2 is w1
+        assert (shared.hits, shared.misses) == (before.hits + 1, before.misses)
+        assert after.misses == shared.misses + 1
+
 
 # %% equivalent_noise_bandwidth and find_window_param_from_enbw
 class TestEquivalentNoiseBandwidth:

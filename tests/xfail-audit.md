@@ -72,15 +72,6 @@ No item is open: the suite has no strict xfail.
 
 ## Observations without an xfail
 
-- **`cellular_resource_power_histogram` sums each subcarrier from 2 DFT bins on one
-  side.** With `average_rbs` False, the resource grid sums the DFT bin at a
-  subcarrier center with the DFT bin half a subcarrier below it
-  (`binned_mean(count=2, fft=True)` in `measurements/spectrum.py`), and the
-  lowest subcarrier of an even count is dropped. The output has no frequency
-  coordinate, so no label is wrong. `cellular_5g_ssb_spectrogram` sums the
-  center DFT bin with half of each adjacent DFT bin (`sw.centered_pair_sum`).
-  The guard-band test pins the 9 of 10 bins. Nothing else pinned.
-
 - **`cyclic_sample_lag` does not read `generation`.** The coordinate factory
   (`analysis/measurements/cellular.py`) builds its frame model with the `'4G'`
   default, while the validator and the body pass `spec.generation`. The lag

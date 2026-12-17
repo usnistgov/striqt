@@ -93,30 +93,36 @@ def check_frequency_band(
     *,
     offset: float = 0.0,
     offset_field: str = 'offset',
+    bin_offset: float = 0.0,
 ) -> int:
-    """return the number of bins in the band selected by `field`.
-
-    The band must lie within ``±sample_rate / 2``.
+    """return the number of DFT bins in the band `bandwidth` wide about `offset`.
 
     Args:
         field: name of the spec field that set `bandwidth`, named in the error
-        nfft: number of bins across `sample_rate`, which sets the grid spacing
+        nfft: number of DFT bins across `sample_rate`
         sample_rate: in S/s
         bandwidth: width of the band in Hz, rounded to the nearest whole number of
-            bins
+            DFT bins
         offset: center of the band in Hz relative to baseband DC, on the
             ``sample_rate / nfft`` grid
-        offset_field: name of the spec field that set `offset`, named in the error
+        offset_field: name of the spec field equal to `offset`, named in the error
+            for a nonzero `offset`
+        bin_offset: 0 for a grid with a DFT bin center at `offset`, or 0.5 for a
+            grid with a DFT bin edge at `offset`, where a nonzero `bandwidth` is
+            rounded to an even count of at least 2 DFT bins
 
     Returns:
-        the number of bins the band spans after rounding, at least 0
+        the number of DFT bins in the band after rounding, at least 0
 
     Raises:
-        ValueError: if `bandwidth` is negative, `offset` is off the grid, or the
-            rounded band extends beyond ``±sample_rate / 2``
+        ValueError: if `bandwidth` is negative, `offset` is off the grid,
+            `bin_offset` is neither 0 nor 0.5, or the rounded band extends beyond
+            ``±sample_rate / 2``
     """
     try:
-        band = sw.fourier.slice_freqs(nfft, sample_rate, bandwidth, offset=offset)
+        band = sw.fourier.slice_freqs(
+            nfft, sample_rate, bandwidth, offset=offset, bin_offset=bin_offset
+        )
     except ValueError as ex:
         if offset == 0:
             about = 'centered at baseband DC'
