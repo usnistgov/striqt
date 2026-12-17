@@ -10,6 +10,7 @@ from __future__ import annotations
 import asyncio
 import copy
 import dataclasses
+import functools
 import json
 import logging
 import os
@@ -34,6 +35,7 @@ if TYPE_CHECKING:
 
     import numpy as np
     import plotly.graph_objects as go
+    import xarray as xr
 
     import striqt.sensor as ss
     from striqt.figures.backend import PlotlyBackend
@@ -532,34 +534,23 @@ def _reset_plotter() -> None:
             SESSION.open.plotter.reset(limits=True)
 
 
-def _prepare_plot_data_sync(
-    result: ss.lib.compute.DelayedDataset,
-    plotter: PlotlyBackend,
-    variable: str,
-    data_select: dict[str, Any],
-) -> list[go.Figure]:
-    """return the figures of `variable` in `result`.
+_PREPARED_LIMIT = 8
 
-    The function blocks until the delayed dataset is materialized, and holds the
-    plotter lock while drawing.
+
+def _plot_selection(ds: xr.Dataset, data_select: dict[str, Any]) -> xr.Dataset:
+    """return `ds` indexed on ``port`` and limited to `data_select`.
+
+    A ``capture`` dimension with 1 entry is dropped from a dataset with a ``port``
+    dimension.
 
     Args:
-        result: the delayed dataset of the analyzed capture
-        plotter: the backend that produces the figures, reset before drawing
-        variable: the name of the data variable to plot
+        ds: the return value of `from_delayed`
         data_select: the `PlotOptions.data.select` selection; keys that are not
-            indexes of the dataset are dropped
-
-    Returns:
-        the figures from `plotter` in drawing order
+            indexes of `ds` are dropped
     """
-    import striqt.figures as sf
     from striqt.sensor.lib import compute
 
-    plot_func = sf.data_var_plotters()[variable]
-
-    delayed = _select_delayed_variable(result, variable)
-    ds = compute.index_dataset(compute.from_delayed(delayed), ['port'])
+    ds = compute.index_dataset(ds, ['port'])
 
     # `select` may name indexes of other variables
     if data_select:
@@ -573,8 +564,91 @@ def _prepare_plot_data_sync(
     # from a scalar coordinate
     if 'port' in ds.dims and ds.sizes.get('capture') == 1:
         ds = ds.isel(capture=0)
+    return ds
+
+
+def _plot_dataset(
+    result: ss.lib.compute.DelayedDataset,
+    variable: str,
+    data_select: dict[str, Any],
+    prepared: dict[Any, Any],
+) -> xr.Dataset:
+    """return `_plot_selection` of the dataset of `variable` in `result`.
+
+    The dataset of an earlier call with the same `variable`, capture, and
+    `data_select` is refilled with the values of `result` and returned, so the
+    return value is valid until the next call. The function blocks until the
+    delayed dataset is materialized.
+
+    Args:
+        result: the delayed dataset of the analyzed capture
+        variable: the name of the data variable to plot
+        data_select: the `PlotOptions.data.select` selection
+        prepared: the `RefillableDataset` of each earlier call, modified in place
+            and limited to 8 entries
+    """
+    from striqt.sensor.lib import compute
+
+    delayed = _select_delayed_variable(result, variable)
+    selection = tuple(sorted((k, repr(v)) for k, v in data_select.items()))
+    key = (variable, result.capture, selection)
+
+    target = prepared.get(key)
+    if target is not None:
+        ds = compute.refill(target, delayed)
+        if ds is not None:
+            return ds
+
+    select = functools.partial(_plot_selection, data_select=data_select)
+    if key in prepared and target is None:
+        return select(compute.from_delayed(delayed))
+
+    target = compute.refillable(delayed, select)
+    # the assignment after `pop` moves the key behind the other keys
+    prepared.pop(key, None)
+    prepared[key] = target
+    while len(prepared) > _PREPARED_LIMIT:
+        del prepared[next(iter(prepared))]
+    if target is None:
+        return select(compute.from_delayed(delayed))
+    return target.dataset
+
+
+def _prepare_plot_data_sync(
+    result: ss.lib.compute.DelayedDataset,
+    plotter: PlotlyBackend,
+    variable: str,
+    data_select: dict[str, Any],
+    prepared: Optional[dict[Any, Any]] = None,
+) -> list[go.Figure]:
+    """return the figures of `variable` in `result`.
+
+    The function blocks until the delayed dataset is materialized, and holds the
+    plotter lock from the preparation of the dataset to the end of the drawing.
+
+    Args:
+        result: the delayed dataset of the analyzed capture
+        plotter: the backend that produces the figures, reset before drawing
+        variable: the name of the data variable to plot
+        data_select: the `PlotOptions.data.select` selection; keys that are not
+            indexes of the dataset are dropped
+        prepared: the `prepared` mapping of the `OpenSpec`; None prepares the
+            dataset without reuse
+
+    Returns:
+        the figures from `plotter` in drawing order
+    """
+    import striqt.figures as sf
+    from striqt.sensor.lib import compute
+
+    plot_func = sf.data_var_plotters()[variable]
 
     with _PLOT_LOCK:
+        if prepared is None:
+            delayed = _select_delayed_variable(result, variable)
+            ds = _plot_selection(compute.from_delayed(delayed), data_select)
+        else:
+            ds = _plot_dataset(result, variable, data_select, prepared)
         plotter.reset()
         plot_func(ds, plotter)
         return plotter.get_plot_data()
@@ -748,7 +822,12 @@ async def _do_broadcast() -> None:
 
     try:
         plot_data = await asyncio.to_thread(
-            _prepare_plot_data_sync, result, plotter, variable, opened.data_select
+            _prepare_plot_data_sync,
+            result,
+            plotter,
+            variable,
+            opened.data_select,
+            opened.prepared,
         )
 
         if not plot_data:

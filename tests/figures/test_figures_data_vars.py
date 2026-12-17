@@ -56,6 +56,35 @@ def plot_functions() -> dict[str, Any]:
     return found
 
 
+# %% _drop_nan_bins
+
+
+@pytest.mark.parametrize(
+    'nan_bins', [(), (0, 3), (0, 1, 2, 3)], ids=['none', '2', 'all']
+)
+@pytest.mark.parametrize('dtype', ['float16', 'float64', 'complex64', 'int32'])
+def test_drop_nan_bins_selects_what_dropna_selects(nan_bins, dtype) -> None:
+    import xarray as xr
+
+    values = np.arange(24).reshape(2, 3, 4).astype(dtype)
+    if dtype != 'int32':
+        # `dropna` drops an entry along `bin` for 1 NaN value
+        values[1, 2, list(nan_bins)] = np.nan
+    da = xr.DataArray(
+        values,
+        dims=('port', 'time', 'bin'),
+        coords={'bin': 10.0 * np.arange(4), 'port': [0, 1]},
+        attrs={'units': 'dBm'},
+        name='power',
+    )
+
+    dropped = data_vars._drop_nan_bins(da, 'bin')
+
+    xr.testing.assert_identical(dropped, da.dropna('bin'))
+    if not nan_bins or dtype == 'int32':
+        assert dropped is da
+
+
 # %% data_var_plotters
 
 
