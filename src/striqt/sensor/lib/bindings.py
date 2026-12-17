@@ -1,14 +1,12 @@
 """bindings of sensor implementation classes to spec types.
 
 Each binding pairs a `Controller` subclass with an action spec class built by
-`pydantic.create_model`. The registry of bindings and the tagged union of the bound
-spec classes are module-global.
+`pydantic.create_model`. The registry of bindings is module-global.
 """
 
 from __future__ import annotations as __
 
 import dataclasses
-import functools
 import sys
 from typing import (
     TYPE_CHECKING,
@@ -40,11 +38,12 @@ TS2 = TypeVar('TS2', bound=specs.Source)
 
 
 registry: dict[str, type[Controller[Any, Any, Any, Any, Any, Any]]] = {}
-tagged_sweeps: Any = None
 
-# the origin and target controllers of each registered mock binding, keyed by the
-# registry key of the mock binding
-_mock_sources: dict[str, tuple[type[Controller], type[Controller]]] = {}
+# the registry key and the controller of each mock binding, keyed by the origin
+# controller, the target controller, and `register`
+_mocks: dict[
+    tuple[type[Controller], type[Controller], bool], tuple[str, type[Controller]]
+] = {}
 
 
 @dataclasses.dataclass()
@@ -212,12 +211,6 @@ def bind_sensor(
     if register:
         registry[key] = cls
 
-        global tagged_sweeps
-        if tagged_sweeps is None:
-            tagged_sweeps = tagged_cls
-        else:
-            tagged_sweeps = Union[tagged_sweeps, tagged_cls]
-
     return cls
 
 
@@ -229,31 +222,20 @@ def unregister(keys: Iterable[str]) -> None:
     """remove the bindings registered under `keys` from the registry.
 
     A mock binding is removed with its origin binding and with its target binding.
-    The union returned by `get_tagged_sweep_type` is rebuilt from the bindings that
-    remain. A spec decoded before the call keeps its class and its controller.
+    A spec decoded before the call keeps its class and its controller.
 
     Args:
         keys: registry keys; a key that is not registered is skipped
     """
-    global tagged_sweeps
-
     removed = {registry.pop(key) for key in keys if key in registry}
-    for mock_key, sources in list(_mock_sources.items()):
-        if mock_key not in registry:
-            del _mock_sources[mock_key]
-        elif removed.intersection(sources):
-            del _mock_sources[mock_key]
-            del registry[mock_key]
-
-    tagged = [cls.sensor.sweep_spec_cls for cls in registry.values()]
-    tagged_sweeps = (
-        functools.reduce(lambda a, b: Union[a, b], tagged) if tagged else None
-    )
+    for mock, (mock_key, cls) in list(_mocks.items()):
+        origin, target, registered = mock
+        if removed.intersection((origin, target, cls)):
+            del _mocks[mock]
+            if registered and registry.get(mock_key) is cls:
+                del registry[mock_key]
 
 
-# functools rather than sw.util.lru_cache, which clear_caches() empties. A cleared
-# cache would bind a second controller and sweep class for the same origin
-@functools.lru_cache
 def mock_binding(
     origin: type[Controller], target: str | type[Controller], register: bool = True
 ) -> type[Controller[Any, Any, Any, Any, Any, Any]]:
@@ -261,7 +243,9 @@ def mock_binding(
 
     The tagged spec class of the returned controller is a subclass of the spec
     class of `origin`, while the controller opens the source and peripherals of
-    `target`. Repeated calls with equal arguments return the cached class.
+    `target`. Repeated calls with the same `origin`, the same target controller,
+    and the same `register` return the same class until `unregister` removes
+    `origin`, the target binding, or the mock binding.
 
     Args:
         origin: the controller with the sweep, capture, and peripherals spec types
@@ -269,17 +253,16 @@ def mock_binding(
         register: if True, the binding is registered under
             ``mock_<target>_<sweep class>``
     """
+    ctrl_cls = get_controller(target) if isinstance(target, str) else target
+
+    # `sw.util.clear_caches` does not empty `_mocks`, so one controller and one sweep
+    # class are bound for each origin and target
+    mock = (origin, ctrl_cls, register)
+    if mock in _mocks:
+        return _mocks[mock][1]
+
     mock_name = f'mock_{target}_{origin.sensor.sweep_spec_cls.__name__}'
-
-    if isinstance(target, str):
-        ctrl_cls = get_controller(target)
-    else:
-        ctrl_cls = target
-
-    if register:
-        _mock_sources[mock_name] = (origin, ctrl_cls)
-
-    return bind_sensor(
+    cls = bind_sensor(
         mock_name,
         Sensor(
             source_cls=ctrl_cls.sensor.source_cls,
@@ -297,6 +280,8 @@ def mock_binding(
         register=register,
         module=origin.__module__,
     )
+    _mocks[mock] = (mock_name, cls)
+    return cls
 
 
 def get_controller(
@@ -330,10 +315,15 @@ def get_controller(
 
 
 def get_tagged_sweep_type() -> type[specs.ActionSpec]:
-    """return the union of the tagged spec classes of the registered bindings"""
-    if tagged_sweeps is None:
+    """return the union of the tagged spec classes of the registered bindings.
+
+    Raises:
+        TypeError: if the registry is empty
+    """
+    if not registry:
         raise TypeError('no bindings have been defined')
-    return tagged_sweeps
+    tagged = [cls.sensor.sweep_spec_cls for cls in registry.values()]
+    return cast(Any, Union[tuple(tagged)])
 
 
 def _bind_spec_class(

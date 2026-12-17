@@ -469,17 +469,22 @@ def scripted_input(monkeypatch):
     return script
 
 
-@pytest.fixture
-def isolated_bindings(monkeypatch):
-    """restore the module globals `registry` and `tagged_sweeps` of `ss.lib.bindings`
-    after the test and return the module."""
+def isolate_bindings(monkeypatch):
+    """replace the module globals `registry` and `_mocks` of `ss.lib.bindings` with
+    copies until `monkeypatch` is undone, and return the module."""
     import striqt.sensor as ss
 
     bindings = ss.lib.bindings
     monkeypatch.setattr(bindings, 'registry', dict(bindings.registry))
-    monkeypatch.setattr(bindings, 'tagged_sweeps', bindings.tagged_sweeps)
-    monkeypatch.setattr(bindings, '_mock_sources', dict(bindings._mock_sources))
+    monkeypatch.setattr(bindings, '_mocks', dict(bindings._mocks))
     return bindings
+
+
+@pytest.fixture
+def isolated_bindings(monkeypatch):
+    """restore the module globals `registry` and `_mocks` of `ss.lib.bindings` after
+    the test and return the module."""
+    return isolate_bindings(monkeypatch)
 
 
 @pytest.fixture
