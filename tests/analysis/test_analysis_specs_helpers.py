@@ -66,6 +66,18 @@ class TestFrozendict:
             hash(frozendict({'a': [1, 2]}))
 
     @given(a=frozendict_dicts, b=frozendict_dicts)
+    def test_eq_compares_the_items_with_a_frozendict_and_with_a_dict(self, a, b):
+        fa = frozendict(a)
+        assert (fa == frozendict(b)) == (a == b)
+        assert (fa == b) == (a == b)
+        assert (b == fa) == (a == b)
+        assert (fa != frozendict(b)) == (a != b)
+
+    def test_eq_with_an_object_that_is_not_a_mapping_is_false(self):
+        assert frozendict({'a': 1}) != [('a', 1)]
+        assert frozendict() != ()
+
+    @given(a=frozendict_dicts, b=frozendict_dicts)
     def test_or_returns_frozendict(self, a, b):
         fa = frozendict(a)
         merged = {**a, **b}

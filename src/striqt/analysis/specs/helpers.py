@@ -107,15 +107,15 @@ class frozendict(Mapping[_K, _V]):
         if self._hash is not None:
             return self._hash
 
-        h = 0
-        for key, value in self.items():
-            try:
-                h ^= hash((key, value))
-            except TypeError:
-                raise TypeError(f'unhashable frozendict entry {(key, value)!r}')
-        self._hash = h
-
+        self._hash = hash(frozenset(self._dict.items()))
         return self._hash
+
+    def __eq__(self, other: object) -> bool:
+        if isinstance(other, frozendict):
+            return self._dict == other._dict
+        if isinstance(other, Mapping):
+            return self._dict == dict(other.items())
+        return NotImplemented
 
     def __or__(self, other: Any) -> frozendict[_K, _V]:
         if not isinstance(other, (dict, self.__class__)):
