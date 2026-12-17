@@ -434,9 +434,6 @@ def index_dataset(
 ) -> xr.Dataset:
     """return `ds` with a multi-index over `index_coords`.
 
-    When xarray is older than 2024.9.0, `index_dataset` does not check that
-    `index_coords` select exactly one capture, and logs on ``analysis`` at WARNING.
-
     Args:
         ds: the sensor dataset to index
         index_coords: capture field names, or ``'sweep_start_time'``, that together
@@ -593,24 +590,18 @@ def _coords_template(
 
 
 def _check_coord_indexes(ds: xr.Dataset, index_coords: list[str]) -> None:
-    if _xarray_version() < (2024, 9, 0):
-        sa.util.get_logger('analysis').warning(
-            'xarray is too old to validate coord indexes'
-        )
+    index = pd.MultiIndex.from_arrays([ds[name].values for name in index_coords])
+    if index.is_unique:
         return
 
-    coords_ds = ds.capture.coords.to_dataset()
-    for _, coords_group in coords_ds.groupby(index_coords):
-        break
-    else:
-        raise ValueError(f'no groups matched groupby fields {index_coords}')
-
-    sub = coords_group.reset_coords()  # .drop_vars('start_time')
-    if sub.sizes['capture'] == 1:
-        return
+    # NaN keys have equal level codes, but the NaN values compare unequal
+    codes = np.array(index.codes).T
+    first = codes[index.duplicated(keep=False)][0]
+    rows = np.flatnonzero((codes == first).all(axis=1))
+    sub = ds[CAPTURE_DIM].coords.to_dataset().isel({CAPTURE_DIM: rows}).reset_coords()
 
     counts = {n: np.unique(da).tolist() for n, da in sub.data_vars.items()}
-    counts = {n: c for n, c in counts.items() if len(c) == sub.sizes['capture']}
+    counts = {n: c for n, c in counts.items() if len(c) == rows.size}
     suggest = set(counts.keys())
     if _has_bursts(ds) and 'burst_index' not in index_coords:
         suggest.add('burst_index')
@@ -623,11 +614,6 @@ def _check_coord_indexes(ds: xr.Dataset, index_coords: list[str]) -> None:
         raise ValueError(
             f'coords {index_coords} are insufficient to unstack. consider adding one of {suggest}'
         )
-
-
-def _xarray_version() -> tuple[int, int, int]:
-    maj, min, rel = tuple(int(v) for v in xr.__version__.split('.'))
-    return maj, min, rel
 
 
 # %% Store templates without data
