@@ -151,8 +151,8 @@ def test_plot_message_encodes_an_array_as_figure_to_json_does(name):
 
     payload = server._serialize_plot_message([figure_of(values)], {}, state)
 
-    # `Figure.to_json` writes a float16 array as a list, but the message holds the
-    # same values as float32 bytes
+    # `Figure.to_json` writes a float16 array as a list, but the page reads the
+    # same values as a float32 array
     as_sent = values.astype('float32') if values.dtype == 'float16' else values
     assert decode_frame(payload)['data'] == [
         figure_with_array_bytes(figure_of(as_sent))
@@ -174,6 +174,20 @@ def test_plot_message_of_a_figure_without_the_private_dicts_is_the_same():
     payload = server._serialize_plot_message([public_only], {}, state)
 
     assert payload == server._serialize_plot_message([figure], {}, state)
+
+
+def test_plot_message_holds_a_float16_array_in_2_bytes_per_value():
+    import numpy as np
+    import plotly.graph_objects as go
+
+    z = np.array([[0.5, np.nan, -np.inf], [1e-7, -0.0, 65504.0]], dtype='float16')
+    figure = go.Figure(go.Heatmap(z=z))
+    state = session.StudioSession(selected_variable='spectrogram')
+
+    payload = server._serialize_plot_message([figure], {}, state)
+
+    sent = decode_frame(payload, widen=False)['data'][0]['data'][0]['z']
+    assert sent == {'dtype': 'f2', 'shape': '2, 3', 'bdata': z.tobytes()}
 
 
 @pytest.mark.parametrize('extra', range(8))
@@ -251,7 +265,10 @@ def test_frames_js_decodes_the_plot_message(extra):
 
     z = np.array([[np.nan, 1.0, -2.5], [np.inf, 2.0, 0.0]], dtype='float32')
     figures = [
-        go.Figure([go.Heatmap(z=z, x=np.arange(3.0)), go.Heatmap(z=z + 1)]),
+        go.Figure([
+            go.Heatmap(z=z, x=np.arange(3.0)),
+            go.Heatmap(z=(z + 1).astype('float16')),
+        ]),
         go.Figure(go.Scatter(x=np.arange(5, dtype='uint8'), y=[0.0, float('nan')])),
     ]
     state = session.StudioSession(selected_variable='v' * extra)
@@ -266,6 +283,39 @@ def test_frames_js_decodes_the_plot_message(extra):
                 if isinstance(value, dict) and 'bdata' in value:
                     value['bdata'] = value['bdata'].hex()
     assert decoded == expected
+
+
+WIDEN_WITH_NODE = """
+import { readFileSync } from 'node:fs';
+import { widenFloat16 } from '%s';
+
+const bytes = readFileSync(0);
+const buffer = bytes.buffer.slice(bytes.byteOffset, bytes.byteOffset + bytes.byteLength);
+process.stdout.write(Buffer.from(widenFloat16(buffer)));
+"""
+
+
+def test_frames_js_widens_every_float16_value_as_numpy_does():
+    import numpy as np
+
+    node = shutil.which('node')
+    if node is None:
+        pytest.skip('node is not installed')
+    half = np.arange(65536, dtype='<u2').view('<f2')
+
+    done = subprocess.run(
+        [node, '--input-type=module', '-e', WIDEN_WITH_NODE % FRAMES_JS.as_uri()],
+        input=half.tobytes(),
+        capture_output=True,
+        check=True,
+        timeout=60,
+    )
+
+    wide = np.frombuffer(done.stdout, dtype='<f4')
+    expected = half.astype('<f4')
+    assert np.array_equal(wide, expected, equal_nan=True)
+    finite = ~np.isnan(expected)
+    assert np.array_equal(np.signbit(wide[finite]), np.signbit(expected[finite]))
 
 
 @pytest.mark.parametrize('cut', [2, 40, -1])

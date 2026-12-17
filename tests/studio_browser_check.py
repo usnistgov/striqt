@@ -225,7 +225,13 @@ def main() -> int:
                 'plotly drew the figure',
             )
             if binary:
-                message = decode_frame(base64.b64decode(binary[-1]['payloadData']))
+                payload = base64.b64decode(binary[-1]['payloadData'])
+                wire = spec_rows(
+                    decode_frame(payload, widen=False)['data'][0]['data'][0]
+                )
+                dtypes = [s['dtype'] for s in wire if 'shape' in s]
+                checks.check(dtypes == ['f2'], 'z is sent as 16-bit floats', dtypes)
+                message = decode_frame(payload)
                 specs = spec_rows(message['data'][0]['data'][0])
                 sent = next(s for s in specs if 'shape' in s)
                 shape = [int(n) for n in sent['shape'].split(',')]

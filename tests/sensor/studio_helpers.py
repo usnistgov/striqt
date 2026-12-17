@@ -106,9 +106,25 @@ def _map_specs(node, convert):
     return node
 
 
-def decode_frame(payload: bytes) -> dict:
+def _widen_float16(node):
+    """change every ``f2`` typed array spec under `node` to ``f4``, in place."""
+    import numpy as np
+
+    for value in node if isinstance(node, list) else node.values():
+        if isinstance(value, dict) and 'dtype' in value and 'bdata' in value:
+            if value['dtype'] == 'f2':
+                half = np.frombuffer(value['bdata'], dtype='<f2')
+                value.update(dtype='f4', bdata=half.astype('<f4').tobytes())
+        elif isinstance(value, (dict, list)):
+            _widen_float16(value)
+    return node
+
+
+def decode_frame(payload: bytes, *, widen: bool = True) -> dict:
     """return the message in the payload of a binary frame, with the bytes of each
     array as the ``bdata`` of its typed array spec.
+
+    With `widen`, an ``f2`` spec is changed to ``f4`` as in ``static/frames.js``.
 
     The function asserts 4 properties of the payload:
 
@@ -126,7 +142,8 @@ def decode_frame(payload: bytes) -> dict:
         assert offset % 8 == 0
         assert start + offset + nbytes <= len(payload)
         arrays.append(bytes(payload[start + offset : start + offset + nbytes]))
-    return _map_specs(message, arrays.__getitem__)
+    message = _map_specs(message, arrays.__getitem__)
+    return _widen_float16(message) if widen else message
 
 
 def figure_with_array_bytes(fig) -> dict:

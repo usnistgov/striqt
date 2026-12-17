@@ -580,8 +580,10 @@ def _prepare_plot_data_sync(
         return plotter.get_plot_data()
 
 
-# the plotly.js dtype code of each numpy dtype that plotly.js reads as a typed array
+# the dtype code in a typed array spec for each numpy dtype sent as array bytes.
+# plotly.js has no ``f2``, so `static/frames.js` widens an ``f2`` array to ``f4``.
 _TYPED_ARRAY_CODES = {
+    'float16': 'f2',
     'int8': 'i1',
     'uint8': 'u1',
     'int16': 'i2',
@@ -601,11 +603,10 @@ _FRAME_ALIGNMENT = 8
 
 
 def _typed_array(values: np.ndarray) -> np.ndarray | None:
-    """return `values` in a dtype that plotly.js reads as a typed array, or None.
+    """return `values` in a dtype that the page reads as a typed array, or None.
 
     An ``int64`` or ``uint64`` array is narrowed to the smallest of the 8, 16, and
-    32-bit types that holds its values, as in `Figure.to_dict`. A ``float16`` array
-    is widened to ``float32``.
+    32-bit types that holds its values, as in `Figure.to_dict`.
 
     Returns:
         a C-contiguous array with a dtype in `_TYPED_ARRAY_CODES`; None for an empty
@@ -616,11 +617,7 @@ def _typed_array(values: np.ndarray) -> np.ndarray | None:
     if values.size == 0:
         return None
     name = str(values.dtype)
-    if name == 'float16':
-        # plotly.js has no 16-bit float array, so `Figure.to_dict` writes a float16
-        # array as a JSON list. `sa.measurements.spectrogram` returns float16.
-        values = values.astype('float32')
-    elif name in _NARROW_INTS:
+    if name in _NARROW_INTS:
         low, high = values.min(), values.max()
         for narrow in _NARROW_INTS[name]:
             info = np.iinfo(narrow)
@@ -702,6 +699,7 @@ def _serialize_plot_message(
     - the bytes of the arrays, each at a multiple of 8 bytes after the first.
 
     ``data`` in the header lists the figures in the form of `Figure.to_json`. The
+    typed array spec of a ``float16`` array has the dtype ``f2``. The
     ``bdata`` of each typed array spec is an index into ``buffers`` of the header.
     Each entry of ``buffers`` is the offset from the first array byte and the byte
     length of one array. A nan or inf float outside an array is encoded as null.

@@ -575,9 +575,12 @@ the figures in the form of `Figure.to_json`. Each array stays a plotly typed arr
 (`dtype`, `shape`, `bdata`), with an index into the `buffers` list of the header as
 `bdata`, and `static/frames.js` replaces each index with an `ArrayBuffer` before plotly.js
 reads the figure. `_typed_array` applies the rule of plotly for the arrays that become a
-spec, other than float16: plotly writes a float16 array as a list, while `_typed_array`
-widens the array to float32, because `spectrogram` returns float16. Any other dtype
-that plotly writes as a list is a list in the header too. The encoder
+spec, other than float16: plotly writes a float16 array as a list, while the header has
+a spec with the dtype `f2` and the frame has 2 bytes for each value, because
+`spectrogram` returns float16. plotly.js has no 16-bit float array, so `frames.js` widens
+an `f2` array to float32 through a table of the 65536 values and changes the dtype to
+`f4`. Any other dtype that plotly writes as a list is a list in the header too. The
+encoder
 reads the arrays from the private `_data` and `_layout` dicts of the figure without a
 copy, because each numpy copy releases the GIL and the encoder thread then waits up to
 the 5 ms switch interval beside a busy analysis thread; a figure without those dicts is
