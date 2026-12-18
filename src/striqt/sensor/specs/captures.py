@@ -139,13 +139,13 @@ def port_info_values(
 
 
 @dataclasses.dataclass(frozen=True)
-class SiteInfoCoord:
-    """a dataset coordinate without a dimension, with the value of one `SiteInfo` field."""
+class SensorInfoCoord:
+    """a dataset coordinate without a dimension, with the value of one `SensorInfo` field."""
 
     name: str
-    """the coordinate name, ``site_<field>``"""
+    """the coordinate name, ``sensor_<field>``"""
     field: str
-    """the name of the `SiteInfo` field with the coordinate value"""
+    """the name of the `SensorInfo` field with the coordinate value"""
     attrs: dict[str, Any]
     """with coordinate `standard_name` and optional `units`"""
     fill: Any
@@ -153,56 +153,58 @@ class SiteInfoCoord:
 
 
 @sa.util.lru_cache()
-def site_info_coords(site_cls: type[structs.SiteInfo]) -> tuple[SiteInfoCoord, ...]:
-    """return the coordinates with values from the fields of `site_cls`, in field order.
+def sensor_info_coords(
+    sensor_cls: type[structs.SensorInfo],
+) -> tuple[SensorInfoCoord, ...]:
+    """return the coordinates with values from the fields of `sensor_cls`, in field order.
 
     Raises:
-        TypeError: if a field of `site_cls` is not a float, a str, an int, or a
+        TypeError: if a field of `sensor_cls` is not a float, a str, an int, or a
             bool, or if an int or bool field is optional
     """
     coords = []
-    for field in sa.specs.helpers.spec_fields(site_cls):
+    for field in sa.specs.helpers.spec_fields(sensor_cls):
         resolved = sa.specs.helpers.resolve_hint(field.type)
         scalar = resolved.members in ((float,), (str,), (int,), (bool,))
         if resolved.per_port or not scalar:
             raise TypeError(
-                f'{site_cls.__name__}.{field.name} must be a float, str, int, or '
-                f'bool, since a site field is stored as a scalar coordinate'
+                f'{sensor_cls.__name__}.{field.name} must be a float, str, int, or '
+                f'bool, since a sensor field is stored as a scalar coordinate'
             )
         (member,) = resolved.members
         if resolved.optional and member not in _PORT_INFO_FILL:
             raise TypeError(
-                f'{site_cls.__name__}.{field.name} must not be optional, since an '
+                f'{sensor_cls.__name__}.{field.name} must not be optional, since an '
                 f'{member.__name__} coordinate has no value for None'
             )
         attrs = sa.specs.helpers.hint_attrs(field.type)
         fill = _PORT_INFO_FILL.get(member)
-        coords.append(SiteInfoCoord(f'site_{field.name}', field.name, attrs, fill))
+        coords.append(SensorInfoCoord(f'sensor_{field.name}', field.name, attrs, fill))
     return tuple(coords)
 
 
-def _is_default_site(site: structs.SiteInfo) -> bool:
+def _is_default_sensor(sensor: structs.SensorInfo) -> bool:
     try:
-        return site == type(site)()
+        return sensor == type(sensor)()
     except SpecValidationError:
         # a subclass with a required field has no default instance
         return False
 
 
-def site_info_values(site: structs.SiteInfo) -> dict[str, Any]:
-    """return the value of each `site_info_coords` coordinate for `site`.
+def sensor_info_values(sensor: structs.SensorInfo) -> dict[str, Any]:
+    """return the value of each `sensor_info_coords` coordinate for `sensor`.
 
     Returns:
-        an empty dict for a `site` with every field at the default; otherwise one
-        value for each coordinate returned by `site_info_coords` for the class of
-        `site`, keyed by coordinate name, with the fill value of the coordinate
+        an empty dict for a `sensor` with every field at the default; otherwise one
+        value for each coordinate returned by `sensor_info_coords` for the class of
+        `sensor`, keyed by coordinate name, with the fill value of the coordinate
         for a None field
     """
-    if _is_default_site(site):
+    if _is_default_sensor(sensor):
         return {}
     values = {}
-    for coord in site_info_coords(type(site)):
-        value = getattr(site, coord.field)
+    for coord in sensor_info_coords(type(sensor)):
+        value = getattr(sensor, coord.field)
         values[coord.name] = coord.fill if value is None else value
     return values
 

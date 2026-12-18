@@ -148,7 +148,7 @@ def test_port_layout_follows_a_loop_over_port():
     assert datasets.port_layout(sweep.replace(loops=cycled)) is None
 
 
-def test_port_layout_rejects_a_sweep_with_site_entries():
+def test_port_layout_rejects_a_sweep_with_source_entries():
     sweep = two_port_run()[0].config.sweep_spec
     entry = ss.specs.SourceEntry(captures=sweep.captures)
     unresolved = sweep.replace(captures=(), by_source={'radio-01': entry})
@@ -471,41 +471,43 @@ def test_from_delayed_and_the_sweep_template_carry_the_port_info_coordinates():
     assert template.measurement_name.values.tolist() == ['', 'generator']
 
 
-SITE = ss.specs.SiteInfo(name='Table Mountain', latitude=40.13, longitude=-105.24)
+SENSOR = ss.specs.SensorInfo(name='Table Mountain', latitude=40.13, longitude=-105.24)
 
 
-def test_from_delayed_and_the_sweep_template_carry_the_site_coordinates():
+def test_from_delayed_and_the_sweep_template_carry_the_sensor_coordinates():
     sweep = preset_sweep('single_tone', two_port_captures(), analysis=IQ_ONLY)
-    sweep = sweep.replace(site=SITE)
+    sweep = sweep.replace(sensor=SENSOR)
     (ds, *_) = [compute.from_delayed(dd) for dd in delayed_results(sweep)]
     template, *_ = datasets.sweep_template(
         sweep, '', ss.specs.AcquisitionInfo, attrs={}, power_units='mW'
     )
 
-    names = [f'site_{field}' for field in ('name', 'latitude', 'longitude', 'altitude')]
+    names = [
+        f'sensor_{field}' for field in ('name', 'latitude', 'longitude', 'altitude')
+    ]
     for data in (ds, template):
-        assert [n for n in data.coords if str(n).startswith('site_')] == names
+        assert [n for n in data.coords if str(n).startswith('sensor_')] == names
         assert all(data[n].dims == () for n in names)
-        assert data.site_name.dtype.kind == 'U'
-        assert data.site_name.item() == SITE.name
-        assert data.site_latitude.item() == SITE.latitude
-        assert data.site_longitude.item() == SITE.longitude
-        assert np.isnan(data.site_altitude.item())
-        assert data.site_latitude.attrs == {
-            'standard_name': 'Site latitude',
+        assert data.sensor_name.dtype.kind == 'U'
+        assert data.sensor_name.item() == SENSOR.name
+        assert data.sensor_latitude.item() == SENSOR.latitude
+        assert data.sensor_longitude.item() == SENSOR.longitude
+        assert np.isnan(data.sensor_altitude.item())
+        assert data.sensor_latitude.attrs == {
+            'standard_name': 'Sensor latitude',
             'units': 'deg',
         }
-        assert data.site_name.attrs == {'standard_name': 'Site name'}
+        assert data.sensor_name.attrs == {'standard_name': 'Sensor name'}
 
 
-def test_a_default_site_adds_no_coordinate():
+def test_a_default_sensor_adds_no_coordinate():
     sweep = preset_sweep('single_tone', two_port_captures(), analysis=IQ_ONLY)
     (ds, *_) = [compute.from_delayed(dd) for dd in delayed_results(sweep)]
     template, *_ = datasets.sweep_template(
         sweep, '', ss.specs.AcquisitionInfo, attrs={}, power_units='mW'
     )
     for data in (ds, template):
-        assert not [n for n in data.coords if str(n).startswith('site_')]
+        assert not [n for n in data.coords if str(n).startswith('sensor_')]
 
 
 def test_build_capture_coords_carries_burst_and_burst_index():

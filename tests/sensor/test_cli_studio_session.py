@@ -351,7 +351,7 @@ def test_worker_previews_runs_and_applies_in_turn(tmp_path):
     assert 'running' in modes
 
 
-def test_configure_and_run_use_the_site_entry_of_the_open_source(sweeps_copy):
+def test_configure_and_run_use_the_source_entry_of_the_open_source(sweeps_copy):
     import striqt.analysis as sa
     import striqt.sensor as ss
 

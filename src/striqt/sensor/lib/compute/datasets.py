@@ -129,21 +129,21 @@ def resolve_extra_data(dd: DelayedDataset) -> dict[str, Any]:
     return dd.extra_data | peripheral_result(pending) | pending.override
 
 
-def site_coords(sweep: specs.Sweep) -> dict[str, xr.Variable]:
-    """return the coordinates without a dimension for the `site` block of `sweep`.
+def sensor_coords(sweep: specs.Sweep) -> dict[str, xr.Variable]:
+    """return the coordinates without a dimension for the `sensor` block of `sweep`.
 
     Returns:
-        one variable per coordinate returned by `specs.captures.site_info_coords`,
+        one variable per coordinate returned by `specs.captures.sensor_info_coords`,
         keyed by coordinate name, with a str value as a numpy unicode scalar; an
-        empty dict when the return value of `specs.captures.site_info_values` is
+        empty dict when the return value of `specs.captures.sensor_info_values` is
         empty
     """
-    values = specs.captures.site_info_values(sweep.site)
+    values = specs.captures.sensor_info_values(sweep.sensor)
     if not values:
         return {}
     return {
         coord.name: xr.Variable((), np.asarray(values[coord.name]), dict(coord.attrs))
-        for coord in specs.captures.site_info_coords(type(sweep.site))
+        for coord in specs.captures.sensor_info_coords(type(sweep.sensor))
     }
 
 
@@ -157,7 +157,7 @@ def from_delayed(dd: DelayedDataset) -> xr.Dataset:
       ``dd.config.sweep_spec``;
     - the coordinates returned by `build_capture_coords` for the `ports` field and
       the layout of ``dd.config.sweep_spec``;
-    - the coordinates returned by `site_coords` for ``dd.config.sweep_spec``;
+    - the coordinates returned by `sensor_coords` for ``dd.config.sweep_spec``;
     - one variable per measurement and per key of the dict returned by
       `resolve_extra_data`;
     - ``dd.config.extra_attrs`` among the attrs.
@@ -187,7 +187,7 @@ def from_delayed(dd: DelayedDataset) -> xr.Dataset:
         )
 
         analysis = analysis.assign_coords(coords)
-        analysis = analysis.assign_coords(site_coords(dd.config.sweep_spec))
+        analysis = analysis.assign_coords(sensor_coords(dd.config.sweep_spec))
 
     # don't duplicate coords as attrs
     if coords is not None:
@@ -1263,7 +1263,7 @@ def sweep_template(
     axis follows the ``capture`` axis. A dim without a coordinate in the grids has no coordinate
     variable. The dataset has the per-capture coordinates returned by
     `capture_coords_template` for `sweep.ports`, and the coordinates returned by
-    `site_coords` for `sweep`. The returned encodings are the entries returned by
+    `sensor_coords` for `sweep`. The returned encodings are the entries returned by
     `capture_coords_template` and `rounded_output_encoding`. The dataset attrs are
     `attrs` and the capture fields that are equal on every capture and are not
     coordinates. Where `attrs` and a capture field have the same key, the value
@@ -1330,5 +1330,5 @@ def sweep_template(
 
     ds = xr.Dataset(data_vars, coords=coords, attrs={**capture_attrs, **attrs})
     ds = ds.assign_coords(capture_coords)
-    ds = ds.assign_coords(site_coords(sweep))
+    ds = ds.assign_coords(sensor_coords(sweep))
     return ds, grids, encoding, encoders

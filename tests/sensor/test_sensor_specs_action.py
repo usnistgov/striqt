@@ -379,7 +379,7 @@ def test_a_spec_without_sites_is_returned_unchanged():
     assert ss.specs.action.resolve_source_entry(no_plan, SOURCE_ID, None) is no_plan
 
 
-def test_site_specs_has_one_resolved_copy_per_site_key():
+def test_source_entry_specs_has_one_resolved_copy_per_source_key():
     sweep = make_sweep(by_source=site_entries({SOURCE_ID: BY_ID, SOURCE_NAME: BY_NAME}))
 
     by_id, by_name = ss.specs.action.source_entry_specs(sweep)
@@ -406,7 +406,7 @@ def test_site_specs_has_one_resolved_copy_per_site_key():
     ],
     ids=['field_unset_in_the_entry', 'longer_name'],
 )
-def test_a_failure_under_captures_is_relocated_to_the_site_entry(
+def test_a_failure_under_captures_is_relocated_to_the_source_entry(
     error, path, locations
 ):
     wrapped = SpecValidationError('first', (), (), (error,))
@@ -501,21 +501,21 @@ def test_a_port_coordinate_named_like_a_capture_field_is_rejected():
     ss.specs.Sweep(source=SOURCE, captures=captures, ports=(diode,))
 
 
-# %% _validate_site
+# %% _validate_sensor
 
 
 class _SiteNameCapture(type(make_capture())):
-    site_name: str = ''
+    sensor_name: str = ''
 
 
-def test_a_site_coordinate_named_like_a_capture_field_is_rejected():
+def test_a_sensor_coordinate_named_like_a_capture_field_is_rejected():
     captures = (_SiteNameCapture(**make_capture_kws()),)
     ss.specs.Sweep(source=SOURCE, captures=captures)
     with pytest.raises(SpecValidationError) as info:
         ss.specs.Sweep(
-            source=SOURCE, captures=captures, site=ss.specs.SiteInfo(name='ridge')
+            source=SOURCE, captures=captures, sensor=ss.specs.SensorInfo(name='ridge')
         )
-    assert info.value.path == ('.site',)
+    assert info.value.path == ('.sensor',)
 
 
 # %% resolve_source_entry with ports in the entries
@@ -689,17 +689,17 @@ class TestSweepAnalysisValidation:
 # %% resolve_source_entry with peripherals and site in the entries
 
 
-def test_the_site_of_the_entry_for_the_source_replaces_site():
-    ridge = ss.specs.SiteInfo(name='ridge', latitude=40.0)
+def test_the_sensor_of_the_entry_for_the_source_replaces_sensor():
+    ridge = ss.specs.SensorInfo(name='ridge', latitude=40.0)
     entries = {
-        SOURCE_ID: {'captures': BY_ID, 'site': ridge},
+        SOURCE_ID: {'captures': BY_ID, 'sensor': ridge},
         SOURCE_NAME: {'captures': BY_NAME},
     }
     sweep = make_sweep(by_source=entries)
 
-    assert ss.specs.action.resolve_source_entry(sweep, SOURCE_ID, None).site == ridge
+    assert ss.specs.action.resolve_source_entry(sweep, SOURCE_ID, None).sensor == ridge
     by_name = ss.specs.action.resolve_source_entry(sweep, None, SOURCE_NAME)
-    assert by_name.site == ss.specs.SiteInfo()
+    assert by_name.sensor == ss.specs.SensorInfo()
 
 
 def test_the_peripherals_of_the_entry_for_the_source_replace_peripherals():

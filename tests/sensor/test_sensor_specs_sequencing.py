@@ -203,7 +203,7 @@ def test_loops_that_leave_a_required_field_unset_name_the_loop_point():
     assert info.value.locations == (".loops: {'snr': 1.0}",)
 
 
-def test_site_entries_are_not_expanded_before_a_source_selects_an_entry():
+def test_source_entries_are_not_expanded_before_a_source_selects_an_entry():
     sweep = make_sweep(by_source=site_entries({RADIO_ID: (make_capture(),)}))
 
     with pytest.raises(ss.specs.ValidationError) as info:

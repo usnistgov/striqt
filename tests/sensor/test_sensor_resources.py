@@ -261,7 +261,7 @@ def record_peripherals(monkeypatch, sweep) -> list:
     [(None, ''), (('a1b2', None), 'a1b2'), (('a1b2', 'radio03'), 'radio03')],
     ids=['class id', 'id', 'name'],
 )
-def test_open_selects_the_site_entry_of_the_source(
+def test_open_selects_the_source_entry_of_the_source(
     identity, key, isolated_lookup, monkeypatch
 ):
     if identity is not None:
@@ -278,7 +278,7 @@ def test_open_selects_the_site_entry_of_the_source(
         assert type(res['action_spec']) is type(sweep)
 
 
-def test_the_stream_opens_on_the_ports_of_every_site_key(monkeypatch):
+def test_the_stream_opens_on_the_ports_of_every_source_key(monkeypatch):
     patch_identity(monkeypatch, 'a1b2', None)
     setups = []
     setup = SOURCE_CLS.setup
@@ -308,7 +308,7 @@ def test_the_stream_opens_on_the_ports_of_every_site_key(monkeypatch):
     [('a1b2', (0, 1)), ('elsewhere', None)],
     ids=['2_ports', '1_port'],
 )
-def test_the_port_dimension_follows_the_site_entry_of_the_source(
+def test_the_port_dimension_follows_the_source_entry_of_the_source(
     monkeypatch, source_id, ports
 ):
     patch_identity(monkeypatch, source_id, None)
@@ -324,7 +324,7 @@ def test_the_port_dimension_follows_the_site_entry_of_the_source(
     assert (None if layout is None else layout.ports) == ports
 
 
-def test_the_peripherals_open_with_the_block_of_the_site_entry_of_the_source(
+def test_the_peripherals_open_with_the_block_of_the_source_entry_of_the_source(
     isolated_lookup, monkeypatch
 ):
     captures = (make_site_capture(),)
@@ -358,7 +358,7 @@ def test_the_peripherals_open_with_the_block_of_a_spec_without_sites(
     assert opened == [type(sweep.peripherals)(**block)]
 
 
-def test_a_source_without_a_site_key_raises_on_entry_and_closes_the_source(
+def test_a_source_without_a_source_key_raises_on_entry_and_closes_the_source(
     isolated_lookup, monkeypatch, tmp_path
 ):
     monkeypatch.chdir(tmp_path)

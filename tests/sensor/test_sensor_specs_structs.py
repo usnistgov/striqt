@@ -431,11 +431,11 @@ class TestSites:
             (PlanCls, 'captures', (make_capture(),)),
             (SweepCls, 'captures', (make_capture(),)),
             (SweepCls, 'ports', PORT_INFO),
-            (SweepCls, 'site', ss.specs.SiteInfo(name='ridge')),
+            (SweepCls, 'sensor', ss.specs.SensorInfo(name='ridge')),
         ],
         ids=['plan_captures', 'sweep_captures', 'sweep_ports', 'sweep_site'],
     )
-    def test_a_field_set_in_the_spec_and_in_a_site_entry_is_rejected(
+    def test_a_field_set_in_the_spec_and_in_a_source_entry_is_rejected(
         self, cls: type, field: str, value: object
     ) -> None:
         kws = make_sweep_kws(
@@ -445,7 +445,7 @@ class TestSites:
             cls(**{**kws, field: value})
         assert info.value.path == (f'.{field}',)
 
-    def test_peripherals_set_in_the_spec_and_in_a_site_entry_are_rejected(self):
+    def test_peripherals_set_in_the_spec_and_in_a_source_entry_are_rejected(self):
         from site_strategies import SiteSweepCls, make_site_capture
 
         block = {'control_orientation': True}
@@ -613,7 +613,7 @@ class TestPortInfo:
             SweepCls.from_dict(sa.specs.helpers.to_builtins(kws))
         assert info.value.path == path
 
-    def test_the_ports_of_a_site_entry_are_validated_with_the_captures_of_the_entry(
+    def test_the_ports_of_a_source_entry_are_validated_with_the_captures_of_the_entry(
         self,
     ):
         kws = make_sweep_kws(

@@ -155,24 +155,28 @@ def test_zarr_capture_sink_stores_a_multi_port_sweep_along_capture_and_port(tmp_
 
 
 @pytest.mark.parametrize('store', ['directory', 'zip'])
-def test_zarr_capture_sink_stores_the_site_fields_without_a_dimension(tmp_path, store):
-    site = ss.specs.SiteInfo(name='Table Mountain', latitude=40.13, longitude=-105.24)
-    name = 'site.zarr.zip' if store == 'zip' else 'site.zarr'
-    sweep = zarr_sweep(tmp_path / name, OFFSETS, store=store).replace(site=site)
+def test_zarr_capture_sink_stores_the_sensor_fields_without_a_dimension(
+    tmp_path, store
+):
+    sensor = ss.specs.SensorInfo(
+        name='Table Mountain', latitude=40.13, longitude=-105.24
+    )
+    name = 'sensor.zarr.zip' if store == 'zip' else 'sensor.zarr'
+    sweep = zarr_sweep(tmp_path / name, OFFSETS, store=store).replace(sensor=sensor)
     run_to_store(sweep)
 
     path = Path(sweep.sink.path)
     if store == 'zip':
-        # a second write of a site coordinate adds a second zip member with the same name
+        # a second write of a sensor coordinate adds a second zip member with the same name
         names = zipfile.ZipFile(path).namelist()
         assert len(names) == len(set(names))
     stored = sa.load(path)
     assert stored.sizes['capture'] == len(OFFSETS)
-    assert stored.site_name.dims == stored.site_latitude.dims == ()
-    assert stored.site_name.item() == site.name
-    assert stored.site_latitude.item() == site.latitude
-    assert stored.site_latitude.attrs['units'] == 'deg'
-    assert np.isnan(stored.site_altitude.item())
+    assert stored.sensor_name.dims == stored.sensor_latitude.dims == ()
+    assert stored.sensor_name.item() == sensor.name
+    assert stored.sensor_latitude.item() == sensor.latitude
+    assert stored.sensor_latitude.attrs['units'] == 'deg'
+    assert np.isnan(stored.sensor_altitude.item())
 
 
 def noise_zarr_sweep(path, source, capture_kws=(), **iq_kws):

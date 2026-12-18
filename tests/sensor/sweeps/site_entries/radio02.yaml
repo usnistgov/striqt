@@ -37,7 +37,7 @@
       model: SG-1
     - kind: measurement
       name: reference generator
-  site:
+  sensor:
     name: WAPA-north
     latitude: 39.99 # deg
     longitude: -105.26 # deg

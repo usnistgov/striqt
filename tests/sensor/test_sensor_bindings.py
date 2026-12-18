@@ -76,37 +76,37 @@ def test_unregister_removes_a_binding_and_the_mock_bindings_derived_from_it(
     ss.bindings.bind_action('unregister_test', tone_sensor(), tone_schema())
 
 
-class _MastSite(ss.specs.SiteInfo):
+class _MastSensor(ss.specs.SensorInfo):
     mast_height: Optional[float] = None
 
 
-class _TupleSite(ss.specs.SiteInfo):
+class _TupleSensor(ss.specs.SensorInfo):
     offsets: tuple[float, ...] = ()
 
 
-def test_the_site_block_of_a_bound_spec_is_the_site_type_of_the_schema(
+def test_the_sensor_block_of_a_bound_spec_is_the_sensor_type_of_the_schema(
     isolated_bindings,
 ):
     bound = ss.bindings.bind_action(
-        'site_type_test', tone_sensor(), tone_schema(site=_MastSite)
+        'sensor_type_test', tone_sensor(), tone_schema(sensor=_MastSensor)
     )
     spec_cls = bound.implementation.action_cls
     source = {'master_clock_rate': 125e6, 'num_rx_ports': 1}
-    site = {'name': 'ridge', 'mast_height': 12.0}
-    spec = spec_cls.from_dict({'source': source, 'site': site})
-    assert spec.site == _MastSite(name='ridge', mast_height=12.0)
-    assert isinstance(spec_cls.from_dict({'source': source}).site, _MastSite)
+    sensor = {'name': 'ridge', 'mast_height': 12.0}
+    spec = spec_cls.from_dict({'source': source, 'sensor': sensor})
+    assert spec.sensor == _MastSensor(name='ridge', mast_height=12.0)
+    assert isinstance(spec_cls.from_dict({'source': source}).sensor, _MastSensor)
 
     mock = isolated_bindings.mock_binding(bound, 'warmup')
-    assert mock.schema.site is _MastSite
+    assert mock.schema.sensor is _MastSensor
 
 
-def test_a_schema_with_a_tuple_site_field_is_not_bound(isolated_bindings):
+def test_a_schema_with_a_tuple_sensor_field_is_not_bound(isolated_bindings):
     with pytest.raises(TypeError):
         ss.bindings.bind_action(
-            'site_tuple_test', tone_sensor(), tone_schema(site=_TupleSite)
+            'sensor_tuple_test', tone_sensor(), tone_schema(sensor=_TupleSensor)
         )
-    assert 'site_tuple_test' not in isolated_bindings.registry
+    assert 'sensor_tuple_test' not in isolated_bindings.registry
 
 
 def test_a_mock_binding_opens_the_source_of_a_rebound_target(isolated_bindings):
@@ -229,8 +229,8 @@ class TestBindAction:
         )
 
     def test_an_existing_binding_derives_through_schema_action(self, isolated_bindings):
-        # `bind_action` does not accept the tagged class of a `BoundImplementation`
-        # as the base of a second binding
+        # `bind_action` reads the `action_cls` of a `BoundImplementation` as
+        # `specs.ActionSpec`, so `schema.action` selects the base of the tagged class
         ctrl_cls = ss.bindings.bind_action(
             'derived_test',
             TONE.implementation,

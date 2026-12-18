@@ -37,7 +37,7 @@ def test_path_fields_with_spec_path(synthetic_sweep, synthetic_spec_path):
         'parent_name',
         'source_id',
         'source_name',
-        'site_name',
+        'sensor_name',
     }
     assert fields['binding'] == 'single_tone'
     assert fields['spec_name'] == 'synthetic'
@@ -60,9 +60,11 @@ def test_path_fields_source_name_is_empty_without_a_name(
 
 
 @pytest.mark.parametrize('name, expected', [('ridge', 'ridge'), (None, '')])
-def test_path_fields_site_name_is_empty_without_a_name(synthetic_sweep, name, expected):
-    fields = P.get_path_fields(synthetic_sweep, source_id='abcd', site_name=name)
-    assert fields['site_name'] == expected
+def test_path_fields_sensor_name_is_empty_without_a_name(
+    synthetic_sweep, name, expected
+):
+    fields = P.get_path_fields(synthetic_sweep, source_id='abcd', sensor_name=name)
+    assert fields['sensor_name'] == expected
 
 
 def test_path_fields_of_an_action_spec_without_captures():
@@ -72,7 +74,7 @@ def test_path_fields_of_an_action_spec_without_captures():
         'binding',
         'source_id',
         'source_name',
-        'site_name',
+        'sensor_name',
     }
     assert fields['binding'] == 'ActionCls'
 
@@ -165,33 +167,33 @@ def patch_identity(monkeypatch, source_id, source_name):
     [((RADIO_ID, None), 'WAPA-north'), (('a1b2', 'bench-jetson'), 'bench')],
     ids=['id', 'name'],
 )
-def test_formatter_reads_the_site_name_from_the_entry_of_the_source(
+def test_formatter_reads_the_sensor_name_from_the_entry_of_the_source(
     site_captures_sweep, monkeypatch, identity, expected
 ):
     patch_identity(monkeypatch, *identity)
     assert (
-        P.PathFormatter(site_captures_sweep)('{site_name}.zarr') == f'{expected}.zarr'
+        P.PathFormatter(site_captures_sweep)('{sensor_name}.zarr') == f'{expected}.zarr'
     )
 
 
-def test_formatter_reads_the_site_name_of_a_spec_without_entries(
+def test_formatter_reads_the_sensor_name_of_a_spec_without_entries(
     site_sweep, synthetic_sweep, fake_radio_id
 ):
-    assert P.PathFormatter(site_sweep)('{site_name}.zarr') == 'bench.zarr'
-    assert synthetic_sweep.site.name == ''
-    assert P.PathFormatter(synthetic_sweep)('{site_name}.zarr') == '.zarr'
+    assert P.PathFormatter(site_sweep)('{sensor_name}.zarr') == 'bench.zarr'
+    assert synthetic_sweep.sensor.name == ''
+    assert P.PathFormatter(synthetic_sweep)('{sensor_name}.zarr') == '.zarr'
 
 
-def test_formatter_site_name_is_empty_for_a_spec_type_without_a_site(fake_radio_id):
-    assert P.PathFormatter(ActionCls(source=SOURCE))('{site_name}.zarr') == '.zarr'
+def test_formatter_sensor_name_is_empty_for_a_spec_type_without_a_sensor(fake_radio_id):
+    assert P.PathFormatter(ActionCls(source=SOURCE))('{sensor_name}.zarr') == '.zarr'
 
 
-def test_formatter_rejects_the_site_name_of_a_source_without_a_site_key(
+def test_formatter_rejects_the_sensor_name_of_a_source_without_a_source_key(
     site_captures_sweep, monkeypatch
 ):
     patch_identity(monkeypatch, 'a1b2', None)
     formatter = P.PathFormatter(site_captures_sweep)
     assert formatter('{source_id}.zarr') == 'a1b2.zarr'
     with pytest.raises(SpecValidationError) as info:
-        formatter('{site_name}.zarr')
+        formatter('{sensor_name}.zarr')
     assert info.value.path == ('.by_source',)

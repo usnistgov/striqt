@@ -834,7 +834,7 @@ def test_derive_sweep_requires_a_bound_spec_class():
         core.derive_sweep(_UnboundAction())
 
 
-def test_derive_sweep_rejects_a_spec_with_an_unresolved_site_entry():
+def test_derive_sweep_rejects_a_spec_with_an_unresolved_source_entry():
     resolved = make_calibration_sweep()
     by_source = site_entries({'beef': resolved.captures})
     spec = resolved.replace(captures=(), by_source=by_source)

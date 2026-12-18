@@ -42,8 +42,8 @@ class Schema(Generic[SS, SP, SC, SA, PS, PC]):
         default=cast('type[SA]', sa.specs.BuiltinAnalyses)
     )
     """the `AnalysisGroup` subclass of the ``analysis:`` block of a bound `Sweep`"""
-    site: type[structs.SiteInfo] = structs.SiteInfo
-    """the `SiteInfo` subclass of the ``site:`` block of a bound `CapturePlan`"""
+    sensor: type[structs.SensorInfo] = structs.SensorInfo
+    """the `SensorInfo` subclass of the ``sensor:`` block of a bound `CapturePlan`"""
 
     def __post_init__(self):
         assert issubclass(self.source, structs.Source)
@@ -51,7 +51,7 @@ class Schema(Generic[SS, SP, SC, SA, PS, PC]):
         assert issubclass(self.peripherals, structs.Peripherals)
         assert self.action is None or issubclass(self.action, structs.ActionSpec)
         assert issubclass(self.analysis, sa.specs.AnalysisGroup)
-        assert issubclass(self.site, structs.SiteInfo)
+        assert issubclass(self.sensor, structs.SensorInfo)
 
 
 @dataclasses.dataclass

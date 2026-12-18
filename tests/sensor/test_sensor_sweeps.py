@@ -332,7 +332,7 @@ def test_check_sweep_reports_the_measurements_and_writes_no_store(
     assert not (path.parent / 'out').exists()
 
 
-def test_convert_spec_keeps_the_site_entries(sweeps_copy):
+def test_convert_spec_keeps_the_source_entries(sweeps_copy):
     path = sweeps_copy / 'site' / 'site-captures.yaml'
 
     json_path = convert_spec.run(str(path), yaml=False)
@@ -344,8 +344,8 @@ def test_convert_spec_keeps_the_site_entries(sweeps_copy):
         'bench-jetson': 1,
     }
     assert spec.captures == ()
-    assert spec.site == ss.specs.SiteInfo()
-    assert {key: entry.site.name for key, entry in spec.by_source.items()} == {
+    assert spec.sensor == ss.specs.SensorInfo()
+    assert {key: entry.sensor.name for key, entry in spec.by_source.items()} == {
         RADIO_ID: 'WAPA-north',
         'bench-jetson': 'bench',
     }
@@ -371,7 +371,7 @@ def printed_fields(out: str, block: str) -> dict[str, object]:
     return fields
 
 
-def test_check_sweep_prints_the_site_and_the_peripherals_of_the_open_source(
+def test_check_sweep_prints_the_sensor_and_the_peripherals_of_the_open_source(
     sweeps_copy, capsys
 ) -> None:
     path = sweeps_copy / 'site' / 'site-captures.yaml'
@@ -379,7 +379,7 @@ def test_check_sweep_prints_the_site_and_the_peripherals_of_the_open_source(
     check_sweep.run(str(path))
 
     out = capsys.readouterr().out
-    assert printed_fields(out, 'site') == {
+    assert printed_fields(out, 'sensor') == {
         'name': 'WAPA-north',
         'latitude': 39.99,
         'longitude': -105.26,
@@ -389,11 +389,11 @@ def test_check_sweep_prints_the_site_and_the_peripherals_of_the_open_source(
         'control_orientation': True,
         'connect_x410': False,
     }
-    assert "'{site_name}': 'WAPA-north'" in out
+    assert "'{sensor_name}': 'WAPA-north'" in out
     assert f'../outputs/{RADIO_ID}/WAPA-north_site-captures_site_' in out
 
 
-def test_check_sweep_of_a_spec_with_site_entries_writes_no_store(
+def test_check_sweep_of_a_spec_with_source_entries_writes_no_store(
     sweeps_copy, capsys
 ) -> None:
     path = sweeps_copy / 'site' / 'site-captures.yaml'

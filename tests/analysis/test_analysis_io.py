@@ -592,8 +592,8 @@ def test_dump_round_trips_a_coordinate_without_a_dimension(tmp_path):
         {'iq_waveform': (('capture', 'x'), np.zeros((1, 4), 'complex64'))},
         coords={
             'x': ('x', np.arange(4.0)),
-            'site_name': ((), np.asarray('Table Mountain')),
-            'site_latitude': ((), np.asarray(40.13), {'units': 'deg'}),
+            'sensor_name': ((), np.asarray('Table Mountain')),
+            'sensor_latitude': ((), np.asarray(40.13), {'units': 'deg'}),
         },
     )
     path = tmp_path / 'store.zarr'
@@ -601,10 +601,10 @@ def test_dump_round_trips_a_coordinate_without_a_dimension(tmp_path):
     sa.dump(sa.lib.io.open_store(path, mode='w'), data)
 
     stored = sa.load(path)
-    assert stored.site_name.dims == stored.site_latitude.dims == ()
-    assert stored.site_name.item() == 'Table Mountain'
-    assert stored.site_latitude.item() == 40.13
-    assert stored.site_latitude.attrs['units'] == 'deg'
+    assert stored.sensor_name.dims == stored.sensor_latitude.dims == ()
+    assert stored.sensor_name.item() == 'Table Mountain'
+    assert stored.sensor_latitude.item() == 40.13
+    assert stored.sensor_latitude.attrs['units'] == 'deg'
 
 
 @pytest.mark.parametrize('suffix', ['.zarr', '.zip'])

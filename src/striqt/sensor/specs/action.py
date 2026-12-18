@@ -55,7 +55,7 @@ def has_source_entries(spec: structs.ActionSpec[Any, Any, Any]) -> bool:
     return len(_by_source(spec)) > 0
 
 
-_ENTRY_FIELDS = ('captures', 'ports', 'peripherals', 'site')
+_ENTRY_FIELDS = ('captures', 'ports', 'peripherals', 'sensor')
 
 
 def _sets_field(plan: structs.CapturePlan[Any, Any, Any, Any], field: str) -> bool:
@@ -78,7 +78,7 @@ def _validate_source_entries(plan: structs.CapturePlan[Any, Any, Any, Any]) -> N
 
     Raises:
         ValidationError: if `plan` has a value other than the default in
-            `captures`, `ports`, `peripherals`, or `site` and an entry sets the
+            `captures`, `ports`, `peripherals`, or `sensor` and an entry sets the
             same field, or if a copy is rejected; a failure in a field set by the
             entry at the key ``k`` is located under ``.by_source['k']``, e.g.,
             ``.by_source['k'].captures[0]``
@@ -124,7 +124,7 @@ def _replace_source_entry(
 
     Returns:
         a copy with an empty `by_source`; `captures`, `ports`, `peripherals`, and
-        `site` are those of the entry, or those of `spec` for a field that is None
+        `sensor` are those of the entry, or those of `spec` for a field that is None
         in the entry
 
     Raises:
@@ -190,7 +190,7 @@ def resolve_source_entry(
 
     Returns:
         a validated copy of `spec` with an empty `by_source`, and with the `captures`,
-        `ports`, `peripherals`, and `site` set by the selected entry; a field that
+        `ports`, `peripherals`, and `sensor` set by the selected entry; a field that
         is None in the entry keeps the value from `spec`
 
     Raises:
@@ -250,7 +250,7 @@ def validate_sweep(
     * the `loops` entries: a `repeat` only outermost, and at most one loop per field;
     * a loop over a field that the `captures` entries set to different values;
     * a measurement name that shadows a capture field;
-    * a `site` with a field set: no site coordinate named like a capture field or
+    * a `sensor` with a field set: no sensor coordinate named like a capture field or
       a port coordinate;
     * `options.reuse_iq` together with a capture `burst` above 1, and a capture
       `burst` above 1 with a `duration` that is not a whole number of
@@ -267,7 +267,7 @@ def validate_sweep(
     The last 6 checks read the captures expanded by `loop_captures`.
 
     Args:
-        sweep: the sweep with the `source`, `loops`, `captures`, `ports`, `site`,
+        sweep: the sweep with the `source`, `loops`, `captures`, `ports`, `sensor`,
             `analysis`, and `options` to validate
         info: the device information of the open source, passed to
             `sweep.source.check_sweep`; None before the source is open
@@ -278,7 +278,7 @@ def validate_sweep(
     _validate_loops(sweep.loops)
     _validate_loop_capture_collisions(sweep.loops, sweep.captures)
     _validate_measurement_names(sweep)
-    _validate_site(sweep)
+    _validate_sensor(sweep)
     _validate_bursts(sweep)
     _validate_port_sequence(sweep)
     _validate_ports(sweep)
@@ -476,19 +476,19 @@ def _validate_ports(
             )
 
 
-def _validate_site(
+def _validate_sensor(
     sweep: structs.Sweep[Any, Any, SC, Any],
 ) -> None:
-    """check the names of the `sweep.site` coordinates against the other coordinates.
+    """check the names of the `sweep.sensor` coordinates against the other coordinates.
 
-    A `site` with every field at the default is not checked.
+    A `sensor` with every field at the default is not checked.
 
     Raises:
-        SpecValidationError: at ``$.site``, if a coordinate returned by
-            `captures.site_info_values` has the name of a capture field or of a
+        SpecValidationError: at ``$.sensor``, if a coordinate returned by
+            `captures.sensor_info_values` has the name of a capture field or of a
             port coordinate
     """
-    names = set(captures.site_info_values(sweep.site))
+    names = set(captures.sensor_info_values(sweep.sensor))
     if not names:
         return
     taken = set(sa.specs.helpers.field_names(captures.get_capture_type(sweep)))
@@ -496,9 +496,9 @@ def _validate_site(
     shadowed = taken & names
     if shadowed:
         raise SpecValidationError(
-            f'Object sets the site coordinate `{min(shadowed)}`, which shadows a '
+            f'Object sets the sensor coordinate `{min(shadowed)}`, which shadows a '
             'capture field or a port coordinate of the same name',
-            ('.site',),
+            ('.sensor',),
         )
 
 

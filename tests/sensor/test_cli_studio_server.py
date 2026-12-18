@@ -678,7 +678,7 @@ def test_spec_message_of_a_site_sweep_encodes_with_relative_paths():
     ]
 
 
-def test_spec_and_schema_messages_of_a_sweep_with_site_entries():
+def test_spec_and_schema_messages_of_a_sweep_with_source_entries():
     from conftest import SITE_DIR
 
     path = SITE_DIR / 'site-captures.yaml'

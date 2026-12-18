@@ -219,51 +219,51 @@ def test_port_info_values_are_indexed_by_port_and_filled_elsewhere():
     assert all(math.isnan(v) for v in values['noise_diode_enr'][1:])
 
 
-# %% site_info_coords, site_info_values
+# %% sensor_info_coords, sensor_info_values
 
 
-def test_site_info_coords_are_named_for_the_fields_in_order():
-    coords = C.site_info_coords(ss.specs.SiteInfo)
+def test_sensor_info_coords_are_named_for_the_fields_in_order():
+    coords = C.sensor_info_coords(ss.specs.SensorInfo)
     assert [c.name for c in coords] == [
-        'site_name',
-        'site_latitude',
-        'site_longitude',
-        'site_altitude',
+        'sensor_name',
+        'sensor_latitude',
+        'sensor_longitude',
+        'sensor_altitude',
     ]
-    assert coords[1].attrs == {'standard_name': 'Site latitude', 'units': 'deg'}
+    assert coords[1].attrs == {'standard_name': 'Sensor latitude', 'units': 'deg'}
 
 
-def test_site_info_values_fill_a_none_field():
-    values = C.site_info_values(ss.specs.SiteInfo(name='ridge', latitude=40.0))
-    assert values['site_name'] == 'ridge'
-    assert values['site_latitude'] == 40.0
-    assert math.isnan(values['site_altitude'])
+def test_sensor_info_values_fill_a_none_field():
+    values = C.sensor_info_values(ss.specs.SensorInfo(name='ridge', latitude=40.0))
+    assert values['sensor_name'] == 'ridge'
+    assert values['sensor_latitude'] == 40.0
+    assert math.isnan(values['sensor_altitude'])
 
 
-def test_a_site_with_every_field_at_the_default_sets_no_coordinate():
-    assert C.site_info_values(ss.specs.SiteInfo()) == {}
+def test_a_sensor_with_every_field_at_the_default_sets_no_coordinate():
+    assert C.sensor_info_values(ss.specs.SensorInfo()) == {}
 
 
-class _MastSite(ss.specs.SiteInfo):
+class _MastSensor(ss.specs.SensorInfo):
     mast_height: float
     staffed: bool = False
 
 
-def test_a_site_subclass_adds_coordinates_and_a_required_field_has_no_default():
-    values = C.site_info_values(_MastSite(mast_height=12.0))
-    assert values['site_mast_height'] == 12.0
-    assert values['site_staffed'] is False
+def test_a_sensor_subclass_adds_coordinates_and_a_required_field_has_no_default():
+    values = C.sensor_info_values(_MastSensor(mast_height=12.0))
+    assert values['sensor_mast_height'] == 12.0
+    assert values['sensor_staffed'] is False
 
 
-class _TupleSite(ss.specs.SiteInfo):
+class _TupleSensor(ss.specs.SensorInfo):
     offsets: tuple[float, ...] = ()
 
 
-class _OptionalIntSite(ss.specs.SiteInfo):
+class _OptionalIntSensor(ss.specs.SensorInfo):
     count: Optional[int] = None
 
 
-@pytest.mark.parametrize('site_cls', [_TupleSite, _OptionalIntSite])
-def test_a_site_field_without_a_scalar_coordinate_value_is_rejected(site_cls):
+@pytest.mark.parametrize('sensor_cls', [_TupleSensor, _OptionalIntSensor])
+def test_a_sensor_field_without_a_scalar_coordinate_value_is_rejected(sensor_cls):
     with pytest.raises(TypeError):
-        C.site_info_coords(site_cls)
+        C.sensor_info_coords(sensor_cls)

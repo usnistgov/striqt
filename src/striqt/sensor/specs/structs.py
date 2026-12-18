@@ -744,26 +744,28 @@ PortInfo = Annotated[
 PortInfoList = tuple[Optional[PortInfo], ...]
 
 
-# %% Site specs
+# %% Sensor description specs
 
 
-class SiteInfo(SpecBase):
-    """the description of the site of a sensor, in the ``site`` block of a `CapturePlan`.
+class SensorInfo(SpecBase):
+    """the name and the location of a sensor, in the ``sensor`` block of a `CapturePlan`.
 
     A field of a subclass is a float, a str, an int, or a bool. Only a float or a
     str field may be optional.
     """
 
-    name: Annotated[str, Meta('Site name')] = ''
+    name: Annotated[str, Meta('Sensor name')] = ''
     latitude: Annotated[
-        Optional[float], Meta('Site latitude', 'deg', ge=-90, le=90)
+        Optional[float], Meta('Sensor latitude', 'deg', ge=-90, le=90)
     ] = None
     longitude: Annotated[
-        Optional[float], Meta('Site longitude', 'deg', ge=-180, le=180)
+        Optional[float], Meta('Sensor longitude', 'deg', ge=-180, le=180)
     ] = None
     altitude: Annotated[
         Optional[float],
-        Meta('Site altitude', 'm', description='Site altitude above mean sea level'),
+        Meta(
+            'Sensor altitude', 'm', description='Sensor altitude above mean sea level'
+        ),
     ] = None
 
 
@@ -931,17 +933,17 @@ PORTS_META = Meta(
         '`null` for a port without a description'
     ),
 )
-SITE_META = Meta(
-    'Site description',
+SENSOR_META = Meta(
+    'Sensor description',
     description=(
-        'The name and the location of the site of the sensor; each field that is '
-        'set is stored as a `site_<field>` coordinate without a dimension'
+        'The name and the location of the sensor; each field that is '
+        'set is stored as a `sensor_<field>` coordinate without a dimension'
     ),
 )
 BY_SOURCE_META = Meta(
     'Source entries',
     description=(
-        'The `captures`, `ports`, `peripherals`, and `site` of each source, by '
+        'The `captures`, `ports`, `peripherals`, and `sensor` of each source, by '
         'source id or source name; the entry for the open source replaces the '
         'fields that the entry sets'
     ),
@@ -957,8 +959,8 @@ class SourceEntry(SpecBase, Generic[SC]):
     """the port descriptions for the source; None selects `ports` of the plan"""
     peripherals: Optional[Peripherals] = None
     """the peripherals block for the source; None selects `peripherals` of the plan"""
-    site: Optional[SiteInfo] = None
-    """the site description for the source; None selects `site` of the plan"""
+    sensor: Optional[SensorInfo] = None
+    """the sensor description for the source; None selects `sensor` of the plan"""
 
 
 class CapturePlan(ActionSpec[SS, SP, SA], Generic[SS, SP, SC, SA]):
@@ -970,13 +972,13 @@ class CapturePlan(ActionSpec[SS, SP, SA], Generic[SS, SP, SC, SA]):
     set to different values.
 
     Construction rejects a spec that sets `captures`, `ports`, `peripherals`, or
-    `site` and has a `by_source` entry that sets the same field.
+    `sensor` and has a `by_source` entry that sets the same field.
     """
 
     captures: tuple[SC, ...] = ()
     loops: tuple[LoopSpec, ...] = ()
     ports: Annotated[PortInfoList, PORTS_META] = ()
-    site: Annotated[SiteInfo, SITE_META] = SiteInfo()
+    sensor: Annotated[SensorInfo, SENSOR_META] = SensorInfo()
     by_source: Annotated[frozendict[str, SourceEntry[SC]], BY_SOURCE_META] = Field(
         default_factory=frozendict
     )
