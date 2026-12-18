@@ -10,15 +10,13 @@ description:
   summary: End-to-end run of a site-style sweep with the captures selected by source id
   version: v2026-12-16
 
-peripherals:
-  control_orientation: false
-
 options:
   skip_warmup: true
 
 source: !include [../fragments/source/tone.yaml, ../fragments/source/tone_unsync.yaml]
 
-# the captures and the device cabled to each receiver port, by source
+# the captures, the device cabled to each receiver port, the site, and the
+# peripherals, by source
 sites: !include "../site_entries/*.yaml"
 
 loops:
@@ -28,5 +26,5 @@ loops:
 analysis: !include ../fragments/analysis/quick.yaml
 
 sink:
-  path: "../outputs/{source_id}/{spec_name}_{parent_name}_{start_time}.zarr.zip"
+  path: "../outputs/{source_id}/{site_name}_{spec_name}_{parent_name}_{start_time}.zarr.zip"
   max_threads: 1

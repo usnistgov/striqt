@@ -10,6 +10,9 @@ description:
   summary: End-to-end run of a site-style sweep with synthetic single-tone input
   version: v2026-07-01
 
+site:
+  name: bench
+
 peripherals:
   control_orientation: false
 

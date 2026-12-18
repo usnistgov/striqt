@@ -12,7 +12,6 @@
       host_resample: true
       backend_sample_rate: null
       radio_name: radio02
-      site_name: WAPA-north
       channel_name: "3750 MHz"
       antenna_name: Omni
       antenna_index: 0
@@ -28,7 +27,6 @@
       host_resample: true
       backend_sample_rate: null
       radio_name: radio02
-      site_name: WAPA-north
       channel_name: "3830 MHz"
       antenna_name: 1x32
       antenna_index: 1
@@ -39,3 +37,11 @@
       model: SG-1
     - kind: measurement
       name: reference generator
+  site:
+    name: WAPA-north
+    latitude: 39.99 # deg
+    longitude: -105.26 # deg
+    altitude: 1655 # m
+  peripherals:
+    control_orientation: true
+    connect_x410: false

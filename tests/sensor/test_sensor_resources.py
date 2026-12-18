@@ -8,8 +8,10 @@ from pathlib import Path
 
 import pytest
 from conftest import FAKE_SOAPY_SPEC, assert_source_released
+from site_strategies import RADIO_ID, SiteSweepCls, make_site_capture, make_site_sweep
 from sweep_strategies import make_cellular_sweep, site_entries
 from synthetic_sources import (
+    NO_SINK,
     SCALE_ONLY,
     preset_capture,
     preset_sweep,
@@ -236,6 +238,24 @@ def patch_identity(monkeypatch, source_id, source_name):
     monkeypatch.setattr(SOURCE_CLS, 'get_name', lambda self: source_name)
 
 
+def record_peripherals(monkeypatch, sweep) -> list:
+    """replace the peripherals class of the sensor binding for `sweep`.
+
+    Returns:
+        a list that receives the `spec` of each peripherals instance when `open`
+        is called on the instance
+    """
+    opened = []
+
+    class RecordingPeripherals(ss.peripherals.NoPeripherals):
+        def open(self):
+            opened.append(self.spec)
+
+    binding = ss.lib.bindings.get_controller(sweep).sensor
+    monkeypatch.setattr(binding, 'peripherals_cls', RecordingPeripherals)
+    return opened
+
+
 @pytest.mark.parametrize(
     'identity, key',
     [(None, ''), (('a1b2', None), 'a1b2'), (('a1b2', 'radio03'), 'radio03')],
@@ -304,12 +324,47 @@ def test_the_port_dimension_follows_the_site_entry_of_the_source(
     assert (None if layout is None else layout.ports) == ports
 
 
+def test_the_peripherals_open_with_the_block_of_the_site_entry_of_the_source(
+    isolated_lookup, monkeypatch
+):
+    captures = (make_site_capture(),)
+    here = {'control_orientation': True, 'connect_x410': False}
+    there = {'control_orientation': False, 'connect_x410': True}
+    sweep = SiteSweepCls(
+        source=make_site_sweep().source,
+        sink=NO_SINK,
+        sites={
+            'elsewhere': {'captures': captures, 'peripherals': there},
+            RADIO_ID: {'captures': captures, 'peripherals': here},
+        },
+    )
+    opened = record_peripherals(monkeypatch, sweep)
+
+    with ss.open_resources(sweep, None) as res:
+        assert res['peripherals'].spec == sweep.sites[RADIO_ID].peripherals
+        assert res['sweep_spec'].peripherals == sweep.sites[RADIO_ID].peripherals
+    assert opened == [type(sweep.peripherals)(**here)]
+
+
+def test_the_peripherals_open_with_the_block_of_a_spec_without_sites(
+    isolated_lookup, monkeypatch
+):
+    block = {'control_orientation': True, 'connect_x410': False}
+    sweep = make_site_sweep(peripherals=block, sink=NO_SINK)
+    opened = record_peripherals(monkeypatch, sweep)
+
+    with ss.open_resources(sweep, None) as res:
+        assert res['peripherals'].spec == sweep.peripherals
+    assert opened == [type(sweep.peripherals)(**block)]
+
+
 def test_a_source_without_a_site_key_raises_on_entry_and_closes_the_source(
     isolated_lookup, monkeypatch, tmp_path
 ):
     monkeypatch.chdir(tmp_path)
     patch_identity(monkeypatch, 'a1b2', 'radio03')
     sweep = deployed_sweep('other')
+    peripherals = record_peripherals(monkeypatch, sweep)
     opened = []
     monkeypatch.setattr(
         ss.lib.actions.SweepRunner, 'open_sink', lambda *a: opened.append(a)
@@ -324,6 +379,7 @@ def test_a_source_without_a_site_key_raises_on_entry_and_closes_the_source(
 
     assert info.value.path == ('.sites',)
     assert opened == []
+    assert peripherals == []
     assert Path.cwd().resolve() == tmp_path.resolve()
     assert_source_released(isolated_lookup, sweep)
 

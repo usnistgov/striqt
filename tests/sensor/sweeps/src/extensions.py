@@ -41,7 +41,6 @@ class SiteCapture(specs.SingleToneCapture):
     elevation_offset: float = 0
 
     radio_name: Label = ''
-    site_name: Label = ''
     channel_name: Label = ''
     antenna_name: Label = ''
     antenna_model: Label = ''

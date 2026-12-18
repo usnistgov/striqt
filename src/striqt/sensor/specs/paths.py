@@ -37,16 +37,18 @@ def get_path_fields(
     source_id: str | Callable[[], str],
     spec_path: Path | str | None = None,
     source_name: str | None = None,
+    site_name: str | None = None,
     start_time: datetime | None = None,
 ) -> dict[str, str]:
     """return the ``{field_name}`` values for sink and calibration path templates.
 
-    The return value has up to 6 keys:
+    The return value has up to 7 keys:
 
     - ``start_time``: `start_time`, formatted as ``%Y%m%d-%Hh%Mm%S``;
     - ``sensor_binding``: the type name of `sweep`;
     - ``source_id``: the hex id of the source;
     - ``source_name``: `source_name`, or an empty string when `source_name` is None;
+    - ``site_name``: `site_name`, or an empty string when `site_name` is None;
     - ``spec_name`` and ``parent_name``: the stem of `spec_path` and the name of the
       directory of `spec_path`, when `spec_path` is given.
 
@@ -56,6 +58,8 @@ def get_path_fields(
         spec_path: the path of the file from which `sweep` was decoded; None
             selects a return value without ``spec_name`` and ``parent_name``
         source_name: the name of the open source; None for a source without a name
+        site_name: the `name` in the ``site`` block of the spec resolved for the
+            open source; None for a spec without a site name
         start_time: the local time of the start of the run; None selects the time
             of the call
 
@@ -81,6 +85,7 @@ def get_path_fields(
         fields['parent_name'] = Path(spec_path).parent.absolute().name
     fields['source_id'] = id_
     fields['source_name'] = '' if source_name is None else source_name
+    fields['site_name'] = '' if site_name is None else site_name
 
     return fields
 
@@ -102,8 +107,41 @@ class PathFormatter:
             self.spec_path = Path(spec_path).resolve()
         self.id_timeout = id_timeout
         self.start_time = datetime.now()
+        self._site_names: dict[tuple[str, str | None], str | None] = {}
+
+    def _site_name(self, source_id: str, source_name: str | None) -> str | None:
+        """return the `name` in the ``site`` block of the spec resolved for a source.
+
+        Returns:
+            the name, or None for a spec type without a `site` field
+
+        Raises:
+            ValidationError: if the spec has `sites` entries and no key equal to
+                `source_id` or `source_name`
+        """
+        from . import action
+
+        key = (source_id, source_name)
+        if key not in self._site_names:
+            resolved = action.resolve_site(self.sweep_spec, source_id, source_name)
+            site = getattr(resolved, 'site', None)
+            self._site_names[key] = None if site is None else site.name
+        return self._site_names[key]
 
     def __call__(self, path: str | Path) -> str:
+        """return `path` with each ``{field_name}`` replaced by its path field.
+
+        The call blocks until the controller for the source of the spec has stored
+        the source id, when `path` has a field. The ``{site_name}`` field is read
+        from the return value of `action.resolve_site` for the id and the name of
+        the source.
+
+        Raises:
+            KeyError: if `path` has a field that `get_path_fields` does not return
+            ValidationError: if `path` has the ``{site_name}`` field, and the spec
+                has `sites` entries and no key equal to the id or the name of the
+                source
+        """
         path_fields = get_format_fields(str(path))
         if len(path_fields) == 0:
             return str(path)
@@ -119,6 +157,9 @@ class PathFormatter:
             source_id=id_,
             spec_path=self.spec_path,
             source_name=name,
+            site_name=self._site_name(id_, name)
+            if 'site_name' in path_fields
+            else None,
             start_time=self.start_time,
         )
 

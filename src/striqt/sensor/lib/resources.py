@@ -253,11 +253,14 @@ def _open_devices(
 ):
     """open the source and peripherals, with `NoPeripherals` when `skip_peripherals`.
 
+    The peripherals are not opened when the result of `site_runner` is an
+    exception.
+
     Args:
         more_rx_ports: receiver ports on which the stream opens, beyond the ports
             of `spec`
-        site_runner: a future for the runner of the sweep for which the peripherals
-            are set up; None selects `spec`
+        site_runner: a future for the runner of the sweep from which the peripherals
+            are constructed and set up; None selects `spec`
     """
 
     source = util.threadpool.submit(
@@ -268,19 +271,25 @@ def _open_devices(
         NoPeripherals if skip_peripherals else ctrl_cls.sensor.peripherals_cls
     )
     peripherals = util.threadpool.submit(
-        _timeit('open peripherals')(peripherals_cls), spec
+        _open_peripherals, peripherals_cls, spec, site_runner
     )
 
+    opened: Peripherals | None = None
     with util.ExceptionStack() as exc:
         with exc.defer():
             source = conn._resources['source'] = source.result()
             conn.enter_context(source)
 
         with exc.defer():
-            peripherals = conn._resources['peripherals'] = peripherals.result()
-            # ty 0.0.81 does not accept a Protocol with __enter__/__exit__ as an
-            # AbstractContextManager
-            conn.enter_context(peripherals)  # ty: ignore[invalid-argument-type]
+            opened = peripherals.result()
+            if opened is not None:
+                conn._resources['peripherals'] = opened
+                # ty 0.0.81 does not accept a Protocol with __enter__/__exit__ as
+                # an AbstractContextManager
+                conn.enter_context(opened)  # ty: ignore[invalid-argument-type]
+
+    if opened is None:
+        return
 
     if site_runner is not None:
         runner = _site_runner(site_runner)
@@ -290,7 +299,7 @@ def _open_devices(
         source.set_sweep(spec)
 
     # setup runs only after both the source and the peripherals are open
-    peripherals.setup(spec.captures, spec.loops)
+    opened.setup(spec.captures, spec.loops)
 
 
 def resident_bytes_bound(sweep: specs.Sweep[Any, Any, Any, Any]) -> int:
@@ -365,6 +374,29 @@ def _site_runner(
         return None
 
 
+def _open_peripherals(
+    peripherals_cls: type[Peripherals],
+    spec: specs.Sweep,
+    site_runner: concurrent.futures.Future[ActionRunner] | None = None,
+) -> Peripherals | None:
+    """return the peripherals constructed from `spec` or from a resolved sweep.
+
+    Args:
+        site_runner: a future for the runner with the sweep from which the
+            peripherals are constructed; None selects `spec`
+
+    Returns:
+        an instance of `peripherals_cls`, or None when `site_runner` raises
+    """
+    if site_runner is not None:
+        runner = _site_runner(site_runner)
+        if runner is None:
+            return None
+        spec = runner.sweep
+    with _timeit('open peripherals'):
+        return peripherals_cls(spec)
+
+
 def _open_site_sink(
     site_runner: concurrent.futures.Future[ActionRunner],
     format_path: specs.paths.PathFormatter | None = None,
@@ -401,9 +433,9 @@ def open_resources(
     With a `spec_path`, the process working directory between entry and exit is the
     parent directory of `spec_path`.
 
-    For a `spec` with a `sites` entry, the runner, the sink, and the `Resources`
-    are built from the return value of `specs.action.resolve_site` for the id and
-    the name of the open source. The
+    For a `spec` with a `sites` entry, the runner, the peripherals, the sink, and
+    the `Resources` are built from the return value of `specs.action.resolve_site`
+    for the id and the name of the open source. The
     stream of the source opens on the receiver ports named in the captures at every
     site key. The compute warmup runs the captures at the first site key.
 
