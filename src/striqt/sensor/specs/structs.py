@@ -714,6 +714,10 @@ class AntennaInfo(PortInfoBase):
     name: Annotated[str, Meta('Antenna name')] = ''
     model: Annotated[str, Meta('Antenna model')] = ''
     polarization: Annotated[str, Meta('Antenna polarization')] = ''
+    height: Annotated[
+        Optional[float],
+        Meta('Antenna height', 'm', description='Antenna height above ground level'),
+    ] = None
 
 
 class MeasurementInfo(PortInfoBase):

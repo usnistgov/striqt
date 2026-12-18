@@ -173,7 +173,7 @@ def test_capture_type_of_an_unbound_sweep():
 
 # %% port_info_coords, port_info_values
 
-ANTENNA = ss.specs.AntennaInfo(name='Omni', polarization='Vertical')
+ANTENNA = ss.specs.AntennaInfo(name='Omni', polarization='Vertical', height=10.5)
 DEVICE = ss.specs.MeasurementInfo(name='generator', model='SG-1')
 DIODE = ss.specs.NoiseDiodeInfo(enr=14.8, ambient_temperature=294.5)
 
@@ -187,6 +187,7 @@ def test_port_info_coords_follow_the_entry_classes_in_order_of_first_use():
         'antenna_name',
         'antenna_model',
         'antenna_polarization',
+        'antenna_height',
     ]
 
 
@@ -200,6 +201,8 @@ def test_port_info_coord_attrs_are_the_meta_of_the_field():
     coords = {c.name: c for c in C.port_info_coords((DIODE, DEVICE))}
     assert coords['noise_diode_enr'].attrs['units'] == 'dB'
     assert coords['noise_diode_ambient_temperature'].attrs['units'] == 'K'
+    antenna = {c.name: c for c in C.port_info_coords((ANTENNA,))}
+    assert antenna['antenna_height'].attrs['units'] == 'm'
     assert coords['measurement_model'].attrs == {
         'standard_name': 'Connected device model'
     }
@@ -210,5 +213,7 @@ def test_port_info_values_are_indexed_by_port_and_filled_elsewhere():
     assert values['port_kind'] == ['noise_diode', 'antenna', '', '']
     assert values['antenna_name'] == ['', 'Omni', '', '']
     assert values['antenna_polarization'] == ['', 'Vertical', '', '']
+    assert values['antenna_height'][1] == 10.5
+    assert all(math.isnan(values['antenna_height'][i]) for i in (0, 2, 3))
     assert values['noise_diode_enr'][0] == 14.8
     assert all(math.isnan(v) for v in values['noise_diode_enr'][1:])
