@@ -79,7 +79,7 @@ acquisitions queued ahead of analysis, and `trigger_on` (`'first'` or `'all'`) s
 often the signal trigger runs within a burst. `validate_sweep` rejects `options.reuse_iq`
 with a `burst` above 1, and a `burst` above 1 with a `duration` that is not a whole number
 of `trigger_strobe` periods, `ManualYFactorCalibration` rejects a `burst` above 1, and the
-warmup sweep forces `burst=1`. `specs.sequencing.count_acquisitions` is the number of
+warmup sweep limits `burst` to 2. `specs.sequencing.count_acquisitions` is the number of
 acquisitions of one run, the sum of `burst` over the captures of `repeat_captures`.
 
 The properties of a radio that are fixed for a source class are in `Source.tweaks`, a
@@ -258,7 +258,7 @@ is stored, and use every site key or the first site key:
 - The controller is constructed for the sweep of the first site key. After the spec
   is resolved, `Controller.set_sweep` replaces the analysis, the signal trigger, and
   `reuse_iq` of the controller with those of the resolved sweep.
-- The compute warmup runs the first capture of the first site key, so the warmup
+- The compute warmup runs the captures of the first site key, so the warmup
   overlaps the open of the device as for a spec without site entries.
 
 `get_id` and `get_name` return the id and the name, by source class:
@@ -955,15 +955,65 @@ a sum over the pinned array takes 398 ms, compared to 42 ms over a pageable arra
 ### Warmup
 
 `prepare_compute(sweep)` runs `actions/warmup.py:warmup_sweep_for`. The result is `None`
-under `options.skip_warmup` or when `compute/gpu.py:sweep_touches_gpu` is false.
-Otherwise the result is a one-capture `NoSource` `Sweep` derived by
-`actions/warmup.py:derive_warmup_sweep`. The binding of the warmup sweep is
-`warmup_binding(type(sweep_spec).controller)`, resolved from the type of the sweep, so
-a `Sweep` derived from a `Cellular5GNRSweep` has a warmup sweep. The binding has the
-capture, peripherals, and analysis types of that controller, so the captures of the
-warmup sweep keep the capture type of the sweep. `open_warmup_resources` opens the `NoSource`, `NoPeripherals`, and `NoSink`
-resources, and a `SweepRunner` runs the warmup sweep, paying the kernel compilation
-and import costs before the real captures.
+under `options.skip_warmup` (False by default) or when
+`compute/gpu.py:sweep_touches_gpu` is false. Otherwise the result is a `NoSource`
+`Sweep` derived by `actions/warmup.py:derive_warmup_sweep`, and a `SweepRunner` runs
+the warmup sweep before the first acquisition from the device.
+
+cupy loads each kernel into the process at the first call that uses the kernel, from
+the kernel cache on disk or from the compiler. On a Tegra X2 with cupy 12.3.0, the
+first `cast_iq` and overload check in a process take 995 ms with every kernel on disk,
+and 6 ms after that. A load in the acquisition thread during a burst stalls the reads
+of the enabled stream, and the driver reports an overflow. The loaded kernels are
+shared by every thread of the process, so the warmup serves the acquisition thread of
+the sweep. The warmup therefore runs the code of an acquisition from the device with
+the same dtypes and array sizes:
+
+- **Source fields.** The warmup `NoSource` has each field of `specs.Source` and the
+  `transport_dtype` of the source of the sweep, copied by field name, so a field added
+  to `specs.Source` is copied. 2 fields differ: `trigger_strobe` is None, and
+  `bursts.buffers` is at least the count of warmup segments, because a `NoSource` read
+  returns at once and `Controller.acquire_burst` drops or rejects a segment when the
+  acquisition queue is full. `test_warmup_source_copies_the_fields_of_the_source`
+  fails for a field that is neither copied nor listed as an override.
+- **Capture shapes.** The warmup keeps the first expanded capture of each shape, up
+  to 4. 2 captures have the same shape when they differ only in `center_frequency`,
+  `gain`, `external_lo_frequency`, `burst`, or the port numbers. Any other field is
+  part of the shape.
+- **Burst segments.** Each warmup capture has a `burst` of at most 2. Segment 0 runs
+  the signal trigger, and segment 1 runs the carryover, the second receive buffer,
+  and the reuse of the trigger shifts under `trigger_on='first'`.
+- **Post-acquire step.** A source class declares the class attribute `post_acquire`,
+  a function of ``(spec, iq, samples)`` for the values that the class computes from
+  the samples without the device. `sources/soapy.py:post_acquire` is the overload
+  check, the calibration scale, and the conjugate flags, and `SoapySource.package_iq`
+  calls it. `open_warmup_resources` binds the function to the source spec of the
+  sweep and sets it as `NoSource.post_acquire_hook`. A GPU step of the acquisition
+  thread belongs in `post_acquire` or in `Controller.read_iq`, which the warmup also
+  runs; a step in `package_iq` of a source class is not run by the warmup. A
+  `calibration` path with a `{field}` template is not read in the warmup.
+
+The binding of the warmup sweep is `warmup_binding(type(sweep_spec).controller)`,
+resolved from the type of the sweep, so a `Sweep` derived from a `Cellular5GNRSweep`
+has a warmup sweep. The binding has the capture, peripherals, and analysis types of
+that controller. `open_warmup_resources` opens the `NoSource` controller with the
+analysis of the sweep, `NoPeripherals`, and a `NoSink`.
+
+The warmup does not cover 3 things. cuFFT plans are not cached
+(`waveform/lib/tuning.py` sets the plan cache size to 0). The receive buffers of the
+warmup are allocated without the transient holdoff and the strobe, and are freed
+before the sweep. A fresh device allocation takes about 1 ms for 37 MB on the Tegra
+X2, so the memory pool is not primed.
+
+`tests/profiling/warmup_coverage.py SWEEP.yaml` runs a sweep and lists the kernels
+loaded after the warmup, with the thread of each. A count above 0 in the
+`striqt-acquire` thread names a step that the warmup does not run.
+
+Measured on an AIR8201 on 2026-12-18, for a cellular sweep of 4 channels with `burst`
+5 on 2 receiver ports: the warmup takes about 2 s and loads 157 kernels, and 7
+kernels load after the warmup, each in the main thread within 5 ms. With the warmup,
+0 of 20 sweeps had a stream overflow. Without the warmup, 10 of 10 sweeps had a
+stream overflow in the first burst.
 
 ## Logging and concurrency
 
