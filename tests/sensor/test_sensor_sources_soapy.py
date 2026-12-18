@@ -120,6 +120,25 @@ def _samples(xp, peaks, count=64):
     return xp.asarray(np.stack(rows))
 
 
+@pytest.mark.parametrize('index', [0, -1], ids=['first', 'last'])
+@pytest.mark.parametrize(
+    'count',
+    [64, soapy._PEAK_BIN_SIZE, 2 * soapy._PEAK_BIN_SIZE + 5],
+    ids=['below_one_bin', 'one_bin', 'bins_and_tail'],
+)
+def test_peak_power_is_the_largest_squared_magnitude(xp, count, index):
+    """check the peak at the first and at the last sample of a row"""
+    x = np.full((2, count), 0.25 + 0.25j, dtype='complex64')
+    x[0, index] = 3 - 4j
+    x[1, index] = 0.5j
+
+    peak = soapy._peak_power(xp.asarray(x))
+
+    # the squared magnitudes 25, 0.25, and 0.125 of the samples are exact in float32
+    assert peak.dtype == xp.float32
+    assert peak.tolist() == [25.0, 0.25]
+
+
 def test_no_limits_gives_no_info():
     source = source_spec(adc_overload_limit=None, if_overload_limit=None)
     capture = soapy_capture()

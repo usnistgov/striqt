@@ -131,13 +131,36 @@ class SoapyInfo(specs.SourceInfo):
     tx_ports: tuple[_SoapyPortInfo, ...]
 
 
+# the cupy reduction kernel of `iq_to_bin_power` runs in parallel across its output
+# elements. For 2 ports of 2**22 samples on a Tegra X2 with cupy 12.3.0, the maximum
+# over 4096-sample bins takes 4.1 ms, and the maximum over one bin per port 6.2 ms.
+_PEAK_BIN_SIZE = 4096
+
+
+def _peak_power(x: Array) -> Array:
+    """return the maximum of ``|x|**2`` along the last axis of `x`."""
+    xp = sw.array_namespace(x)
+    size = x.shape[-1]
+    whole = size - size % _PEAK_BIN_SIZE
+
+    if whole == 0:
+        return sw.envtopow(x).max(axis=-1)
+
+    bins = sw.iq_to_bin_power(
+        x[..., :whole], Ts=1, Tbin=_PEAK_BIN_SIZE, kind='max', axis=-1
+    )
+    peak = bins.max(axis=-1)
+    if whole < size:
+        peak = xp.maximum(peak, sw.envtopow(x[..., whole:]).max(axis=-1))
+    return peak
+
+
 def _get_adc_peak(x: Array, capture: specs.SoapyCapture, source: specs.SoapySource):
     xp = sw.array_namespace(x)
 
     adc_scale = buffers.get_dtype_scale(source.transport_dtype)
 
-    peak_counts = xp.abs(x).max(axis=-1)
-    unscaled_peak = 20 * xp.log10(peak_counts * adc_scale) - 3
+    unscaled_peak = 10 * xp.log10(_peak_power(x) * adc_scale**2) - 3
     return unscaled_peak
 
 

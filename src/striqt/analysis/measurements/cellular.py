@@ -642,7 +642,7 @@ def ssb_spectrogram_tolerance(
     **kwargs: Unpack[ToleranceKws],
 ) -> specs.Tolerance:
     return spectrum.spectrogram_level_tolerance(
-        capture, _ssb_spectrogram_spec(spec), dtype='float16', limit_digits=3, **kwargs
+        capture, _ssb_spectrogram_spec(spec), dtype='float16', **kwargs
     )
 
 
@@ -681,7 +681,6 @@ def cellular_5g_ssb_spectrogram(
           * `noise_bandwidth`: `subcarrier_spacing` (in Hz)
           * `resolution_bandwidth`: equivalent noise bandwidth (in Hz) of the nonzero
             samples of `window`
-          * `limit_digits`: 3, the decimal places of the rounding
 
     References:
         3GPP TS 38.213, "NR; Physical layer procedures for control," §4.1.
@@ -721,10 +720,7 @@ def cellular_5g_ssb_spectrogram(
     assert spg.shape[1] == symbol_count
     spg = spg[:, :, sizing.band_start : sizing.band_start + sizing.band_count]
 
-    limit_digits = 3
-    spg = sw.powtodB(spg, bounded=True)
-    spg = xp.round(spg, limit_digits, out=spg)
-    spg = spg.astype('float16', copy=False)
+    spg = sw.powtodB(spg, bounded=True).astype('float16')
     spg = spg.reshape((x.shape[0], block_count, symbol_count, spg.shape[2]))
 
     attrs = shared.bandwidth_attrs(
@@ -733,7 +729,7 @@ def cellular_5g_ssb_spectrogram(
         resolution_bandwidth=stft_attrs['resolution_bandwidth'],
     )
 
-    return spg, attrs | {'limit_digits': limit_digits}
+    return spg, attrs
 
 
 # %% cellular_cyclic_autocorrelation
@@ -1429,7 +1425,6 @@ def cellular_resource_power_histogram(
             is ``'half'`` and times 12 when True
           * `resolution_bandwidth`: equivalent noise bandwidth (in Hz) of the nonzero
             samples of `window`
-          * `limit_digits`: None; the fractions are not rounded
 
     Args:
     {args}

@@ -10,10 +10,16 @@ float. Paths below are relative to `src/striqt/waveform/` unless qualified.
   branch on backend uses that module rather than a hard-coded `numpy`.
 - `sw.is_cupy_array(x)` takes an array, not a namespace. `is_cupy_array(xp)` on a
   module is always False and silently disables the GPU path.
-- The elementwise dB conversions in `lib/power/convert.py` evaluate with numexpr on
-  numpy and with the `cupy.fuse` kernels in `lib/power/cuda_jit.py` on cupy. The
-  two paths must stay in lockstep, including the `out=` handling through
-  `_arraylike_with_buffer`. The binned power detectors of `lib/power/detect.py`
+- Each elementwise dB conversion in `lib/power/convert.py` passes one expression
+  string to `_evaluate`. numexpr evaluates the expression on numpy, a `cupy.fuse`
+  kernel built from the string by `cuda_jit.fused_kernel` evaluates it on cupy, and
+  `eval` over the functions of the namespace evaluates it elsewhere (dask, a 0-d cupy
+  array). An expression is a module constant, because both compile caches are keyed
+  on the string. A conversion passes a second string in `numexpr_expr` where the
+  numexpr dialect differs: complex input (numexpr computes `abs` in complex128, so
+  the string uses the `re` and `im` views) and `10**x` (which does not trace in
+  `cupy.fuse`, and numexpr has no `power`). `_arraylike_with_buffer` allocates
+  `out` and widens the input for all 3 paths. The binned power detectors of `lib/power/detect.py`
   dispatch the same way for `mean`, `rms`, `max`, and `peak`: on cupy a
   `ReductionKernel` of `cuda_jit.py` squares and reduces in one pass with no buffer of
   the size of the waveform; on numpy `envtopow` fills that buffer and the reduction
