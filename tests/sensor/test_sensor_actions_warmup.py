@@ -86,6 +86,34 @@ def test_warmup_sweep_preserves_analysis_and_trigger_and_nulls_the_sink_path():
     assert warm.sensor.source_cls is ss.sources.NoSource
 
 
+# the fields of `specs.Source` not copied by `derive_warmup_sweep`
+WARMUP_SOURCE_OVERRIDES = {'trigger_strobe'}
+
+
+def test_warmup_source_copies_the_fields_of_the_source():
+    """check each `specs.Source` field outside `WARMUP_SOURCE_OVERRIDES`"""
+    source = SOURCE.replace(
+        array_backend='cupy',
+        signal_trigger='cellular_5g_pss_sync',
+        trigger_strobe=20e-3,
+        bursts=ss.specs.BurstOptions(buffers=10, on_gap='except', trigger_on='all'),
+    )
+    spec = make_cellular_sweep(
+        captures=(make_cellular_capture(duration=10e-3),),
+        analysis=PSS_SYNC,
+        source=source,
+        options=ss.specs.SweepOptions(reuse_iq=True, skip_warmup=False),
+    )
+    sweep = as_sweep(spec)
+    warm = warmup.derive_warmup_sweep(sweep)
+
+    for name in set(ss.specs.Source.model_fields) - WARMUP_SOURCE_OVERRIDES:
+        assert getattr(warm.source, name) == getattr(sweep.source, name), name
+    assert warm.source.transport_dtype == sweep.source.transport_dtype == 'complex64'
+    assert warm.source.trigger_strobe is None
+    assert warm.options == sweep.options.replace(skip_warmup=True)
+
+
 def test_warmup_capture_is_a_single_acquisition():
     warm = warmup.derive_warmup_sweep(cupy_sweep((scale_only(burst=3),)))
     assert [c.burst for c in warm.captures] == [1]

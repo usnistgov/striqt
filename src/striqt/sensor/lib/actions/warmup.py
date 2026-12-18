@@ -59,11 +59,14 @@ def derive_warmup_sweep(
 ) -> specs.Sweep[specs.NoSource, specs.NoPeripherals, SC, SA]:
     """return the warmup `Sweep` for `sweep_spec`.
 
-    The source is a `NoSource` with ``max(port) + 1`` ports over the ports returned
-    by `specs.sequencing.sweep_ports`, the `master_clock_rate` and `signal_trigger` of
-    `sweep_spec.source`, and no `trigger_strobe`. The captures are the first `count`
-    captures expanded from `sweep_spec`, each with `burst` 1. The loops are empty.
-    `analysis` is copied. `sink` is copied with `path` None.
+    The source is a `NoSource`. Each field of `specs.Source` and the
+    `transport_dtype` are copied from `sweep_spec.source`, other than
+    `trigger_strobe`, which is None. The `num_rx_ports` is ``max(port) + 1`` over the
+    ports returned by `specs.sequencing.sweep_ports`.
+
+    The captures are the first `count` captures expanded from `sweep_spec`, each
+    with `burst` 1. The loops are empty. `analysis` is copied. `sink` is copied with
+    `path` None, and `options` with `skip_warmup` True.
 
     Args:
         sweep_spec: the sweep to run after the warmup
@@ -79,12 +82,15 @@ def derive_warmup_sweep(
     ports = specs.sequencing.sweep_ports(sweep_spec)
     max_rx_ports = max(ports) + 1 if ports else 0
 
-    source = binding.schema.source(
+    origin = sweep_spec.source
+    fields = {name: getattr(origin, name) for name in specs.Source.model_fields}
+    fields.update(
         num_rx_ports=max_rx_ports,
-        master_clock_rate=sweep_spec.source.master_clock_rate,
+        transport_dtype=origin.transport_dtype,
+        # a strobe would only add a wait for the next strobe edge
         trigger_strobe=None,
-        signal_trigger=sweep_spec.source.signal_trigger,
     )
+    source = binding.schema.source(**fields)
 
     sweep_cls = cast(
         'type[specs.Sweep[specs.NoSource, specs.NoPeripherals, SC, SA]]',
@@ -96,6 +102,8 @@ def derive_warmup_sweep(
         loops=sweep_spec.loops,
         analysis=sweep_spec.analysis,
         sink=sweep_spec.sink.replace(path=None),
+        # a warmup sweep has no warmup of its own
+        options=sweep_spec.options.replace(skip_warmup=True),
     )
 
     captures = specs.sequencing.loop_captures(looped, limit=count)

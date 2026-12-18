@@ -363,6 +363,7 @@ class NoSource(Source):
 
     # make these configurable, to support matching hardware for warmup sweeps
     num_rx_ports: int
+    transport_dtype: types.TransportDType = 'float32'
 
 
 class FileSource(Source):
