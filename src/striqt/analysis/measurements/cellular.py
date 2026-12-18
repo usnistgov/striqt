@@ -733,12 +733,6 @@ def cellular_5g_ssb_spectrogram(
 
 
 # %% cellular_cyclic_autocorrelation
-class SlotBySymbol(typing.TypedDict):
-    d: str
-    u: str
-    s: str | None
-
-
 @dataclasses.dataclass(frozen=True, eq=False)
 class NormalizedTDDSlotConfig:
     """the TDD slot layout of one 10 ms frame, in lowercase slot and symbol codes."""
@@ -750,13 +744,19 @@ class NormalizedTDDSlotConfig:
     code_maps: dict[str, dict[str, float]]
     """the weight of each symbol code, keyed by ``'downlink'`` or ``'uplink'`` and
     then by code: 1 for a symbol of that link direction, `nan` otherwise"""
-    slot_by_symbol: SlotBySymbol
-    """the symbol codes of one slot, keyed by slot type"""
     downlink_slot_indexes: tuple[int, ...]
     uplink_slot_indexes: tuple[int, ...]
     frame_by_symbol: str
     """one symbol code per symbol of the frame; one ``'d'`` per slot when the
     frame has an ``'s'`` slot and `special_symbols` is None"""
+
+
+def _slot_symbols(slot: str, symbols_per_slot: int, special_symbols: str | None) -> str:
+    if slot != 's':
+        return symbols_per_slot * slot
+    if special_symbols is None:
+        raise ValueError("an 's' slot requires special_symbols")
+    return special_symbols
 
 
 @util.lru_cache()
@@ -839,17 +839,13 @@ def tdd_config_from_str(
 
     code_mapping = {'downlink': downlink_code_to_value, 'uplink': uplink_code_to_value}
 
-    slot_by_symbol = SlotBySymbol(
-        d=symbols_per_slot * 'd',
-        u=symbols_per_slot * 'u',
-        s=special_symbols,
-    )
-
     downlink_slots = [i for i, s in enumerate(frame_slots) if s == 'd']
     uplink_slots = [i for i, s in enumerate(frame_slots) if s == 'u']
 
     if 's' not in frame_slots or special_symbols is not None:
-        frame_by_symbol = ''.join([slot_by_symbol[k] for k in frame_slots])  # ty: ignore[non-literal-typed-dict-key]
+        frame_by_symbol = ''.join(
+            _slot_symbols(k, symbols_per_slot, special_symbols) for k in frame_slots
+        )
     else:
         frame_by_symbol = 'd' * len(frame_slots)
 
@@ -857,7 +853,6 @@ def tdd_config_from_str(
         frame_slots=frame_slots,
         special_symbols=special_symbols,
         code_maps=code_mapping,
-        slot_by_symbol=slot_by_symbol,
         uplink_slot_indexes=tuple(uplink_slots),
         downlink_slot_indexes=tuple(downlink_slots),
         frame_by_symbol=frame_by_symbol,
