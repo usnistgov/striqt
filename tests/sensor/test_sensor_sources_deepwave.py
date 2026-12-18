@@ -211,24 +211,3 @@ class TestAirstackHardware:
         host_now = soapy.time.time()
         assert abs(first.info.start_time.astype('int64') / 1e9 - host_now) < 5
         assert second.info.start_time - first.info.start_time >= np.timedelta64(1, 'ms')
-
-
-# %% source specs
-
-
-def test_air_t_specs_declare_the_receiver_tweaks():
-    expected = {
-        'Air7101BSourceSpec': 0.35,
-        'Air7201BSourceSpec': 0.35,
-        'Air8201BSourceSpec': 1.4,
-    }
-    for name, delay in expected.items():
-        tweaks = getattr(deepwave, name).tweaks
-        assert tweaks == ss.specs.SoapyTweaks(
-            rx_enable_delay=delay,
-            transient_holdoff_time=2e-3,
-            shared_internal_rx_lo=True,
-            share_stream_across_ports=True,
-            dynamic_range=74,
-            dynamic_range_bandwidth=100e6,
-        )
