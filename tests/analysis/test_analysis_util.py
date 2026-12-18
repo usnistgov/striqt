@@ -292,6 +292,10 @@ def test_elementwise_atol_grows_with_depth_and_diverges_at_off_peak_dBc():
     )
     expected = np.array([-3.0, -43.0, -73.0, -3.0 + tol.off_peak_dBc.peak, -150.0])
     atol = util.elementwise_atol(tol, expected)
+    # `atol[0]` exceeds `on_peak.peak` by -20*log10(1 - err**2), because
+    # `on_peak.peak` includes 20*log10(1 + err) where `elementwise_atol` applies
+    # -20*log10(1 - err) at depth 0. The excess is 8.7e-8 dB at err = 1e-4.
     assert atol[0] >= tol.on_peak.peak
+    assert atol[0] == pytest.approx(tol.on_peak.peak, abs=1e-7)
     assert np.all(np.diff(atol[:3]) > 0)
     assert np.isinf(atol[3]) and np.isinf(atol[4])
