@@ -8,13 +8,13 @@ state that the pipeline relies on. Paths are relative to `src/striqt/`.
 
 ## Action bindings
 
-A *sensor* is a binding of (source backend, peripherals, spec types, action).
-`sensor/lib/bindings.py:bind_action` pairs a `Implementation` (implementation classes) with a
+A binding pairs a source backend and a peripherals class with the spec types of one action.
+`sensor/lib/bindings.py:bind_action` pairs an `Implementation` (implementation classes) with a
 `Schema` (spec types) and registers a `Controller` subclass under a string key.
 
 Each binding gets one tagged subclass of the action spec type. The type is
 `Schema.action` when `Schema.action` is not None. `bind_action` binds `specs.Sweep`
-when `Schema.action` is None and `Sensor.action_cls` is `specs.ActionSpec`. None and `specs.ActionSpec` are the
+when `Schema.action` is None and `Implementation.action_cls` is `specs.ActionSpec`. None and `specs.ActionSpec` are the
 defaults of those 2 fields.
 One `pydantic.create_model` call builds that subclass and re-annotates
 `source`, `peripherals`, `captures` (when the action declares that field), and
@@ -22,7 +22,7 @@ One `pydantic.create_model` call builds that subclass and re-annotates
 action that declares `captures`, the call also annotates `sensor` with `Schema.sensor`,
 and annotates `by_source` with an entry class that has the `peripherals` and `sensor` types
 of the schema (see "Source entries" below). `bind_action` raises `TypeError` for a
-`Schema.sensor` with a field that `specs.captures.sensor_info_coords` rejects (see "Site
+`Schema.sensor` with a field that `specs.captures.sensor_info_coords` rejects (see "Sensor
 description" below). The tagged
 classes of registered bindings are unioned into the type returned by
 `get_tagged_sweep_type()`.
@@ -48,7 +48,7 @@ Action specs form a data-only chain in `specs/structs.py`:
 - `ActionSpec`: `description`, `source`, `peripherals`, `extensions`, and `sink`. The
   `sink` is a `Sink` with `path`, `log_path`, and `log_level`.
 - `CapturePlan` subclasses `ActionSpec` and adds `captures`, `loops`, `ports` (see
-  "Port descriptions" below), `sensor` (see "Site description" below), and `by_source`
+  "Port descriptions" below), `sensor` (see "Sensor description" below), and `by_source`
   (see "Source entries" below). Construction
   rejects a `Repeat` loop that is not the outermost loop, 2 loops over the same
   field, and a loop over a field that the `captures` entries set to different
@@ -223,16 +223,15 @@ has `action` set to `ManualYFactorCalibration`.
 
 `CapturePlan.by_source` maps a source id or a source name to a `SourceEntry`, so that the
 same spec file runs on each sensor of a deployment with the settings of that sensor.
-A `SourceEntry` has 4 optional fields: `captures`, `ports`, `peripherals`, and `sensor`.
-Each field that an entry sets replaces the whole field of the spec with the same
-name, so an entry `sensor` with only `name` has the default in every other `sensor`
-field. A field that is None in the entry keeps the
-value from the spec, so an entry with only `ports` runs the `captures` of the spec.
-Construction rejects a spec with a value other than the default in `captures`,
-`ports`, `peripherals`, or `sensor` when an entry sets the same field. Construction validates one copy of the spec for each key, with the
+A `SourceEntry` has 4 fields: `captures`, `ports`, `peripherals`, and `sensor`.
+Each field has the default of the spec field with the same name, and does not
+accept None. The entry for the open source replaces all 4 fields of the spec, so an
+entry without `ports` resolves to a spec without port descriptions.
+Construction rejects a spec with a `by_source` entry and a value other than the
+default in `captures`, `ports`, `peripherals`, or `sensor`. Construction validates one copy of the spec for each key, with the
 fields of the entry at that key and an empty `by_source`. The validators of `Sweep`,
 `ManualYFactorCalibration`, and `Cellular5GNRSweep` run on each copy and return early
-for the spec itself. A failure in a field set by the entry is located under
+for the spec itself. A failure in one of the 4 fields is located under
 `.by_source['key']` (`.by_source['key'].captures[0].gain`, `.by_source['key'].ports`).
 `specs/sequencing.py:_expand_plan` and `actions/core.py:derive_sweep` call
 `sequencing.require_resolved_sources`, which raises
@@ -340,7 +339,7 @@ sink store the same set. The coordinates span `port` in the dataset of a multi-p
 sweep, and span `capture` otherwise (see "The `port` dimension" under "Sweep
 execution").
 
-A `by_source` entry may set the `ports` of one source (see "Source entries" above). The
+A `by_source` entry sets the `ports` of one source (see "Source entries" above). The
 editor shows `ports` as a tagged list.
 
 The Y-factor action reads the ENR and the ambient temperature from the
@@ -348,7 +347,7 @@ The Y-factor action reads the ENR and the ambient temperature from the
 captures, so each port may have a different noise diode. The `calibration` block has
 only `implied_loops` and `detector_period`.
 
-### Site description
+### Sensor description
 
 `CapturePlan.sensor` is a `SensorInfo` with 4 fields: `name`, `latitude` and `longitude`
 (deg), and `altitude` (m, above mean sea level). `name` defaults to an empty string,
@@ -359,24 +358,24 @@ sensor fields of a binding. A field of the subclass is a float, a str, an int, o
 bool. Only a float or a str field may be optional. `bind_action` raises `TypeError` for a
 field of another type, and for an optional int or bool field.
 
-`specs/captures.py` has 2 functions for the coordinates of a site:
+`specs/captures.py` has 2 functions for the coordinates of a `SensorInfo`:
 
 - `sensor_info_coords(sensor_cls)` returns one `SensorInfoCoord` for each field of
   `sensor_cls`, in field order. A `SensorInfoCoord` has the coordinate name
   `sensor_<field>`, the `standard_name` and `units` attrs from the `Meta` of the
   field, and the fill value for None (`nan` for a float field, an empty string for
   a str field).
-- `sensor_info_values(site)` returns the value of each coordinate by coordinate name,
+- `sensor_info_values(sensor)` returns the value of each coordinate by coordinate name,
   with the fill value for a None field. The return value is an empty dict for a
-  site with every field at the default, so that site sets no coordinate.
+  `SensorInfo` with every field at the default, so that block sets no coordinate.
 
-`validate_sweep` raises `SpecValidationError` at `.site` for a site with a
+`validate_sweep` raises `SpecValidationError` at `.sensor` for a `sensor` block with a
 coordinate named like a field of the capture type or like a coordinate returned by
 `port_info_coords`. `compute/datasets.py:from_delayed` and `sweep_template` store
 each `sensor_<field>` coordinate without a dimension, so the zarr sink writes each
 value once to the store.
 
-A `by_source` entry may set the `sensor` of one source (see "Source entries" above).
+A `by_source` entry sets the `sensor` of one source (see "Source entries" above).
 
 ## The cellular sweep
 
