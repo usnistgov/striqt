@@ -56,14 +56,27 @@ def test_warmup_source_has_enough_rx_ports(case):
     assert warm.source.num_rx_ports == num_rx_ports
 
 
-@pytest.mark.parametrize('count', [1, 2], ids=['one', 'two'])
-def test_warmup_sweep_flattens_to_count_captures(count):
-    captures = tuple(scale_only(frequency_offset=f) for f in (1e6, 2e6, 3e6))
-    sweep = cupy_sweep(captures, loops=(ss.specs.Repeat(count=2), PORT_LOOP))
-    warm = warmup.derive_warmup_sweep(sweep, count=count)
+GAIN_LOOP = ss.specs.List(field='gain', values=(-10, 0))
+
+
+def test_warmup_sweep_keeps_one_capture_of_each_shape():
+    """keep the first capture of each `duration`, across a loop over `gain`"""
+    durations = (10e-3, 20e-3, 10e-3)
+    captures = tuple(make_cellular_capture(duration=d) for d in durations)
+    spec = make_cellular_sweep(captures=captures, loops=(GAIN_LOOP,), analysis=PSS_SYNC)
+    warm = warmup.derive_warmup_sweep(as_sweep(spec))
     assert warm.loops == ()
-    assert len(warm.captures) == count
+    assert [c.duration for c in warm.captures] == [10e-3, 20e-3]
+    assert [c.gain for c in warm.captures] == [-10, -10]
     assert type(warm.captures[0]) is type(captures[0])
+
+
+def test_warmup_sweep_keeps_at_most_max_shapes_captures(caplog):
+    captures = tuple(scale_only(frequency_offset=f) for f in (1e6, 2e6, 3e6))
+    with caplog.at_level('INFO', logger='sweep'):
+        warm = warmup.derive_warmup_sweep(cupy_sweep(captures), max_shapes=2)
+    assert warm.captures == captures[:2]
+    assert [(r.name, r.levelname) for r in caplog.records] == [('striqt.sweep', 'INFO')]
 
 
 def test_warmup_sweep_preserves_analysis_and_trigger_and_nulls_the_sink_path():
@@ -87,7 +100,7 @@ def test_warmup_sweep_preserves_analysis_and_trigger_and_nulls_the_sink_path():
 
 
 # the fields of `specs.Source` not copied by `derive_warmup_sweep`
-WARMUP_SOURCE_OVERRIDES = {'trigger_strobe'}
+WARMUP_SOURCE_OVERRIDES = {'trigger_strobe', 'bursts'}
 
 
 def test_warmup_source_copies_the_fields_of_the_source():
@@ -111,12 +124,18 @@ def test_warmup_source_copies_the_fields_of_the_source():
         assert getattr(warm.source, name) == getattr(sweep.source, name), name
     assert warm.source.transport_dtype == sweep.source.transport_dtype == 'complex64'
     assert warm.source.trigger_strobe is None
+    assert warm.source.bursts == sweep.source.bursts
     assert warm.options == sweep.options.replace(skip_warmup=True)
 
 
-def test_warmup_capture_is_a_single_acquisition():
-    warm = warmup.derive_warmup_sweep(cupy_sweep((scale_only(burst=3),)))
-    assert [c.burst for c in warm.captures] == [1]
+@pytest.mark.parametrize(
+    'burst, buffers, expected', [(1, 1, (1, 1)), (5, 1, (2, 2)), (5, 10, (2, 10))]
+)
+def test_warmup_capture_has_at_most_2_burst_segments(burst, buffers, expected):
+    source = CUPY_SOURCE.replace(bursts=ss.specs.BurstOptions(buffers=buffers))
+    sweep = cupy_sweep((scale_only(burst=burst),)).replace(source=source)
+    warm = warmup.derive_warmup_sweep(sweep)
+    assert (warm.captures[0].burst, warm.source.bursts.buffers) == expected
 
 
 def test_one_warmup_binding_per_origin():
@@ -208,6 +227,15 @@ def test_warmup_runs_a_sweep_with_a_named_signal_trigger(isolated_lookup):
     )
     items = run_warmup(warmup.derive_warmup_sweep(as_sweep(spec)))
     assert isinstance(items[-1], ss.lib.compute.DelayedDataset)
+
+
+def test_warmup_yields_2_segments_of_each_capture_shape(isolated_lookup):
+    bursts = ss.specs.BurstOptions(buffers=1, on_gap='except')
+    captures = tuple(scale_only(sample_rate=fs, burst=5) for fs in (15.36e6, 7.68e6))
+    sweep = preset_sweep('single_tone', captures, source=SOURCE.replace(bursts=bursts))
+    items = run_warmup(warmup.derive_warmup_sweep(sweep))
+    datasets = [item for item in items if item is not None]
+    assert [d.capture.sample_rate for d in datasets] == [15.36e6] * 2 + [7.68e6] * 2
 
 
 def test_open_binds_the_warmup_implementation_classes(isolated_lookup):
