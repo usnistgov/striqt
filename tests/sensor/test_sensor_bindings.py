@@ -92,9 +92,9 @@ def test_the_sensor_block_of_a_bound_spec_is_the_sensor_type_of_the_schema(
     )
     spec_cls = bound.implementation.action_cls
     source = {'master_clock_rate': 125e6, 'num_rx_ports': 1}
-    sensor = {'name': 'ridge', 'mast_height': 12.0}
+    sensor = {'latitude': 40.0, 'mast_height': 12.0}
     spec = spec_cls.from_dict({'source': source, 'sensor': sensor})
-    assert spec.sensor == _MastSensor(name='ridge', mast_height=12.0)
+    assert spec.sensor == _MastSensor(latitude=40.0, mast_height=12.0)
     assert isinstance(spec_cls.from_dict({'source': source}).sensor, _MastSensor)
 
     mock = isolated_bindings.mock_binding(bound, 'warmup')

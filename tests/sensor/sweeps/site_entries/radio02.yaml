@@ -38,7 +38,6 @@
     - kind: measurement
       name: reference generator
   sensor:
-    name: WAPA-north
     latitude: 39.99 # deg
     longitude: -105.26 # deg
     altitude: 1655 # m

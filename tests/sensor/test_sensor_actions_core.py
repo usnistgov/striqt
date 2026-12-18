@@ -859,6 +859,7 @@ def test_open_capture_sink_is_a_no_sink_for_a_null_path():
 def test_open_capture_sink_forwards_force(monkeypatch: pytest.MonkeyPatch) -> None:
     lookup = ss.lib.controller.lookup
     monkeypatch.setattr(lookup, 'id', lambda spec, timeout=0.5: 'beef')
+    monkeypatch.setattr(lookup, 'name', lambda spec, timeout=0.5: None)
     monkeypatch.setattr(lookup, 'power_units', lambda spec, timeout=0.5: 'FS')
     sweep = tone_sweep((1e6,), sink=ss.specs.ZarrSink(path='out.zarr'))
     action = sweep.replace(options=sweep.options.replace(reuse_iq=True))

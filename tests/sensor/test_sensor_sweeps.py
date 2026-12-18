@@ -345,9 +345,9 @@ def test_convert_spec_keeps_the_source_entries(sweeps_copy):
     }
     assert spec.captures == ()
     assert spec.sensor == ss.specs.SensorInfo()
-    assert {key: entry.sensor.name for key, entry in spec.by_source.items()} == {
-        RADIO_ID: 'WAPA-north',
-        'bench-jetson': 'bench',
+    assert {key: entry.sensor.latitude for key, entry in spec.by_source.items()} == {
+        RADIO_ID: 39.99,
+        'bench-jetson': None,
     }
     assert {
         key: entry.peripherals.control_orientation
@@ -380,7 +380,6 @@ def test_check_sweep_prints_the_sensor_and_the_peripherals_of_the_open_source(
 
     out = capsys.readouterr().out
     assert printed_fields(out, 'sensor') == {
-        'name': 'WAPA-north',
         'latitude': 39.99,
         'longitude': -105.26,
         'altitude': 1655.0,
@@ -389,8 +388,6 @@ def test_check_sweep_prints_the_sensor_and_the_peripherals_of_the_open_source(
         'control_orientation': True,
         'connect_x410': False,
     }
-    assert "'{sensor_name}': 'WAPA-north'" in out
-    assert f'../outputs/{RADIO_ID}/WAPA-north_site-captures_site_' in out
 
 
 def test_check_sweep_of_a_spec_with_source_entries_writes_no_store(

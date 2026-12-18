@@ -504,16 +504,16 @@ def test_a_port_coordinate_named_like_a_capture_field_is_rejected():
 # %% _validate_sensor
 
 
-class _SiteNameCapture(type(make_capture())):
-    sensor_name: str = ''
+class _SensorLatitudeCapture(type(make_capture())):
+    sensor_latitude: float = 0.0
 
 
 def test_a_sensor_coordinate_named_like_a_capture_field_is_rejected():
-    captures = (_SiteNameCapture(**make_capture_kws()),)
+    captures = (_SensorLatitudeCapture(**make_capture_kws()),)
     ss.specs.Sweep(source=SOURCE, captures=captures)
     with pytest.raises(SpecValidationError) as info:
         ss.specs.Sweep(
-            source=SOURCE, captures=captures, sensor=ss.specs.SensorInfo(name='ridge')
+            source=SOURCE, captures=captures, sensor=ss.specs.SensorInfo(latitude=40.0)
         )
     assert info.value.path == ('.sensor',)
 
@@ -690,7 +690,7 @@ class TestSweepAnalysisValidation:
 
 
 def test_the_sensor_of_the_entry_for_the_source_replaces_sensor():
-    ridge = ss.specs.SensorInfo(name='ridge', latitude=40.0)
+    ridge = ss.specs.SensorInfo(latitude=40.0)
     entries = {
         SOURCE_ID: {'captures': BY_ID, 'sensor': ridge},
         SOURCE_NAME: {'captures': BY_NAME},

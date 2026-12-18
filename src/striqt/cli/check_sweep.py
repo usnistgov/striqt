@@ -99,7 +99,6 @@ def run(path: str) -> None:
         print('sink output:')
         print('  ', repr(output_path(spec, format_path, root=spec_dir)))
 
-        sensor = getattr(spec, 'sensor', None)
         print('\n\nFormat fields available for use in paths:')
         print(80 * '▀')
         afields = ss.specs.paths.get_path_fields(
@@ -107,7 +106,6 @@ def run(path: str) -> None:
             source_id=source_id,
             spec_path=path,
             source_name=res['source'].source_name,
-            sensor_name=None if sensor is None else sensor.name,
             start_time=None if format_path is None else format_path.start_time,
         )
         afields = {f'{{{k}}}': v for k, v in afields.items()}

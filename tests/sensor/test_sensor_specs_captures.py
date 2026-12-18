@@ -225,17 +225,15 @@ def test_port_info_values_are_indexed_by_port_and_filled_elsewhere():
 def test_sensor_info_coords_are_named_for_the_fields_in_order():
     coords = C.sensor_info_coords(ss.specs.SensorInfo)
     assert [c.name for c in coords] == [
-        'sensor_name',
         'sensor_latitude',
         'sensor_longitude',
         'sensor_altitude',
     ]
-    assert coords[1].attrs == {'standard_name': 'Sensor latitude', 'units': 'deg'}
+    assert coords[0].attrs == {'standard_name': 'Sensor latitude', 'units': 'deg'}
 
 
 def test_sensor_info_values_fill_a_none_field():
-    values = C.sensor_info_values(ss.specs.SensorInfo(name='ridge', latitude=40.0))
-    assert values['sensor_name'] == 'ridge'
+    values = C.sensor_info_values(ss.specs.SensorInfo(latitude=40.0))
     assert values['sensor_latitude'] == 40.0
     assert math.isnan(values['sensor_altitude'])
 

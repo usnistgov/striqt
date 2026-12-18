@@ -101,6 +101,7 @@ SNR = Annotated[
     ),
 ]
 SourceID = Annotated[str, Meta('Source UUID string')]
+SourceName = Annotated[str, Meta('Source name')]
 StartTime = Annotated[np.datetime64, Meta('Capture acquisition start time')]
 StoreFormat = Annotated[
     Literal['zip', 'directory'], Meta('serialization output format of the sink')

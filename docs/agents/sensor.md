@@ -291,8 +291,9 @@ is stored, and use every source key or the first source key:
 `Controller.source_name` is the return value of `get_name` on the open backend.
 `{source_id}` and `{source_name}` are the per-source path fields that
 `specs.paths.get_path_fields` returns. The `{source_name}` path field is that name,
-or an empty string for None. The `{sensor_name}` path field is the `sensor.name` of the
-spec resolved for the open source. The `{start_time}` path field is the time at which the
+or an empty string for None. The controller sets the same string on the
+`source_name` field of each `AcquisitionInfo`, so the name is stored as the
+`source_name` capture coordinate beside `source_id`. The `{start_time}` path field is the time at which the
 `PathFormatter` was constructed, so every path formatted for one run has the same
 start time.
 
@@ -349,9 +350,8 @@ only `implied_loops` and `detector_period`.
 
 ### Sensor description
 
-`CapturePlan.sensor` is a `SensorInfo` with 4 fields: `name`, `latitude` and `longitude`
-(deg), and `altitude` (m, above mean sea level). `name` defaults to an empty string,
-and the other 3 fields default to None.
+`CapturePlan.sensor` is a `SensorInfo` with 3 fields: `latitude` and `longitude`
+(deg), and `altitude` (m, above mean sea level). Each field defaults to None.
 
 `Schema.sensor` names the `SensorInfo` subclass of a binding, so a subclass adds the
 sensor fields of a binding. A field of the subclass is a float, a str, an int, or a

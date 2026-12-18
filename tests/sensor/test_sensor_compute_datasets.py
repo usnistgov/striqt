@@ -471,7 +471,7 @@ def test_from_delayed_and_the_sweep_template_carry_the_port_info_coordinates():
     assert template.measurement_name.values.tolist() == ['', 'generator']
 
 
-SENSOR = ss.specs.SensorInfo(name='Table Mountain', latitude=40.13, longitude=-105.24)
+SENSOR = ss.specs.SensorInfo(latitude=40.13, longitude=-105.24)
 
 
 def test_from_delayed_and_the_sweep_template_carry_the_sensor_coordinates():
@@ -482,14 +482,10 @@ def test_from_delayed_and_the_sweep_template_carry_the_sensor_coordinates():
         sweep, '', ss.specs.AcquisitionInfo, attrs={}, power_units='mW'
     )
 
-    names = [
-        f'sensor_{field}' for field in ('name', 'latitude', 'longitude', 'altitude')
-    ]
+    names = [f'sensor_{field}' for field in ('latitude', 'longitude', 'altitude')]
     for data in (ds, template):
         assert [n for n in data.coords if str(n).startswith('sensor_')] == names
         assert all(data[n].dims == () for n in names)
-        assert data.sensor_name.dtype.kind == 'U'
-        assert data.sensor_name.item() == SENSOR.name
         assert data.sensor_latitude.item() == SENSOR.latitude
         assert data.sensor_longitude.item() == SENSOR.longitude
         assert np.isnan(data.sensor_altitude.item())
@@ -497,7 +493,6 @@ def test_from_delayed_and_the_sweep_template_carry_the_sensor_coordinates():
             'standard_name': 'Sensor latitude',
             'units': 'deg',
         }
-        assert data.sensor_name.attrs == {'standard_name': 'Sensor name'}
 
 
 def test_a_default_sensor_adds_no_coordinate():

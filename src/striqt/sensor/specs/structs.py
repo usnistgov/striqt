@@ -748,13 +748,12 @@ PortInfoList = tuple[Optional[PortInfo], ...]
 
 
 class SensorInfo(SpecBase):
-    """the name and the location of a sensor, in the ``sensor`` block of a `CapturePlan`.
+    """the location of a sensor, in the ``sensor`` block of a `CapturePlan`.
 
     Each field of a subclass must be a float, a str, an int, or a bool. An int or
     bool field of a subclass must not be optional.
     """
 
-    name: Annotated[str, Meta('Sensor name')] = ''
     latitude: Annotated[
         Optional[float], Meta('Sensor latitude', 'deg', ge=-90, le=90)
     ] = None
@@ -932,7 +931,7 @@ PORTS_META = Meta(
 SENSOR_META = Meta(
     'Sensor description',
     description=(
-        'The name and the location of the sensor; each field that is '
+        'The location of the sensor; each field that is '
         'set is stored as a `sensor_<field>` coordinate without a dimension'
     ),
 )
@@ -959,8 +958,7 @@ class SourceEntry(SpecBase, Generic[SC]):
     """the ``peripherals`` block that replaces `CapturePlan.peripherals` for the
     source; the default has no fields"""
     sensor: SensorInfo = SensorInfo()
-    """the name and the location of the sensor for the source; the default has an
-    empty `name` and no location"""
+    """the location of the sensor for the source; the default has no location"""
 
 
 class CapturePlan(ActionSpec[SS, SP, SA], Generic[SS, SP, SC, SA]):
@@ -1126,6 +1124,7 @@ class AcquisitionInfo(SpecBase):
     """the metadata of one acquisition"""
 
     source_id: types.SourceID = ''
+    source_name: types.SourceName = ''
     sweep_index: int = 0
     capture_index: int = 0
     burst_index: int = 0

@@ -7,13 +7,12 @@ from datetime import datetime
 from pathlib import Path
 
 import pytest
-from conftest import SITE_DIR, SITE_SPEC
+from conftest import SITE_SPEC
 from site_strategies import RADIO_ID
 from sweep_strategies import SOURCE, ActionCls
 
 import striqt.sensor as ss
 import striqt.waveform as sw
-from striqt.analysis.specs.helpers import SpecValidationError
 
 P = ss.specs.paths
 
@@ -37,7 +36,6 @@ def test_path_fields_with_spec_path(synthetic_sweep, synthetic_spec_path):
         'parent_name',
         'source_id',
         'source_name',
-        'sensor_name',
     }
     assert fields['binding'] == 'single_tone'
     assert fields['spec_name'] == 'synthetic'
@@ -59,23 +57,9 @@ def test_path_fields_source_name_is_empty_without_a_name(
     assert fields['source_name'] == expected
 
 
-@pytest.mark.parametrize('name, expected', [('ridge', 'ridge'), (None, '')])
-def test_path_fields_sensor_name_is_empty_without_a_name(
-    synthetic_sweep, name, expected
-):
-    fields = P.get_path_fields(synthetic_sweep, source_id='abcd', sensor_name=name)
-    assert fields['sensor_name'] == expected
-
-
 def test_path_fields_of_an_action_spec_without_captures():
     fields = P.get_path_fields(ActionCls(source=SOURCE), source_id='abcd')
-    assert set(fields) == {
-        'start_time',
-        'binding',
-        'source_id',
-        'source_name',
-        'sensor_name',
-    }
+    assert set(fields) == {'start_time', 'binding', 'source_id', 'source_name'}
     assert fields['binding'] == 'ActionCls'
 
 
@@ -149,51 +133,3 @@ def test_formatter_fills_the_site_sink_template(site_sweep, fake_radio_id):
     path = P.PathFormatter(site_sweep, spec_path=SITE_SPEC)(site_sweep.sink.path)
     assert path.startswith(f'../outputs/{RADIO_ID}/site-cpu_site_')
     assert path.endswith('.zarr.zip')
-
-
-@pytest.fixture(scope='module')
-def site_captures_sweep():
-    return ss.read_yaml_spec(SITE_DIR / 'site-captures.yaml')
-
-
-def patch_identity(monkeypatch, source_id, source_name):
-    lookup = ss.lib.controller.lookup
-    monkeypatch.setattr(lookup, 'id', lambda spec, timeout=0.5: source_id)
-    monkeypatch.setattr(lookup, 'name', lambda spec, timeout=0.5: source_name)
-
-
-@pytest.mark.parametrize(
-    'identity, expected',
-    [((RADIO_ID, None), 'WAPA-north'), (('a1b2', 'bench-jetson'), 'bench')],
-    ids=['id', 'name'],
-)
-def test_formatter_reads_the_sensor_name_from_the_entry_of_the_source(
-    site_captures_sweep, monkeypatch, identity, expected
-):
-    patch_identity(monkeypatch, *identity)
-    assert (
-        P.PathFormatter(site_captures_sweep)('{sensor_name}.zarr') == f'{expected}.zarr'
-    )
-
-
-def test_formatter_reads_the_sensor_name_of_a_spec_without_entries(
-    site_sweep, synthetic_sweep, fake_radio_id
-):
-    assert P.PathFormatter(site_sweep)('{sensor_name}.zarr') == 'bench.zarr'
-    assert synthetic_sweep.sensor.name == ''
-    assert P.PathFormatter(synthetic_sweep)('{sensor_name}.zarr') == '.zarr'
-
-
-def test_formatter_sensor_name_is_empty_for_a_spec_type_without_a_sensor(fake_radio_id):
-    assert P.PathFormatter(ActionCls(source=SOURCE))('{sensor_name}.zarr') == '.zarr'
-
-
-def test_formatter_rejects_the_sensor_name_of_a_source_without_a_source_key(
-    site_captures_sweep, monkeypatch
-):
-    patch_identity(monkeypatch, 'a1b2', None)
-    formatter = P.PathFormatter(site_captures_sweep)
-    assert formatter('{source_id}.zarr') == 'a1b2.zarr'
-    with pytest.raises(SpecValidationError) as info:
-        formatter('{sensor_name}.zarr')
-    assert info.value.path == ('.by_source',)

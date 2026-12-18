@@ -1171,14 +1171,16 @@ def capture_coords_template(
     info_cls: type[specs.AcquisitionInfo],
     port_info: tuple[specs.PortInfoBase | None, ...] = (),
     layout: PortLayout | None = None,
+    *,
+    source_name: str = '',
 ) -> tuple[xr.Coordinates, dict[str, dict[str, Any]], dict[str, Callable]]:
     """return the zero-row per-capture coordinates, xarray encodings, and row encoders for `captures`.
 
     The coordinates are those returned by `build_capture_coords` for a capture of
     the type of ``captures[0]``, an acquisition info of the type `info_cls`,
     `port_info`, and `layout`. The width of each string coordinate is at least the
-    length of the longest value of that coordinate in `captures`, `source_id`, and
-    `port_info`. With a `layout`, a coordinate without the ``capture`` dim has the
+    length of the longest value of that coordinate in `captures`, `source_id`,
+    `source_name`, and `port_info`. With a `layout`, a coordinate without the ``capture`` dim has the
     values for ``layout.ports`` and no row encoder.
 
     Returns:
@@ -1202,6 +1204,7 @@ def capture_coords_template(
             if name in template:
                 known[name].extend(specs.captures.ensure_tuple(value))
     known[SOURCE_ID_NAME].append(source_id)
+    known['source_name'].append(source_name)
 
     coords: dict[str, Any] = {}
     encoding: dict[str, dict[str, Any]] = {}
@@ -1252,6 +1255,7 @@ def sweep_template(
     *,
     attrs: Mapping[str, Any],
     power_units: sw.units.PowerUnits,
+    source_name: str = '',
 ) -> tuple[
     xr.Dataset, dict[str, VariableGrid], dict[str, dict[str, Any]], dict[str, Callable]
 ]:
@@ -1275,6 +1279,8 @@ def sweep_template(
             is at least the length of the id
         info_cls: the `AcquisitionInfo` subclass with the fields that become
             per-capture coordinates
+        source_name: the name of the source; the string width of the
+            ``source_name`` coordinate is at least the length of the name
         attrs: attrs added to the dataset attrs
         power_units: the power unit of the acquisition, into which a power-form
             `units` attr is resolved
@@ -1320,7 +1326,7 @@ def sweep_template(
             grid.attrs,
         )
     capture_coords, encoding, encoders = capture_coords_template(
-        captures, source_id, info_cls, sweep.ports, layout
+        captures, source_id, info_cls, sweep.ports, layout, source_name=source_name
     )
     encoding.update(rounded_output_encoding(sweep))
 

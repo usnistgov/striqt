@@ -17,7 +17,5 @@ bench-jetson:
       antenna_index: 0
   ports:
     - null
-  sensor:
-    name: bench
   peripherals:
     control_orientation: false

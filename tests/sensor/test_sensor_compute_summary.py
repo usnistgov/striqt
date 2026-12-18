@@ -293,6 +293,7 @@ def test_acquisition_fields_groups_follow_the_declaring_classes():
     assert [g.owner for g in groups] == [qualname(cls) for cls in hierarchy]
     assert [f.name for f in groups[0].fields] == [
         'source_id',
+        'source_name',
         'sweep_index',
         'capture_index',
         'burst_index',

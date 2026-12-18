@@ -26,5 +26,5 @@ loops:
 analysis: !include ../fragments/analysis/quick.yaml
 
 sink:
-  path: "../outputs/{source_id}/{sensor_name}_{spec_name}_{parent_name}_{start_time}.zarr.zip"
+  path: "../outputs/{source_id}/{source_name}_{spec_name}_{parent_name}_{start_time}.zarr.zip"
   max_threads: 1

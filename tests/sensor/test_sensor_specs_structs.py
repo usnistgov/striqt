@@ -431,7 +431,7 @@ class TestSites:
             (PlanCls, 'captures', (make_capture(),)),
             (SweepCls, 'captures', (make_capture(),)),
             (SweepCls, 'ports', PORT_INFO),
-            (SweepCls, 'sensor', ss.specs.SensorInfo(name='ridge')),
+            (SweepCls, 'sensor', ss.specs.SensorInfo(latitude=40.0)),
         ],
         ids=['plan_captures', 'sweep_captures', 'sweep_ports', 'sweep_sensor'],
     )

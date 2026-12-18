@@ -154,13 +154,24 @@ def test_zarr_capture_sink_stores_a_multi_port_sweep_along_capture_and_port(tmp_
         assert np.array_equal(a, b, equal_nan=a.dtype.kind == 'f'), name
 
 
+@pytest.mark.parametrize('name, stored_name', [('radio-03', 'radio-03'), (None, '')])
+def test_zarr_capture_sink_stores_the_source_name_of_each_capture(
+    tmp_path, monkeypatch, name, stored_name
+):
+    monkeypatch.setattr(ss.lib.sources.SingleToneSource, 'get_name', lambda self: name)
+    sweep = zarr_sweep(tmp_path / 'named.zarr', OFFSETS)
+    run_to_store(sweep)
+
+    stored = sa.load(Path(sweep.sink.path))
+    assert stored.source_name.dims == stored.source_id.dims
+    assert set(stored.source_name.values.tolist()) == {stored_name}
+
+
 @pytest.mark.parametrize('store', ['directory', 'zip'])
 def test_zarr_capture_sink_stores_the_sensor_fields_without_a_dimension(
     tmp_path, store
 ):
-    sensor = ss.specs.SensorInfo(
-        name='Table Mountain', latitude=40.13, longitude=-105.24
-    )
+    sensor = ss.specs.SensorInfo(latitude=40.13, longitude=-105.24)
     name = 'sensor.zarr.zip' if store == 'zip' else 'sensor.zarr'
     sweep = zarr_sweep(tmp_path / name, OFFSETS, store=store).replace(sensor=sensor)
     run_to_store(sweep)
@@ -172,8 +183,7 @@ def test_zarr_capture_sink_stores_the_sensor_fields_without_a_dimension(
         assert len(names) == len(set(names))
     stored = sa.load(path)
     assert stored.sizes['capture'] == len(OFFSETS)
-    assert stored.sensor_name.dims == stored.sensor_latitude.dims == ()
-    assert stored.sensor_name.item() == sensor.name
+    assert stored.sensor_latitude.dims == ()
     assert stored.sensor_latitude.item() == sensor.latitude
     assert stored.sensor_latitude.attrs['units'] == 'deg'
     assert np.isnan(stored.sensor_altitude.item())

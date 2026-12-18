@@ -967,7 +967,9 @@ class Controller(Generic[SS, SP, SC, SA, PS, PC]):
                 samples, time_ns = self.read_iq(overlaps, burst_index=burst_index)
 
             info = specs.AcquisitionInfo(
-                source_id=self.source_id, burst_index=burst_index
+                source_id=self.source_id,
+                source_name=self.source_name or '',
+                burst_index=burst_index,
             )
 
             iq = specs.AcquiredIQ(
