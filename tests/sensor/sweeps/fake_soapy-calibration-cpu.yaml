@@ -1,7 +1,7 @@
 # Y-factor calibration sweep against the fake SoapySDR device
 # (tests/sensor/fake_soapy.py). The runner acquires each port with the diode off and on.
 
-action: fake_soapy_calibration
+binding: fake_soapy_calibration
 extensions:
   import_path: src
   import_name: fake_soapy_bindings

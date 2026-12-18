@@ -1,7 +1,7 @@
 # Site-style 5G NR sweep of one channel over a loop of SSB frequency offsets. The
 # tone at frequency_offset is on a subcarrier center of the SSB band at each offset.
 
-action: site_cellular
+binding: site_cellular
 
 extensions:
   import_path: ../src

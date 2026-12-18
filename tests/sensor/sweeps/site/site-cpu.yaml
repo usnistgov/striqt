@@ -1,6 +1,6 @@
 # Site-style sweep: extension module binding and fragment includes
 
-action: site_single_tone
+binding: site_single_tone
 
 extensions:
   import_path: ../src

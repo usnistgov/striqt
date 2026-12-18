@@ -89,7 +89,7 @@ def _binding_docstring(obj: Any) -> str | None:
     """return the docstring of a bound sensor controller class `obj`, or None.
 
     The docstring consists of the source backend name with its summary line, the
-    ``action`` key of the binding, and the spec types to which the ``source``
+    ``binding`` key of the binding, and the spec types to which the ``source``
     block, the captures, and the action decode.
     """
     from striqt.sensor.lib import bindings, controller
@@ -106,7 +106,7 @@ def _binding_docstring(obj: Any) -> str | None:
     summary = (inspect.getdoc(source_cls) or '').partition('\n')[0].rstrip('.')
     if summary:
         backend += f' ({summary})'
-    selector = f', selected by ``action: {key}``' if key else ''
+    selector = f', selected by ``binding: {key}``' if key else ''
 
     return (
         f'control the {backend}{selector}.\n\n'

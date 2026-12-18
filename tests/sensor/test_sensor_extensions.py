@@ -38,7 +38,7 @@ site_sensor = ss.bindings.bind_action(
 """
 
 SPEC = """
-action: site_sensor
+binding: site_sensor
 extensions:
   import_path: ../ext
   import_name: site_ext

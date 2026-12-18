@@ -173,7 +173,7 @@ def test_revalidate_reports_the_path_of_a_bad_value(sweeps_copy):
 
 
 EXTENSION_SPEC = """
-action: single_tone
+binding: single_tone
 extensions:
   import_path: {import_path}
   import_name: studio_ext

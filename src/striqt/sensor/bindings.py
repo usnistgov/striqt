@@ -1,7 +1,7 @@
 """the built-in action bindings.
 
 Each binding pairs a source backend with the spec types that configure the
-backend. The ``action`` key of a sweep file selects a binding by name.
+backend. The ``binding`` key of a sweep file selects a binding by name.
 """
 
 import dataclasses

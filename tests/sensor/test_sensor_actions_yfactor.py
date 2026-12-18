@@ -289,9 +289,9 @@ def test_calibration_sweep_widens_the_sink_to_a_zarr_sink():
 
 
 def test_corrections_path_is_the_formatted_sink_path(fake_source_id):
-    runner = make_calibration_runner(sink=ss.specs.Sink(path='cal-{action}.nc'))
+    runner = make_calibration_runner(sink=ss.specs.Sink(path='cal-{binding}.nc'))
     fmt = ss.specs.paths.PathFormatter(runner.spec)
-    assert yfactor.corrections_path(runner.sweep, None) == Path('cal-{action}.nc')
+    assert yfactor.corrections_path(runner.sweep, None) == Path('cal-{binding}.nc')
     assert yfactor.corrections_path(runner.sweep, fmt) == Path(
         'cal-air7101b_calibration.nc'
     )

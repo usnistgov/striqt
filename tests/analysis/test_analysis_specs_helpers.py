@@ -390,7 +390,7 @@ def test_to_jsonable_of_a_finite_tree_only_converts_tuples(tree):
 def test_json_schema_of_bound_sweep(synthetic_sweep):
     schema = json_schema(type(synthetic_sweep))
     name = schema['title']
-    assert schema['properties']['action']['const'] == name
+    assert schema['properties']['binding']['const'] == name
 
     # the schema descriptions are the `Meta` standard names of the capture fields
     capture_ref = schema['properties']['captures']['items']['$ref']

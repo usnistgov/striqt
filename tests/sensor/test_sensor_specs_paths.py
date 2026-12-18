@@ -32,14 +32,14 @@ def test_path_fields_with_spec_path(synthetic_sweep, synthetic_spec_path):
     )
     assert set(fields) == {
         'start_time',
-        'action',
+        'binding',
         'spec_name',
         'parent_name',
         'source_id',
         'source_name',
         'site_name',
     }
-    assert fields['action'] == 'single_tone'
+    assert fields['binding'] == 'single_tone'
     assert fields['spec_name'] == 'synthetic'
     assert fields['parent_name'] == 'sweeps'
     assert fields['source_id'] == 'abcd'
@@ -69,12 +69,12 @@ def test_path_fields_of_an_action_spec_without_captures():
     fields = P.get_path_fields(ActionCls(source=SOURCE), source_id='abcd')
     assert set(fields) == {
         'start_time',
-        'action',
+        'binding',
         'source_id',
         'source_name',
         'site_name',
     }
-    assert fields['action'] == 'ActionCls'
+    assert fields['binding'] == 'ActionCls'
 
 
 def test_formatter_passes_through_paths_without_fields(synthetic_sweep, monkeypatch):

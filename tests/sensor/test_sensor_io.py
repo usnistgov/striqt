@@ -31,7 +31,7 @@ from striqt.sensor.lib.io import _decode_spec_tree
 FRAGMENTS = SWEEP_DIR / 'fragments'
 
 INLINE_SPEC = """
-action: single_tone
+binding: single_tone
 extensions:
   import_path: {import_path}
   import_name: {import_name}
@@ -45,7 +45,7 @@ captures:
 """
 
 INLINE_SITE_SPEC = f"""
-action: site_single_tone
+binding: site_single_tone
 extensions:
   import_path: {SWEEP_DIR / 'src'}
   import_name: extensions
@@ -215,8 +215,6 @@ CELLULAR_SPECS = {
 
 @pytest.mark.parametrize('name', list(CELLULAR_SPECS), ids=list(CELLULAR_SPECS))
 def test_cellular_sweeps_decode(name):
-    # a spec file bound with the `Cellular5GNRSweep` action decodes to the tagged
-    # subclass, with the companion `Sweep` class of the binding as `sweep_cls`
     spec = ss.read_yaml_spec(CELLULAR_SPECS[name])
     cls = type(spec)
     assert issubclass(cls, ss.specs.Cellular5GNRSweep)

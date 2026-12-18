@@ -53,7 +53,7 @@ def test_tagged_union_arms_match_the_registry():
     tags = {cls: sa.specs.helpers.tag_of(cls) for cls in arms}
     assert {tag[1] for tag in tags.values()} == set(registry)
     for cls, (field, tag) in tags.items():
-        assert field == ss.specs.structs.ACTION_TAG_FIELD
+        assert field == ss.specs.structs.BINDING_TAG_FIELD
         assert registry[tag].implementation.action_cls is cls
 
 

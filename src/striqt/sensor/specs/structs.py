@@ -831,7 +831,7 @@ class Extension(SpecBase):
 
     `import_path` is inserted into ``sys.path`` and `import_name` is imported before
     the rest of the spec is decoded. The module may call `bind_action` for the
-    ``action`` that the spec names.
+    ``binding`` that the spec names.
     """
 
     import_path: Optional[types.ExtensionPath] = None
@@ -846,7 +846,7 @@ class SweepOptions(SpecBase):
     skip_warmup: types.SkipWarmup = False
 
 
-ACTION_TAG_FIELD = 'action'
+BINDING_TAG_FIELD = 'binding'
 
 
 def _require_group_fields(
@@ -891,12 +891,12 @@ class ActionSpec(SpecBase, Generic[SS, SP, SA]):
     An instance is decoded from a file against the tagged class of an action binding
     or constructed in code. The `source`, `peripherals`, and `sink` blocks name
     the resources that every action opens. `source` and `peripherals` are the spec
-    types of the binding named by the ``action`` tag.
+    types of the binding named by the ``binding`` tag.
     """
 
     # `bind_action` adds the tag field to the tagged subclass of each binding:
     #
-    # action: str
+    # binding: str
 
     description: Description = Description()
     source: SS

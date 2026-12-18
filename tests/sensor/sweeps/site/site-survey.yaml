@@ -1,4 +1,4 @@
-action: site_survey
+binding: site_survey
 
 extensions:
   import_path: ../src

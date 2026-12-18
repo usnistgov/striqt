@@ -27,7 +27,7 @@ description" below). The tagged
 classes of registered bindings are unioned into the type returned by
 `get_tagged_sweep_type()`.
 
-The tag is the `action:` key at the top of every sweep YAML. The tag selects
+The tag is the `binding:` key at the top of every sweep YAML. The tag selects
 the capture, source, peripheral, and analysis spec types that the rest of the file is
 validated against. Each binding key maps to one action: `air7101b_calibration` is a
 separate key from `air7101b`.
@@ -75,7 +75,7 @@ class of `captures[0]`, otherwise `schema.capture` of the binding) and applies
 `options.loop_only_nyquist` only to a plan with an `options` field. `plan_choices` and
 `select_plan` read the value of a loop from the looped field of each expanded
 capture. `specs/paths.py:PathFormatter` reads the action spec. The class name of the
-action spec is the `{action}` field.
+action spec is the `{binding}` field.
 
 `SensorCapture.burst` is the number of back-to-back acquisitions that one capture
 produces with the stream left enabled, 1 by default. `Source.bursts` is a `BurstOptions`
