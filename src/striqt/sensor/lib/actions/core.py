@@ -562,9 +562,10 @@ def acquisition_worker(
     capture, from segment 0 until the end of the burst. The read by the peripherals is
     awaited before the next capture is armed. Each segment refers to the read through
     `pending_extra_data`, with the entries of `extra_data` as the `override`.
-    `indexer` stamps the `info` of each segment. `acquisition_worker` disarms the
-    source and puts `END` after the last capture, or after the capture during which
-    `stop` is set. An exception ends the acquisitions and is put in place of `END`.
+    `acquisition_worker` disarms the
+    source and puts `END` after the last capture, or after the burst segment during
+    which `stop` is set. An exception ends the acquisitions and is put in place of
+    `END`.
 
     Args:
         resources: the mapping with the open `source` and `peripherals` entries
@@ -573,7 +574,8 @@ def acquisition_worker(
         indexer: the counter applied to the `info` of each segment
         extra_data: entries merged into the `extra_data` of every segment; None
             selects an empty set of entries
-        stop: set by the consumer to end the acquisitions after the current capture
+        stop: set by the consumer to end the acquisitions after the current burst
+            segment
         acquisition_count: the total number of acquisitions in the progress fields
             of the ``source`` logger, or ``inf`` for endless captures
     """
@@ -591,6 +593,7 @@ def acquisition_worker(
                 extra_data,
                 ordinal,
                 acquisition_count,
+                stop,
             )
         resources['source'].disarm()
         queue.put(END)
@@ -606,8 +609,12 @@ def _acquire_capture(
     extra_data: Mapping[str, Any] | None,
     ordinal: int,
     acquisition_count: float,
+    stop: threading.Event,
 ) -> int:
     """arm `capture` and acquire its burst into `queue`.
+
+    The burst policy is the `bursts` of the source of ``resources['sweep_spec']``.
+    The burst ends after the segment during which `stop` is set.
 
     Returns:
         `ordinal` advanced once per finalized segment
@@ -647,7 +654,12 @@ def _acquire_capture(
             stack.enter_context(log_context())
             return iq
 
-        source.acquire_burst(queue=queue, finalize=finalize)
+        source.acquire_burst(
+            queue=queue,
+            finalize=finalize,
+            bursts=resources['sweep_spec'].source.bursts,
+            should_stop=stop.is_set,
+        )
         # the stream is idle between bursts, so the read is awaited here rather than
         # inside the burst, where the wait would overflow the receive stream
         compute.datasets.peripheral_result(pending)

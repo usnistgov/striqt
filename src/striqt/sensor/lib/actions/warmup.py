@@ -98,7 +98,8 @@ def derive_warmup_sweep(
     The captures are selected from the captures expanded from `sweep_spec`. A
     capture is kept when no earlier capture has the same port count and the same
     value of each field other than `port`, `center_frequency`, `gain`,
-    `external_lo_frequency`, and `burst`. Each kept capture has a `burst` of at most
+    `external_lo_frequency`, and `burst`. The `burst` of a kept capture is the
+    largest `burst` over the captures with those same values, limited to
     `burst_limit`. The loops are empty. `analysis` is copied. `sink` is copied with
     `path` None, and `options` with `skip_warmup` True.
 
@@ -145,8 +146,11 @@ def derive_warmup_sweep(
     )
 
     shapes: dict[tuple[tuple[str, str], ...], SC] = {}
+    largest_burst: dict[tuple[tuple[str, str], ...], int] = {}
     for capture in specs.sequencing.loop_captures(looped):
-        shapes.setdefault(_shape_key(capture), capture)
+        key = _shape_key(capture)
+        shapes.setdefault(key, capture)
+        largest_burst[key] = max(largest_burst.get(key, 1), capture.burst)
 
     if len(shapes) > max_shapes:
         sa.util.get_logger('sweep').info(
@@ -154,8 +158,8 @@ def derive_warmup_sweep(
         )
 
     captures = tuple(
-        c.replace(burst=min(c.burst, burst_limit))
-        for c in list(shapes.values())[:max_shapes]
+        c.replace(burst=min(largest_burst[key], burst_limit))
+        for key, c in list(shapes.items())[:max_shapes]
     )
 
     # `Controller.acquire_burst` drops or rejects a burst segment when each of the

@@ -1008,6 +1008,8 @@ class Controller(Generic[SS, SP, SC, SA, PS, PC]):
         *,
         queue: AcquisitionQueue | None = None,
         finalize: Callable[[specs.AcquiredIQ], specs.AcquiredIQ] | None = None,
+        bursts: specs.BurstOptions | None = None,
+        should_stop: Callable[[], bool] | None = None,
     ) -> list[specs.AcquiredIQ]:
         """acquire the ``capture.burst`` segments of the armed capture.
 
@@ -1031,6 +1033,11 @@ class Controller(Generic[SS, SP, SC, SA, PS, PC]):
             queue: the queue that receives each segment, or None to return the
                 segments
             finalize: a function applied to each segment before the queue put
+            bursts: the policy for a full `queue` and for a stream error; None
+                selects the `bursts` of the source spec
+            should_stop: a function called after each segment other than the last;
+                a True return ends the burst before the next segment, and None
+                selects no call
 
         Returns:
             the segments in order when `queue` is None, otherwise an empty list
@@ -1046,7 +1053,8 @@ class Controller(Generic[SS, SP, SC, SA, PS, PC]):
                 been called
         """
         capture = self.capture_spec
-        bursts = self.source_spec.bursts
+        if bursts is None:
+            bursts = self.source_spec.bursts
         retries = self.source_info.retries or 0
         strobe = self.source_spec.trigger_strobe or 0
         if capture.burst > 1 and strobe and not sw.isroundmod(capture.duration, strobe):
@@ -1107,6 +1115,8 @@ class Controller(Generic[SS, SP, SC, SA, PS, PC]):
             k += 1
             if k < capture.burst:
                 util.propagate_thread_interrupts()
+                if should_stop is not None and should_stop():
+                    break
 
         return results
 

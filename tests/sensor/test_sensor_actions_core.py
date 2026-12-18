@@ -680,6 +680,45 @@ def test_a_blocked_hook_raises_under_on_gap_except(monkeypatch, isolated_lookup)
     assert acquisition_threads() == []
 
 
+def test_the_burst_policy_follows_a_replaced_sweep_spec(monkeypatch, isolated_lookup):
+    hook = blocked_hook(monkeypatch, returns=1)
+    sweep = burst_sweep(TONE_OFFSETS[:1], burst=4, buffers=1, on_gap='except')
+    bursts = sweep.source.bursts.replace(on_gap='skip')
+    skipping = sweep.replace(source=sweep.source.replace(bursts=bursts))
+    with ss.open_resources(sweep, None).set_callbacks(on_analyzed=hook) as res:
+        items = core.iterate_captures(
+            res, sink=ss.sinks.NoSink(sweep), sweep_spec=skipping
+        )
+        results = [item for item in items if item is not None]
+
+    assert [r.extra_coords.burst_index for r in results] == [0, 1]
+    assert acquisition_threads() == []
+
+
+def test_closing_the_run_ends_a_burst_before_its_last_segment(
+    monkeypatch, isolated_lookup
+):
+    burst = 200
+    acquired = []
+    acquire = ss.lib.controller.Controller.acquire
+
+    def counted(self, *args, **kws):
+        acquired.append(kws.get('burst_index'))
+        return acquire(self, *args, **kws)
+
+    monkeypatch.setattr(ss.lib.controller.Controller, 'acquire', counted)
+    sweep = burst_sweep(TONE_OFFSETS[:1], burst=burst, buffers=1, on_gap='skip')
+    with ss.open_resources(sweep, None) as res:
+        gen = core.iterate_captures(res, sink=ss.sinks.NoSink(sweep))
+        for item in gen:
+            if item is not None:
+                break
+        gen.close()
+        assert acquisition_threads() == []
+
+    assert len(acquired) < burst
+
+
 def test_a_blocked_hook_delays_captures_with_burst_1(
     caplog, monkeypatch, isolated_lookup
 ):
