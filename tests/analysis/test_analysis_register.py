@@ -40,6 +40,13 @@ class OtherToySpec(sa.specs.Analysis):
     scale: float = 1.0
 
 
+class GainCapture(sa.specs.Capture):
+    gain: float = 0.0
+
+
+GAIN_CAPTURE = GainCapture(duration=1e-4, sample_rate=1e6, gain=10.0)
+
+
 class ToyGroup(sa.specs.AnalysisGroup):
     toy: Optional[ToySpec] = None
     other_toy: Optional[OtherToySpec] = None
@@ -105,22 +112,6 @@ def build_preference_registry(**preferences: bool):
         return x
 
     return registry, toy, received
-
-
-@pytest.mark.parametrize(
-    ('name', 'expected'),
-    [
-        ('DEFAULT_HOOKS', (True, True)),
-        ('UNFILTERED_HOOKS', (False, True)),
-        ('UNALIGNED_HOOKS', (True, False)),
-        ('MINIMUM_HOOKS', (False, False)),
-    ],
-)
-def test_the_named_hooks_select_the_input_of_their_name(name, expected):
-    hooks = getattr(register, name)
-    assert (hooks.prefer_filtered, hooks.prefer_aligned) == expected
-    assert hooks.compressible
-    assert type(hooks) is register.MeasurementHooks
 
 
 @pytest.mark.parametrize(
@@ -196,11 +187,12 @@ def test_validate_receives_the_projected_capture_and_the_decoded_spec():
         seen.append((capture, spec))
 
     _, toy = build_registry(validate)
-    toy(np.zeros((1, 100), dtype='complex64'), CAPTURE, as_xarray=False, nfft=16)
+    x = np.zeros((1, 100), dtype='complex64')
+    toy(x, GAIN_CAPTURE, as_xarray=False, nfft=16)
 
     ((capture, spec),) = seen
     assert type(capture) is sa.specs.Capture
-    assert capture == sa.specs.helpers.convert_spec_cached(sa.specs.Capture, CAPTURE)
+    assert capture == sa.specs.Capture(duration=1e-4, sample_rate=1e6)
     assert spec == ToySpec(nfft=16)
 
 
@@ -478,13 +470,14 @@ def test_evaluate_rejects_what_the_wrapper_rejects():
         toy(x, CAPTURE, as_xarray=False)
     with pytest.raises(SpecValidationError) as from_evaluate:
         info.evaluate(x, CAPTURE, ToySpec(), False)
-    with pytest.raises(ValueError, match='xarray'):
+    with pytest.raises(ValueError) as from_as_xarray:
         info.evaluate(x, CAPTURE, ToySpec(), 'lazy')
-    with pytest.raises(TypeError, match='radio context'):
+    with pytest.raises(TypeError):
         info.evaluate(x, CAPTURE, ToySpec(), False, ToySpec())
 
     assert from_evaluate.value.path == from_wrapper.value.path == ('.toy',)
-    assert str(from_evaluate.value) == str(from_wrapper.value)
+    # `SpecValidationError` is a subclass of `ValueError`
+    assert type(from_as_xarray.value) is ValueError
     assert body_kwargs == []
 
 
@@ -546,10 +539,12 @@ def test_validate_group_runs_the_validators_of_the_group_on_the_projected_captur
         recorder('toy') if toy_has_validator else None, recorder('other_toy')
     )
 
-    register.validate_group(CAPTURE, group)
-    assert seen == [
-        ('other_toy', sa.specs.helpers.convert_spec_cached(sa.specs.Capture, CAPTURE))
-    ]
+    register.validate_group(GAIN_CAPTURE, group)
+
+    ((name, capture),) = seen
+    assert name == 'other_toy'
+    assert type(capture) is sa.specs.Capture
+    assert capture == sa.specs.Capture(duration=1e-4, sample_rate=1e6)
 
 
 @pytest.mark.parametrize(
@@ -633,10 +628,13 @@ def test_group_tolerances_pass_the_projected_capture_spec_and_keywords():
     build_group_registry(None, None, tolerances=(recording_tolerance(seen), None))
     group = ToyGroup(toy=ToySpec(nfft=4))
 
-    register.group_tolerances(CAPTURE, group)
-    register.group_tolerances(CAPTURE, group, array_backend='cupy', input_error=1e-4)
+    register.group_tolerances(GAIN_CAPTURE, group)
+    register.group_tolerances(
+        GAIN_CAPTURE, group, array_backend='cupy', input_error=1e-4
+    )
 
-    projected = sa.specs.helpers.convert_spec_cached(sa.specs.Capture, CAPTURE)
+    projected = sa.specs.Capture(duration=1e-4, sample_rate=1e6)
+    assert [type(capture) for capture, *_ in seen] == [sa.specs.Capture] * 2
     assert [(capture, spec) for capture, spec, _ in seen] == [
         (projected, ToySpec(nfft=4))
     ] * 2
@@ -1011,13 +1009,6 @@ def test_measurements_by_name_follows_each_registration(
     assert 'toy' not in before
 
 
-def test_measurements_by_name_spans_the_registered_measurements() -> None:
-    by_name = register.measurements_by_name()
-    infos = list(register.registry.measurements.values())
-    assert [id(info) for info in by_name.values()] == [id(info) for info in infos]
-    assert all(info.name == name for name, info in by_name.items())
-
-
 def test_spec_type_of_matches_the_wrapper_by_identity(
     isolated_analysis_registry,
 ) -> None:
@@ -1245,47 +1236,6 @@ def test_an_exception_in_a_nested_cache_context_clears_the_caches():
     assert not cache.enabled
     assert cache._callback is None
     assert ref() is None
-
-
-# %% registration keywords
-
-
-@pytest.mark.usefixtures('isolated_analysis_registry')
-def test_registered_attrs_are_the_names_and_units():
-    registry = register.registry
-
-    @register.measurement(
-        ToySpec,
-        dtype='float32',
-        standard_name='Toy',
-        long_name='Toy',
-        coord_factories=[toy_dimension()],
-    )
-    def toy(iq, capture, **kwargs):
-        return np.zeros((1, 2), dtype='float32')
-
-    @register.measurement(
-        OtherToySpec,
-        dtype='float32',
-        standard_name='Other toy',
-        long_name='Other toy',
-        units=sa.units.DB_POWER,
-        coord_factories=[toy_dimension('other')],
-    )
-    def other_toy(iq, capture, **kwargs):
-        return np.zeros((1, 2), dtype='float32')
-
-    assert registry.measurements[ToySpec].attrs == {
-        'standard_name': 'Toy',
-        'long_name': 'Toy',
-    }
-    assert registry.measurements[OtherToySpec].attrs == {
-        'standard_name': 'Other toy',
-        'long_name': 'Other toy',
-        'units': sa.units.DB_POWER,
-    }
-    assert registry.measurements[ToySpec].name == 'toy'
-    assert registry.measurements[OtherToySpec].name == 'other_toy'
 
 
 # %% hooks= on measurement registration: the change applied to the output

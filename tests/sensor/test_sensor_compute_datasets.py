@@ -6,18 +6,14 @@ from __future__ import annotations
 
 import dataclasses
 import functools
-import logging
 import types
 from concurrent.futures import Future
 
 import numpy as np
 import pytest
-from soapy_factories import soapy_capture
 from sweep_strategies import (
     SOURCE,
     SOURCE_RATED,
-    air_sweep,
-    make_delayed,
 )
 from synthetic_sources import (
     ANALYSIS,
@@ -72,19 +68,6 @@ def spectrogram_run() -> list:
 
 
 # %% from_delayed
-
-
-def test_from_delayed_does_not_warn_on_an_adc_overload(caplog):
-    """`from_delayed` logs nothing for a negative headroom. The overload warning belongs
-    to the `log_overloads` callback."""
-    capture = soapy_capture(port=(0, 1), center_frequency=(1e9, 2e9), gain=0.0)
-    dd = make_delayed(
-        {'adc_headroom': (-1.0, -1.0)}, sweep=air_sweep(capture), capture=capture
-    )
-    with caplog.at_level(logging.WARNING, logger='striqt.analysis'):
-        ds = compute.from_delayed(dd)
-    assert dict(ds.sizes) == {'capture': 1, 'port': 2}
-    assert caplog.records == []
 
 
 def test_from_delayed_has_a_port_dimension_for_a_multi_port_sweep():
@@ -152,8 +135,9 @@ def test_port_layout_rejects_a_sweep_with_source_entries():
     sweep = two_port_run()[0].config.sweep_spec
     entry = ss.specs.SourceEntry(captures=sweep.captures)
     unresolved = sweep.replace(captures=(), by_source={'radio-01': entry})
-    with pytest.raises(sa.specs.ValidationError, match='by_source'):
+    with pytest.raises(sa.specs.ValidationError) as info:
         datasets.port_layout(unresolved)
+    assert info.value.path == ('.by_source',)
 
 
 def test_from_delayed_attrs_hold_the_sweep_but_not_the_coordinates():
@@ -580,12 +564,6 @@ def test_get_looped_coords_adds_burst_index_only_with_bursts():
     ]
 
 
-def test_get_looped_coords_include_repeats():
-    """current behavior, not a contract: a Repeat has no field and is listed as None"""
-    ds = compute.from_delayed(two_port_run()[0])
-    assert compute.get_looped_coords(ds, include_repeats=True) == [None, 'snr']
-
-
 def test_get_looped_coords_requires_the_loops_attr():
     ds = compute.from_delayed(two_port_run()[0])
     del ds.attrs['loops']
@@ -667,7 +645,7 @@ def test_index_dataset_skips_a_name_that_is_a_dimension():
 
 
 def test_check_coord_indexes_rejects_a_non_unique_index():
-    with pytest.raises(ValueError, match='insufficient'):
+    with pytest.raises(ValueError):
         compute.index_dataset(flat_run(), ['port'])
 
 

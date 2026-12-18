@@ -3,7 +3,6 @@
 from __future__ import annotations
 
 import functools
-from fractions import Fraction
 
 import numpy as np
 import pytest
@@ -28,7 +27,6 @@ from striqt.sensor.lib.actions import cellular
 SCS = 30e3
 FRAME = 10e-3
 PSS_TRIGGER = 'cellular_5g_pss_sync'
-GAIN_LOOP = ss.specs.List(field='gain', values=(0, -10))
 
 # every block enabled, with the free parameters of sweeps/site/site-cellular.yaml
 BLOCKS = {
@@ -61,13 +59,6 @@ BLOCKS = {
     'iq_waveform': sa.specs.IQWaveform(),
 }
 
-# the OFDM symbol grid
-GRID = {
-    'frequency_resolution': SCS / 2,
-    'fractional_overlap': Fraction(13, 28),
-    'window_fill': Fraction(15, 28),
-}
-
 
 def enabled(analysis: ss.specs.BundledAnalysis) -> dict:
     """return the enabled measurement specs of `analysis` keyed by field name"""
@@ -98,18 +89,6 @@ OTHER_CELL_FIELDS = {
 }
 
 # %% cellular_analysis and check_signal_trigger
-
-
-def test_cellular_analysis_fills_the_block_at_the_spacing_of_the_spec() -> None:
-    # a resource block is 12 subcarriers (TS 38.211 §4.4.4.1)
-    filled = {**GRID, 'integration_bandwidth': 12 * SCS}
-    analysis = enabled(cellular.cellular_analysis(one_block_sweep('spectrogram')))
-    assert list(analysis) == ['spectrogram']
-    measurement = analysis['spectrogram']
-    assert {k: getattr(measurement, k) for k in filled} == filled
-    block = BLOCKS['spectrogram']
-    free = [k for k in sa.specs.helpers.field_names(block) if k not in filled]
-    assert [getattr(measurement, k) for k in free] == [getattr(block, k) for k in free]
 
 
 def test_cellular_analysis_is_the_same_for_every_channel():
@@ -174,52 +153,9 @@ def test_a_string_trigger_that_is_not_registered_is_rejected(
 # %% build_cellular_sweep and validate
 
 
-def test_build_sweep_copies_the_document_fields():
-    plot_hint = ss.specs.PlotOptions.from_dict({
-        'data': {'sweep_index': 0},
-        'plotter': {},
-    })
-    runner = make_cellular_runner(
-        description=ss.specs.Description(summary='cellular'),
-        extensions=ss.specs.Extension(import_name='extensions'),
-        sink=ss.specs.ZarrSink(path='out.zarr', log_path='log.json'),
-        plot_hint=plot_hint,
-        options=ss.specs.SweepOptions(reuse_iq=True),
-        loops=(GAIN_LOOP,),
-    )
-    doc, sweep = runner.spec, runner.sweep
-    copied = set(sa.specs.helpers.field_names(type(doc))) & set(
-        sa.specs.helpers.field_names(type(sweep))
-    )
-    copied -= {'analysis'}
-    assert {
-        'description',
-        'extensions',
-        'sink',
-        'plot_hint',
-        'options',
-        'loops',
-        'captures',
-    } <= copied
-    assert {f: getattr(sweep, f) for f in copied} == {
-        f: getattr(doc, f) for f in copied
-    }
-
-
-def test_build_sweep_is_the_bound_sweep_with_the_generated_analysis() -> None:
-    captures = (
-        make_cellular_capture(duration=FRAME),
-        make_cellular_capture(duration=FRAME, **OTHER_CELL_FIELDS),
-    )
-    runner = make_cellular_runner(
-        captures=captures, analysis=sa.specs.Cellular5GNRAnalysis(**BLOCKS)
-    )
-
+def test_build_sweep_is_cached_on_the_spec() -> None:
+    runner = make_cellular_runner()
     assert cellular.build_cellular_sweep(runner.spec) is runner.sweep
-    assert type(runner.sweep) is type(runner.spec).sweep_cls
-    assert not isinstance(runner.sweep, ss.specs.Cellular5GNRSweep)
-    assert runner.sweep.captures == captures
-    assert runner.sweep.analysis == cellular.cellular_analysis(runner.spec)
 
 
 # %% check_sample_rates

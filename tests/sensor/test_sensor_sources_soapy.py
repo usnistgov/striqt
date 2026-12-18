@@ -11,7 +11,9 @@ from fake_soapy import (
     CONSTANTS,
     DRIVER_KEY,
     ERROR_NAMES,
+    GAIN_RANGE,
     HARDWARE_KEY,
+    NUM_RX_PORTS,
     RX,
     ArgInfo,
     FakeDevice,
@@ -199,13 +201,13 @@ def test_headroom_is_the_floored_margin_below_the_limit(limit, xp):
 def test_probe_soapy_info_derives_port_counts_ranges_and_retries(soapy_device):
     info = soapy.probe_soapy_info(soapy_device, retries=3)
 
-    assert isinstance(info, soapy.SoapyInfo)
-    assert (info.num_rx_ports, info.num_tx_ports) == (2, 0)
+    assert (info.num_rx_ports, info.num_tx_ports) == (NUM_RX_PORTS, 0)
     assert info.has_timestamps is True
     assert info.retries == 3
-    assert len(info.rx_ports) == 2
+    assert len(info.rx_ports) == NUM_RX_PORTS
+    minimum, maximum, step = GAIN_RANGE
     assert info.rx_ports[1].full_gain_range == soapy._SoapyRange(
-        minimum=-30, maximum=0, step=0.5
+        minimum=minimum, maximum=maximum, step=step
     )
     assert soapy.SoapyInfo.from_dict(info.to_dict()) == info
 
@@ -406,17 +408,21 @@ class TestHardwareTimeSync:
             soapy.time.time(), abs=0.05
         )
 
-    def test_pps_sync_applies_a_whole_second_after_a_transition(
-        self, soapy_device, monkeypatch
+    @pytest.mark.parametrize(
+        'host_time, expected_ns',
+        [(1000.3, 1001 * 10**9), (1000.9, 1002 * 10**9)],
+        ids=['host_after_the_edge', 'host_lags_the_edge'],
+    )
+    def test_pps_sync_applies_the_second_of_the_next_edge_after_a_transition(
+        self, soapy_device, monkeypatch, host_time, expected_ns
     ):
-        monkeypatch.setattr(soapy.time, 'time', lambda: 1000.3)
+        """set the time at the next PPS edge to the whole second after the last edge"""
+        monkeypatch.setattr(soapy.time, 'time', lambda: host_time)
         sync = soapy.HardwareTimeSync('external')
 
         result = sync(soapy_device)
 
-        assert result == sync.last_sync_time
-        assert result % 10**9 == 0
-        assert result > 1000.3e9
+        assert result == sync.last_sync_time == expected_ns
         assert soapy_device.pps_time_set_ns == result
         assert soapy_device.pps_count == 2  # one transition was awaited
 

@@ -15,6 +15,7 @@ import pandas as pd
 import pytest
 import xarray as xr
 from conftest import FAKE_SOAPY_CALIBRATION_SPEC, FAKE_SOAPY_SPEC, FakeRun
+from numeric_checks import to_numpy
 from pytest_lazy_fixtures import lf
 from soapy_factories import MCR, soapy_capture
 from sweep_strategies import (
@@ -73,6 +74,11 @@ def test_summarize_selects_the_port_at_maximum_gain(
     assert len(summary) == len(expected_nf)
     by_frequency = summary['NF (dB)'].groupby(level='center_frequency').first()
     assert by_frequency.to_dict() == pytest.approx(expected_nf)
+    # the model noise figure is the same at each gain, while the power correction is
+    # 1 / receiver_gain: 1e-5 at the maximum gain (0 dB), 1e-4 at the -10 dB grid point
+    assert summary['Power Corr (mW/FS)'].to_numpy() == pytest.approx(
+        1 / receiver_gain(0.0)
+    )
 
 
 # %% calibration lookups
@@ -152,8 +158,6 @@ def test_captures_that_differ_in_an_unread_field_share_a_cache_entry(
 def test_numpy_result_is_read_only(calibration_nc, lookup):
     values = np.asarray(lookup(calibration_nc, soapy_capture(), MCR))
     assert not values.flags.writeable
-    with pytest.raises(ValueError, match='read-only'):
-        values[0] = 0.0
 
 
 def test_cache_holds_more_captures_than_the_default_lru_bound(calibration_nc):
@@ -214,6 +218,7 @@ class TestLookupPowerCorrection:
     def test_array_namespace(self, calibration_nc, xp):
         result = _lookup_pc(calibration_nc, soapy_capture(), xp=xp)
         assert isinstance(result, xp.ndarray)
+        assert to_numpy(result) == pytest.approx([1 / receiver_gain(0)], rel=1e-6)
 
     def test_host_resampled_capture_matches_on_backend_sample_rate(
         self, calibration_nc

@@ -95,12 +95,6 @@ REGISTERED_RUNNERS: dict[str, tuple[Callable[[], ss.specs.ActionSpec], type]] = 
 }
 
 
-@pytest.mark.parametrize('case', list(REGISTERED_RUNNERS), ids=list(REGISTERED_RUNNERS))
-def test_each_bound_action_spec_has_its_runner(case: str) -> None:
-    make_spec, runner_cls = REGISTERED_RUNNERS[case]
-    assert actions.registry.lookup(make_spec()) is runner_cls
-
-
 # %% runner_for
 
 

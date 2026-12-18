@@ -10,6 +10,8 @@ import types
 import numpy as np
 import psutil
 import pytest
+from soapy_factories import soapy_capture
+from synthetic_sources import build_acquired_iq
 
 import striqt.sensor as ss
 from striqt.sensor.lib.sources import deepwave, soapy
@@ -110,7 +112,6 @@ class TestAirstack1Source:
             'time_src': 'gps',
             'clk_src': 'external',
         }
-        assert source.get_info().driver == 'SoapyAIRT'
 
     def test_host_time_source_maps_to_internal(self, fake_soapy):
         spec = deepwave.Air7101BSourceSpec(array_backend='numpy', time_source='host')
@@ -125,11 +126,22 @@ class TestAirstack1Source:
             ('writeRegister', 'FPGA', 0x00040010, 0)
         ]
 
-    def test_read_peripherals_reports_the_transceiver_temperature(self, fake_soapy):
+    def test_acquisition_carries_the_transceiver_temperature(self, fake_soapy):
         source = deepwave.Airstack1Source(
             deepwave.Air7101BSourceSpec(array_backend='numpy')
         )
-        assert source.read_peripherals() == {'transceiver': 41.5}
+        source.device.global_sensors['xcvr_temp'] = '37.25'
+        source.setup(rx_ports=(0,))
+        capture = soapy_capture()
+        source.arm(capture)
+        source.trigger()
+        samples = np.zeros((1, 64), dtype='complex64')
+        _, time_ns = source.read([samples[0].view('float32')], 0, 64, 0.01)
+        iq = build_acquired_iq(samples, capture, source.spec, power_units='FS')
+
+        iq = source.package_iq(iq, samples, time_ns)
+
+        assert iq.extra_data['transceiver'] == 37.25
 
 
 # %% real hardware: an Airstack radio (Jetson, STRIQT_TEST_HARDWARE=1)

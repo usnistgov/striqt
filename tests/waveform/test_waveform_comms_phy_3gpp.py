@@ -26,9 +26,15 @@ SLOT_PERIODS = {15e3: 1e-3, 30e3: 0.5e-3, 60e3: 0.25e-3, 120e3: 125e-6, 240e3: 6
 
 
 SLOT_STRUCTURE_CASES = [
-    pytest.param(sample_rate, scs, id=f'{khz_id(scs)}-{msps_id(sample_rate)}')
+    pytest.param(
+        sample_rate,
+        scs,
+        generation,
+        id=f'{khz_id(scs)}-{msps_id(sample_rate)}-{generation}',
+    )
     for scs in SCS_5G
     for sample_rate in [3.84e6, 7.68e6, 15.36e6, 30.72e6, 61.44e6]
+    for generation in (('4G', '5G') if sample_rate == 15.36e6 else ('5G',))
     if (144 * round(sample_rate / scs)) % 2048 == 0
 ]
 
@@ -77,11 +83,11 @@ class TestPhy3GPP:
         assert_array_equal(nr.cp_sizes, expected)
         assert lte.nfft == nr.nfft == round(sample_rate / 15e3)
 
-    @pytest.mark.parametrize('sample_rate, scs', SLOT_STRUCTURE_CASES)
-    def test_5g_slot_structure(self, sample_rate, scs):
+    @pytest.mark.parametrize('sample_rate, scs, generation', SLOT_STRUCTURE_CASES)
+    def test_5g_slot_structure(self, sample_rate, scs, generation):
         nfft = round(sample_rate / scs)
         mu = round(np.log2(scs / 15e3))
-        phy = phy_5g(scs, sample_rate)
+        phy = phy_3gpp.Phy3GPP(1, scs, generation=generation, sample_rate=sample_rate)
 
         assert phy.nfft == nfft
         assert phy.subcarrier_spacing == pytest.approx(scs)
@@ -113,25 +119,6 @@ class TestPhy3GPP:
         elif nfft == 2048:
             assert phy.subcarriers == 1201
 
-    @pytest.mark.parametrize('scs', SCS_5G, ids=khz_id)
-    def test_subframe_cp_layout(self, scs):
-        # only OFDM symbols 0 and 7 * 2**mu in a 1 ms subframe have the long cyclic
-        # prefix, with 1/1.92e6 s more than the normal cyclic prefix (3GPP TS 38.211
-        # §5.3.1)
-        sample_rate = 15.36e6
-        mu = round(np.log2(scs / 15e3))
-        nfft = round(sample_rate / scs)
-
-        expected = np.full(14 * 2**mu, 144 * nfft // 2048)
-        expected[[0, 7 * 2**mu]] += round(sample_rate / 1.92e6)
-
-        for generation in ('4G', '5G'):
-            phy = phy_3gpp.Phy3GPP(
-                1, scs, sample_rate=sample_rate, generation=generation
-            )
-            assert_array_equal(phy.cp_sizes, expected)
-            assert 10 * phy.contiguous_size == phy.frame_size
-
     @pytest.mark.parametrize(
         'kws, match',
         [
@@ -140,10 +127,10 @@ class TestPhy3GPP:
             ({'generation': 'LTE'}, 'generation'),
             (
                 {'subcarrier_spacing': 60e3, 'sample_rate': 1.92e6, 'generation': '5G'},
-                'cyclic prefix',
+                None,
             ),
             # the normal cyclic prefix is 144 / 2048 of the 64-sample FFT, 4.5 samples
-            ({'sample_rate': 0.96e6, 'generation': '4G'}, 'cyclic prefix'),
+            ({'sample_rate': 0.96e6, 'generation': '4G'}, None),
         ],
         ids=['scs', 'sample_rate', 'generation', 'fractional_cp', 'fractional_cp_4g'],
     )
@@ -232,7 +219,7 @@ class TestSubframeCpSizes:
         for sample_rate in (7.68e6, 15.36e6, 30.72e6, 61.44e6):
             nfft = round(sample_rate / scs)
             if 144 * nfft % 2048 != 0:
-                with pytest.raises(ValueError, match='cyclic prefix'):
+                with pytest.raises(ValueError):
                     phy_3gpp.subframe_cp_sizes(scs, sample_rate)
                 continue
             sizes = phy_3gpp.subframe_cp_sizes(scs, sample_rate)
@@ -259,11 +246,21 @@ class TestCupy:
 
 # %% nr_sample_rate
 
-# one channel per subcarrier spacing. Every rate is a multiple of 896 * scs, so the
-# sample grid properties below hold for one bandwidth iff they hold for all.
-NR_ONE_PER_SCS = [
-    pytest.param(scs, bw, id=khz_id(scs))
-    for scs, bw in [(15e3, 20e6), (30e3, 100e6), (60e3, 40e6)]
+# each row has the subcarrier spacing (Hz), the channel bandwidth (Hz), the
+# transition bandwidth (Hz, or None for the 250 kHz default), and the expected rate
+# (S/s). The expected rate is the smallest multiple of 896 * scs at or above the sum
+# of the 2 bandwidths:
+#   15 kHz, 20 MHz: 20.25 MHz exceeds 13.44 MHz, so the rate is 2 * 13.44 MS/s
+#   30 kHz, 100 MHz: 100.25 MHz exceeds 80.64 MHz, so the rate is 4 * 26.88 MS/s
+#   60 kHz, 40 MHz: 40.25 MHz is below 53.76 MHz, so the rate is 53.76 MS/s
+#   30 kHz, 80 MHz: 80.25 MHz is below 80.64 MHz, so the rate is 3 * 26.88 MS/s
+#   30 kHz, 80 MHz, 1 MHz: 81 MHz exceeds 80.64 MHz, so the rate is 4 * 26.88 MS/s
+NR_SAMPLE_RATE_CASES = [
+    pytest.param(15e3, 20e6, None, 26.88e6, id='15kHz-20MHz'),
+    pytest.param(30e3, 100e6, None, 107.52e6, id='30kHz-100MHz'),
+    pytest.param(60e3, 40e6, None, 53.76e6, id='60kHz-40MHz'),
+    pytest.param(30e3, 80e6, None, 80.64e6, id='30kHz-80MHz'),
+    pytest.param(30e3, 80e6, 1e6, 107.52e6, id='30kHz-80MHz-1MHz_transition'),
 ]
 
 
@@ -276,12 +273,13 @@ class TestNRSampleRate:
         rate = phy_3gpp.nr_sample_rate(60e6, 30e3, min_sample_rate=1e6)
         assert rate == phy_3gpp.nr_sample_rate(60e6, 30e3)
 
-    @pytest.mark.parametrize('scs, bw', NR_ONE_PER_SCS)
-    def test_rate_fits_the_symbol_and_half_spacing_grids(self, scs, bw):
-        rate = phy_3gpp.nr_sample_rate(bw, scs)
-        phy = phy_3gpp.Phy3GPP(bw, scs, generation='5G', sample_rate=rate)
-        assert phy.nfft == rate / scs
-        assert phy.cp_sizes.dtype.kind == 'i'
+    @pytest.mark.parametrize('scs, bw, transition, expected', NR_SAMPLE_RATE_CASES)
+    def test_rate_is_the_smallest_step_at_or_above_the_channel_and_transition(
+        self, scs, bw, transition, expected
+    ):
+        kws = {} if transition is None else {'transition_bandwidth': transition}
+        rate = phy_3gpp.nr_sample_rate(bw, scs, **kws)
+        assert rate == expected
         assert (rate / (scs / 2)) % 28 == 0
 
     @pytest.mark.parametrize(

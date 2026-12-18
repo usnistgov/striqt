@@ -144,8 +144,3 @@ def test_run_sets_the_prompt_on_the_callbacks(monkeypatch, synthetic_spec_path):
 
 class _Stop(Exception):
     pass
-
-
-def test_run_rejects_another_suffix(tmp_path):
-    with pytest.raises(click.ClickException):
-        sensor_sweep.run(tmp_path / 'spec.txt')

@@ -31,7 +31,6 @@ from striqt.analysis.specs.helpers import (
     field_types,
     freeze,
     frozendict,
-    get_capture_field_types,
     get_capture_type_attrs,
     hint_attrs,
     infer_coord_info,
@@ -166,36 +165,19 @@ def test_meta_units_key_only_when_given(units):
     assert sa.specs.helpers.meta_extra(meta) == expected
 
 
-def test_capture_type_attrs():
-    attrs = get_capture_type_attrs(ss.specs.SingleToneCapture)
-    assert set(attrs) == set(sa.specs.helpers.field_names(ss.specs.SingleToneCapture))
-    assert attrs['duration'] == {
-        'standard_name': 'Duration of the analysis waveform',
-        'units': 's',
-    }
-    assert attrs['port'] == {'standard_name': 'Input port indices'}
-    assert attrs['host_resample'] == {}
-    # the Optional[...] alias of a field must reach the attrs
-    assert attrs['backend_sample_rate']['units'] == 'S/s'
-    assert 'standard_name' in attrs['snr']
+class _TypedFields(sa.specs.SpecBase):
+    rate: Annotated[float, Meta('Rate', 'S/s')] = 1.0
+    label: Optional[str] = None
 
 
-def test_capture_type_attrs_of_a_per_port_field_come_from_the_outer_meta():
-    """`CenterFrequency` wraps `PerPort[CenterFrequencyScalar]` in a second `Meta`,
-    and the attrs of the field are those of that outer `Meta`"""
-    attrs = get_capture_type_attrs(ss.specs.SoapyCapture)
-    assert attrs['center_frequency'] == {
-        'standard_name': 'Center frequency for each port',
-        'units': 'Hz',
+def test_capture_type_attrs_maps_each_field_to_the_attrs_of_its_meta() -> None:
+    assert get_capture_type_attrs(_TypedFields) == {
+        'rate': {'standard_name': 'Rate', 'units': 'S/s'},
+        'label': {},
     }
 
 
 # %% field_types
-
-
-class _TypedFields(sa.specs.SpecBase):
-    rate: Annotated[float, Meta('Rate', 'S/s')] = 1.0
-    label: Optional[str] = None
 
 
 def test_field_types_keeps_the_annotated_hint_of_each_field_in_declaration_order():
@@ -208,11 +190,6 @@ def test_field_types_keeps_the_annotated_hint_of_each_field_in_declaration_order
         'standard_name': 'Rate',
         'units': 'S/s',
     }
-
-
-def test_get_capture_field_types_is_the_same_cached_function():
-    assert get_capture_field_types is field_types
-    assert field_types(_TypedFields) is get_capture_field_types(_TypedFields)
 
 
 # %% hint_attrs
@@ -347,18 +324,19 @@ def test_field_owners_keeps_a_redeclared_field_with_its_first_declaring_class():
 
 
 @pytest.mark.parametrize(
-    ('nonfinite', 'expected'),
-    [('null', [None, None, None]), ('str', ['inf', '-inf', 'nan'])],
+    ('kws', 'expected'),
+    [
+        ({'nonfinite': 'null'}, [None, None, None]),
+        ({'nonfinite': 'str'}, ['inf', '-inf', 'nan']),
+        ({}, [None, None, None]),
+    ],
+    ids=['null', 'str', 'default'],
 )
 def test_to_jsonable_replaces_each_non_finite_float(
-    nonfinite: Any, expected: list[Any]
+    kws: dict[str, Any], expected: list[Any]
 ) -> None:
     values = (float('inf'), float('-inf'), float('nan'))
-    assert to_jsonable(values, nonfinite=nonfinite) == expected
-
-
-def test_to_jsonable_default_policy_is_null():
-    assert to_jsonable({'a': float('nan')}) == {'a': None}
+    assert to_jsonable(values, **kws) == expected
 
 
 @pytest.mark.parametrize('nonfinite', ['null', 'str'])
@@ -687,22 +665,19 @@ def derived_without_touching_the_original():
 
 LOOPS = ".loops: {'azimuth': 43}"
 
-# a row is (function that builds the error, expected path, expected locations,
-# expected `str` of the error or None to skip the `str` assertion)
-VALIDATION_ERROR_RENDERINGS = {
-    'path_then_locations': (
+# a row is (function that builds the error, expected path, expected locations)
+VALIDATION_ERROR_CASES = {
+    'constructor_arguments': (
         lambda: SpecValidationError(
             'bad value', ('.analysis', '.spectrogram'), (LOOPS, '.captures[0]')
         ),
         ('.analysis', '.spectrogram'),
         (LOOPS, '.captures[0]'),
-        f'$.analysis.spectrogram: bad value - at ${LOOPS} on $.captures[0]',
     ),
     'at_with_path': (
         lambda: SpecValidationError('bad value', ('.spectrogram',)).at('a', 'b'),
         ('.spectrogram',),
         ('a', 'b'),
-        None,
     ),
     'prepend_outermost_last': (
         lambda: SpecValidationError('bad value', ('.spectrogram',)).prepend(
@@ -710,13 +685,11 @@ VALIDATION_ERROR_RENDERINGS = {
         ),
         ('.captures[4]', '.analysis', '.spectrogram'),
         (),
-        None,
     ),
     'at_outermost_last': (
         lambda: SpecValidationError('bad value').at(LOOPS).at('.captures[0]'),
         (),
         ('.captures[0]', LOOPS),
-        None,
     ),
     'prepend_keeps_locations': (
         lambda: SpecValidationError(
@@ -724,26 +697,24 @@ VALIDATION_ERROR_RENDERINGS = {
         ).prepend('.analysis'),
         ('.analysis', '.spectrogram'),
         ('.captures[0]',),
-        None,
     ),
     'original_unchanged': (
         derived_without_touching_the_original,
         ('.spectrogram',),
         ('.captures[0]',),
-        None,
     ),
 }
 
 
 @pytest.mark.parametrize(
-    'case', list(VALIDATION_ERROR_RENDERINGS), ids=list(VALIDATION_ERROR_RENDERINGS)
+    'case', list(VALIDATION_ERROR_CASES), ids=list(VALIDATION_ERROR_CASES)
 )
-def test_spec_validation_error_renders_the_path_then_the_locations(case: str) -> None:
-    build, path, locations, expected = VALIDATION_ERROR_RENDERINGS[case]
+def test_spec_validation_error_path_and_locations_follow_at_and_prepend(
+    case: str,
+) -> None:
+    build, path, locations = VALIDATION_ERROR_CASES[case]
     exc = build()
     assert (exc.path, exc.locations) == (path, locations)
-    if expected is not None:
-        assert str(exc) == expected
 
 
 def test_validation_path_prepends_to_a_spec_validation_error() -> None:

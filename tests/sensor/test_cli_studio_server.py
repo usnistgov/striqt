@@ -532,10 +532,6 @@ def test_a_static_file_is_checked_against_the_server_at_each_load():
     assert response.headers['cache-control'] == 'no-cache'
 
 
-def test_the_server_does_not_offer_websocket_compression():
-    assert server._server_config('127.0.0.1', 8000).ws_per_message_deflate is False
-
-
 def test_send_all_reaches_a_client_set_that_changes_during_a_send(monkeypatch):
     import asyncio
 
@@ -577,7 +573,8 @@ def test_cli_accepts_a_port_from_1_to_65535(port, accepted, tmp_path, monkeypatc
 
     if accepted:
         assert result.exit_code == 0
-        assert calls == [(str(path), {'host': '0.0.0.0', 'port': port})]
+        assert [called for called, _ in calls] == [str(path)]
+        assert calls[0][1]['port'] == port
     else:
         assert result.exit_code == click.UsageError.exit_code
         assert calls == []

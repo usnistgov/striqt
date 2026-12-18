@@ -73,41 +73,49 @@ def tuning_calls(monkeypatch):
 
 
 @pytest.mark.parametrize(
-    ('array_backend', 'expected'),
+    ('array_backend', 'huge_pages', 'retained', 'calls', 'expected'),
     [
-        ('cupy', ['configure_cupy', 'retain_freed_heap']),
-        ('numpy', ['retain_freed_heap']),
+        (
+            'cupy',
+            False,
+            True,
+            ['configure_cupy', 'retain_freed_heap'],
+            tuning.ComputeTuning(cupy_configured=True, freed_heap_retained=True),
+        ),
+        (
+            'numpy',
+            False,
+            True,
+            ['retain_freed_heap'],
+            tuning.ComputeTuning(cupy_configured=False, freed_heap_retained=True),
+        ),
+        (
+            'numpy',
+            True,
+            True,
+            [],
+            tuning.ComputeTuning(cupy_configured=False, freed_heap_retained=False),
+        ),
+        (
+            'numpy',
+            False,
+            False,
+            ['retain_freed_heap'],
+            tuning.ComputeTuning(cupy_configured=False, freed_heap_retained=False),
+        ),
     ],
+    ids=['cupy', 'numpy', 'huge_pages_available', 'heap_not_retained'],
 )
-def test_tune_compute_configures_cupy_for_the_cupy_backend_only(
-    tuning_calls, array_backend, expected
+def test_tune_compute_applies_and_reports_the_settings_of_the_host(
+    tuning_calls, array_backend, huge_pages, retained, calls, expected
 ):
+    tuning_calls['huge_pages'] = huge_pages
+    tuning_calls['retained'] = retained
+
     result = tuning.tune_compute(array_backend)
 
-    assert tuning_calls['calls'] == expected
-    assert result == tuning.ComputeTuning(
-        cupy_configured=array_backend == 'cupy', freed_heap_retained=True
-    )
-
-
-def test_tune_compute_leaves_the_heap_where_huge_pages_are_available(tuning_calls):
-    tuning_calls['huge_pages'] = True
-
-    result = tuning.tune_compute('numpy')
-
-    assert tuning_calls['calls'] == []
-    assert result == tuning.ComputeTuning(
-        cupy_configured=False, freed_heap_retained=False
-    )
-
-
-def test_tune_compute_reports_a_heap_that_was_not_retained(tuning_calls):
-    tuning_calls['retained'] = False
-
-    result = tuning.tune_compute('numpy')
-
-    assert tuning_calls['calls'] == ['retain_freed_heap']
-    assert result.freed_heap_retained is False
+    assert tuning_calls['calls'] == calls
+    assert result == expected
 
 
 # %% retain_freed_heap

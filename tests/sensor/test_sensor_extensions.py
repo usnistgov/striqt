@@ -5,6 +5,7 @@ Each test starts with no extension loaded (`isolated_extension_import`).
 
 from __future__ import annotations
 
+import logging
 import sys
 
 import pytest
@@ -103,11 +104,17 @@ def test_a_spec_decoded_before_a_reload_keeps_its_controller(sites):
 
 
 def test_the_same_directory_is_imported_once_without_a_warning(sites, caplog):
-    for _ in range(3):
-        ss.read_yaml_spec(sites['a'])
+    with caplog.at_level(logging.WARNING, logger='striqt.sweep'):
+        for _ in range(3):
+            ss.read_yaml_spec(sites['a'])
 
     assert executions() == ['a']
-    assert [r for r in caplog.records if 'did not bind' in r.getMessage()] == []
+    warnings = [
+        r
+        for r in caplog.records
+        if r.name == 'striqt.sweep' and r.levelno >= logging.WARNING
+    ]
+    assert warnings == []
     entry = str(sites['a'].parent / '../ext')
     assert sys.path.count(entry) == 1
 
@@ -129,8 +136,11 @@ def test_a_reload_removes_the_path_entry_and_the_mock_binding(sites, write_yaml)
 def test_keep_leaves_the_loaded_extension_in_place(sites):
     ss.read_yaml_spec(sites['a'])
 
-    with pytest.raises(sa.specs.ValidationError, match='beta'):
+    with pytest.raises(sa.specs.ValidationError) as info:
         ss.read_yaml_spec(sites['b'], extensions='keep')
+    # the capture class of the kept extension has no `beta` field, so entry 0 of
+    # `captures` is rejected
+    assert info.value.path == ('.captures', '[0]')
 
     assert executions() == ['a']
     assert (

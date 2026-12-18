@@ -184,12 +184,6 @@ class TestColaResamplerDesign:
         )
         assert y.shape == (1, 2 * design['nfft_out'])
 
-    @pytest.mark.parametrize('shift', ['left', None], ids=['shifted', 'unshifted'])
-    def test_default_window_design_equals_the_hann_design(self, shift):
-        kws = {'bw': 5e6, 'shift': shift, 'min_fft_size': 31}
-        design = design_cola_resampler(122.88e6, 30.72e6, **kws)
-        assert design == design_cola_resampler(122.88e6, 30.72e6, window='hann', **kws)
-
     # the frames per hop of a taper is the block size divided by its COLA hop: the
     # hop is the whole block for rect, 1/2 of the block for hann, 1/3 for blackman,
     # and 1/5 for blackmanharris

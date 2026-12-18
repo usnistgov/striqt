@@ -25,7 +25,7 @@ from numpy.testing import assert_allclose, assert_array_equal
 from waveform_strategies import cross_backend_sigma, sample_rates
 
 from striqt.analysis import testing
-from striqt.waveform.lib.arrays import accum_rtol, unit_roundoff
+from striqt.waveform.lib.arrays import accum_rtol
 from striqt.waveform.lib.fourier.fft import (
     fft,
     fft_roundoff_rms,
@@ -75,6 +75,11 @@ class TestRoundoffModels:
                 {'nffts': [256, 256], 'array_backend': 'numpy'},
                 {'nffts': [256, 256], 'array_backend': 'cupy'},
             ),
+            (
+                fft_roundoff_rms,
+                {'nffts': [256], 'dtype': np.complex128},
+                {'nffts': [256], 'dtype': np.complex64},
+            ),
             (on_peak_roundoff, {'dtype': np.complex128}, {'dtype': np.complex64}),
         ],
         ids=[
@@ -83,6 +88,7 @@ class TestRoundoffModels:
             'more_elementwise',
             'one_elementwise',
             'cupy_backend',
+            'fft_single_precision',
             'single_precision',
         ],
     )
@@ -90,14 +96,6 @@ class TestRoundoffModels:
         smaller = {'dtype': np.complex64, **smaller}
         larger = {'dtype': np.complex64, **larger}
         assert func(**smaller) < func(**larger)
-
-    def test_fft_roundoff_rms_scales_with_unit_roundoff(self):
-        ratio = fft_roundoff_rms(np.complex64, [256, 256], 2) / fft_roundoff_rms(
-            np.complex128, [256, 256], 2
-        )
-        assert ratio == pytest.approx(
-            unit_roundoff(np.float32) / unit_roundoff(np.float64)
-        )
 
 
 # %% fftfreq

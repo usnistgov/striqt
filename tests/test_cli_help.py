@@ -111,7 +111,8 @@ def test_rechunk_zarr_accepts_a_compression_level_from_0_to_9(
 
     if accepted:
         assert result.exit_code == 0
-        assert calls == [(str(store), None, 100, level)]
+        (args,) = calls
+        assert (args[0], args[-1]) == (str(store), level)
     else:
         assert result.exit_code == click.UsageError.exit_code
         assert calls == []

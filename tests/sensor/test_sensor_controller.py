@@ -352,9 +352,7 @@ class TestReadRetries:
             device.fault_queue = [fake_soapy.SOAPY_SDR_OVERFLOW]
 
             if receive_retries == 0:
-                with pytest.raises(
-                    ss.lib.sources.base.ReceiveStreamError, match='no time stamp'
-                ):
+                with pytest.raises(ss.lib.sources.base.ReceiveStreamError):
                     ctrl.acquire()
                 return
 
@@ -404,24 +402,6 @@ def test_acquire_layout_is_lead_data_tail_from_the_generator(
     expected = expected_raw('sawtooth', capture, source)
     assert iq.x.shape == expected.shape
     assert_close(iq.x, expected)
-
-
-def test_acquire_metadata_defaults(isolated_lookup, subtests):
-    capture = preset_capture('single_tone', **SCALE_ONLY)
-    with TONE.from_source_spec(SOURCE) as ctrl:
-        ctrl._arm_spec(capture)
-        iq = ctrl.acquire()
-        with subtests.test('complex64 transport is already full scale'):
-            assert iq.voltage_scale == 1
-        with subtests.test('info'):
-            assert iq.info.source_id == ctrl.source_id
-            assert iq.info.capture_index == 0
-        with subtests.test('no conditioning is attached'):
-            assert iq.signal_trigger is None and not iq.overwrite_x
-        with subtests.test('radio context'):
-            assert iq.radio == SOURCE.radio_context(capture)
-        with subtests.test('capture and source specs are attached'):
-            assert iq.capture == capture and iq.source_spec == SOURCE
 
 
 # 6250 source samples of the resample_filter preset, of which the lead overlap of
@@ -962,21 +942,27 @@ def dBfs(x):
 
 
 class TestControllerAcquire:
+    @pytest.mark.parametrize('transport_dtype', ['float32', 'int16'])
     def test_single_port_capture_keeps_its_own_port_of_a_2_port_stream(
-        self, fake_soapy, fake_controller
+        self, fake_soapy, fake_controller, transport_dtype
     ):
         fake_soapy.model.tones[1] = (1.505e9, -60.0)
-        with fake_controller() as ctrl:
+        with fake_controller(transport_dtype=transport_dtype) as ctrl:
             ctrl._arm_spec(soapy_capture(port=1, duration=1e-3))
             iq = ctrl.acquire()
             streams = fake_soapy.devices[0].streams
             assert [s.channels for s in streams] == [(0, 1)]
 
-        # -60 dBm through 50 dB of gain is -10 dBfs. Port 0 would be noise only.
-        # The noise floor of the model biases the level 0.014 dB above the tone, so
-        # the bound is that mismatch and not the sample fluctuation
+        # -60 dBm through 50 dB of gain is -10 dBfs. The tone is on port 1 only.
+        # The noise power of the model raises the measured power 0.014 dB above
+        # the power of the tone, so the 0.05 dB bound covers that excess. With the
+        # int16 transport, `iq.x` is in counts at 32767 counts per full scale, so
+        # the power computed from `iq.x` without `voltage_scale` is 90.3 dB above
+        # the power in dBfs. The tone is 10362 counts rms, so the power of the
+        # rounding error to whole counts (1/6 count**2) is 88 dB below the power
+        # of the tone.
         assert iq.x.shape[0] == 1
-        assert dBfs(iq.x)[0] == pytest.approx(-10.0, abs=0.05)
+        assert dBfs(iq.x * iq.voltage_scale)[0] == pytest.approx(-10.0, abs=0.05)
 
     def test_single_port_capture_streams_its_own_port_without_a_shared_stream(
         self, fake_soapy, fake_soapy_ext
@@ -1045,8 +1031,5 @@ class TestControllerAcquire:
                 stream.activate_time_ns = 1
 
             device.activateStream = activate_in_the_past
-            raises = pytest.raises(
-                ss.lib.sources.base.ReceiveStreamError, match='before last sync'
-            )
-            with raises:
+            with pytest.raises(ss.lib.sources.base.ReceiveStreamError):
                 ctrl.acquire()

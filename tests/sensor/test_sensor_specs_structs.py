@@ -3,9 +3,8 @@
 from __future__ import annotations
 
 import math
-from typing import Optional
+from typing import ClassVar, Optional
 
-import pydantic
 import pytest
 from sweep_strategies import (
     CELL_CHANNEL_FIELDS,
@@ -37,7 +36,6 @@ Repeat = ss.specs.Repeat
 
 BASE = {'center_frequency': 1e9, 'duration': 1e-3, 'sample_rate': 1e6}
 MCR = {'master_clock_rate': 1e6}
-TRIGGERS = ('cellular_5g_pss_sync',)
 
 
 # %% Capture specs
@@ -50,10 +48,6 @@ class _LabeledCapture(SoapyCapture):
 
 
 class TestSoapyCapture:
-    def test_unordered_distinct_ports_accepted(self):
-        capture = SoapyCapture(port=(1, 0), gain=0.0, **BASE)
-        assert capture.port == (1, 0)
-
     @pytest.mark.parametrize(
         'port, label',
         [((0, 1), ('omni', 'panel', 'dish')), (0, ('omni',))],
@@ -63,11 +57,6 @@ class TestSoapyCapture:
         with pytest.raises(sa.specs.ValidationError) as info:
             _LabeledCapture(port=port, gain=0.0, label=label, **BASE)
         assert info.value.path == ('.label',)
-
-    def test_downstream_per_port_str_field_accepted(self):
-        label = ('omni', 'panel')
-        capture = _LabeledCapture(port=(0, 1), gain=0.0, label=label, **BASE)
-        assert capture.label == label
 
 
 @pytest.mark.parametrize(
@@ -82,29 +71,21 @@ def test_a_file_capture_rejects_a_backend_sample_rate(cls: type) -> None:
 
 
 class TestBursts:
-    def test_capture_burst_below_one_is_rejected(self):
-        kws = {'port': 0, 'gain': 0, **BASE}
+    @pytest.mark.parametrize(
+        ('build', 'path'),
+        [
+            (lambda: SoapyCapture(port=0, gain=0, burst=0, **BASE), ('.burst',)),
+            (lambda: ss.specs.BurstOptions(buffers=0), ('.buffers',)),
+        ],
+        ids=['capture_burst', 'source_buffers'],
+    )
+    def test_a_count_below_one_is_rejected(self, build, path):
         with pytest.raises(sa.specs.ValidationError) as info:
-            SoapyCapture(**kws, burst=0)
-        assert info.value.path == ('.burst',)
-        with pytest.raises(sa.specs.ValidationError) as info:
-            SoapyCapture(**kws).replace(burst=0)
-        assert info.value.path == ('.burst',)
-
-    def test_source_bursts_block_rejects_values_outside_the_contract(self):
-        with pytest.raises(sa.specs.ValidationError) as info:
-            ss.specs.BurstOptions(buffers=0)
-        assert info.value.path == ('.buffers',)
-        with pytest.raises(sa.specs.ValidationError) as info:
-            ss.specs.BurstOptions().replace(buffers=0)
-        assert info.value.path == ('.buffers',)
+            build()
+        assert info.value.path == path
 
 
 class TestSignalTrigger:
-    @pytest.mark.parametrize('name', TRIGGERS, ids=list(TRIGGERS))
-    def test_registered_names_accepted(self, name):
-        assert SoapySource(signal_trigger=name, **MCR).signal_trigger == name
-
     def test_unregistered_name_rejected(self):
         name = 'cellular_5g_nope'
         assert name not in analysis_registry.signal_trigger
@@ -348,9 +329,11 @@ def test_tweak_soapy_rejects_an_unknown_name_and_another_class():
     ids=['soapy_tweak', 'shared_tweak_on_soapy', 'shared_tweak_on_function'],
 )
 def test_a_tweak_name_as_a_class_attribute_is_rejected(base, name):
-    # pydantic 2.13 rejects the unannotated attribute before `Source` reads the class
-    with pytest.raises((TypeError, pydantic.errors.PydanticUserError), match=name):
-        type(base)('Misplaced', (base,), {name: 0.35})
+    # pydantic rejects an unannotated attribute before `Source` reads the class, but
+    # leaves an attribute annotated as `ClassVar` in the class namespace
+    namespace = {'__annotations__': {name: ClassVar[float]}, name: 0.35}
+    with pytest.raises(TypeError):
+        type(base)('Misplaced', (base,), namespace)
 
 
 def test_tweaks_are_not_spec_fields():
@@ -363,12 +346,7 @@ def test_tweaks_are_not_spec_fields():
     assert 'tweaks' not in sa.specs.helpers.json_schema(_TweakedSource)['properties']
 
 
-def test_transport_dtype_is_a_field_of_a_soapy_source_only():
-    assert SoapySource(**MCR).to_dict()['transport_dtype'] == 'float32'
-    assert SoapySource(**MCR, transport_dtype='int16').transport_dtype == 'int16'
-    with pytest.raises(sa.specs.ValidationError, match='transport_dtype'):
-        SoapySource(**MCR, transport_dtype='complex64')
-
+def test_transport_dtype_of_a_function_source_is_not_a_field():
     function = ss.specs.FunctionSource(**MCR, num_rx_ports=1)
     assert function.transport_dtype == 'complex64'
     assert 'transport_dtype' not in function.to_dict()

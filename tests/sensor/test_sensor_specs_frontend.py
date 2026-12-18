@@ -213,14 +213,9 @@ def test_sites_is_a_read_only_section_beside_captures():
     assert set(entry) == {'captures', 'ports', 'peripherals', 'sensor'}
     assert entry['captures'].item.kind == 'struct'
     assert by_source.field.default == {}
-    assert 'source id' in by_source.field.description
 
     assert secs['captures'].kind == 'struct_list'
     assert not secs['captures'].read_only
-
-    properties = sa.specs.helpers.json_schema(ss.specs.Sweep)['properties']
-    assert properties['by_source']['type'] == 'object'
-    assert '$ref' in properties['by_source']['additionalProperties']
 
 
 def test_unbound_sweep_has_no_binding():

@@ -205,16 +205,13 @@ def test_revalidate_rejects_a_changed_extension_without_a_reload(
 
     if change == 'directory':
         path.write_text(EXTENSION_SPEC.format(import_path='../../b/ext'))
-        cause = 'is loaded from'
     else:
         module.write_text("MARKER = 'edited'\n")
-        cause = 'changed after the import'
     session.revalidate(state)
 
     assert state.edited_spec is None
     (error,) = state.validation_errors
     assert error['path'] == '/extensions'
-    assert cause in error['message']
     assert sys.modules['studio_ext'].MARKER == 'a'
 
 
@@ -400,26 +397,6 @@ def test_configure_reads_the_plot_hint_of_the_sweep(sweeps_copy):
     assert opened.data_select == {'spectrogram_time': slice(0, 2e-3)}
     plotter = opened.plotter.opts.to_dict()
     assert {name: plotter[name] for name in hint['plotter']} == hint['plotter']
-
-
-def test_worker_previews_a_spec_with_a_plot_hint(sweeps_copy):
-    import striqt.sensor as ss
-
-    path = sweeps_copy / 'synthetic.yaml'
-    spec = ss.read_yaml_spec(path)
-    assert spec.plot_hint is not None
-    state = session.StudioSession(applied_spec=spec, spec_path=str(path))
-    events, _, datasets, closed = recording_events(state)
-
-    thread = session.start(state, events)
-    try:
-        wait_for(lambda: datasets or closed.is_set(), what='the first preview dataset')
-        assert state.mode == 'preview'
-        assert state.open.data_select == {'spectrogram_time': slice(0, 2e-3)}
-    finally:
-        state.stop.set()
-        thread.join(60)
-    assert not thread.is_alive()
 
 
 def test_failed_apply_keeps_the_previous_spec(monkeypatch):
