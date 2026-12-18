@@ -587,6 +587,26 @@ def test_dump_bit_shuffles_a_variable_with_a_mantissa_bits_attr(tmp_path, compre
     store.close()
 
 
+def test_dump_round_trips_a_coordinate_without_a_dimension(tmp_path):
+    data = xr.Dataset(
+        {'iq_waveform': (('capture', 'x'), np.zeros((1, 4), 'complex64'))},
+        coords={
+            'x': ('x', np.arange(4.0)),
+            'site_name': ((), np.asarray('Table Mountain')),
+            'site_latitude': ((), np.asarray(40.13), {'units': 'deg'}),
+        },
+    )
+    path = tmp_path / 'store.zarr'
+
+    sa.dump(sa.lib.io.open_store(path, mode='w'), data)
+
+    stored = sa.load(path)
+    assert stored.site_name.dims == stored.site_latitude.dims == ()
+    assert stored.site_name.item() == 'Table Mountain'
+    assert stored.site_latitude.item() == 40.13
+    assert stored.site_latitude.attrs['units'] == 'deg'
+
+
 @pytest.mark.parametrize('suffix', ['.zarr', '.zip'])
 def test_allocate_store_region_write_round_trips(tmp_path, suffix):
     path = tmp_path / f'store{suffix}'

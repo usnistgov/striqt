@@ -121,9 +121,11 @@ def dump(
         if data[name].size == 0:
             continue
 
-        if isinstance(data[name].data[0], pd.Timestamp):
+        values = data[name].data
+        first = values[()] if values.ndim == 0 else values[0]
+        if isinstance(first, pd.Timestamp):
             target_dtype = 'datetime64[ns]'
-        elif _xarray_version() < (2025, 7, 1) and isinstance(data[name].data[0], str):
+        elif _xarray_version() < (2025, 7, 1) and isinstance(first, str):
             # `string_dtype` replaces a fixed-length string dtype, which may truncate
             # the longer strings of a later append; no test reproduces the truncation
             target_dtype = string_dtype

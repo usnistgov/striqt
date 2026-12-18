@@ -154,6 +154,27 @@ def test_zarr_capture_sink_stores_a_multi_port_sweep_along_capture_and_port(tmp_
         assert np.array_equal(a, b, equal_nan=a.dtype.kind == 'f'), name
 
 
+@pytest.mark.parametrize('store', ['directory', 'zip'])
+def test_zarr_capture_sink_stores_the_site_fields_without_a_dimension(tmp_path, store):
+    site = ss.specs.SiteInfo(name='Table Mountain', latitude=40.13, longitude=-105.24)
+    name = 'site.zarr.zip' if store == 'zip' else 'site.zarr'
+    sweep = zarr_sweep(tmp_path / name, OFFSETS, store=store).replace(site=site)
+    run_to_store(sweep)
+
+    path = Path(sweep.sink.path)
+    if store == 'zip':
+        # a second write of a site coordinate adds a second zip member with the same name
+        names = zipfile.ZipFile(path).namelist()
+        assert len(names) == len(set(names))
+    stored = sa.load(path)
+    assert stored.sizes['capture'] == len(OFFSETS)
+    assert stored.site_name.dims == stored.site_latitude.dims == ()
+    assert stored.site_name.item() == site.name
+    assert stored.site_latitude.item() == site.latitude
+    assert stored.site_latitude.attrs['units'] == 'deg'
+    assert np.isnan(stored.site_altitude.item())
+
+
 def noise_zarr_sweep(path, source, capture_kws=(), **iq_kws):
     analysis = IQ_ONLY.replace(iq_waveform=sa.specs.IQWaveform(**iq_kws))
     return preset_sweep(

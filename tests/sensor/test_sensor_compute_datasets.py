@@ -471,6 +471,43 @@ def test_from_delayed_and_the_sweep_template_carry_the_port_info_coordinates():
     assert template.measurement_name.values.tolist() == ['', 'generator']
 
 
+SITE = ss.specs.SiteInfo(name='Table Mountain', latitude=40.13, longitude=-105.24)
+
+
+def test_from_delayed_and_the_sweep_template_carry_the_site_coordinates():
+    sweep = preset_sweep('single_tone', two_port_captures(), analysis=IQ_ONLY)
+    sweep = sweep.replace(site=SITE)
+    (ds, *_) = [compute.from_delayed(dd) for dd in delayed_results(sweep)]
+    template, *_ = datasets.sweep_template(
+        sweep, '', ss.specs.AcquisitionInfo, attrs={}, power_units='mW'
+    )
+
+    names = [f'site_{field}' for field in ('name', 'latitude', 'longitude', 'altitude')]
+    for data in (ds, template):
+        assert [n for n in data.coords if str(n).startswith('site_')] == names
+        assert all(data[n].dims == () for n in names)
+        assert data.site_name.dtype.kind == 'U'
+        assert data.site_name.item() == SITE.name
+        assert data.site_latitude.item() == SITE.latitude
+        assert data.site_longitude.item() == SITE.longitude
+        assert np.isnan(data.site_altitude.item())
+        assert data.site_latitude.attrs == {
+            'standard_name': 'Site latitude',
+            'units': 'deg',
+        }
+        assert data.site_name.attrs == {'standard_name': 'Site name'}
+
+
+def test_a_default_site_adds_no_coordinate():
+    sweep = preset_sweep('single_tone', two_port_captures(), analysis=IQ_ONLY)
+    (ds, *_) = [compute.from_delayed(dd) for dd in delayed_results(sweep)]
+    template, *_ = datasets.sweep_template(
+        sweep, '', ss.specs.AcquisitionInfo, attrs={}, power_units='mW'
+    )
+    for data in (ds, template):
+        assert not [n for n in data.coords if str(n).startswith('site_')]
+
+
 def test_build_capture_coords_carries_burst_and_burst_index():
     """`burst` is a capture field and `burst_index` an acquisition info field, so both
     are ``capture`` coordinates. The ``standard_name`` attr of `burst` is the `Meta`
