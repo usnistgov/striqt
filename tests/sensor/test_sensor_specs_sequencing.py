@@ -386,7 +386,7 @@ def test_field_values_are_the_loop_points_or_the_distinct_capture_values(
 # %% require_resolved_sources
 
 
-def test_require_resolved_sites_rejects_a_sites_entry_at_sites():
+def test_require_resolved_sources_rejects_an_entry_at_by_source():
     spec = make_sweep(by_source=site_entries({'beef': (make_capture(),)}))
 
     with pytest.raises(ss.specs.ValidationError) as info:
@@ -396,7 +396,7 @@ def test_require_resolved_sites_rejects_a_sites_entry_at_sites():
     assert info.value.message.endswith('before the captures are expanded')
 
 
-def test_require_resolved_sites_accepts_a_spec_without_a_sites_entry():
+def test_require_resolved_sources_accepts_a_spec_without_an_entry():
     S.require_resolved_sources(make_sweep(captures=(make_capture(),)), before='x')
     S.require_resolved_sources(ss.specs.ActionSpec(source=SOURCE), before='x')
 
