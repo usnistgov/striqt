@@ -143,25 +143,22 @@ def check_frequency_band(
 # %% tolerance
 
 
-def quantization_dB(dtype: DTypeLike, limit_digits: int | None = None) -> float:
-    """bound the error (in dB) of rounding and storing a dB level.
+def quantization_dB(dtype: DTypeLike) -> float:
+    """bound the error (in dB) of storing a dB level as `dtype`.
 
     The bound holds for levels within 200 dB of 0 dB.
 
     Args:
         dtype: the floating-point storage type of the level
-        limit_digits: decimals kept by rounding; `None` selects no decimal rounding
 
     Returns:
-        a positive bound in dB set by the rounding step of `limit_digits` and the
-        spacing of `dtype` at 200 dB
+        half of the spacing (in dB) of `dtype` at 200 dB
     """
     # tolerance functions run before the output exists. The storage spacing is taken
     # at the top of a 200 dB level range instead of at the level produced.
     level_range_dB = 200.0
     step = float(np.spacing(np.asarray(level_range_dB, dtype=dtype)))
-    decimal = 0.0 if limit_digits is None else 10.0 ** (-limit_digits)
-    return (decimal + step) / 2
+    return step / 2
 
 
 def level_tolerance(

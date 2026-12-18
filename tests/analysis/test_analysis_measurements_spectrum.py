@@ -407,8 +407,8 @@ class TestPowerSpectralDensity:
         spg, _ = spg_of(iq, PSD_CAPTURE, as_xarray=False)
 
         expected = levels(spg).max(axis=1)
-        # the 2 paths quantize independently: `spectrogram` rounds to 2 decimals
-        # before the float16 cast, and `power_spectral_density` only casts
+        # the 2 outputs are quantized separately: `spectrogram` is stored as float16,
+        # and `power_spectral_density` as float32
         atol = (
             registered_tolerance(PSD_CAPTURE, spg_spec()).on_peak.peak
             + registered_tolerance(

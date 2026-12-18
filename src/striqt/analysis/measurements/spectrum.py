@@ -219,27 +219,18 @@ def evaluate_spectrogram(
     spec: specs.Spectrogram,
     *,
     dtype: Literal['float16', 'float32'] = 'float32',
-    limit_digits: Optional[int] = None,
-    dB=True,
+    dB: bool = True,
 ) -> tuple[Array, dict]:
     spg, attrs = _cached_spectrogram(iq, capture, spec=spec)
-    xp = sw.array_namespace(iq)
 
-    copied = False
     if dB:
         spg = sw.powtodB(spg, bounded=True)
-        copied = True
-
-    if limit_digits is not None:
-        spg = xp.round(spg, limit_digits, out=spg if copied else None)
-        copied = True
 
     if dtype == 'float16':
-        spg = spg.astype(dtype, copy=not copied)
+        spg = spg.astype(dtype)
 
-    attrs = attrs | {'limit_digits': limit_digits}
-
-    return spg, attrs
+    # `attrs` is the dict held by `spectrogram_cache`, so the caller receives a copy
+    return spg, dict(attrs)
 
 
 spectrogram_cache = register.KwArgCache([dataarrays.CAPTURE_DIM, 'spec'])
@@ -351,7 +342,6 @@ def spectrogram_level_tolerance(
     array_backend: sw.typing.ArrayBackend = 'numpy',
     input_error: float = 0.0,
     dtype: Literal['float16', 'float32'] = 'float32',
-    limit_digits: int | None = None,
     statistic_count: int = 1,
 ) -> specs.Tolerance:
     """bound the error (in dB) of a dB spectrogram evaluated by `evaluate_spectrogram`.
@@ -362,7 +352,6 @@ def spectrogram_level_tolerance(
         array_backend: selects the FFT roundoff model of `sw.fourier.fft_tolerance_rms`
         input_error: relative rms error of the IQ amplitude (linear, unitless)
         dtype: the storage dtype of the output
-        limit_digits: the number of decimals kept in the output; None keeps all
         statistic_count: number of windows averaged after the spectrogram, or 1
             when no windows are averaged
 
@@ -400,7 +389,7 @@ def spectrogram_level_tolerance(
         log_tol=sw.power_analysis.log_conversion_tol(
             np.float32, 10, complex_input=True
         ),
-        quantization=shared.quantization_dB(dtype, limit_digits),
+        quantization=shared.quantization_dB(dtype),
     )
 
 
@@ -427,9 +416,7 @@ def spectrogram_time(capture: specs.Capture, spec: specs.Spectrogram) -> np.ndar
 def spectrogram_tolerance(
     capture: specs.Capture, spec: specs.Spectrogram, **kwargs: Unpack[ToleranceKws]
 ) -> specs.Tolerance:
-    return spectrogram_level_tolerance(
-        capture, spec, dtype='float16', limit_digits=2, **kwargs
-    )
+    return spectrogram_level_tolerance(capture, spec, dtype='float16', **kwargs)
 
 
 @register.hint_keywords(specs.Spectrogram)
@@ -464,15 +451,12 @@ def spectrogram(x: Array, capture: specs.Capture, **kwargs: Any) -> Measurement:
             nonzero samples of `window`; a CW tone has
             ``frequency_resolution / resolution_bandwidth`` of the tone power in one
             bin
-          * `limit_digits`: 2, the decimal places of the rounding
 
     Args:
     {args}
     """
     spec = specs.Spectrogram.from_dict(kwargs)
-    spg, attrs = evaluate_spectrogram(
-        x, capture, spec, dB=True, limit_digits=2, dtype='float16'
-    )
+    spg, attrs = evaluate_spectrogram(x, capture, spec, dB=True, dtype='float16')
 
     return spg, attrs
 
@@ -542,7 +526,7 @@ def power_spectral_density(
     """estimate the power spectral density from time statistics of the spectrogram.
 
     The input is the IQ before the `analysis_bandwidth` filter and after trigger
-    alignment. Each `time_statistic` reduces the unrounded linear-power
+    alignment. Each `time_statistic` reduces the float32 linear-power
     `spectrogram` output over the STFT windows at each frequency bin. ``'mean'`` is
     the Welch estimate (Welch, 1967). A float in ``[0, 1]`` is a quantile.
 
@@ -662,7 +646,7 @@ def spectrogram_histogram(
     """evaluate the fraction of spectrogram pixels that fall in each power bin.
 
     The input is the IQ before the `analysis_bandwidth` filter and after trigger
-    alignment. The pixels are the unrounded dB spectrogram of the same STFT fields
+    alignment. The pixels are the float32 dB spectrogram of the same STFT fields
     as `spectrogram`, flattened over time and frequency. Values sum to 1 per port.
     The ``-inf`` and ``inf`` entries collect the pixels more than half a bin below
     `power_low` or above `power_high`.
@@ -676,7 +660,6 @@ def spectrogram_histogram(
             `frequency_resolution` or `integration_bandwidth` when set
           * `resolution_bandwidth`: the equivalent noise bandwidth (in Hz) of the
             nonzero samples of `window`
-          * `limit_digits`: None; the pixels are not rounded
 
     Args:
     {args}
@@ -747,7 +730,7 @@ def spectrogram_ratio_histogram(
     """evaluate a histogram of the spectrogram power ratio between 2 ports.
 
     The input is the IQ before the `analysis_bandwidth` filter and after trigger
-    alignment. The spectrograms are the unrounded dB spectrograms of the same STFT
+    alignment. The spectrograms are the float32 dB spectrograms of the same STFT
     fields as `spectrogram`. The ratio is the pixel-by-pixel difference of the 2
     spectrograms in dB. The first output port is the ratio of the first input port
     to the second. The second output port is the negative of the first. Values sum
@@ -758,8 +741,6 @@ def spectrogram_ratio_histogram(
         - Array dtype: {dtype}
         - Dimensions: {dims}
         - Coordinates: {coords}
-        - Attributes: {attrs}
-          * `limit_digits`: None; the pixels are not rounded
 
     Raises:
         ValueError: if the capture has a port count other than 2
