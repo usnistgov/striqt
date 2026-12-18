@@ -10,6 +10,7 @@ from .. import util
 from ..typing import SC, SS, SourceBackend
 
 if TYPE_CHECKING:
+    from collections.abc import Callable
     from types import ModuleType
 
     import striqt.waveform as sw
@@ -46,6 +47,9 @@ class NoSource(SourceBackend[specs.NoSource, specs.SensorCapture]):
     """fast paths to acquire empty buffers"""
 
     _samples_elapsed = 0
+    post_acquire_hook: Callable[[specs.AcquiredIQ, Array], None] | None = None
+    """the function called by `package_iq` with the acquisition and the acquired
+    samples; None selects no call"""
 
     def __init__(self, spec: specs.NoSource):
         self.spec = spec
@@ -101,6 +105,21 @@ class NoSource(SourceBackend[specs.NoSource, specs.SensorCapture]):
 
         mcr = self.spec.master_clock_rate
         return design_resampler(capture, mcr)
+
+    def package_iq(
+        self,
+        iq: specs.AcquiredIQ,
+        samples: Array,
+        time_ns: int | None,
+    ) -> specs.AcquiredIQ:
+        """call `post_acquire_hook` with `iq` and `samples`, when the hook is not None.
+
+        Returns:
+            `iq`
+        """
+        if self.post_acquire_hook is not None:
+            self.post_acquire_hook(iq, samples)
+        return iq
 
 
 class VirtualSource(SourceBackend[SS, SC]):

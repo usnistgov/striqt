@@ -178,19 +178,17 @@ def analyze(
 def prepare_compute(
     spec: specs.Sweep[Any, Any, Any, Any], skip_warmup: bool = False
 ) -> Generator[xr.Dataset | DelayedDataset | None]:
-    """yield the results of the warmup sweep of `spec`.
+    """yield each item of a run of the warmup sweep derived from `spec`.
 
-    The cupy imports and configuration run before the first yield when
-    ``spec.source.array_backend`` is ``'cupy'``. A `RuntimeWarning` matching
-    ``Mean of empty slice`` is filtered process-wide.
+    A `RuntimeWarning` matching ``Mean of empty slice`` is filtered process-wide.
 
     Args:
-        skip_warmup: True selects no warmup sweep
+        skip_warmup: if True, the warmup sweep is not run and None is yielded once
 
     Yields:
-        None once when `skip_warmup` is set or `warmup_sweep_for` returns None.
-        Otherwise each yield of a `SweepRunner` over the warmup sweep with
-        `always_yield` set, and nothing when the warmup sweep has no captures.
+        None once when `skip_warmup` is set, `warmup_sweep_for` returns None, or
+        the warmup sweep has no captures. Otherwise each item yielded by
+        `SweepRunner.iterate` with `always_yield` True for the warmup sweep.
     """
     warnings.filterwarnings(
         'ignore',
@@ -205,15 +203,12 @@ def prepare_compute(
     else:
         warm = warmup.warmup_sweep_for(spec)
 
-    if warm is None:
-        yield from (None,)
-        return
-
-    if len(warm.captures) == 0:
+    if warm is None or len(warm.captures) == 0:
+        yield None
         return
 
     warm_runner = sweep_action.SweepRunner(warm)
-    res = warmup.open_warmup_resources(warm_runner)
+    res = warmup.open_warmup_resources(warm_runner, origin=spec)
 
     with res['source']:
         yield from warm_runner.iterate(res, always_yield=True)

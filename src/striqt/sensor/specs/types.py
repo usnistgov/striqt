@@ -218,9 +218,23 @@ IFOverloadLimit = Optional[
         ),
     ]
 ]
+ReuseIQ = Annotated[
+    bool,
+    Meta(
+        'if True, a capture with the radio settings of the previous acquisition '
+        'is analyzed from the IQ of that acquisition'
+    ),
+]
+LoopOnlyNyquist = Annotated[
+    bool,
+    Meta(
+        'if True, the loop expansion drops each capture with a finite analysis '
+        'bandwidth above the sample rate of the capture'
+    ),
+]
 SkipWarmup = Annotated[
     bool,
-    Meta('if True, suppress empty buffer runs for GPU backends'),
+    Meta('if True, skip the warmup run on empty buffers before a sweep on a GPU'),
 ]
 WaveformInputPath = Annotated[str, Meta('path to the waveform data file')]
 ZarrSelect = Annotated[

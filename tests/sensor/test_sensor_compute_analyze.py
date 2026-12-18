@@ -301,8 +301,17 @@ WARMUP_ENABLED = ss.specs.SweepOptions(skip_warmup=False)
     [
         (True, preset_sweep('single_tone', (CAPTURE,), options=WARMUP_ENABLED)),
         (False, preset_sweep('single_tone', (CAPTURE,), options=WARMUP_ENABLED)),
+        (
+            False,
+            preset_sweep(
+                'single_tone',
+                (),
+                source=SOURCE.replace(array_backend='cupy'),
+                options=WARMUP_ENABLED,
+            ),
+        ),
     ],
-    ids=['skip_argument', 'numpy_backend'],
+    ids=['skip_argument', 'numpy_backend', 'no_captures'],
 )
 def test_prepare_compute_yields_once_without_a_warmup(skip_warmup, sweep):
     assert list(compute.prepare_compute(sweep, skip_warmup=skip_warmup)) == [None]

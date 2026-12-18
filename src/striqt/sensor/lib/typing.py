@@ -77,6 +77,11 @@ class SourceBackend(Protocol[_SS, SC]):
     An implementation may declare the class attribute `acquisition_info_cls` as the
     `AcquisitionInfo` subclass that `package_iq` attaches to each acquisition. An
     implementation without the attribute attaches `AcquisitionInfo`.
+
+    An implementation may declare the class attribute `post_acquire` as a function
+    of ``(spec, iq, samples)`` that sets values on the acquisition `iq` from the
+    source spec and the acquired samples, without the device. The implementation
+    calls the function in `package_iq`.
     """
 
     @abstractmethod
