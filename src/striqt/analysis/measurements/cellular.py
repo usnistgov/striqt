@@ -741,9 +741,6 @@ class NormalizedTDDSlotConfig:
     """one of ``'d'``, ``'u'``, or ``'s'`` per slot of the frame"""
     special_symbols: str | None
     """one of ``'d'``, ``'u'``, or ``'f'`` per symbol of an ``'s'`` slot"""
-    code_maps: dict[str, dict[str, float]]
-    """the weight of each symbol code, keyed by ``'downlink'`` or ``'uplink'`` and
-    then by code: 1 for a symbol of that link direction, `nan` otherwise"""
     downlink_slot_indexes: tuple[int, ...]
     uplink_slot_indexes: tuple[int, ...]
     frame_by_symbol: str
@@ -826,19 +823,6 @@ def tdd_config_from_str(
     else:
         symbols_per_slot = 12
 
-    downlink_code_to_value = {
-        'd': 1.0,
-        'u': float('nan'),
-        'f': float('nan'),
-    }
-    uplink_code_to_value = {
-        'd': float('nan'),
-        'u': 1.0,
-        'f': float('nan'),
-    }
-
-    code_mapping = {'downlink': downlink_code_to_value, 'uplink': uplink_code_to_value}
-
     downlink_slots = [i for i, s in enumerate(frame_slots) if s == 'd']
     uplink_slots = [i for i, s in enumerate(frame_slots) if s == 'u']
 
@@ -852,7 +836,6 @@ def tdd_config_from_str(
     return NormalizedTDDSlotConfig(
         frame_slots=frame_slots,
         special_symbols=special_symbols,
-        code_maps=code_mapping,
         uplink_slot_indexes=tuple(uplink_slots),
         downlink_slot_indexes=tuple(downlink_slots),
         frame_by_symbol=frame_by_symbol,
@@ -1252,6 +1235,14 @@ def apply_mask(
     return out
 
 
+def _link_symbol_code(direction: str) -> str:
+    if direction == 'downlink':
+        return 'd'
+    if direction == 'uplink':
+        return 'u'
+    raise ValueError(f'unsupported link direction {direction!r}')
+
+
 @util.lru_cache()
 def build_tdd_link_symbol_masks(
     tdd_config: NormalizedTDDSlotConfig,
@@ -1269,12 +1260,17 @@ def build_tdd_link_symbol_masks(
     Returns:
         float32 numpy array of shape (len(`link_direction`), `count`), with 1 at the
         OFDM symbols of the link direction and NaN elsewhere
+
+    Raises:
+        ValueError: an entry of `link_direction` is neither ``'downlink'`` nor
+            ``'uplink'``
     """
     out_shape = (len(link_direction), count)
     out = np.empty(out_shape, dtype='float32')
     for i, direction in enumerate(link_direction):
+        code = _link_symbol_code(direction)
         single_mask = [
-            tdd_config.code_maps[direction][k] for k in tdd_config.frame_by_symbol
+            1.0 if k == code else float('nan') for k in tdd_config.frame_by_symbol
         ]
 
         frame_count = ceil(count / len(single_mask))
