@@ -541,9 +541,18 @@ registers; `striqt-studio` registers `log_overloads` from its own
 websocket handlers in order, so a preview, a run, and a reopen never overlap. The facts
 derived from the open resources (the sweep, the resolved action spec with the sink of
 the applied spec, plan choices, varying fields, output path,
-plot variables, and plotter) live in one `OpenSpec` on the session, None while closed. A preview runs `iterate_captures(res, captures=...,
-sink=NoSink(...), callbacks=...)` over the captures selected in the page, with
-`select_analysis` narrowed to the displayed variable. A run builds the runner of
+plot variables, and plotter) live in one `OpenSpec` on the session, None while closed. A preview runs
+`actions/preview.py:iterate_preview(res, captures, callbacks=...)` over the captures
+selected in the page, with `select_analysis` narrowed to the displayed variable. A
+preview is not an action: it has no spec type, no runner, and no sink. Like the warmup,
+it is a sweep derived from the open sweep (`derive_preview_sweep`) and run by
+`iterate_captures` over the open resources with `sweep_spec` replaced. The derived
+sweep has `bursts.on_gap='skip'` and `bursts.buffers=1`, so a slow consumer drops
+segments and a source with `on_gap='except'` does not end the session, a None sink
+path, and `skip_warmup` True. `iterate_captures` passes the `bursts` of the sweep
+under iteration and the stop event of the run to `Controller.acquire_burst`, so the
+queue size, the response to a full queue, and `trigger_on` come from the same sweep,
+and closing a run ends a burst within one segment. A run builds the runner of
 `OpenSpec.action_spec`, opens `runner.open_sink(format_path, force=overwrite)`, and runs
 `iterate_sweep(res, sink=..., runner=..., action_spec=..., sweep_spec=...,
 callbacks=cli/sensor_sweep.py:logging_callbacks(...))`, the same overload and spectrogram
@@ -980,7 +989,8 @@ the same dtypes and array sizes:
   to 4. 2 captures have the same shape when they differ only in `center_frequency`,
   `gain`, `external_lo_frequency`, `burst`, or the port numbers. Any other field is
   part of the shape.
-- **Burst segments.** Each warmup capture has a `burst` of at most 2. Segment 0 runs
+- **Burst segments.** Each warmup capture has the largest `burst` over the captures
+  of its shape, limited to 2. Segment 0 runs
   the signal trigger, and segment 1 runs the carryover, the second receive buffer,
   and the reuse of the trigger shifts under `trigger_on='first'`.
 - **Post-acquire step.** A source class declares the class attribute `post_acquire`,
@@ -1014,6 +1024,32 @@ Measured on an AIR8201 on 2026-12-18, for a cellular sweep of 4 channels with `b
 kernels load after the warmup, each in the main thread within 5 ms. With the warmup,
 0 of 20 sweeps had a stream overflow. Without the warmup, 10 of 10 sweeps had a
 stream overflow in the first burst.
+
+The warmup runs for a sweep with `burst` 1 as well. No case was found where a sweep
+with `burst` 1 needs the warmup for correctness, because the kernel loads fall after
+the last read of a capture. The warmup runs in the calling thread while the device
+opens in the thread pool, so it shortens the sweep: for 20 captures with `burst` 1,
+the median time of `sensor-sweep` was 23.5 s with the warmup and 25.4 s without (5
+sweeps each, 2026-12-18).
+
+A warmup that the process has already run is not skipped. In a process that opens the
+same spec again (an Apply in `striqt-studio`), the open took 6.68 s with the warmup
+and 6.67 s without, because the warmup ends before the device open does. Without the
+warmup, the first preview burst after the first open took 6.1 s with one stream
+overflow, compared to 2.3 s with the warmup.
+
+A preview has no continuous mode. Each cycle acquires `capture.burst` segments, then
+arms and triggers again, which restarts the stream under `time_sync_at: acquire`:
+a preview of a 5-segment burst of 20 ms analyzed 20 segments in 20 s on the AIR8201.
+A continuous preview is not implemented. The design that needs the fewest changes
+is a bounded burst: the selected capture with `burst` raised to cover about 2 s, for a
+capture with a `duration` of a whole number of `trigger_strobe` periods and
+`reuse_iq` off. Each burst then ends with a clock sync and a trigger, so the drift of
+the shifts under `trigger_on='first'` is bounded by the burst. An unbounded burst
+(e.g., `burst: 0` in a capture of the derived preview sweep) needs a rule for 0 in
+each place that reads the count (`BurstCount` has `ge=1`, the carryover stash,
+`AcquisitionIndexer`, `count_acquisitions`, the warmup limit), a rejection of 0 in
+`validate_sweep` for every other sweep, and a periodic trigger.
 
 ## Logging and concurrency
 
