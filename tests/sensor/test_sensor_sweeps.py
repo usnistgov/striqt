@@ -12,6 +12,7 @@ remaining -33 dB spills into the neighboring block.
 
 from __future__ import annotations
 
+import ast
 import math
 import re
 from fractions import Fraction
@@ -343,6 +344,52 @@ def test_convert_spec_keeps_the_site_entries(sweeps_copy):
         'bench-jetson': 1,
     }
     assert spec.captures == ()
+    assert spec.site == ss.specs.SiteInfo()
+    assert {key: entry.site.name for key, entry in spec.sites.items()} == {
+        RADIO_ID: 'WAPA-north',
+        'bench-jetson': 'bench',
+    }
+    assert {
+        key: entry.peripherals.control_orientation for key, entry in spec.sites.items()
+    } == {RADIO_ID: True, 'bench-jetson': False}
+
+
+def printed_fields(out: str, block: str) -> dict[str, object]:
+    """return the ``field: value`` lines indented under the line ``block:`` in `out`.
+
+    Returns:
+        a dict keyed by field name, with each value evaluated as a literal
+    """
+    lines = out.splitlines()
+    fields = {}
+    for line in lines[lines.index(f'{block}:') + 1 :]:
+        if not line.startswith('  '):
+            break
+        name, _, value = line.strip().partition(': ')
+        fields[name] = ast.literal_eval(value)
+    return fields
+
+
+def test_check_sweep_prints_the_site_and_the_peripherals_of_the_open_source(
+    sweeps_copy, capsys
+) -> None:
+    path = sweeps_copy / 'site' / 'site-captures.yaml'
+
+    check_sweep.run(str(path))
+
+    out = capsys.readouterr().out
+    assert printed_fields(out, 'site') == {
+        'name': 'WAPA-north',
+        'latitude': 39.99,
+        'longitude': -105.26,
+        'altitude': 1655.0,
+    }
+    assert printed_fields(out, 'peripherals') == {
+        'control_orientation': True,
+        'connect_x410': False,
+    }
+    assert "'{site_name}': 'WAPA-north'" in out
+    assert f'../outputs/{RADIO_ID}/WAPA-north_site-captures_site_' in out
 
 
 def test_check_sweep_of_a_spec_with_site_entries_writes_no_store(

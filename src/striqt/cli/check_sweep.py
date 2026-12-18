@@ -59,6 +59,13 @@ def run(path: str) -> None:
         spec = ss.specs.action.restore_sink(res['action_spec'], spec)
 
         print(f'source_id: {source_id!r}')
+        for block_name in ('site', 'peripherals'):
+            block = getattr(spec, block_name, None)
+            if block is None:
+                continue
+            print(f'{block_name}:')
+            for field in type(block).model_fields:
+                print(f'  {field}: {getattr(block, field)!r}')
 
         print('\nCalibration info')
         print(80 * '▀')
@@ -92,6 +99,7 @@ def run(path: str) -> None:
         print('sink output:')
         print('  ', repr(output_path(spec, format_path, root=spec_dir)))
 
+        site = getattr(spec, 'site', None)
         print('\n\nFormat fields available for use in paths:')
         print(80 * '▀')
         afields = ss.specs.paths.get_path_fields(
@@ -99,6 +107,7 @@ def run(path: str) -> None:
             source_id=source_id,
             spec_path=path,
             source_name=res['source'].source_name,
+            site_name=None if site is None else site.name,
             start_time=None if format_path is None else format_path.start_time,
         )
         afields = {f'{{{k}}}': v for k, v in afields.items()}
