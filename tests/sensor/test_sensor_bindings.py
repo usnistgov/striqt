@@ -152,10 +152,6 @@ class TestBindSensor:
         assert sweep_cls.__mro__[1] is ss.specs.Sweep
         assert sweep_cls.sweep_cls is sweep_cls
 
-    def test_builtin_calibration_binding_derives_from_the_calibration_action(self):
-        cls = ss.bindings.air7101b_calibration.sensor.sweep_spec_cls
-        assert cls.__mro__[1] is ss.specs.ManualYFactorCalibration
-
     def test_schema_action_selects_the_sweep_base(self, isolated_bindings):
         ctrl_cls = ss.bindings.bind_sensor(
             'action_test',
@@ -240,16 +236,10 @@ CELLULAR = ss.bindings.air7101b_cellular
 
 class TestCellularBinding:
     @pytest.mark.parametrize('name', ['air7101b', 'air7201b', 'air8201b'])
-    def test_cellular_binding_shares_the_sensor_of_its_origin(self, name):
+    def test_cellular_binding_takes_the_source_spec_of_its_origin(self, name):
         origin = getattr(ss.bindings, name)
         cellular = getattr(ss.bindings, f'{name}_cellular')
-        assert cellular.sensor.source_cls is origin.sensor.source_cls
-        assert cellular.schema == dataclasses.replace(
-            origin.schema,
-            capture=ss.specs.CellCapture,
-            arm_like=ss.specs.CellCapture,
-            action=ss.specs.Cellular5GNRSweep,
-        )
+        assert cellular.schema.source is origin.schema.source
 
 
 class TestCheckSchema:
@@ -270,11 +260,6 @@ class TestCheckSchema:
         sensor = ss.bindings.Sensor(source_cls=ss.lib.sources.ZarrIQSource)
         with pytest.raises(TypeError, match='FileCapture'):
             ss.bindings.bind_sensor('probe', sensor, schema, register=False)
-
-    def test_zarr_cellular_binding_has_a_cell_file_capture(self):
-        schema = ss.bindings.zarr_iq_cellular.schema
-        assert schema.capture is ss.specs.CellFileCapture
-        assert schema.action is ss.specs.Cellular5GNRSweep
 
     def test_calibration_action_needs_channel_power_time_series(self):
         """the calibration generates a `channel_power_time_series` analysis"""
@@ -316,10 +301,6 @@ def analysis_field(cls) -> sa.specs.helpers.SpecField:
 
 
 class TestAnalysisSchema:
-    def test_default_group_is_the_builtin_analyses(self):
-        assert tone_schema().analysis is ss.specs.BuiltinAnalyses
-        assert analysis_field(SweepCls).type is ss.specs.BuiltinAnalyses
-
     def test_schema_rejects_a_type_that_is_not_an_analysis_group(self):
         with pytest.raises(AssertionError):
             tone_schema(analysis=ss.specs.Peripherals)

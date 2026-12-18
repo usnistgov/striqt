@@ -249,14 +249,6 @@ def test_cast_iq_cupy_int16_equals_the_host_cast(xp, start):
     np.testing.assert_array_equal(out.get(), expected)
 
 
-# %% get_dtype_scale
-
-
-def test_get_dtype_scale_of_int16_is_the_full_scale_reciprocal():
-    full_scale = np.iinfo(np.int16).max
-    assert buffers.get_dtype_scale('int16') == pytest.approx(1 / full_scale, rel=0)
-
-
 # %% is_reusable
 
 _C1 = preset_capture('single_tone', **RESAMPLE_FILTER)

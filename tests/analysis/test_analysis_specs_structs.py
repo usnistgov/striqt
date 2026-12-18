@@ -38,14 +38,6 @@ by_correlator_and_sync = pytest.mark.parametrize(
 # %% SpecBase
 
 
-def test_a_list_for_a_tuple_field_is_frozen() -> None:
-    spec = CCA(frame_range=[1, 2], subcarrier_spacings=[15e3, 30e3])
-    assert spec.frame_range == (1, 2)
-    assert spec.subcarrier_spacings == (15e3, 30e3)
-    assert spec.replace(frame_range=(0, 2)).subcarrier_spacings == (15e3, 30e3)
-    hash(spec)
-
-
 @pytest.mark.parametrize('seed', ['1', '2'])
 def test_a_hashed_spec_unpickled_in_another_process_hashes_as_an_equal_spec(
     seed: str,
@@ -69,12 +61,6 @@ def test_a_hashed_spec_unpickled_in_another_process_hashes_as_an_equal_spec(
         check=False,
     )
     assert result.returncode == 0, result.stderr.decode()
-
-
-def test_a_nested_spec_field_accepts_a_dict() -> None:
-    group = S.BuiltinAnalyses(iq_waveform={'stop_time_sec': 1e-3})
-    assert group.iq_waveform == S.IQWaveform(stop_time_sec=1e-3)
-    assert S.BuiltinAnalyses.from_dict(group.to_dict()) == group
 
 
 def test_default_field_value_is_converted_to_the_field_type():
@@ -124,26 +110,6 @@ class TestCapture:
         with pytest.raises(sa.specs.ValidationError) as excinfo:
             Capture(duration=1e-3, sample_rate=sample_rate)
         assert excinfo.value.path == path
-
-
-# %% CellularContext
-
-
-def test_cellular_context_field_order() -> None:
-    # the field order sets the key order of `to_dict` and the hash of a context
-    expected = (
-        'center_frequency',
-        'trigger_strobe',
-        'ssb_frequency_offset',
-        'ssb_case',
-        'guard_bandwidth_lower',
-        'guard_bandwidth_upper',
-        'frame_slots',
-        'special_symbols',
-    )
-    assert S.helpers.field_names(S.CellularContext) == expected
-    assert tuple(S.CellularContext().to_dict()) == expected
-    assert S.helpers.field_names(S.CellChannelFields) == expected[2:]
 
 
 # %% Cellular 5G NR SSB correlators

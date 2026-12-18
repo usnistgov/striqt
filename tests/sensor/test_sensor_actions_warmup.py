@@ -82,26 +82,6 @@ def test_warmup_sweep_keeps_at_most_max_shapes_captures(caplog):
     assert [(r.name, r.levelname) for r in caplog.records] == [('striqt.sweep', 'INFO')]
 
 
-def test_warmup_sweep_preserves_analysis_and_trigger_and_nulls_the_sink_path():
-    sink = ss.specs.ZarrSink(path='somewhere.zarr')
-    sweep = as_sweep(
-        make_cellular_sweep(
-            # the correlator needs whole 10 ms frames
-            captures=(make_cellular_capture(duration=10e-3),),
-            analysis=PSS_SYNC,
-            source=CUPY_SOURCE.replace(signal_trigger='cellular_5g_pss_sync'),
-            sink=sink,
-        )
-    )
-    warm = warmup.derive_warmup_sweep(sweep)
-    assert warm.analysis == sweep.analysis
-    assert warm.analysis.cellular_5g_pss_sync is not None
-    assert warm.sink == sink.replace(path=None)
-    assert warm.source.signal_trigger == 'cellular_5g_pss_sync'
-    assert warm.source.master_clock_rate == SOURCE.master_clock_rate
-    assert warm.sensor.source_cls is ss.sources.NoSource
-
-
 # the fields of `specs.Source` not copied by `derive_warmup_sweep`
 WARMUP_SOURCE_OVERRIDES = {'trigger_strobe', 'bursts'}
 
@@ -118,16 +98,19 @@ def test_warmup_source_copies_the_fields_of_the_source():
         captures=(make_cellular_capture(duration=10e-3),),
         analysis=PSS_SYNC,
         source=source,
+        sink=ss.specs.ZarrSink(path='somewhere.zarr', log_path='log.json'),
         options=ss.specs.SweepOptions(reuse_iq=True, skip_warmup=False),
     )
     sweep = as_sweep(spec)
     warm = warmup.derive_warmup_sweep(sweep)
 
+    assert warm.sensor.source_cls is ss.sources.NoSource
     for name in set(ss.specs.Source.model_fields) - WARMUP_SOURCE_OVERRIDES:
         assert getattr(warm.source, name) == getattr(sweep.source, name), name
     assert warm.source.transport_dtype == sweep.source.transport_dtype == 'complex64'
     assert warm.source.trigger_strobe is None
     assert warm.source.bursts == sweep.source.bursts
+    assert warm.sink == ss.specs.ZarrSink(path=None, log_path='log.json')
     assert warm.options == sweep.options.replace(skip_warmup=True)
 
 
@@ -256,16 +239,12 @@ def test_warmup_runs_the_post_acquire_of_the_source_class(isolated_lookup):
         analysis=IQ_ONLY,
         sink=NO_SINK,
     )
-    items = run_warmup(warmup.derive_warmup_sweep(sweep), origin=sweep)
+    warm = warmup.derive_warmup_sweep(sweep)
 
-    headroom = items[-1].extra_data['adc_headroom']
+    headroom = run_warmup(warm, origin=sweep)[-1].extra_data['adc_headroom']
     assert headroom.dtype == 'int8'
     assert headroom.shape == (2,)
-
-
-def test_warmup_without_an_origin_has_no_post_acquire(isolated_lookup):
-    warm = warmup.derive_warmup_sweep(preset_sweep('single_tone', (scale_only(),)))
-    assert run_warmup(warm)[-1].extra_data == {}
+    assert 'adc_headroom' not in run_warmup(warm)[-1].extra_data
 
 
 def test_warmup_yields_2_segments_of_each_capture_shape(isolated_lookup):

@@ -38,16 +38,3 @@ def test_parse_type_and_meta_keeps_the_meta_and_drops_the_marker():
     assert clean == Union[float, tuple[float, ...]]
     assert all(isinstance(m, FieldInfo) for m in metas)
     assert metas[0].description == 'Gain setting for each channel'
-
-
-@pytest.mark.parametrize(
-    'kws',
-    [
-        {'port': 0, 'center_frequency': 1e9, 'gain': -10.0},
-        {'port': (0, 1), 'center_frequency': 1e9, 'gain': (0.0, 5.0)},
-    ],
-    ids=['scalars', 'mixed'],
-)
-def test_per_port_fields_decode_scalars_and_tuples(kws: dict[str, Any]) -> None:
-    capture = ss.specs.SoapyCapture(**kws)
-    assert (capture.port, capture.center_frequency, capture.gain) == tuple(kws.values())

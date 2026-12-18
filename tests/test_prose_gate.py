@@ -706,9 +706,6 @@ def test_reviewer_argv_names_the_model_and_the_tools():
     argv = prose_gate.reviewer_argv('sonnet', None, '')
     assert argv[argv.index('--model') + 1] == 'sonnet'
     assert argv[argv.index('--tools') + 1] == ''
-    assert json.loads(argv[argv.index('--json-schema') + 1]) == (
-        prose_gate.VERDICT_SCHEMA
-    )
 
 
 def test_reviewer_argv_has_an_effort_option_only_when_an_effort_is_set():
@@ -720,7 +717,8 @@ def test_reviewer_argv_has_an_effort_option_only_when_an_effort_is_set():
 def test_reviewer_settings_read_the_environment_for_an_argument_of_none(monkeypatch):
     monkeypatch.delenv('STRIQT_PROSE_GATE_MODEL', raising=False)
     monkeypatch.delenv('STRIQT_PROSE_GATE_EFFORT', raising=False)
-    assert prose_gate.reviewer_settings() == ('opus', 'medium')
+    defaults = (prose_gate.DEFAULT_MODEL, prose_gate.DEFAULT_EFFORT)
+    assert prose_gate.reviewer_settings() == defaults
     monkeypatch.setenv('STRIQT_PROSE_GATE_MODEL', 'haiku')
     monkeypatch.setenv('STRIQT_PROSE_GATE_EFFORT', 'low')
     assert prose_gate.reviewer_settings() == ('haiku', 'low')

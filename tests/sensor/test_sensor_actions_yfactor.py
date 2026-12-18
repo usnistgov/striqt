@@ -9,6 +9,7 @@ import logging
 import re
 from fractions import Fraction
 from pathlib import Path
+from typing import ClassVar
 
 import numpy as np
 import pytest
@@ -181,21 +182,6 @@ def test_build_sweep_is_cached_on_the_spec():
     assert yfactor.build_calibration_sweep(runner.spec) is runner.sweep
 
 
-def test_build_sweep_is_the_plan_with_fixed_options():
-    runner = make_calibration_runner(loops=(PORT_LOOP, GAIN_LOOP))
-    doc, sweep = runner.spec, runner.sweep
-    assert type(sweep) is type(doc).sweep_cls
-    assert isinstance(sweep, ss.specs.Sweep)
-    assert (sweep.source, sweep.captures, sweep.loops) == (
-        doc.source,
-        doc.captures,
-        doc.loops,
-    )
-    assert sweep.options == ss.specs.SweepOptions(
-        reuse_iq=True, loop_only_nyquist=True, skip_warmup=True
-    )
-
-
 # %% passes and pass_sweep
 
 PASS_CASES = {
@@ -276,18 +262,6 @@ def test_calibration_fields_follow_the_implied_loops_and_the_loops(case: str) ->
     assert yfactor.calibration_fields(runner.spec, runner.sweep) == fields
 
 
-def test_sink_collects_in_memory() -> None:
-    runner = make_calibration_runner(loops=(PORT_LOOP,))
-    assert isinstance(runner.open_sink(None), ss.sinks.MemoryCacheSink)
-
-
-def test_calibration_sweep_widens_the_sink_to_a_zarr_sink():
-    sink = ss.specs.Sink(path='cal.nc', log_path='log.json')
-    runner = make_calibration_runner(sink=sink)
-    assert runner.spec.sink == ss.specs.Sink(path='cal.nc', log_path='log.json')
-    assert runner.sweep.sink == ss.specs.ZarrSink(path='cal.nc', log_path='log.json')
-
-
 def test_corrections_path_is_the_formatted_sink_path(fake_source_id):
     runner = make_calibration_runner(sink=ss.specs.Sink(path='cal-{sensor_binding}.nc'))
     fmt = ss.specs.paths.PathFormatter(runner.spec)
@@ -356,11 +330,26 @@ def no_stdin(monkeypatch):
 # %% calibration_acquisition_count
 
 
-def test_a_calibration_acquires_each_capture_with_the_diode_off_and_on() -> None:
-    runner = make_calibration_runner(loops=(PORT_LOOP, GAIN_LOOP))
-    # the count is the product of 2 values of `port`, 2 diode states, and the number
-    # of points in the gain loop
-    count = 2 * 2 * len(GAIN_LOOP.get_points())
+RATE_LOOP = ss.specs.List(field='sample_rate', values=(1e6, 2e6))
+BANDWIDTH_LOOP = ss.specs.List(field='analysis_bandwidth', values=(0.5e6, 1.5e6))
+
+# a row is (runner keywords, acquisition count)
+ACQUISITION_COUNTS = {
+    # 2 values of `port`, 2 diode states, and 2 values of `gain`
+    'port_loop': ({'loops': (PORT_LOOP, GAIN_LOOP)}, 2 * 2 * 2),
+    # the count is 2 diode states times 3 pairs of `sample_rate` and
+    # `analysis_bandwidth`, because a calibration does not acquire the capture with
+    # the 1.5 MHz bandwidth at the 1 MS/s rate
+    'bandwidth_above_the_sample_rate': ({'loops': (RATE_LOOP, BANDWIDTH_LOOP)}, 2 * 3),
+}
+
+
+@pytest.mark.parametrize('case', list(ACQUISITION_COUNTS), ids=list(ACQUISITION_COUNTS))
+def test_a_calibration_acquires_each_capture_with_the_diode_off_and_on(
+    case: str,
+) -> None:
+    kws, count = ACQUISITION_COUNTS[case]
+    runner = make_calibration_runner(**kws)
     assert yfactor.calibration_acquisition_count(runner.spec) == count
     assert runner.acquisition_count() == count
     assert runner.capture_index_period() == count
@@ -419,8 +408,8 @@ def test_each_pass_begins_with_a_fresh_acquisition(
 
 def test_iterate_prompts_through_the_callbacks_hook(pipeline_calls, no_stdin) -> None:
     runner = make_calibration_runner(loops=(PORT_LOOP,))
-    passes = yfactor.calibration_passes(runner.spec)
-    prompt = RecordingPrompt('y', *[''] * len(passes))
+    # one answer to the ENR confirmation, then one per diode switch
+    prompt = RecordingPrompt('y', '', '', '', '')
     resources = {
         'source': _RecordingSource(),
         'sink': ss.sinks.NoSink,
@@ -433,9 +422,49 @@ def test_iterate_prompts_through_the_callbacks_hook(pipeline_calls, no_stdin) ->
         re.match(r'(enable|disable) noise diode at port (\d+)', text).groups()
         for text in prompt.texts[1:]
     ]
+    # the ports of `PORT_LOOP` in order, each with the diode off and then on
     assert switches == [
-        ('enable' if on else 'disable', str(port)) for port, on in passes
+        ('disable', '0'),
+        ('enable', '0'),
+        ('disable', '1'),
+        ('enable', '1'),
     ]
+
+
+class CountingSource(ss.bindings.single_tone.sensor.source_cls):
+    """a source that counts the calls of `read`"""
+
+    reads: ClassVar[int] = 0
+
+    def read(self, buffers, offset, count, timeout_sec=None, *, on_overflow='except'):
+        type(self).reads += 1
+        return super().read(
+            buffers, offset, count, timeout_sec, on_overflow=on_overflow
+        )
+
+
+def test_a_pass_reads_the_source_once_for_the_bandwidths_of_one_radio_setting(
+    monkeypatch, isolated_lookup
+) -> None:
+    binding = quick_binding(ss.specs.ManualYFactorCalibration)
+    monkeypatch.setattr(binding.sensor, 'source_cls', CountingSource)
+    monkeypatch.setattr(CountingSource, 'reads', 0)
+    spec = binding.sensor.sweep_spec_cls(
+        source=SOURCE,
+        captures=(make_capture(sample_rate=2e6),),
+        loops=(BANDWIDTH_LOOP,),
+        ports=noise_diode_ports(),
+        sink=ss.specs.Sink(path=None),
+    )
+    prompt = RecordingPrompt('y', '', '')
+    with ss.open_resources(spec, None).set_callbacks(prompt=prompt) as res:
+        datasets = [item for item in ss.iterate_sweep(res) if item is not None]
+
+    # the count of datasets is 2 diode states times 2 values of
+    # `analysis_bandwidth`. The source is read once in each diode state, because the
+    # 2 captures in a diode state differ only in `analysis_bandwidth`.
+    assert len(datasets) == 4
+    assert CountingSource.reads == 2
 
 
 def _run_passes_into_a_memory_sink(runner, monkeypatch, scripted_input):

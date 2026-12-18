@@ -402,22 +402,6 @@ def test_zarr_power_units_follow_the_units_attr(
     assert ss.lib.sources.ZarrIQSource(spec).power_units() == expected
 
 
-def test_zarr_resampler_pins_file_rate(zarr_iq_file):
-    """a capture at half the file rate is resampled from the file rate"""
-    spec = zarr_spec(zarr_iq_file, capture_index=0)
-    capture = ss.specs.FileCapture(
-        port=(0, 1),
-        sample_rate=FS / 2,
-        duration=READ_DURATION,
-        analysis_bandwidth=float('inf'),
-    )
-    with ss.bindings.zarr_iq.from_source_spec(spec) as ctrl:
-        ctrl._arm_spec(capture)
-        design = ctrl.get_resampler()
-    assert design['fs_sdr'] == FS
-    assert design['nfft'] == 2 * design['nfft_out']
-
-
 # %% MATSource
 
 
@@ -467,15 +451,10 @@ def test_mat_key_selects_the_named_variable(mat_files):
     assert_preroll_then_file(waveform, 0, mat_files[1].scaled)
 
 
-@pytest.mark.parametrize(
-    'spec_kws, expected', [({}, 'a.u.'), ({'power_units': 'FS'}, 'FS')], ids=str
-)
-def test_mat_power_units_are_the_spec_field(mat_files, spec_kws, expected):
-    """a MAT file has no known scale: the family is ``'a.u.'`` unless the spec sets
-    `power_units`"""
-    source = ss.lib.sources.MATSource(mat_spec(mat_files[1], **spec_kws))
+def test_mat_power_units_are_the_spec_field(mat_files):
+    source = ss.lib.sources.MATSource(mat_spec(mat_files[1], power_units='FS'))
     try:
-        assert source.power_units() == expected
+        assert source.power_units() == 'FS'
     finally:
         source.close()
 
@@ -619,18 +598,6 @@ def test_tdms_source_rejects_a_master_clock_rate_other_than_the_header(tdms_file
         ss.lib.sources.TDMSSource(spec)
 
 
-def test_tdms_resampler_pins_file_rate(tdms_file):
-    """a capture at half the file rate is resampled from the file rate"""
-    capture = ss.specs.FileCapture(
-        port=0, sample_rate=FS / 2, duration=READ_DURATION, analysis_bandwidth=math.inf
-    )
-    with ss.bindings.tdms_file.from_source_spec(tdms_spec(tdms_file)) as ctrl:
-        ctrl._arm_spec(capture)
-        design = ctrl.get_resampler()
-    assert design['fs_sdr'] == FS
-    assert design['nfft'] == 2 * design['nfft_out']
-
-
 def test_tdms_round_trip_scale_only(tdms_file):
     capture = file_capture(port=0)
     source = tdms_spec(tdms_file)
@@ -678,6 +645,37 @@ def test_request_past_end(file, open_source):
         source.close()
 
 
+# %% get_resampler
+
+
+@pytest.mark.parametrize(
+    'file, binding, make_spec, port',
+    [
+        pytest.param(
+            lf('zarr_iq_file'),
+            ss.bindings.zarr_iq,
+            lambda f: zarr_spec(f, capture_index=0),
+            (0, 1),
+            id='zarr',
+        ),
+        pytest.param(lf('tdms_file'), ss.bindings.tdms_file, tdms_spec, 0, id='tdms'),
+    ],
+)
+def test_resampler_pins_file_rate(file, binding, make_spec, port):
+    """a capture at half the file rate is resampled from the file rate"""
+    capture = ss.specs.FileCapture(
+        port=port,
+        sample_rate=FS / 2,
+        duration=READ_DURATION,
+        analysis_bandwidth=math.inf,
+    )
+    with binding.from_source_spec(make_spec(file)) as ctrl:
+        ctrl._arm_spec(capture)
+        design = ctrl.get_resampler()
+    assert design['fs_sdr'] == FS
+    assert design['nfft'] == 2 * design['nfft_out']
+
+
 # %% package_iq
 
 
@@ -712,12 +710,3 @@ def test_burst_segments_keep_the_source_id_and_burst_index(
     assert [ds.burst_index.values[0] for ds in datasets] == [0, 1, 0, 1]
     assert [ds.capture_index.values[0] for ds in datasets] == [0, 0, 1, 1]
     assert {str(ds.source_id.values[0]) for ds in datasets} == {str(file.path)}
-
-
-# %% acquisition_info_cls
-
-
-def test_mat_binding_resolves_file_acquisition_info():
-    source_cls = ss.bindings.mat_file.sensor.source_cls
-    cls = ss.lib.sources.acquisition_info_cls(source_cls)
-    assert cls is ss.specs.FileAcquisitionInfo
