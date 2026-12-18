@@ -237,22 +237,6 @@ def off_peak_dB_tolerance(depth_dBc: float | Array, err: float) -> float | Array
         return -20 * np.log10(np.clip(1 - r, 0, None))
 
 
-# the expressions of `_lin_to_dB`, keyed by (abs, bounded). numexpr and
-# `cuda_jit.fused_kernel` cache a compiled kernel by the expression string, so each
-# expression is a constant.
-_LIN_TO_DB_EXPR = {
-    (True, False): 'scale_ln*log(abs(x))',
-    (True, True): 'scale_ln*log(abs(x)+eps)',
-    (False, False): 'scale_ln*log(x)',
-    (False, True): 'scale_ln*log(x+eps)',
-}
-# the numexpr expressions of `_lin_to_dB` for complex input, keyed by `bounded`. The
-# `1.0` factors promote the squares to float64, so the square of a float32 part below
-# 1e-19 or above 1e19 does not underflow or overflow
-_LIN_TO_DB_COMPLEX_NUMEXPR = {
-    False: '0.5*scale_ln*log(1.0*re*re+1.0*im*im)',
-    True: 'scale_ln*log(sqrt(1.0*re*re+1.0*im*im)+eps)',
-}
 _EVAL_FUNCTIONS = ('abs', 'log', 'sqrt', 'power')
 
 
@@ -345,14 +329,33 @@ def _lin_to_dB(
     else:
         eps = None
 
-    # the dB value of complex input is computed from the magnitude for either value
-    # of `abs`
     is_complex = values.dtype.kind == 'c'
-    operands = {'x': values, 'scale_ln': scale_ln}
-    if eps is not None:
-        operands['eps'] = eps
-    expr = _LIN_TO_DB_EXPR[abs or is_complex, eps is not None]
-    numexpr_expr = _LIN_TO_DB_COMPLEX_NUMEXPR[eps is not None] if is_complex else None
+
+    # each expression is a literal, because numexpr and `cuda_jit.fused_kernel` cache
+    # a compiled kernel by the expression string. The dB value of complex input is
+    # computed from the magnitude for either value of `abs`.
+    if eps is None:
+        operands = {'x': values, 'scale_ln': scale_ln}
+        if abs or is_complex:
+            expr = 'scale_ln*log(abs(x))'
+        else:
+            expr = 'scale_ln*log(x)'
+    else:
+        operands = {'x': values, 'scale_ln': scale_ln, 'eps': eps}
+        if abs or is_complex:
+            expr = 'scale_ln*log(abs(x)+eps)'
+        else:
+            expr = 'scale_ln*log(x+eps)'
+
+    # the `1.0` factors promote the squares to float64 in numexpr, so the square of
+    # a float32 part below 1e-19 or above 1e19 does not underflow or overflow
+    if not is_complex:
+        numexpr_expr = None
+    elif eps is None:
+        numexpr_expr = '0.5*scale_ln*log(1.0*re*re+1.0*im*im)'
+    else:
+        numexpr_expr = 'scale_ln*log(sqrt(1.0*re*re+1.0*im*im)+eps)'
+
     values = _evaluate(expr, operands, out, xp, numexpr_expr=numexpr_expr)
 
     return _repackage_arraylike(
