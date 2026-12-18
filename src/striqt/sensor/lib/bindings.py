@@ -204,6 +204,7 @@ def bind_sensor(
     action_type = _resolve_action_type(sensor, schema)
     action_type.check_schema(schema)
     check_group_registered(schema.analysis)
+    specs.captures.site_info_coords(schema.site)
 
     binding = SensorBinding(
         source_cls=cast(type[SourceBackend[SS, SC]], sensor.source_cls),
@@ -295,6 +296,7 @@ def mock_binding(
             arm_like=origin.schema.arm_like,
             init_like=ctrl_cls.schema.init_like,
             analysis=origin.schema.analysis,
+            site=origin.schema.site,
         ),
         register=register,
         module=origin.__module__,
@@ -369,6 +371,10 @@ def _bind_spec_class(
     }
     if 'captures' in sa.specs.helpers.field_names(base):
         fields['captures'] = (tuple[schema.capture, ...], ())
+        fields['site'] = (
+            Annotated[schema.site, specs.structs.SITE_META],
+            Field(default_factory=schema.site),
+        )
         fields['sites'] = (
             Annotated[
                 sa.specs.helpers.frozendict[

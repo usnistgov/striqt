@@ -76,6 +76,39 @@ def test_unregister_removes_a_binding_and_the_mock_bindings_derived_from_it(
     ss.bindings.bind_sensor('unregister_test', tone_sensor(), tone_schema())
 
 
+class _MastSite(ss.specs.SiteInfo):
+    mast_height: Optional[float] = None
+
+
+class _TupleSite(ss.specs.SiteInfo):
+    offsets: tuple[float, ...] = ()
+
+
+def test_the_site_block_of_a_bound_spec_is_the_site_type_of_the_schema(
+    isolated_bindings,
+):
+    bound = ss.bindings.bind_sensor(
+        'site_type_test', tone_sensor(), tone_schema(site=_MastSite)
+    )
+    spec_cls = bound.sensor.sweep_spec_cls
+    source = {'master_clock_rate': 125e6, 'num_rx_ports': 1}
+    site = {'name': 'ridge', 'mast_height': 12.0}
+    spec = spec_cls.from_dict({'source': source, 'site': site})
+    assert spec.site == _MastSite(name='ridge', mast_height=12.0)
+    assert isinstance(spec_cls.from_dict({'source': source}).site, _MastSite)
+
+    mock = isolated_bindings.mock_binding(bound, 'warmup')
+    assert mock.schema.site is _MastSite
+
+
+def test_a_schema_with_a_tuple_site_field_is_not_bound(isolated_bindings):
+    with pytest.raises(TypeError):
+        ss.bindings.bind_sensor(
+            'site_tuple_test', tone_sensor(), tone_schema(site=_TupleSite)
+        )
+    assert 'site_tuple_test' not in isolated_bindings.registry
+
+
 def test_a_mock_binding_opens_the_source_of_a_rebound_target(isolated_bindings):
     noise = ss.bindings.noise
     ss.bindings.bind_sensor('rebind_target', tone_sensor(), tone_schema())

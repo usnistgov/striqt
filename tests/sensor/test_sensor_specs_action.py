@@ -499,6 +499,23 @@ def test_a_port_coordinate_named_like_a_capture_field_is_rejected():
     ss.specs.Sweep(source=SOURCE, captures=captures, ports=(diode,))
 
 
+# %% _validate_site
+
+
+class _SiteNameCapture(type(make_capture())):
+    site_name: str = ''
+
+
+def test_a_site_coordinate_named_like_a_capture_field_is_rejected():
+    captures = (_SiteNameCapture(**make_capture_kws()),)
+    ss.specs.Sweep(source=SOURCE, captures=captures)
+    with pytest.raises(SpecValidationError) as info:
+        ss.specs.Sweep(
+            source=SOURCE, captures=captures, site=ss.specs.SiteInfo(name='ridge')
+        )
+    assert info.value.path == ('.site',)
+
+
 # %% resolve_site with ports in the entries
 
 ELSEWHERE_INFO = (ss.specs.MeasurementInfo(name='generator'),)

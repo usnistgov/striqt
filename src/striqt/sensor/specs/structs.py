@@ -744,6 +744,30 @@ PortInfo = Annotated[
 PortInfoList = tuple[Optional[PortInfo], ...]
 
 
+# %% Site specs
+
+
+class SiteInfo(SpecBase):
+    """the description of the site of a sensor, in the ``site`` block of a `CapturePlan`.
+
+    Each field is stored as a dataset coordinate without a dimension, named
+    ``site_<field>``, unless every field has the default value. A field of a subclass is a float or a str, which may be
+    optional, or an int or a bool.
+    """
+
+    name: Annotated[str, Meta('Site name')] = ''
+    latitude: Annotated[
+        Optional[float], Meta('Site latitude', 'deg', ge=-90, le=90)
+    ] = None
+    longitude: Annotated[
+        Optional[float], Meta('Site longitude', 'deg', ge=-180, le=180)
+    ] = None
+    altitude: Annotated[
+        Optional[float],
+        Meta('Site altitude', 'm', description='Site altitude above mean sea level'),
+    ] = None
+
+
 # %% Peripheral specs
 class Peripherals(SpecBase):
     """the base of the ``peripherals`` block of an action spec, with no fields of its own"""
@@ -908,6 +932,10 @@ PORTS_META = Meta(
         '`null` for a port without a description'
     ),
 )
+SITE_META = Meta(
+    'Site description',
+    description='The name and the location of the site of the sensor',
+)
 SITES_META = Meta(
     'Site entries',
     description=(
@@ -941,6 +969,7 @@ class CapturePlan(ActionSpec[SS, SP, SA], Generic[SS, SP, SC, SA]):
     captures: tuple[SC, ...] = ()
     loops: tuple[LoopSpec, ...] = ()
     ports: Annotated[PortInfoList, PORTS_META] = ()
+    site: Annotated[SiteInfo, SITE_META] = SiteInfo()
     sites: Annotated[frozendict[str, SiteEntry[SC]], SITES_META] = Field(
         default_factory=frozendict
     )

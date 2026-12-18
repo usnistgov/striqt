@@ -230,11 +230,13 @@ def validate_sweep(
 ) -> None:
     """validate the loops, measurement names, analysis, and signal path of `sweep`.
 
-    The function runs 9 checks in order and raises at the first rejected item:
+    The function runs 10 checks in order and raises at the first rejected item:
 
     * the `loops` entries: a `repeat` only outermost, and at most one loop per field;
     * a loop over a field that the `captures` entries set to different values;
     * a measurement name that shadows a capture field;
+    * a `site` with a field set: no site coordinate named like a capture field or
+      a port coordinate;
     * `options.reuse_iq` together with a capture `burst` above 1, and a capture
       `burst` above 1 with a `duration` that is not a whole number of
       `source.trigger_strobe` periods;
@@ -250,7 +252,7 @@ def validate_sweep(
     The last 6 checks read the captures expanded by `loop_captures`.
 
     Args:
-        sweep: the sweep with the `source`, `loops`, `captures`, `ports`,
+        sweep: the sweep with the `source`, `loops`, `captures`, `ports`, `site`,
             `analysis`, and `options` to validate
         info: the device information of the open source, passed to
             `sweep.source.check_sweep`; None before the source is open
@@ -261,6 +263,7 @@ def validate_sweep(
     _validate_loops(sweep.loops)
     _validate_loop_capture_collisions(sweep.loops, sweep.captures)
     _validate_measurement_names(sweep)
+    _validate_site(sweep)
     _validate_bursts(sweep)
     _validate_port_sequence(sweep)
     _validate_ports(sweep)
@@ -456,6 +459,32 @@ def _validate_ports(
                 ('.ports',),
                 locate(),
             )
+
+
+def _validate_site(
+    sweep: structs.Sweep[Any, Any, SC, Any],
+) -> None:
+    """check the names of the `sweep.site` coordinates against the other coordinates.
+
+    A `site` with every field at the default sets no coordinate and is not checked.
+
+    Raises:
+        SpecValidationError: at ``$.site``, if a coordinate returned by
+            `captures.site_info_values` has the name of a capture field or of a
+            port coordinate
+    """
+    names = set(captures.site_info_values(sweep.site))
+    if not names:
+        return
+    taken = set(sa.specs.helpers.field_names(captures.get_capture_type(sweep)))
+    taken |= {c.name for c in captures.port_info_coords(sweep.ports)}
+    shadowed = taken & names
+    if shadowed:
+        raise SpecValidationError(
+            f'Object sets the site coordinate `{min(shadowed)}`, which shadows a '
+            'capture field or a port coordinate of the same name',
+            ('.site',),
+        )
 
 
 def check_soapy_sweep(

@@ -49,6 +49,7 @@ def warmup_binding(
         arm_like=origin.schema.arm_like,
         peripherals=origin.schema.peripherals,
         analysis=origin.schema.analysis,
+        site=origin.schema.site,
         action=specs.Sweep,
     )
     return bindings.bind_sensor(
