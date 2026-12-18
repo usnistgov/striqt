@@ -78,17 +78,15 @@ def _validate_source_entries(plan: structs.CapturePlan[Any, Any, Any, Any]) -> N
 
     Raises:
         ValidationError: if `plan` has a value other than the default in
-            `captures`, `ports`, `peripherals`, or `sensor` and an entry sets the
-            same field, or if a copy is rejected; a failure in a field set by the
-            entry at the key ``k`` is located under ``.by_source['k']``, e.g.,
-            ``.by_source['k'].captures[0]``
+            `captures`, `ports`, `peripherals`, or `sensor`, or if a copy is
+            rejected; a failure in a field of the entry at the key ``k`` is located
+            under ``.by_source['k']``, e.g., ``.by_source['k'].captures[0]``
     """
     for field in _ENTRY_FIELDS:
-        if not _sets_field(plan, field):
-            continue
-        if any(getattr(entry, field) is not None for entry in plan.by_source.values()):
+        if _sets_field(plan, field):
             raise SpecValidationError(
-                f'Expected no `{field}` in a spec with `{field}` in a `by_source` entry',
+                f'Expected the default in a spec with a `by_source` entry, since '
+                f'the entry for the open source replaces `{field}`',
                 (f'.{field}',),
             )
     for key in plan.by_source:
@@ -123,25 +121,20 @@ def _replace_source_entry(
         key: the key of the entry
 
     Returns:
-        a copy with an empty `by_source`; `captures`, `ports`, `peripherals`, and
-        `sensor` are those of the entry, or those of `spec` for a field that is None
-        in the entry
+        a copy with an empty `by_source`, and with the `captures`, `ports`,
+        `peripherals`, and `sensor` of the entry
 
     Raises:
-        ValidationError: if the copy is rejected; the path of a failure in a field
-            set by the entry starts with ``.by_source[k]``, where ``k`` is the repr of
+        ValidationError: if the copy is rejected; the path of a failure in one of
+            those 4 fields starts with ``.by_source[k]``, where ``k`` is the repr of
             `key`
     """
     entry = _by_source(spec)[key]
-    changes = {
-        field: getattr(entry, field)
-        for field in _ENTRY_FIELDS
-        if getattr(entry, field) is not None
-    }
+    changes = {field: getattr(entry, field) for field in _ENTRY_FIELDS}
     try:
         return spec.replace(by_source={}, **changes)
     except SpecValidationError as ex:
-        raise _at_source_entry(ex, key, tuple(changes)) from None
+        raise _at_source_entry(ex, key, _ENTRY_FIELDS) from None
 
 
 def _at_source_entry(
@@ -189,9 +182,8 @@ def resolve_source_entry(
         source_name: the name of the source; None selects by `source_id` only
 
     Returns:
-        a validated copy of `spec` with an empty `by_source`, and with the `captures`,
-        `ports`, `peripherals`, and `sensor` set by the selected entry; a field that
-        is None in the entry keeps the value from `spec`
+        a validated copy of `spec` with an empty `by_source`, and with the
+        `captures`, `ports`, `peripherals`, and `sensor` of the selected entry
 
     Raises:
         ValidationError: if `by_source` has entries and no key equal to `source_id` or
@@ -360,7 +352,8 @@ def _validate_measurement_names(sweep: structs.Sweep) -> None:
     A sweep with neither `captures` nor an action binding is not checked.
 
     Raises:
-        SpecValidationError: at ``$.analysis``, for the first such measurement
+        SpecValidationError: if a measurement in `sweep.analysis` has the name of a
+            capture field
     """
     if len(sweep.captures) == 0 and sweep.implementation is None:
         return

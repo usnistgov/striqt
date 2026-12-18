@@ -41,7 +41,7 @@ TS2 = TypeVar('TS2', bound=specs.Source)
 class BindingRegistry(
     sw.util.Registry[str, 'type[Controller[Any, Any, Any, Any, Any, Any]]']
 ):
-    """map from an ``binding`` key to the bound controller class."""
+    """map from the registry key of a binding to the bound controller class."""
 
     def unregister(self, keys: Iterable[str]) -> None:
         """remove the bindings registered under `keys`.
@@ -224,8 +224,8 @@ def bind_action(
         sweep_cls = _bind_spec_class(f'{key}.sweep', specs.Sweep, schema, binding)
     _set_class_attrs(tagged_cls, sweep_cls, sweep_cls=sweep_cls)
 
-    # assigned in place because the bound spec classes and the controller reference
-    # this same `BoundImplementation` object
+    # `binding.action_cls` is assigned in place because the bound spec classes and
+    # the controller reference this same `BoundImplementation` object
     binding.action_cls = tagged_cls
 
     cls = bind_controller(binding, schema)
@@ -314,12 +314,13 @@ def get_controller(
 
     Args:
         key: a registry key, or an instance of a spec class bound by `bind_action`
-        mock_source: the registry key of the binding with the source backend of the
-            returned class; None selects the source backend of `key`
+        mock_source: the registry key of the `target` binding given to `mock_binding`,
+            with the controller bound to `key` as `origin`; None selects the
+            controller bound to `key`
 
     Raises:
-        KeyError: if `key` is a string that is not registered, or an instance of a
-            spec class that `bind_action` did not bind
+        KeyError: if `key` or `mock_source` is a string that is not registered, or
+            if `key` is an instance of a spec class that `bind_action` did not bind
         TypeError: if `key` is neither a string nor an `ActionSpec`
     """
     if isinstance(key, specs.ActionSpec):
@@ -360,8 +361,8 @@ def _bind_spec_class(
     """return a subclass of `base` with the spec fields typed from `schema`.
 
     With `tag`, the class is tagged `name` in the ``binding`` field. The
-    constructor of the returned class raises `TypeError` when `mock_source` names
-    no registered binding.
+    constructor of the returned class raises `TypeError` when `mock_source` is a
+    string that is not a registry key.
     """
     fields: dict[str, Any] = {
         'mock_source': (Optional[str], None),
@@ -380,8 +381,11 @@ def _bind_spec_class(
         entry_cls = cast(Any, create_model)(
             f'{name}.SourceEntry',
             __base__=specs.structs.SourceEntry[schema.capture],
-            peripherals=(Optional[schema.peripherals], None),
-            sensor=(Optional[schema.sensor], None),
+            peripherals=(
+                schema.peripherals,
+                Field(default_factory=schema.peripherals),
+            ),
+            sensor=(schema.sensor, Field(default_factory=schema.sensor)),
         )
 
         def widen_entry(value: Any) -> Any:

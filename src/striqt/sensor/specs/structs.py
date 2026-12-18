@@ -944,8 +944,8 @@ BY_SOURCE_META = Meta(
     'Source entries',
     description=(
         'The `captures`, `ports`, `peripherals`, and `sensor` of each source, by '
-        'source id or source name; the entry for the open source replaces the '
-        'fields that the entry sets'
+        'source id or source name; the entry for the open source replaces those 4 '
+        'fields of the spec'
     ),
 )
 
@@ -953,14 +953,14 @@ BY_SOURCE_META = Meta(
 class SourceEntry(SpecBase, Generic[SC]):
     """the fields of a `CapturePlan` for one source, in the ``by_source`` block."""
 
-    captures: Optional[tuple[SC, ...]] = None
-    """the captures of the plan for the source; None selects `captures` of the plan"""
-    ports: Optional[PortInfoList] = None
-    """the port descriptions for the source; None selects `ports` of the plan"""
-    peripherals: Optional[Peripherals] = None
-    """the peripherals block for the source; None selects `peripherals` of the plan"""
-    sensor: Optional[SensorInfo] = None
-    """the sensor description for the source; None selects `sensor` of the plan"""
+    captures: tuple[SC, ...] = ()
+    """the captures of the plan for the source"""
+    ports: PortInfoList = ()
+    """the port descriptions for the source, by port index"""
+    peripherals: Peripherals = Peripherals()
+    """the peripherals block for the source"""
+    sensor: SensorInfo = SensorInfo()
+    """the sensor description for the source"""
 
 
 class CapturePlan(ActionSpec[SS, SP, SA], Generic[SS, SP, SC, SA]):
@@ -971,8 +971,8 @@ class CapturePlan(ActionSpec[SS, SP, SA], Generic[SS, SP, SC, SA]):
     2 loops over the same field, and a loop over a field that the `captures` entries
     set to different values.
 
-    Construction rejects a spec that sets `captures`, `ports`, `peripherals`, or
-    `sensor` and has a `by_source` entry that sets the same field.
+    Construction rejects a spec that has a `by_source` entry and a value other than
+    the default in `captures`, `ports`, `peripherals`, or `sensor`.
     """
 
     captures: tuple[SC, ...] = ()

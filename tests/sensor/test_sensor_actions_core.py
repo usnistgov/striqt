@@ -836,8 +836,8 @@ def test_derive_sweep_requires_a_bound_spec_class():
 
 def test_derive_sweep_rejects_a_spec_with_an_unresolved_source_entry():
     resolved = make_calibration_sweep()
-    by_source = site_entries({'beef': resolved.captures})
-    spec = resolved.replace(captures=(), by_source=by_source)
+    by_source = site_entries({'beef': resolved.captures}, {'beef': resolved.ports})
+    spec = resolved.replace(captures=(), ports=(), by_source=by_source)
 
     with pytest.raises(ss.specs.ValidationError) as info:
         core.derive_sweep(spec)

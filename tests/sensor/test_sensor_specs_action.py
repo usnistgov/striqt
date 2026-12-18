@@ -525,9 +525,9 @@ ELSEWHERE_INFO = (ss.specs.MeasurementInfo(name='generator'),)
 
 def test_the_ports_of_the_entry_for_the_source_replace_ports():
     sweep = make_sweep(
-        captures=BY_ID,
         by_source=site_entries(
-            ports={SOURCE_NAME: ELSEWHERE_INFO, SOURCE_ID: ANTENNAS}
+            {SOURCE_NAME: BY_ID, SOURCE_ID: BY_ID},
+            {SOURCE_NAME: ELSEWHERE_INFO, SOURCE_ID: ANTENNAS},
         ),
     )
     resolved = ss.specs.action.resolve_source_entry(sweep, SOURCE_ID, SOURCE_NAME)
@@ -548,10 +548,10 @@ def test_one_key_selects_the_captures_and_the_ports_of_an_entry():
     assert (resolved.captures, resolved.ports) == (BY_ID, ANTENNAS)
 
 
-def test_an_entry_without_ports_keeps_the_ports_of_the_spec():
-    sweep = make_sweep(ports=ANTENNAS, by_source=site_entries({SOURCE_ID: BY_ID}))
+def test_an_entry_without_ports_resolves_to_a_spec_without_port_descriptions():
+    sweep = make_sweep(by_source=site_entries({SOURCE_ID: BY_ID}))
     resolved = ss.specs.action.resolve_source_entry(sweep, SOURCE_ID, None)
-    assert (resolved.captures, resolved.ports) == (BY_ID, ANTENNAS)
+    assert (resolved.captures, resolved.ports) == (BY_ID, ())
 
 
 # %% _validate_loops, _validate_loop_capture_collisions

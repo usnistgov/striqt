@@ -418,7 +418,7 @@ class TestSites:
         direct = SweepCls(**kws)
 
         assert {k: entry.captures for k, entry in direct.by_source.items()} == deployed
-        assert all(entry.ports is None for entry in direct.by_source.values())
+        assert all(entry.ports == () for entry in direct.by_source.values())
         assert direct.captures == ()
         assert SweepCls.from_dict(direct.to_dict(True)) == direct
         assert (
@@ -433,14 +433,12 @@ class TestSites:
             (SweepCls, 'ports', PORT_INFO),
             (SweepCls, 'sensor', ss.specs.SensorInfo(name='ridge')),
         ],
-        ids=['plan_captures', 'sweep_captures', 'sweep_ports', 'sweep_site'],
+        ids=['plan_captures', 'sweep_captures', 'sweep_ports', 'sweep_sensor'],
     )
-    def test_a_field_set_in_the_spec_and_in_a_source_entry_is_rejected(
+    def test_a_field_set_in_a_spec_with_a_source_entry_is_rejected(
         self, cls: type, field: str, value: object
     ) -> None:
-        kws = make_sweep_kws(
-            captures=(make_capture(),), by_source={SOURCE_ID: {field: value}}
-        )
+        kws = make_sweep_kws(by_source=site_entries({SOURCE_ID: (make_capture(),)}))
         with pytest.raises(sa.specs.ValidationError) as info:
             cls(**{**kws, field: value})
         assert info.value.path == (f'.{field}',)
@@ -510,19 +508,21 @@ class TestSites:
 
     def test_the_calibration_rules_apply_to_each_entry(self):
         kws = make_calibration_sweep_kws(captures=())
+        ports = {SOURCE_ID: kws.pop('ports')}
         accepted = CalSweepCls(
-            **kws, by_source=site_entries({SOURCE_ID: (make_calibration_capture(),)})
+            **kws,
+            by_source=site_entries({SOURCE_ID: (make_calibration_capture(),)}, ports),
         )
         assert accepted.captures == ()
 
         entry = (make_calibration_capture(), make_calibration_capture(gain=-10))
         with pytest.raises(sa.specs.ValidationError) as info:
-            CalSweepCls(**kws, by_source=site_entries({SOURCE_ID: entry}))
+            CalSweepCls(**kws, by_source=site_entries({SOURCE_ID: entry}, ports))
         assert info.value.path == AT_ID
 
         entry = (make_calibration_capture(burst=2),)
         with pytest.raises(sa.specs.ValidationError) as info:
-            CalSweepCls(**kws, by_source=site_entries({SOURCE_ID: entry}))
+            CalSweepCls(**kws, by_source=site_entries({SOURCE_ID: entry}, ports))
         assert info.value.path == (*AT_ID, '[0]', '.burst')
 
 

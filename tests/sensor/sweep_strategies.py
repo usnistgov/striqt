@@ -64,7 +64,10 @@ def site_entries(captures=None, ports=None) -> dict:
     """return a `by_source` mapping from the captures and the port descriptions by key."""
     captures, ports = captures or {}, ports or {}
     return {
-        key: {'captures': captures.get(key), 'ports': ports.get(key)}
+        key: {
+            **({'captures': captures[key]} if key in captures else {}),
+            **({'ports': ports[key]} if key in ports else {}),
+        }
         for key in dict.fromkeys([*captures, *ports])
     }
 
@@ -84,12 +87,13 @@ def rebound(
     module: str = __name__,
     **schema_changes: Any,
 ) -> type[ss.lib.controller.Controller]:
-    """return a controller class that binds the sensor of `origin`, with the schema
-    fields named in `schema_changes` replaced.
+    """return a `Controller` subclass bound from `origin.implementation` and
+    `origin.schema`, with the `Schema` fields named in `schema_changes` replaced.
 
     Args:
-        origin: the bound controller class that supplies the sensor and the schema
-        name: the binding key given to `bind_action`
+        origin: the bound controller class from which `implementation` and `schema`
+            are read
+        name: the ``binding`` tag of the bound spec class
         register: if True, the binding is registered under `name`
         module: the `__module__` of the returned class
         **schema_changes: values of `Schema` fields, keyed by field name
