@@ -1,9 +1,6 @@
 from __future__ import annotations as __
 
-import contextlib
 import functools
-import io
-import sys
 import typing
 from pathlib import Path
 
@@ -15,9 +12,6 @@ from .. import specs, util
 from .protocol import PlotBackend
 
 if typing.TYPE_CHECKING:
-    from collections.abc import Generator
-    from multiprocessing.synchronize import RLock
-
     import matplotlib as mpl
     import matplotlib.axes
     import xarray.plot
@@ -28,8 +22,6 @@ if typing.TYPE_CHECKING:
 else:
     mpl = sw.util.lazy_import('matplotlib')
 
-TerminalGraphics = typing.Literal['sixel', 'kitcat', 'kitty']
-
 
 class _LayoutKws(typing.TypedDict):
     col: str | None
@@ -38,84 +30,23 @@ class _LayoutKws(typing.TypedDict):
     figsize: list[float]
 
 
-def select_mpl_backend(style: str | None, interactive: TerminalGraphics | None) -> None:
-    """select a matplotlib backend, with the terminal style when `interactive` is set.
+def select_mpl_backend(style: str | None) -> None:
+    """select the matplotlib ``'agg'`` backend and apply `style`.
 
     Interactive pyplot mode is turned off.
 
     Args:
-        style: a matplotlib style name, or None; the terminal style is applied after
-            it when `interactive` is set
-        interactive: ``'sixel'``, ``'kitcat'``, or ``'kitty'`` selects a terminal
-            graphics backend; None selects ``'agg'``
-
-    Raises:
-        ValueError: if `interactive` is none of None, ``'sixel'``, ``'kitcat'``, or
-            ``'kitty'``
+        style: a matplotlib style name; None keeps the active style
     """
 
     import matplotlib as mpl
     from matplotlib import pyplot as plt
 
-    styles = [style] if style else []
-
     plt.ioff()
-    if interactive is None:
-        mpl.use('agg')
-    elif interactive == 'sixel':
-        mpl.use('module://matplotlib-backend-sixel')
-        styles.append('striqt.figures.terminal')
-    elif interactive == 'kitcat' or interactive == 'kitty':
-        mpl.use('kitcat')
-        styles.append('striqt.figures.terminal')
-    else:
-        raise ValueError('interactive argument must be "kitcat", "sixel", or None')
+    mpl.use('agg')
 
-    if styles:
-        plt.style.use(styles)
-
-
-def term_graphics_notice(interactive: str | None) -> None:
-    """print the terminal requirements of the graphics protocol `interactive`.
-
-    Nothing is printed for None.
-    """
-    if interactive is None:
-        pass
-    elif interactive == 'sixel':
-        print(
-            "🪧 if plots don't appear in your terminal, ensure your terminal "
-            'sixel graphics protocol (wezterm, tabby, ...) '
-            'and that you are disconnected from screen or tmux'
-        )
-    else:
-        print(
-            "🪧 if plots don't appear in your terminal, ensure your terminal "
-            'supports the kitty graphics protocol (wezterm, iTerm2, ...) '
-            'and that you are disconnected from screen or tmux'
-        )
-
-
-@contextlib.contextmanager
-def batch_term_images(
-    interactive: TerminalGraphics | None,
-) -> Generator[None, None, None]:
-    """buffer the terminal graphics written in the context and emit the batch on exit.
-
-    The standard output of the block is collected and written as one payload; for
-    the kitty protocol, a delete-all-images command and a cursor-home escape precede
-    the payload, so the images of the block replace the previous ones.
-    """
-    buffer = io.StringIO()
-    with contextlib.redirect_stdout(buffer):
-        yield
-    image_payload = buffer.getvalue()
-
-    if interactive == 'kitcat' or interactive == 'kitty':
-        image_payload = '\033_Ga=d,d=a\033\\\033[H' + image_payload
-
-    sys.stdout.write(image_payload)
-    sys.stdout.flush()
+    if style:
+        plt.style.use(style)
 
 
 class MatplotlibBackend(PlotBackend['xarray.plot.FacetGrid']):
@@ -128,15 +59,8 @@ class MatplotlibBackend(PlotBackend['xarray.plot.FacetGrid']):
 
     output_dir: Path | None
     """the directory of the figure files written by `finish`; `None` writes no file"""
-    interactive: bool | str | None
-    """the display mode of each figure at `finish`:
-
-    - True: interactive pyplot mode is turned on
-    - a `TerminalGraphics` name: the figure is shown in the terminal and closed
-    - False or `None`: the figure is not displayed
-    """
-    lock: RLock | contextlib.nullcontext[None]
-    """serializes the terminal image writes of `finish` across processes"""
+    interactive: bool
+    """whether `finish` turns on interactive pyplot mode"""
     last_grid: xarray.plot.FacetGrid | None = None
     """the grid of the most recent `finish` call, or `None` before the first"""
 
@@ -145,8 +69,7 @@ class MatplotlibBackend(PlotBackend['xarray.plot.FacetGrid']):
         opts: specs.SharedPlotOptions,
         output_dir: Path | None,
         *,
-        interactive: bool | str | None = None,
-        lock: RLock | None = None,
+        interactive: bool = False,
     ) -> None:
         """store the arguments and create the `output_dir` directory with its parents.
 
@@ -154,23 +77,11 @@ class MatplotlibBackend(PlotBackend['xarray.plot.FacetGrid']):
             opts: the facet layout and label formats of every figure
             output_dir: the directory that receives the figure files written by
                 `finish`; `None` disables the file output
-            interactive: the display of each figure in `finish`:
-
-                - True: interactive pyplot mode is turned on
-                - a `TerminalGraphics` name: the figure is shown in the terminal
-                  and closed
-                - False or `None`: the figure is not displayed
-            lock: the lock held by `finish` during each terminal image write; `None`
-                disables the locking
+            interactive: whether `finish` turns on interactive pyplot mode
         """
         self.opts = opts
         self.output_dir = output_dir
         self.interactive = interactive
-
-        if lock is None:
-            self.lock = contextlib.nullcontext()
-        else:
-            self.lock = lock
 
         if self.output_dir is not None:
             self.output_dir.mkdir(parents=True, exist_ok=True)
@@ -343,11 +254,11 @@ class MatplotlibBackend(PlotBackend['xarray.plot.FacetGrid']):
         """label `target` from the attrs of the drawn data and the formats of `opts`.
 
         With `output_dir` set, the figure file named by `opts.filename_fmt` is written
-        there at the dpi between 120 and 300 that resolves each sample of the drawn
-        data. The method logs on the ``analysis`` logger at INFO when the file is
-        written. Interactive pyplot mode is turned on when `interactive` is True. The
-        figure is shown in the terminal and closed when `interactive` names a
-        terminal graphics protocol. `target` is kept as `last_grid`.
+        there. The dpi of the file equals the largest number of drawn samples per
+        inch along an axis of a facet, clipped to between 120 and 300. The method
+        logs on the ``analysis`` logger at INFO when the file is written. Interactive
+        pyplot mode is turned on when `interactive` is True. `target` is kept as
+        `last_grid`.
 
         Args:
             target: the grid returned by a drawing method of this backend
@@ -433,12 +344,8 @@ class MatplotlibBackend(PlotBackend['xarray.plot.FacetGrid']):
         else:
             path = None
 
-        if self.interactive is True:
+        if self.interactive:
             plt.ion()
-        elif self.interactive:
-            with self.lock:
-                grid.fig.show()  # writes the terminal image payload to stdout
-                plt.close(grid.fig)
 
         self.last_grid = grid
 

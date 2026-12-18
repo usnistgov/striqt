@@ -18,11 +18,7 @@ sensor-sweep [OPTIONS] YAML_PATH
 📈 Plot the data variables in captures contained in one sweep of a zarr archive, given a YAML plotting configuration specification:
 
 ```sh
-plot-capture [OPTIONS] ZARR_PATH YAML_PATH
-
-# Selected options:
-#  -i, --interactive
-#  --no-save          don't save the resulting plots
+plot-capture ZARR_PATH [YAML_PATH]
 ```
 
 More detailed usage instructions for these tools can be discovered with the `--help` flag.

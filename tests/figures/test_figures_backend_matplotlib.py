@@ -229,3 +229,26 @@ def test_fill_between_without_a_target_shades_one_band_per_hue_per_facet() -> No
             assert y.max() == pytest.approx(level + CYCLIC_BOUND_DB, abs=1e-3)
 
     plt.close(grid.fig)
+
+
+# %% select_mpl_backend
+
+
+def test_select_mpl_backend_selects_agg_without_interactive_mode() -> None:
+    """`select_mpl_backend` selects the ``agg`` backend and turns off interactive mode.
+    The font size is the 8 pt set by the ``striqt.figures.ieee`` style."""
+    import matplotlib
+    import matplotlib.pyplot as plt
+
+    was_interactive = plt.isinteractive()
+    with matplotlib.rc_context():
+        plt.ion()
+        try:
+            mpl_backend.select_mpl_backend('striqt.figures.ieee')
+
+            assert matplotlib.get_backend().lower() == 'agg'
+            assert not plt.isinteractive()
+            # ieee.mplstyle sets font.size to 8, but the matplotlib default is 10
+            assert matplotlib.rcParams['font.size'] == 8
+        finally:
+            plt.interactive(was_interactive)
