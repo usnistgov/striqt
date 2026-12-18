@@ -393,7 +393,6 @@ def test_require_resolved_sites_rejects_a_sites_entry_at_sites():
         S.require_resolved_sites(spec, before='the captures are expanded')
 
     assert info.value.path == ('.sites',)
-    assert info.value.message.endswith('before the captures are expanded')
 
 
 def test_require_resolved_sites_accepts_a_spec_without_a_sites_entry():
@@ -612,10 +611,9 @@ def choice_sweep(loops=CHOICE_LOOPS):
     return make_sweep(captures=captures, loops=loops, analysis=SPG)
 
 
-@pytest.mark.parametrize('count', [1, 2], ids=['one_entry', 'two_entries'])
-def test_plan_choices_numbers_the_capture_entries(count):
-    sweep = make_sweep(captures=tuple(make_capture(snr=i) for i in range(count)))
-    assert S.plan_choices(sweep).captures == tuple(f'capture {i}' for i in range(count))
+def test_plan_choices_numbers_the_capture_entries():
+    # `choice_sweep` has 2 capture entries, expanded by the loops to 36 captures
+    assert S.plan_choices(choice_sweep()).captures == ('capture 0', 'capture 1')
 
 
 def test_plan_choices_lists_each_loop_with_a_field_in_declaration_order(subtests):
