@@ -750,8 +750,8 @@ PortInfoList = tuple[Optional[PortInfo], ...]
 class SensorInfo(SpecBase):
     """the name and the location of a sensor, in the ``sensor`` block of a `CapturePlan`.
 
-    A field of a subclass is a float, a str, an int, or a bool. Only a float or a
-    str field may be optional.
+    Each field of a subclass must be a float, a str, an int, or a bool. An int or
+    bool field of a subclass must not be optional.
     """
 
     name: Annotated[str, Meta('Sensor name')] = ''
@@ -829,12 +829,7 @@ else:
 
 
 class Extension(SpecBase):
-    """the `extensions:` block of an action spec.
-
-    `import_path` is inserted into ``sys.path`` and `import_name` is imported before
-    the rest of the spec is decoded. The module may call `bind_action` for the
-    ``binding`` that the spec names.
-    """
+    """the `extensions:` block of an action spec"""
 
     import_path: Optional[types.ExtensionPath] = None
     import_name: types.ModuleName = None
@@ -888,12 +883,12 @@ sa.specs.helpers.TYPES_NAMESPACE.update(specs=_TypeVarBounds, sa=sa)
 
 
 class ActionSpec(SpecBase, Generic[SS, SP, SA]):
-    """the top-level spec that an action runs.
+    """the top-level spec of an action.
 
     An instance is decoded from a file against the tagged class of an action binding
     or constructed in code. The `source`, `peripherals`, and `sink` blocks name
-    the resources that every action opens. `source` and `peripherals` are the spec
-    types of the binding named by the ``binding`` tag.
+    the resources opened by every action. The types of `source` and `peripherals`
+    are the spec types of the binding named by the ``binding`` tag.
     """
 
     # `bind_action` adds the tag field to the tagged subclass of each binding:
@@ -906,7 +901,8 @@ class ActionSpec(SpecBase, Generic[SS, SP, SA]):
     extensions: Extension = Extension()
     sink: Sink = Sink()
 
-    # set only on the subclasses that bind_action creates
+    # each of these 4 class variables is None, other than on the classes created by
+    # `bind_action` for a binding
     schema: ClassVar[Any] = None
     implementation: ClassVar[Any] = None
     controller: ClassVar[Any] = None
@@ -954,13 +950,17 @@ class SourceEntry(SpecBase, Generic[SC]):
     """the fields of a `CapturePlan` for one source, in the ``by_source`` block."""
 
     captures: tuple[SC, ...] = ()
-    """the captures of the plan for the source"""
+    """the entries over which the `loops` of the plan are expanded for the source;
+    empty selects captures built only from the loop points"""
     ports: PortInfoList = ()
-    """the port descriptions for the source, by port index"""
+    """the device connected to each receiver port of the source, in the order of the
+    receiver port index; None for a receiver port without a description"""
     peripherals: Peripherals = Peripherals()
-    """the peripherals block for the source"""
+    """the ``peripherals`` block that replaces `CapturePlan.peripherals` for the
+    source; the default has no fields"""
     sensor: SensorInfo = SensorInfo()
-    """the sensor description for the source"""
+    """the name and the location of the sensor for the source; the default has an
+    empty `name` and no location"""
 
 
 class CapturePlan(ActionSpec[SS, SP, SA], Generic[SS, SP, SC, SA]):
@@ -1072,10 +1072,6 @@ class ManualYFactorCalibration(CapturePlan[SS, SP, SC, SA]):
         )
 
 
-# the cellular sweep is verified on hardware only at a subcarrier spacing of 30 kHz
-SUPPORTED_SUBCARRIER_SPACINGS = frozenset({30e3})
-
-
 class Cellular5GNRSweep(CapturePlan[SS, SP, SC, SA]):
     """the spec of a sweep over 5G NR channels, with one `CellCapture` per channel.
 
@@ -1095,11 +1091,6 @@ class Cellular5GNRSweep(CapturePlan[SS, SP, SC, SA]):
 
         if action.has_source_entries(self):
             return self
-        if self.subcarrier_spacing not in SUPPORTED_SUBCARRIER_SPACINGS:
-            raise SpecValidationError(
-                f'Expected one of {sorted(SUPPORTED_SUBCARRIER_SPACINGS)!r}',
-                ('.subcarrier_spacing',),
-            )
         action.validate_action(self)
         return self
 

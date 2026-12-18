@@ -390,7 +390,7 @@ The `captures` of a `Cellular5GNRSweep` have the 6 channel fields of
 `gain`. `check_schema` requires a subclass of `CellChannelFields`. The channel bandwidth is the
 `analysis_bandwidth` of the capture, and `sample_rate` is written in the spec. Each
 channel field is stored as a capture coordinate.
-The action spec has `subcarrier_spacing` (30 kHz only). The `analysis` is a
+The action spec has `subcarrier_spacing`; the cellular sweep is verified on hardware only at 30 kHz. The `analysis` is a
 `Cellular5GNRAnalysis` (`analysis/specs/structs.py`) with one optional field per
 measurement. The value of a field is the settings class of the measurement spec with
 the same name (see "Composed measurement specs" in `architecture.md`).

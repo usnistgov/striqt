@@ -565,20 +565,35 @@ class TestManualYFactorCalibration:
 # %% Cellular5GNRSweep
 
 
-@pytest.mark.parametrize('field', ['captures', 'by_source'])
-def test_cellular_sweep_accepts_only_30_khz_spacing(field: str) -> None:
-    capture = make_cellular_capture(ss.specs.CellCapture, port=(0, 1), duration=0.1)
-    captures = {
-        'captures': {'captures': (capture,)},
-        'by_source': {'by_source': site_entries({SOURCE_ID: (capture,)})},
-    }
+def test_cellular_sweep_accepts_a_15_khz_spacing_with_a_channel_of_that_spacing():
+    # The minimum guard band of a 20 MHz channel is 452.5 kHz at a subcarrier spacing
+    # of 15 kHz (3GPP TS 38.101-1 Table 5.3.3-1). A radio frame has 10 slots at that
+    # subcarrier spacing.
+    capture = make_cellular_capture(
+        ss.specs.CellCapture,
+        port=(0, 1),
+        duration=0.1,
+        analysis_bandwidth=20e6,
+        sample_rate=26.88e6,
+        guard_bandwidth_lower=452.5e3,
+        guard_bandwidth_upper=452.5e3,
+        frame_slots='dddsuuddds',
+    )
+    sweep = ss.bindings.air7101b_cellular.implementation.action_cls(
+        source=ss.bindings.air7101b.schema.source(),
+        subcarrier_spacing=15e3,
+        captures=(capture,),
+    )
+    assert sweep.subcarrier_spacing == 15e3
+
+    # a `frame_slots` string of 20 slots is rejected at a subcarrier spacing of 15 kHz
     with pytest.raises(sa.specs.ValidationError) as info:
         ss.bindings.air7101b_cellular.implementation.action_cls(
             source=ss.bindings.air7101b.schema.source(),
             subcarrier_spacing=15e3,
-            **captures[field],
+            captures=(capture.replace(frame_slots='dddsuudddddddsuudddd'),),
         )
-    assert info.value.path == ('.subcarrier_spacing',)
+    assert info.value.path == ('.frame_slots',)
 
 
 # %% CapturePlan.ports
