@@ -135,7 +135,7 @@ def open_warmup_resources(
         action_spec=runner.spec,
         sweep_spec=sweep,
         runner=runner,
-        source=warmup.from_source_spec(sweep.source),
+        source=warmup.from_source_spec(sweep.source, analysis=sweep.analysis),
         peripherals=warmup.sensor.peripherals_cls(sweep),
         sink=sinks.NoSink(sweep),
         calibration=None,

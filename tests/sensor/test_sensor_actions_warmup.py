@@ -162,6 +162,26 @@ def test_a_warmup_has_no_warmup():
 # %% open_warmup_resources
 
 
+def run_warmup(warm):
+    """return the yields of a `SweepRunner` over the warmup sweep `warm`"""
+    runner = SweepRunner(warm)
+    res = warmup.open_warmup_resources(runner)
+    with res['source']:
+        return list(runner.iterate(res, always_yield=True))
+
+
+def test_warmup_runs_a_sweep_with_a_named_signal_trigger(isolated_lookup):
+    """run the warmup of a sweep with a string `signal_trigger` to a dataset"""
+    spec = make_cellular_sweep(
+        # the correlator needs whole 10 ms frames
+        captures=(make_cellular_capture(duration=10e-3),),
+        analysis=PSS_SYNC,
+        source=SOURCE.replace(signal_trigger='cellular_5g_pss_sync'),
+    )
+    items = run_warmup(warmup.derive_warmup_sweep(as_sweep(spec)))
+    assert isinstance(items[-1], ss.lib.compute.DelayedDataset)
+
+
 def test_open_binds_the_warmup_implementation_classes(isolated_lookup):
     warm = warmup.derive_warmup_sweep(preset_sweep('single_tone', (scale_only(),)))
     runner = SweepRunner(warm)
