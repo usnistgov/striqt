@@ -82,7 +82,9 @@ class TestStft:
             freqs, times, X = stft(x, **kws)
             assert X.shape == (nseg, 64)
             assert X.dtype == x.dtype
-            assert times.shape == (nseg,)
+            # segment k starts k hops of 64 - noverlap samples after the first sample
+            hop = 64 - noverlap
+            assert_allclose(times, np.arange(nseg) * hop / 1e6, rtol=1e-12)
             assert_array_equal(freqs, fftfreq(64, 1e6))
 
     def test_array_window_matches_named_window(self):

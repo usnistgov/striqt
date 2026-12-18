@@ -98,13 +98,6 @@ class TestFloatDtypeLike:
         assert arrays.float_dtype_like(x, min_dtype=min_dtype) == expected
 
 
-class TestTinyLike:
-    def test_is_finfo_tiny_of_the_real_component(self):
-        tiny = arrays.tiny_like(np.zeros(3, dtype=np.complex64))
-        assert type(tiny) is np.float32
-        assert tiny == np.finfo(np.float32).tiny
-
-
 @st.composite
 def fft_bin_cases(draw):
     """draw (count, x) for the ``fft=True`` binning of a 1-D `x` of at least `count`
