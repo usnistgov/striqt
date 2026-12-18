@@ -159,7 +159,7 @@ def test_warmup_binding_and_sweep_keep_the_analysis_group(isolated_bindings):
     assert warmup.warmup_binding(quick_binding()).schema.analysis is QuickAnalyses
 
     origin = ss.bindings.single_tone
-    ctrl = ss.bindings.bind_sensor(
+    ctrl = ss.bindings.bind_action(
         'quick_registered',
         origin.implementation,
         dataclasses.replace(origin.schema, analysis=QuickAnalyses),

@@ -239,7 +239,7 @@ def patch_identity(monkeypatch, source_id, source_name):
 
 
 def record_peripherals(monkeypatch, sweep) -> list:
-    """replace the peripherals class of the sensor binding for `sweep`.
+    """replace the peripherals class of the action binding for `sweep`.
 
     Returns:
         a list that receives the `spec` of each peripherals instance when `open`

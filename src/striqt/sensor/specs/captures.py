@@ -26,7 +26,7 @@ def get_capture_type(
     The class is selected by the first of 3 rules that applies:
 
     - an instance with `captures`: the class of ``captures[0]``
-    - a class bound to a sensor, or an instance of that class: `schema.capture` of
+    - a class bound by `bind_action`, or an instance of that class: `schema.capture` of
       the binding
     - any other class or instance: the element type in the hint of the `captures`
       field

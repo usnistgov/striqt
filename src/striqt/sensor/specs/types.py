@@ -74,7 +74,7 @@ LOFrequency = Annotated[
 LOShift = Annotated[Literal['left', 'right', 'none'], Meta('LO shift direction')]
 ModuleName = Annotated[
     Union[str, None],
-    Meta('name of the extension module that calls bind_sensor'),
+    Meta('name of the extension module that calls bind_action'),
 ]
 OnOverflow = Literal['ignore', 'except', 'log']
 PortScalar = Annotated[int, Meta('Input port index', ge=0)]

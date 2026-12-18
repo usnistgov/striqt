@@ -6,7 +6,7 @@ Four packages under `src/striqt/` are stacked bottom-up:
 
 1. `striqt.waveform`: array numerics on numpy and cupy
 2. `striqt.analysis`: measurement specs and the measurement registry
-3. `striqt.sensor`: acquisition, sensor bindings, and sweep execution
+3. `striqt.sensor`: acquisition, action bindings, and sweep execution
 4. `striqt.figures`: plotting
 
 Each package depends only on the packages below that package. The command-line entry points in
@@ -218,7 +218,7 @@ saved attrs name only the enabled measurements.
 The `analysis:` block of a sweep YAML validates against the analysis group of the
 binding, `Schema.analysis`, which defaults to `BuiltinAnalyses`. A binding can
 restrict the block to a subset of the registered measurements, or name a measurement
-that an extension registers with `sa.register.measurement`. `bind_sensor` runs
+that an extension registers with `sa.register.measurement`. `bind_action` runs
 `check_group_registered` (`analysis/lib/register.py`) on the group. The check requires:
 
 - every field is an `Optional` registered spec type with default `None`;

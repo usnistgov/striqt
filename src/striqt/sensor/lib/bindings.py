@@ -41,7 +41,7 @@ TS2 = TypeVar('TS2', bound=specs.Source)
 class BindingRegistry(
     sw.util.Registry[str, 'type[Controller[Any, Any, Any, Any, Any, Any]]']
 ):
-    """map from a ``sensor_binding`` key to the bound controller class."""
+    """map from an ``action`` key to the bound controller class."""
 
     def unregister(self, keys: Iterable[str]) -> None:
         """remove the bindings registered under `keys`.
@@ -137,7 +137,7 @@ def _resolve_action_type(
     )
 
 
-def bind_sensor(
+def bind_action(
     key: str,
     implementation: Implementation[TS2, TP2, TC2],
     schema: specs.Schema[SS, SP, SC, SA, PS, PC],
@@ -147,8 +147,8 @@ def bind_sensor(
 ) -> type[Controller[SS, SP, SC, SA, PS, PC]]:
     """bind the implementation classes of a sensor to spec types under `key`.
 
-    `bind_sensor` creates a tagged subclass of the action spec type, with `key` as
-    the tag in the ``sensor_binding`` field.
+    `bind_action` creates a tagged subclass of the action spec type, with `key` as
+    the tag in the ``action`` field.
 
     The tagged subclass has 4 class attributes:
 
@@ -159,7 +159,7 @@ def bind_sensor(
       subclass when the action spec type is a `Sweep` subclass
 
     Args:
-        key: the ``sensor_binding`` value of sweep files, and the registry key
+        key: the ``action`` value of sweep files, and the registry key
         implementation: the source backend class and the peripherals class of the binding
         schema: the spec types of the source, the peripherals, the captures, and
             the analysis group
@@ -192,7 +192,7 @@ def bind_sensor(
         raise TypeError('schema argument must be a Schema instance')
 
     if register and key in registry:
-        raise TypeError(f'a sensor binding named {key!r} was already registered')
+        raise TypeError(f'an action binding named {key!r} was already registered')
 
     if issubclass(schema.source, specs.FileSource) and not issubclass(
         schema.capture, specs.FileCapture
@@ -284,7 +284,7 @@ def mock_binding(
         return _mocks[mock][1]
 
     mock_name = f'mock_{target}_{origin.implementation.action_cls.__name__}'
-    cls = bind_sensor(
+    cls = bind_action(
         mock_name,
         Implementation(
             source_cls=ctrl_cls.implementation.source_cls,
@@ -313,13 +313,13 @@ def get_controller(
     """return the controller class bound to `key`.
 
     Args:
-        key: a registry key, or an instance of a spec class bound by `bind_sensor`
+        key: a registry key, or an instance of a spec class bound by `bind_action`
         mock_source: the registry key of the binding with the source backend of the
             returned class; None selects the source backend of `key`
 
     Raises:
         KeyError: if `key` is a string that is not registered, or an instance of a
-            spec class that `bind_sensor` did not bind
+            spec class that `bind_action` did not bind
         TypeError: if `key` is neither a string nor an `ActionSpec`
     """
     if isinstance(key, specs.ActionSpec):
@@ -359,7 +359,7 @@ def _bind_spec_class(
 ) -> type[specs.ActionSpec[Any, Any, Any]]:
     """return a subclass of `base` with the spec fields typed from `schema`.
 
-    With `tag`, the class is tagged `name` in the ``sensor_binding`` field. The
+    With `tag`, the class is tagged `name` in the ``action`` field. The
     constructor of the returned class raises `TypeError` when `mock_source` names
     no registered binding.
     """
@@ -407,12 +407,12 @@ def _bind_spec_class(
     if issubclass(base, specs.Sweep):
         fields['analysis'] = (schema.analysis, Field(default_factory=schema.analysis))
     if tag:
-        fields[specs.SWEEP_TAG_FIELD] = (Literal[name], name)
+        fields[specs.ACTION_TAG_FIELD] = (Literal[name], name)
 
     def check_mock_source(self: Any) -> Any:
         if self.mock_source is not None and self.mock_source not in registry:
             raise TypeError(
-                f'mock_source {self.mock_source!r}: no sensor was bound with this name. '
+                f'mock_source {self.mock_source!r}: no action was bound with this name. '
                 f'valid binding names are {tuple(registry)!r}'
             )
         return self
@@ -426,7 +426,7 @@ def _bind_spec_class(
         **fields,
     )
     if tag:
-        cls.__tag_field__ = specs.SWEEP_TAG_FIELD
+        cls.__tag_field__ = specs.ACTION_TAG_FIELD
     _set_class_attrs(cls, implementation=binding, schema=schema)
     return cast('type[specs.ActionSpec[Any, Any, Any]]', cls)
 

@@ -1,7 +1,7 @@
 # Site-style 5G NR channel sweep: each capture is one channel, with the channel
 # bandwidth in analysis_bandwidth
 
-sensor_binding: site_cellular
+action: site_cellular
 
 extensions:
   import_path: ../src

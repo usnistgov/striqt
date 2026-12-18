@@ -125,8 +125,8 @@ class SpecSchema:
 
     action_cls: str
     """qualified name of the action spec class"""
-    sensor_binding: Optional[str]
-    """the ``sensor_binding`` tag of a bound class; None for an unbound class"""
+    action: Optional[str]
+    """the ``action`` tag of a bound class; None for an unbound class"""
     sections: tuple[SectionSchema, ...]
     """the sections in declaration order"""
 
@@ -417,7 +417,7 @@ def spec_schema(spec_cls: type[structs.ActionSpec]) -> SpecSchema:
     """return the editor schema of the action spec class `spec_cls`.
 
     Args:
-        spec_cls: a bound action class from a sensor binding, or an unbound class
+        spec_cls: a bound action class from an action binding, or an unbound class
             such as `Sweep`; a generic parameter of an unbound class resolves to
             the bound of the parameter (`Source`, `SensorCapture`, `Peripherals`,
             `AnalysisGroup`), and a field with a struct default resolves to the
@@ -425,7 +425,7 @@ def spec_schema(spec_cls: type[structs.ActionSpec]) -> SpecSchema:
 
     Returns:
         a `SpecSchema` with one section per top-level field in declaration order
-        and `sensor_binding` from the tag of `spec_cls`
+        and `action` from the tag of `spec_cls`
     """
     owners = field_owners(spec_cls)
     tag = helpers.tag_of(spec_cls)
@@ -447,7 +447,7 @@ def spec_schema(spec_cls: type[structs.ActionSpec]) -> SpecSchema:
         sections.append(_section(spec_cls, info.name, hint, field))
     return SpecSchema(
         action_cls=qualname(spec_cls),
-        sensor_binding=None if tag is None else tag[1],
+        action=None if tag is None else tag[1],
         sections=tuple(sections),
     )
 

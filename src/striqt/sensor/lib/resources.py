@@ -440,7 +440,7 @@ def open_resources(
     site key. The compute warmup runs the captures at the first site key.
 
     Args:
-        spec: the action spec that selects the action runner and the sensor binding
+        spec: the action spec that selects the action runner and the action binding
         spec_path: the file from which `spec` was read, the source of the
             ``{spec_name}`` and ``{parent_name}`` path fields; None leaves those
             fields unset
@@ -449,7 +449,7 @@ def open_resources(
 
     Raises:
         TypeError: on entry, if no action runner is registered for the type of `spec`
-        KeyError: on entry, if `bind_sensor` did not bind the type of `spec`
+        KeyError: on entry, if `bind_action` did not bind the type of `spec`
         ValidationError: on entry, if `spec` has a `sites` entry and no key equals
             the id or the name of the open source
         ExceptionGroup: on entry, if more than one resource fails to open; when one

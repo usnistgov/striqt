@@ -300,7 +300,7 @@ def test_check_sweep_prints_the_error_budget(capsys):
 
 
 SINK_SPEC = """
-sensor_binding: single_tone
+action: single_tone
 source:
   master_clock_rate: 125e6
   num_rx_ports: 1

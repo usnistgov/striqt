@@ -6,14 +6,14 @@ analyze, and write pipeline. This page describes the binding mechanism, the acti
 runners, the per-capture signal path, and the process-global logging and concurrency
 state that the pipeline relies on. Paths are relative to `src/striqt/`.
 
-## Sensor bindings
+## Action bindings
 
 A *sensor* is a binding of (source backend, peripherals, spec types, action).
-`sensor/lib/bindings.py:bind_sensor` pairs a `Implementation` (implementation classes) with a
+`sensor/lib/bindings.py:bind_action` pairs a `Implementation` (implementation classes) with a
 `Schema` (spec types) and registers a `Controller` subclass under a string key.
 
 Each binding gets one tagged subclass of the action spec type. The type is
-`Schema.action` when `Schema.action` is not None. `bind_sensor` binds `specs.Sweep`
+`Schema.action` when `Schema.action` is not None. `bind_action` binds `specs.Sweep`
 when `Schema.action` is None and `Sensor.action_cls` is `specs.ActionSpec`. None and `specs.ActionSpec` are the
 defaults of those 2 fields.
 One `pydantic.create_model` call builds that subclass and re-annotates
@@ -21,13 +21,13 @@ One `pydantic.create_model` call builds that subclass and re-annotates
 `analysis` (when the action is a `Sweep`) with the types of the schema. For an
 action that declares `captures`, the call also annotates `site` with `Schema.site`,
 and annotates `sites` with an entry class that has the `peripherals` and `site` types
-of the schema (see "Site entries" below). `bind_sensor` raises `TypeError` for a
+of the schema (see "Site entries" below). `bind_action` raises `TypeError` for a
 `Schema.site` with a field that `specs.captures.site_info_coords` rejects (see "Site
 description" below). The tagged
 classes of registered bindings are unioned into the type returned by
 `get_tagged_sweep_type()`.
 
-The tag is the `sensor_binding:` key at the top of every sweep YAML. The tag selects
+The tag is the `action:` key at the top of every sweep YAML. The tag selects
 the capture, source, peripheral, and analysis spec types that the rest of the file is
 validated against. Each binding key maps to one action: `air7101b_calibration` is a
 separate key from `air7101b`.
@@ -75,7 +75,7 @@ class of `captures[0]`, otherwise `schema.capture` of the binding) and applies
 `options.loop_only_nyquist` only to a plan with an `options` field. `plan_choices` and
 `select_plan` read the value of a loop from the looped field of each expanded
 capture. `specs/paths.py:PathFormatter` reads the action spec. The class name of the
-action spec is the `{sensor_binding}` field.
+action spec is the `{action}` field.
 
 `SensorCapture.burst` is the number of back-to-back acquisitions that one capture
 produces with the stream left enabled, 1 by default. `Source.bursts` is a `BurstOptions`
@@ -174,7 +174,7 @@ with `sa.specs.helpers.convert_spec`, which copies each field of the `sweep_cls`
 the attribute with the same name on the spec, other than the fields named in
 `overrides`.
 
-`ActionSpec.check_schema(schema)` is a classmethod hook that `bind_sensor` calls, so an
+`ActionSpec.check_schema(schema)` is a classmethod hook that `bind_action` calls, so an
 action can reject spec types at bind time. The calibration requires
 `channel_power_time_series` in `schema.analysis`. The cellular sweep requires every
 `Cellular5GNRAnalysis` field. The runners build a generated analysis as the group of the
@@ -214,7 +214,7 @@ captures that differ in another field share an entry, and a numpy return value i
 read-only. `io.save_calibration` clears the lookup caches and the `read_calibration`
 cache. There is no calibration peripheral, derived capture class, or toggle loop.
 
-`bind_sensor(name, ctrl_cls.implementation, dataclasses.replace(ctrl_cls.schema, action=ManualYFactorCalibration))`
+`bind_action(name, ctrl_cls.implementation, dataclasses.replace(ctrl_cls.schema, action=ManualYFactorCalibration))`
 binds the sensor of `ctrl_cls` for a Y-factor calibration. In
 `sensor/bindings.py`, the schema of the binding under each built-in `*_calibration` key
 has `action` set to `ManualYFactorCalibration`.
@@ -356,7 +356,7 @@ and the other 3 fields default to None.
 
 `Schema.site` names the `SiteInfo` subclass of a binding, so a subclass adds the
 site fields of a binding. A field of the subclass is a float, a str, an int, or a
-bool. Only a float or a str field may be optional. `bind_sensor` raises `TypeError` for a
+bool. Only a float or a str field may be optional. `bind_action` raises `TypeError` for a
 field of another type, and for an optional int or bool field.
 
 `specs/captures.py` has 2 functions for the coordinates of a site:
@@ -436,12 +436,12 @@ the measurements that take the context). Under `options.reuse_iq`,
 are a `CellChannelFields`, so captures that differ only in channel fields
 share one acquisition.
 
-Bind the action with `bind_sensor`, `action=Cellular5GNRSweep`, and a `CellCapture`
+Bind the action with `bind_action`, `action=Cellular5GNRSweep`, and a `CellCapture`
 or a `CellFileCapture` as `capture` and `arm_like`. `sensor/bindings.py` has 4
 built-in keys: `air7101b_cellular`, `air7201b_cellular`, and `air8201b_cellular` with
 a `CellCapture`, and `zarr_iq_cellular` with a `CellFileCapture`. The `air7101b`,
 `air7201b`, and `air8201b` bindings and the `*_calibration` binding of each have a
-`SoapyCapture`. `bind_sensor` raises `TypeError` for a `FileSource` spec with a
+`SoapyCapture`. `bind_action` raises `TypeError` for a `FileSource` spec with a
 capture type that is not a `FileCapture` subclass.
 
 A `FileSource` spec gives the sample rate of the IQ samples in the file as
@@ -458,7 +458,7 @@ before the rest of the spec is decoded (`sensor/lib/extensions.py:load_extension
 
 `load_extension` records each import as a `LoadedExtension`: the resolved directory,
 a hash of the source files, and the keys that the import added to each named
-`sw.util.Registry` (sensor bindings, mock bindings, measurements, measurement
+`sw.util.Registry` (action bindings, mock bindings, measurements, measurement
 caches, coordinates, dimensions, signal triggers, action runners, plot functions).
 The keys are the difference between 2 calls of `sw.util.snapshot_registries`, so a
 registry created as a named `sw.util.Registry` is unloaded without a change to the
@@ -496,7 +496,7 @@ Four other mechanisms were measured for these registries and are not used:
 - the union from `__subclasses__()`: an unregistered binding and the class of an
   unloaded module are subclasses too.
 
-`bind_sensor` records the module of the caller on the controller class (`module=`
+`bind_action` records the module of the caller on the controller class (`module=`
 overrides that), so that the API docs group derived bindings with the extension that
 defines the derived bindings.
 

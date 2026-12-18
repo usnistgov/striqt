@@ -18,7 +18,7 @@ if TYPE_CHECKING:
 
 @dataclasses.dataclass(frozen=True)
 class Schema(Generic[SS, SP, SC, SA, PS, PC]):
-    """the spec types of a sensor binding."""
+    """the spec types of an action binding."""
 
     source: type[SS]
     """the `Source` subclass of the binding"""
@@ -36,7 +36,7 @@ class Schema(Generic[SS, SP, SC, SA, PS, PC]):
 
     action: Optional[type[structs.ActionSpec[SS, SP, SA]]] = None
     """the action spec type of the binding; None selects the `action_cls` of the
-    `Implementation` passed to `bind_sensor`, or `Sweep` when that `Implementation` is a
+    `Implementation` passed to `bind_action`, or `Sweep` when that `Implementation` is a
     `BoundImplementation` or has `action_cls` set to `ActionSpec`"""
     analysis: type[SA] = dataclasses.field(
         default=cast('type[SA]', sa.specs.BuiltinAnalyses)

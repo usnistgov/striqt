@@ -29,7 +29,7 @@ class Capture(TONE.schema.capture):
     {field}: float = 0.0
 
 
-site_sensor = ss.bindings.bind_sensor(
+site_sensor = ss.bindings.bind_action(
     'site_sensor',
     TONE.implementation,
     dataclasses.replace(TONE.schema, capture=Capture, arm_like=Capture),
@@ -38,7 +38,7 @@ site_sensor = ss.bindings.bind_sensor(
 """
 
 SPEC = """
-sensor_binding: site_sensor
+action: site_sensor
 extensions:
   import_path: ../ext
   import_name: site_ext

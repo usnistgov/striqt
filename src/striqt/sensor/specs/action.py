@@ -357,7 +357,7 @@ def _validate_loop_capture_collisions(
 def _validate_measurement_names(sweep: structs.Sweep) -> None:
     """reject a measurement named like a capture field.
 
-    A sweep with neither `captures` nor a sensor binding is not checked.
+    A sweep with neither `captures` nor an action binding is not checked.
 
     Raises:
         SpecValidationError: at ``$.analysis``, for the first such measurement

@@ -225,14 +225,14 @@ def test_sites_is_a_read_only_section_beside_captures():
 
 def test_unbound_sweep_has_no_binding():
     s = schema.spec_schema(ss.specs.Sweep)
-    assert s.sensor_binding is None
+    assert s.action is None
     assert s.action_cls == qualname(ss.specs.Sweep)
 
 
 def test_bound_calibration_sections():
     spec_cls = ss.bindings.air7101b_calibration.implementation.action_cls
     s = schema.spec_schema(spec_cls)
-    assert s.sensor_binding == 'air7101b_calibration'
+    assert s.action == 'air7101b_calibration'
     secs = {sec.name: sec for sec in s.sections}
     assert 'plot_hint' not in secs
     assert secs['calibration'].kind == 'struct'

@@ -158,7 +158,7 @@ def test_port_layout_rejects_a_sweep_with_site_entries():
 
 def test_from_delayed_attrs_hold_the_sweep_but_not_the_coordinates():
     ds = compute.from_delayed(two_port_run()[0])
-    assert ds.attrs['sensor_binding'] == 'single_tone'
+    assert ds.attrs['action'] == 'single_tone'
     assert ds.attrs['loops'] == [loop.to_dict(unfreeze=True) for loop in LOOPS]
     assert set(ds.attrs).isdisjoint(ds.coords)
 
@@ -818,10 +818,10 @@ def test_sweep_template_attrs_hold_the_shared_capture_fields_and_the_given_attrs
         sweep,
         'x',
         ss.specs.AcquisitionInfo,
-        attrs={'sensor_binding': 'single_tone'},
+        attrs={'action': 'single_tone'},
         power_units='mW',
     )
-    assert dict(template.attrs) == {**capture_level, 'sensor_binding': 'single_tone'}
+    assert dict(template.attrs) == {**capture_level, 'action': 'single_tone'}
     assert 'sample_rate' not in template.attrs
 
 

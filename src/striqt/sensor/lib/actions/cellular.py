@@ -207,13 +207,13 @@ def build_cellular_sweep(
         a `Sweep` of the type ``type(spec).sweep_cls``, memoized by `spec`
 
     Raises:
-        TypeError: if the class of `spec` is not bound to a sensor
+        TypeError: if the class of `spec` is not bound by `bind_action`
         SpecValidationError: for a string `signal_trigger` rejected by
             `check_signal_trigger`, or a capture rejected by `check_sample_rates`,
             `check_frame_slots`, or `check_ssb_cases`
     """
     if type(spec).sweep_cls is None:
-        raise TypeError(f'{type(spec).__name__} is not bound to a sensor')
+        raise TypeError(f'{type(spec).__name__} is not bound by bind_action')
 
     check_signal_trigger(spec)
     check_sample_rates(spec)
@@ -237,7 +237,7 @@ class Cellular5GNRSweepRunner(SweepRunner[SS, SP, SC, SA, PS, PC]):
         """the `Sweep` built by `build_cellular_sweep` from `spec`.
 
         Raises:
-            TypeError: if the class of `spec` is not bound to a sensor
+            TypeError: if the class of `spec` is not bound by `bind_action`
             SpecValidationError: if `build_cellular_sweep` rejects `spec`
         """
         return build_cellular_sweep(self.spec)

@@ -426,7 +426,7 @@ class Controller(Generic[SS, SP, SC, SA, PS, PC]):
     def __init__(self, *args: PS.args, **kwargs: PS.kwargs):
         if not hasattr(self, 'implementation'):
             raise TypeError(
-                'use a subclass of Controller that has been bound with bind_sensor'
+                'use a subclass of Controller that has been bound with bind_action'
             )
 
         config = ControllerConfig(

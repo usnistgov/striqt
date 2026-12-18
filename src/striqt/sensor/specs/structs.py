@@ -773,7 +773,7 @@ class Peripherals(SpecBase):
 
 
 class NoPeripherals(Peripherals):
-    """the ``peripherals`` block of a sensor binding without peripheral hardware, with no fields"""
+    """the ``peripherals`` block of an action binding without peripheral hardware, with no fields"""
 
 
 class ManualYFactorSpec(Peripherals):
@@ -830,8 +830,8 @@ class Extension(SpecBase):
     """the `extensions:` block of an action spec.
 
     `import_path` is inserted into ``sys.path`` and `import_name` is imported before
-    the rest of the spec is decoded. The module may call `bind_sensor` for the
-    ``sensor_binding`` that the spec names.
+    the rest of the spec is decoded. The module may call `bind_action` for the
+    ``action`` that the spec names.
     """
 
     import_path: Optional[types.ExtensionPath] = None
@@ -846,7 +846,7 @@ class SweepOptions(SpecBase):
     skip_warmup: types.SkipWarmup = False
 
 
-SWEEP_TAG_FIELD = 'sensor_binding'
+ACTION_TAG_FIELD = 'action'
 
 
 def _require_group_fields(
@@ -888,15 +888,15 @@ sa.specs.helpers.TYPES_NAMESPACE.update(specs=_TypeVarBounds, sa=sa)
 class ActionSpec(SpecBase, Generic[SS, SP, SA]):
     """the top-level spec that an action runs.
 
-    An instance is decoded from a file against the tagged class of a sensor binding
+    An instance is decoded from a file against the tagged class of an action binding
     or constructed in code. The `source`, `peripherals`, and `sink` blocks name
     the resources that every action opens. `source` and `peripherals` are the spec
-    types of the binding named by the ``sensor_binding`` tag.
+    types of the binding named by the ``action`` tag.
     """
 
-    # `bind_sensor` adds the tag field to the tagged subclass of each binding:
+    # `bind_action` adds the tag field to the tagged subclass of each binding:
     #
-    # sensor_binding: str
+    # action: str
 
     description: Description = Description()
     source: SS
@@ -904,7 +904,7 @@ class ActionSpec(SpecBase, Generic[SS, SP, SA]):
     extensions: Extension = Extension()
     sink: Sink = Sink()
 
-    # set only on the subclasses that bind_sensor creates
+    # set only on the subclasses that bind_action creates
     schema: ClassVar[Any] = None
     implementation: ClassVar[Any] = None
     controller: ClassVar[Any] = None

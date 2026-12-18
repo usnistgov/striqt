@@ -45,7 +45,7 @@ def get_path_fields(
     The return value has up to 7 keys:
 
     - ``start_time``: `start_time`, formatted as ``%Y%m%d-%Hh%Mm%S``;
-    - ``sensor_binding``: the type name of `sweep`;
+    - ``action``: the type name of `sweep`;
     - ``source_id``: the hex id of the source;
     - ``source_name``: `source_name`, or an empty string when `source_name` is None;
     - ``site_name``: `site_name`, or an empty string when `site_name` is None;
@@ -53,7 +53,7 @@ def get_path_fields(
       directory of `spec_path`, when `spec_path` is given.
 
     Args:
-        sweep: the action spec with the type name returned as ``sensor_binding``
+        sweep: the action spec with the type name returned as ``action``
         source_id: hex id of the open source, or a callable that returns the id
         spec_path: the path of the file from which `sweep` was decoded; None
             selects a return value without ``spec_name`` and ``parent_name``
@@ -79,7 +79,7 @@ def get_path_fields(
 
     fields = {}
     fields['start_time'] = start_time.strftime('%Y%m%d-%Hh%Mm%S')
-    fields['sensor_binding'] = type(sweep).__name__
+    fields['action'] = type(sweep).__name__
     if spec_path is not None:
         fields['spec_name'] = Path(spec_path).stem
         fields['parent_name'] = Path(spec_path).parent.absolute().name

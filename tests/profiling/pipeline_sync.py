@@ -81,7 +81,7 @@ class ToneCellCapture(ss.specs.CellCapture):
     snr: Optional[ss.specs.types.SNR] = None
 
 
-TONE_CELL = ss.bindings.bind_sensor(
+TONE_CELL = ss.bindings.bind_action(
     'tone_cell',
     ss.bindings.Implementation(source_cls=ss.sources.SingleToneSource),
     ss.bindings.Schema(

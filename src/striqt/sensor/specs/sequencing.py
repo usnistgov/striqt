@@ -47,7 +47,7 @@ def loop_captures(
     `Repeat` is not expanded.
 
     The capture class is that of `sweep.captures[0]`, or `schema.capture` of the
-    sensor binding when `sweep.captures` is empty. The points of a loop are coerced
+    action binding when `sweep.captures` is empty. The points of a loop are coerced
     to the type of the looped field in the capture class.
 
     Each capture is the entry from `sweep.captures` with the loop point applied, so
@@ -294,14 +294,14 @@ def _expand_plan(
     """return the expanded captures of `plan` and the `CaptureOrigin` of each.
 
     Raises:
-        SpecValidationError: if `plan` has neither captures nor a sensor binding, or
+        SpecValidationError: if `plan` has neither captures nor an action binding, or
             if `plan` has a `sites` entry
     """
     require_resolved_sites(plan, before='the captures are expanded')
     if len(plan.captures) == 0 and plan.implementation is None:
         raise SpecValidationError(
             'Expected a non-empty `captures` list, unless the sweep is bound to a '
-            'sensor with striqt.sensor.bind_sensor',
+            'sensor with striqt.sensor.bind_action',
             ('.captures',),
         )
 

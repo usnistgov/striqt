@@ -89,13 +89,13 @@ def rebound(
 
     Args:
         origin: the bound controller class that supplies the sensor and the schema
-        name: the binding key given to `bind_sensor`
+        name: the binding key given to `bind_action`
         register: if True, the binding is registered under `name`
         module: the `__module__` of the returned class
         **schema_changes: values of `Schema` fields, keyed by field name
     """
     schema = dataclasses.replace(origin.schema, **schema_changes)
-    return ss.bindings.bind_sensor(
+    return ss.bindings.bind_action(
         name, origin.implementation, schema, register=register, module=module
     )
 

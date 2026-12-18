@@ -1,7 +1,7 @@
-"""the built-in sensor bindings.
+"""the built-in action bindings.
 
 Each binding pairs a source backend with the spec types that configure the
-backend. The ``sensor_binding`` key of a sweep file selects a binding by name.
+backend. The ``action`` key of a sweep file selects a binding by name.
 """
 
 import dataclasses
@@ -11,13 +11,13 @@ from .lib import peripherals, sources
 from .lib.bindings import (
     BoundImplementation,
     Implementation,
-    bind_sensor,
+    bind_action,
 )
 from .lib.controller import Controller
 from .specs import Schema
 
 # %% Synthetic data sources for testing/warmup/post-analysis
-warmup = bind_sensor(
+warmup = bind_action(
     'warmup',
     Implementation(source_cls=sources.NoSource),
     Schema(
@@ -30,7 +30,7 @@ warmup = bind_sensor(
 )
 
 
-mat_file = bind_sensor(
+mat_file = bind_action(
     'mat_file',
     Implementation(source_cls=sources.MATSource),
     Schema(
@@ -43,7 +43,7 @@ mat_file = bind_sensor(
 )
 
 
-tdms_file = bind_sensor(
+tdms_file = bind_action(
     'tdms_file',
     Implementation(source_cls=sources.TDMSSource),
     Schema(
@@ -56,7 +56,7 @@ tdms_file = bind_sensor(
 )
 
 
-zarr_iq = bind_sensor(
+zarr_iq = bind_action(
     'zarr_iq',
     Implementation(source_cls=sources.ZarrIQSource),
     Schema(
@@ -69,7 +69,7 @@ zarr_iq = bind_sensor(
 )
 
 
-zarr_iq_cellular = bind_sensor(
+zarr_iq_cellular = bind_action(
     'zarr_iq_cellular',
     zarr_iq.implementation,
     dataclasses.replace(
@@ -82,7 +82,7 @@ zarr_iq_cellular = bind_sensor(
 
 
 # %% Function generator sources
-noise = bind_sensor(
+noise = bind_action(
     'noise',
     Implementation(source_cls=sources.NoiseSource),
     Schema(
@@ -94,7 +94,7 @@ noise = bind_sensor(
     ),
 )
 
-dirac_delta = bind_sensor(
+dirac_delta = bind_action(
     'dirac_delta',
     Implementation(source_cls=sources.DiracDeltaSource),
     Schema(
@@ -106,7 +106,7 @@ dirac_delta = bind_sensor(
     ),
 )
 
-single_tone = bind_sensor(
+single_tone = bind_action(
     'single_tone',
     Implementation(source_cls=sources.SingleToneSource),
     Schema(
@@ -118,7 +118,7 @@ single_tone = bind_sensor(
     ),
 )
 
-sawtooth = bind_sensor(
+sawtooth = bind_action(
     'sawtooth',
     Implementation(source_cls=sources.SawtoothSource),
     Schema(
@@ -132,7 +132,7 @@ sawtooth = bind_sensor(
 
 
 # %% Hardware data sources
-air7101b = bind_sensor(
+air7101b = bind_action(
     'air7101b',
     Implementation(source_cls=sources.deepwave.Airstack1Source),
     Schema(
@@ -144,13 +144,13 @@ air7101b = bind_sensor(
     ),
 )
 
-air7101b_calibration = bind_sensor(
+air7101b_calibration = bind_action(
     'air7101b_calibration',
     air7101b.implementation,
     dataclasses.replace(air7101b.schema, action=specs.ManualYFactorCalibration),
 )
 
-air7101b_cellular = bind_sensor(
+air7101b_cellular = bind_action(
     'air7101b_cellular',
     air7101b.implementation,
     dataclasses.replace(
@@ -161,7 +161,7 @@ air7101b_cellular = bind_sensor(
     ),
 )
 
-air7201b = bind_sensor(
+air7201b = bind_action(
     'air7201b',
     Implementation(source_cls=sources.deepwave.Airstack1Source),
     Schema(
@@ -173,13 +173,13 @@ air7201b = bind_sensor(
     ),
 )
 
-air7201b_calibration = bind_sensor(
+air7201b_calibration = bind_action(
     'air7201b_calibration',
     air7201b.implementation,
     dataclasses.replace(air7201b.schema, action=specs.ManualYFactorCalibration),
 )
 
-air7201b_cellular = bind_sensor(
+air7201b_cellular = bind_action(
     'air7201b_cellular',
     air7201b.implementation,
     dataclasses.replace(
@@ -190,7 +190,7 @@ air7201b_cellular = bind_sensor(
     ),
 )
 
-air8201b = bind_sensor(
+air8201b = bind_action(
     'air8201b',
     Implementation(source_cls=sources.deepwave.Airstack1Source),
     Schema(
@@ -202,13 +202,13 @@ air8201b = bind_sensor(
     ),
 )
 
-air8201b_calibration = bind_sensor(
+air8201b_calibration = bind_action(
     'air8201b_calibration',
     air8201b.implementation,
     dataclasses.replace(air8201b.schema, action=specs.ManualYFactorCalibration),
 )
 
-air8201b_cellular = bind_sensor(
+air8201b_cellular = bind_action(
     'air8201b_cellular',
     air8201b.implementation,
     dataclasses.replace(

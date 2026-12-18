@@ -1,7 +1,7 @@
 """file I/O for action specs, calibration data, and zarr stores.
 
 The spec readers import the `extensions` block before decoding, and decode against
-the class bound under the ``sensor_binding`` tag unless a `type` is given.
+the class bound under the ``action`` tag unless a `type` is given.
 """
 
 from __future__ import annotations as __
@@ -116,7 +116,7 @@ def read_yaml_spec(
     Args:
         path: the yaml file
         type: the action spec class of the returned spec; None selects the class
-            bound under the ``sensor_binding`` tag
+            bound under the ``action`` tag
         output_path: replaces `sink.path` in the returned spec when given
         store_backend: replaces `sink.store` of a `Sweep` spec when given
         extensions: ``'reload'`` imports the `extensions` block in place of a module
@@ -163,7 +163,7 @@ def read_json_spec(
     Args:
         path: the json file
         type: the action spec class of the returned spec; None selects the class
-            bound under the ``sensor_binding`` tag
+            bound under the ``action`` tag
         output_path: replaces `sink.path` in the returned spec when given
         store_backend: replaces `sink.store` of a `Sweep` spec when given
         extensions: ``'reload'`` imports the `extensions` block in place of a module
@@ -210,7 +210,7 @@ def read_spec(
     Args:
         path: the yaml or json file
         type: the action spec class of the returned spec; None selects the class
-            bound under the ``sensor_binding`` tag
+            bound under the ``action`` tag
         output_path: replaces `sink.path` in the returned spec when given
         store_backend: replaces `sink.store` of a `Sweep` spec when given
         extensions: ``'reload'`` imports the `extensions` block in place of a module
@@ -258,13 +258,13 @@ def read_zarr_spec(
     """decode the sweep spec saved in the attrs of the zarr store at `path`.
 
     The `extensions` block of the attrs is imported before decoding. The spec is
-    decoded from the ``sensor_binding`` attr, the ``mock_source`` attr, and the attrs
+    decoded from the ``action`` attr, the ``mock_source`` attr, and the attrs
     that name fields of the sweep class.
 
     Args:
         path: the zarr store, a ``.zarr`` directory or ``.zarr.zip`` archive
         type: the sweep class of the returned spec; None selects the class bound
-            under the saved ``sensor_binding`` tag, and a saved ``mock_source``
+            under the saved ``action`` tag, and a saved ``mock_source``
             attr selects the mock class of that binding
         output_path: replaces `sink.path` in the returned spec when given
         store_backend: replaces `sink.store` of a `Sweep` spec when given
@@ -300,7 +300,7 @@ def read_zarr_spec(
     # tagged union decode reports the unknown tag
     fields_cls = specs.Sweep if sweep_cls is None else sweep_cls
     fields = set(sa.specs.helpers.field_names(fields_cls))
-    fields |= {specs.structs.SWEEP_TAG_FIELD, 'mock_source'}
+    fields |= {specs.structs.ACTION_TAG_FIELD, 'mock_source'}
     tree = {k: v for k, v in attrs.items() if k in fields}
 
     return _decode_sweep(
@@ -320,7 +320,7 @@ def _decode_spec_tree(
     """decode an action spec from the dict form of a YAML or JSON file.
 
     The `extensions` block of `tree` is imported before decoding. A ``mock_source``
-    entry rewrites ``tree['sensor_binding']`` in place.
+    entry rewrites ``tree['action']`` in place.
     """
     sweep_cls = _resolve_sweep_cls(
         tree, extension_root, type=type, extensions=extensions
@@ -341,7 +341,7 @@ def _resolve_sweep_cls(
 
     The tag of `tree` is looked up in the registry after the import. A
     ``mock_source`` entry with a registered tag selects the mock class of that
-    binding, rewrites ``tree['sensor_binding']`` in place to the mock class name,
+    binding, rewrites ``tree['action']`` in place to the mock class name,
     and overrides `type`. Otherwise `type` is returned when given, and None when the
     tag names no registered binding.
 
@@ -356,7 +356,7 @@ def _resolve_sweep_cls(
         ext = specs.Extension.from_dict(tree['extensions'])
         load_extension(ext, extension_root, on_change=extensions)
 
-    tag = tree.get(specs.structs.SWEEP_TAG_FIELD, None)
+    tag = tree.get(specs.structs.ACTION_TAG_FIELD, None)
     mock_source = tree.get('mock_source', None)
 
     if not isinstance(tag, str) or tag not in get_registry():
@@ -365,7 +365,7 @@ def _resolve_sweep_cls(
         bound_cls = get_controller(tag, mock_source).implementation.action_cls
         # `tree` validates as `bound_cls` only when the tag field of `tree` equals
         # the class name
-        tree[specs.structs.SWEEP_TAG_FIELD] = bound_cls.__name__
+        tree[specs.structs.ACTION_TAG_FIELD] = bound_cls.__name__
         return bound_cls
     else:
         bound_cls = get_controller(tag).implementation.action_cls
@@ -400,7 +400,7 @@ def _decode_sweep(
         spec = sweep_cls.from_dict(tree)
     else:
         tagged = Annotated[
-            sweep_cls, Field(discriminator=specs.structs.SWEEP_TAG_FIELD)
+            sweep_cls, Field(discriminator=specs.structs.ACTION_TAG_FIELD)
         ]
         spec = sa.specs.helpers.convert(tree, tagged)
 

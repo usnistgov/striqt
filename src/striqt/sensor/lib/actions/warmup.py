@@ -52,7 +52,7 @@ def warmup_binding(
         site=origin.schema.site,
         action=specs.Sweep,
     )
-    return bindings.bind_sensor(
+    return bindings.bind_action(
         f'warmup_{origin.implementation.action_cls.__name__}',
         warmup.implementation,
         schema,

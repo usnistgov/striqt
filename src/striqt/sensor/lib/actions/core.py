@@ -121,20 +121,20 @@ def derive_sweep(
     without such an attribute is set to the default.
 
     Args:
-        spec: an action spec of a class bound to a sensor
+        spec: an action spec of a class bound by `bind_action`
         **overrides: values of `Sweep` fields, keyed by field name
 
     Returns:
         a `Sweep` of the type ``type(spec).sweep_cls``
 
     Raises:
-        TypeError: if the class of `spec` is not bound to a sensor
+        TypeError: if the class of `spec` is not bound by `bind_action`
         SpecValidationError: if the `sweep_cls` rejects the derived sweep, or if
             `spec` has a `sites` entry
     """
     sweep_cls = type(spec).sweep_cls
     if sweep_cls is None:
-        raise TypeError(f'{type(spec).__name__} is not bound to a sensor')
+        raise TypeError(f'{type(spec).__name__} is not bound by bind_action')
     specs.sequencing.require_resolved_sites(spec, before='the sweep is derived')
     return sa.specs.helpers.convert_spec(spec, sweep_cls, **overrides)
 
