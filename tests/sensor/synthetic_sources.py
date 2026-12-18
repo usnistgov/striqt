@@ -10,9 +10,10 @@ from __future__ import annotations
 
 import dataclasses
 import math
+import threading
 from collections.abc import Iterable
 from fractions import Fraction
-from typing import Optional
+from typing import ClassVar, Optional
 
 import numpy as np
 from sweep_strategies import SOURCE, make_capture, rebound
@@ -535,3 +536,67 @@ def toy_rows_reference(duration_ms: int, shape: tuple[int, ...]) -> np.ndarray:
     block[:, 0, : values.shape[2]] = values[:, 0]
     block[:, duration_ms, : values.shape[2]] = values[:, 1]
     return block
+
+
+# %% a blocked `on_analyzed` hook
+
+
+class PacedSource(BINDINGS['single_tone'].sensor.source_cls):
+    """a source that waits for `entered` before each read after the first"""
+
+    entered: ClassVar[threading.Event] = threading.Event()
+    reads: ClassVar[int] = 0
+
+    def read(self, buffers, offset, count, timeout_sec=None, *, on_overflow='except'):
+        type(self).reads += 1
+        if self.reads > 1 and not self.entered.wait(timeout=30):
+            raise TimeoutError('the hook was never entered')
+        return super().read(
+            buffers, offset, count, timeout_sec, on_overflow=on_overflow
+        )
+
+
+class BlockedHook:
+    """an `on_analyzed` hook that blocks at its first call.
+
+    The first call sets `entered` and waits for `release`.
+    """
+
+    seen: list
+    """the ``(capture_index, burst_index)`` of every call, in call order"""
+
+    def __init__(self, entered, release):
+        self.entered = entered
+        self.release = release
+        self.seen = []
+
+    def __call__(self, dd):
+        if not self.seen:
+            self.entered.set()
+            if not self.release.wait(timeout=30):
+                raise TimeoutError('the acquisition thread never released the hook')
+        coords = dd.extra_coords
+        self.seen.append((int(coords.capture_index), int(coords.burst_index)))
+
+
+def blocked_hook(monkeypatch, returns) -> BlockedHook:
+    """return a `BlockedHook` over a `PacedSource` binding. The hook is released when
+    `Controller.acquire_burst` has returned or raised `returns` times."""
+    entered = threading.Event()
+    release = threading.Event()
+    acquire_burst = ss.lib.controller.Controller.acquire_burst
+    remaining = [returns]
+
+    def counted(self, *args, **kws):
+        try:
+            return acquire_burst(self, *args, **kws)
+        finally:
+            remaining[0] -= 1
+            if remaining[0] == 0:
+                release.set()
+
+    monkeypatch.setattr(ss.lib.controller.Controller, 'acquire_burst', counted)
+    monkeypatch.setattr(BINDINGS['single_tone'].sensor, 'source_cls', PacedSource)
+    monkeypatch.setattr(PacedSource, 'entered', entered)
+    monkeypatch.setattr(PacedSource, 'reads', 0)
+    return BlockedHook(entered, release)

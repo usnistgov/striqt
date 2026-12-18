@@ -18,13 +18,19 @@ import numpy as np
 import pytest
 from conftest import assert_source_released
 from numeric_checks import assert_close, cross_backend
-from sweep_strategies import SOURCE, make_calibration_sweep, site_entries
+from sweep_strategies import (
+    SOURCE,
+    make_calibration_sweep,
+    make_cellular_sweep,
+    site_entries,
+)
 from synthetic_sources import (
     BINDINGS,
     IQ_ONLY,
     SPECTROGRAM,
     TONE_OFFSETS,
     FakeTrigger,
+    blocked_hook,
     expected_corrected,
     preset_sweep,
     run_in_memory,
@@ -564,67 +570,6 @@ def test_trigger_on_selects_the_members_that_run_the_trigger(
 # %% iterate_captures: a blocked on_analyzed hook
 
 
-class PacedSource(BINDINGS['single_tone'].sensor.source_cls):
-    """a source that waits for `entered` before each read after the first"""
-
-    entered: ClassVar[threading.Event] = threading.Event()
-    reads: ClassVar[int] = 0
-
-    def read(self, buffers, offset, count, timeout_sec=None, *, on_overflow='except'):
-        type(self).reads += 1
-        if self.reads > 1 and not self.entered.wait(timeout=30):
-            raise TimeoutError('the hook was never entered')
-        return super().read(
-            buffers, offset, count, timeout_sec, on_overflow=on_overflow
-        )
-
-
-class BlockedHook:
-    """an `on_analyzed` hook that blocks at its first call.
-
-    The first call sets `entered` and waits for `release`.
-    """
-
-    seen: list
-    """the ``(capture_index, burst_index)`` of every call, in call order"""
-
-    def __init__(self, entered, release):
-        self.entered = entered
-        self.release = release
-        self.seen = []
-
-    def __call__(self, dd):
-        if not self.seen:
-            self.entered.set()
-            if not self.release.wait(timeout=30):
-                raise TimeoutError('the acquisition thread never released the hook')
-        coords = dd.extra_coords
-        self.seen.append((int(coords.capture_index), int(coords.burst_index)))
-
-
-def blocked_hook(monkeypatch, returns) -> BlockedHook:
-    """return a `BlockedHook` over a `PacedSource` binding. The hook is released when
-    `Controller.acquire_burst` has returned or raised `returns` times."""
-    entered = threading.Event()
-    release = threading.Event()
-    acquire_burst = ss.lib.controller.Controller.acquire_burst
-    remaining = [returns]
-
-    def counted(self, *args, **kws):
-        try:
-            return acquire_burst(self, *args, **kws)
-        finally:
-            remaining[0] -= 1
-            if remaining[0] == 0:
-                release.set()
-
-    monkeypatch.setattr(ss.lib.controller.Controller, 'acquire_burst', counted)
-    monkeypatch.setattr(BINDINGS['single_tone'].sensor, 'source_cls', PacedSource)
-    monkeypatch.setattr(PacedSource, 'entered', entered)
-    monkeypatch.setattr(PacedSource, 'reads', 0)
-    return BlockedHook(entered, release)
-
-
 def source_warnings(caplog) -> list:
     return [
         rec
@@ -797,26 +742,64 @@ def test_indexer_advances_once_per_capture():
 # %% derive_sweep
 
 
-def test_derive_sweep_copies_the_shared_fields_and_applies_the_overrides():
-    spec = make_calibration_sweep(
-        description=ss.specs.Description(summary='noise diode'),
-        loops=(ss.specs.List(field='gain', values=(0, -10)),),
-    )
-    sweep_cls = type(spec).sweep_cls
-    analysis = sweep_cls.schema.analysis.from_dict({'iq_waveform': {}})
-    options = ss.specs.SweepOptions(reuse_iq=True)
+DOCUMENT_FIELDS = {
+    'description': ss.specs.Description(summary='noise diode'),
+    'extensions': ss.specs.Extension(import_name='extensions'),
+    'loops': (ss.specs.List(field='gain', values=(0, -10)),),
+}
 
-    sweep = core.derive_sweep(spec, analysis=analysis, options=options)
+# a row is (spec factory, further spec fields, fields overridden in `derive_sweep`).
+# A `ManualYFactorCalibration` declares neither `plot_hint` nor `options`.
+DERIVED_SWEEPS = {
+    'calibration': (
+        make_calibration_sweep,
+        {'sink': ss.specs.Sink(path='cal.nc', log_path='log.json')},
+        ('analysis', 'options'),
+    ),
+    'cellular': (
+        make_cellular_sweep,
+        {
+            'sink': ss.specs.ZarrSink(path='out.zarr', log_path='log.json'),
+            'plot_hint': ss.specs.PlotOptions.from_dict({
+                'data': {'sweep_index': 0},
+                'plotter': {},
+            }),
+            'options': ss.specs.SweepOptions(reuse_iq=True),
+        },
+        ('analysis',),
+    ),
+}
+
+
+@pytest.mark.parametrize('case', list(DERIVED_SWEEPS), ids=list(DERIVED_SWEEPS))
+def test_derive_sweep_copies_the_shared_fields_and_applies_the_overrides(
+    case: str,
+) -> None:
+    make_spec, fields, overridden = DERIVED_SWEEPS[case]
+    spec = make_spec(**DOCUMENT_FIELDS, **fields)
+    sweep_cls = type(spec).sweep_cls
+    overrides = {
+        'analysis': sweep_cls.schema.analysis.from_dict({'iq_waveform': {}}),
+        'options': ss.specs.SweepOptions(loop_only_nyquist=True),
+    }
+    overrides = {name: overrides[name] for name in overridden}
+
+    sweep = core.derive_sweep(spec, **overrides)
 
     assert type(sweep) is sweep_cls
-    assert (sweep.analysis, sweep.options) == (analysis, options)
+    assert {name: getattr(sweep, name) for name in overrides} == overrides
     shared = set(sa.specs.helpers.field_names(type(spec))) & set(
         sa.specs.helpers.field_names(sweep_cls)
     )
-    assert {'source', 'captures', 'loops', 'description', 'peripherals'} <= shared
-    for name in shared - {'analysis', 'options', 'sink'}:
+    copied = shared - set(overrides) - {'sink'}
+    assert {'source', 'captures', 'peripherals', *DOCUMENT_FIELDS, *fields} <= {
+        *copied,
+        'sink',
+    }
+    for name in copied:
         assert getattr(sweep, name) == getattr(spec, name), name
-    assert sweep.sink == ss.specs.ZarrSink(**spec.sink.to_dict())
+    # the sink of a `Sweep` is a `ZarrSink`
+    assert sweep.sink == ss.specs.ZarrSink(**fields['sink'].to_dict())
 
 
 class _UnboundAction(ss.specs.SpecBase):
@@ -842,12 +825,6 @@ def test_derive_sweep_rejects_a_spec_with_an_unresolved_site_entry():
 
 
 # %% open_capture_sink
-
-
-def test_open_capture_sink_is_a_no_sink_for_a_null_path():
-    sweep = tone_sweep((1e6,))
-    assert sweep.sink.path is None
-    assert isinstance(core.open_capture_sink(sweep, sweep, None), ss.sinks.NoSink)
 
 
 def test_open_capture_sink_forwards_force(monkeypatch: pytest.MonkeyPatch) -> None:

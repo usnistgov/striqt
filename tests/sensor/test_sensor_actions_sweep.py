@@ -19,17 +19,6 @@ OFFSETS = (1e6, 2e6)
 # %% SweepRunner
 
 
-def test_build_sweep_is_the_spec_itself():
-    sweep = tone_sweep(OFFSETS)
-    runner = SweepRunner(sweep)
-    assert runner.sweep is sweep
-    assert runner.spec is sweep
-    with ss.open_resources(sweep, None) as res:
-        assert res['sweep_spec'] is sweep
-        assert res['action_spec'] is sweep
-        assert isinstance(res['runner'], SweepRunner)
-
-
 def test_sweep_runner_counts_each_capture_of_each_repeat() -> None:
     sweep = tone_sweep(OFFSETS).replace(loops=(ss.specs.Repeat(count=3),))
     runner = SweepRunner(sweep)

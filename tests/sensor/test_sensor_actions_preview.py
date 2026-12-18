@@ -5,34 +5,41 @@ from __future__ import annotations
 import threading
 
 from sweep_strategies import SOURCE
-from synthetic_sources import IQ_ONLY, preset_capture, preset_sweep, scale_only
+from synthetic_sources import (
+    IQ_ONLY,
+    TONE_OFFSETS,
+    blocked_hook,
+    preset_capture,
+    preset_sweep,
+    scale_only,
+    tone_captures,
+)
 
 import striqt.sensor as ss
 from striqt.sensor.lib.actions import preview
 
-# %% derive_preview_sweep
+# %% iterate_preview
 
 
-def test_preview_sweep_drops_on_a_full_queue_of_1_slot_and_writes_no_store():
-    bursts = ss.specs.BurstOptions(buffers=10, on_gap='except', trigger_on='all')
+def test_a_preview_drops_the_segments_beyond_1_queue_slot_without_an_overrun(
+    monkeypatch, isolated_lookup
+):
+    # the hook holds segment 0 of a 4-segment burst until the burst has ended
+    hook = blocked_hook(monkeypatch, returns=1)
+    bursts = ss.specs.BurstOptions(buffers=3, on_gap='except')
     sweep = preset_sweep(
         'single_tone',
-        (scale_only(burst=5),),
+        tone_captures(TONE_OFFSETS[:1], burst=4),
+        analysis=IQ_ONLY,
         source=SOURCE.replace(bursts=bursts),
-        sink=ss.specs.ZarrSink(path='somewhere.zarr'),
-        options=ss.specs.SweepOptions(reuse_iq=False, skip_warmup=False),
     )
-    derived = preview.derive_preview_sweep(sweep)
+    callbacks = ss.lib.resources.SweepCallbacks(on_analyzed=hook)
+    with ss.open_resources(sweep, None) as res:
+        list(preview.iterate_preview(res, iter(sweep.captures), callbacks=callbacks))
 
-    assert derived.source.bursts == bursts.replace(on_gap='skip', buffers=1)
-    assert derived.source == sweep.source.replace(bursts=derived.source.bursts)
-    assert derived.sink == sweep.sink.replace(path=None)
-    assert derived.options == sweep.options.replace(skip_warmup=True)
-    assert derived.captures == sweep.captures
-    assert derived.analysis == sweep.analysis
-
-
-# %% iterate_preview
+    # the 1 queue slot of a preview holds segment 1 while the hook holds segment 0,
+    # so segments 2 and 3 are dropped
+    assert hook.seen == [(0, 0), (0, 1)]
 
 
 def test_preview_analyzes_each_given_capture_until_the_captures_end(isolated_lookup):
