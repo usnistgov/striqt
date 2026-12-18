@@ -268,7 +268,7 @@ def _open_devices(
     )
 
     peripherals_cls: type[Peripherals] = (
-        NoPeripherals if skip_peripherals else ctrl_cls.sensor.peripherals_cls
+        NoPeripherals if skip_peripherals else ctrl_cls.implementation.peripherals_cls
     )
     peripherals = util.threadpool.submit(
         _open_peripherals, peripherals_cls, spec, site_runner

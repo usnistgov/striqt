@@ -45,7 +45,7 @@ def get_capture_type(
 def _declared_capture_type(
     plan_cls: type[structs.CapturePlan],
 ) -> type[structs.SensorCapture]:
-    if plan_cls.sensor is not None:
+    if plan_cls.implementation is not None:
         return plan_cls.schema.capture
     hints = sa.specs.helpers.get_capture_field_types(plan_cls)
     return get_args(hints['captures'])[0]

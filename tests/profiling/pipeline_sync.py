@@ -83,7 +83,7 @@ class ToneCellCapture(ss.specs.CellCapture):
 
 TONE_CELL = ss.bindings.bind_sensor(
     'tone_cell',
-    ss.bindings.Sensor(source_cls=ss.sources.SingleToneSource),
+    ss.bindings.Implementation(source_cls=ss.sources.SingleToneSource),
     ss.bindings.Schema(
         source=ss.specs.FunctionSource,
         init_like=ss.specs.FunctionSource,
@@ -128,7 +128,7 @@ def build_sweep(
         for i in range(captures)
     )
     analysis = ss.specs.BundledAnalysis.from_dict(ANALYSIS)
-    sweep_cls = cast(Any, binding.sensor.sweep_spec_cls)
+    sweep_cls = cast(Any, binding.implementation.action_cls)
     return sweep_cls(
         source=source,
         captures=specs,

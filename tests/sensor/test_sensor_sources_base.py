@@ -178,7 +178,7 @@ def test_no_source_power_units_are_arbitrary():
     ids=['single_tone', 'air7101b'],
 )
 def test_acquisition_info_cls_of_a_binding(name, expected):
-    source_cls = ss.lib.bindings.registry[name].sensor.source_cls
+    source_cls = ss.lib.bindings.registry[name].implementation.source_cls
     assert sources.acquisition_info_cls(source_cls) is expected
 
 

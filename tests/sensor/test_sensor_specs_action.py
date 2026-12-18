@@ -102,7 +102,9 @@ def function_sweep_above_the_clock_rate():
 
 def shared_lo_sweep_above_the_clock_rate():
     capture = soapy_capture(port=(0, 1), sample_rate=2 * MCR)
-    return AIR.sensor.sweep_spec_cls(source=AIR.schema.source(), captures=(capture,))
+    return AIR.implementation.action_cls(
+        source=AIR.schema.source(), captures=(capture,)
+    )
 
 
 @pytest.mark.parametrize(
@@ -175,7 +177,7 @@ def test_shared_internal_rx_lo_requires_one_radio_frequency(
     )
 
     def build():
-        return AIR.sensor.sweep_spec_cls(source=source_cls(), captures=(capture,))
+        return AIR.implementation.action_cls(source=source_cls(), captures=(capture,))
 
     if accepted:
         assert build()
@@ -290,7 +292,7 @@ def test_file_sources_skip_the_resampler_design_but_not_the_filter():
     with pytest.raises(ValueError):
         ss.lib.compute.design_resampler(capture, source.master_clock_rate)
 
-    cls = ss.bindings.mat_file.sensor.sweep_spec_cls
+    cls = ss.bindings.mat_file.implementation.action_cls
     assert cls(source=source, captures=(capture,)).captures == (capture,)
 
     filtered = capture.replace(analysis_bandwidth=capture.sample_rate - 1e3)

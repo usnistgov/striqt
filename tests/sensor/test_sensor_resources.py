@@ -70,7 +70,7 @@ class BindingPeripherals(ss.peripherals.NoPeripherals):
 
 def test_test_only_substitutes_no_peripherals(monkeypatch):
     sweep = tone_sweep(OFFSETS)
-    binding = ss.lib.bindings.get_controller(sweep).sensor
+    binding = ss.lib.bindings.get_controller(sweep).implementation
     monkeypatch.setattr(binding, 'peripherals_cls', BindingPeripherals)
     with ss.open_resources(sweep, None, test_only=True) as res:
         assert type(res['peripherals']) is ss.peripherals.NoPeripherals
@@ -251,7 +251,7 @@ def record_peripherals(monkeypatch, sweep) -> list:
         def open(self):
             opened.append(self.spec)
 
-    binding = ss.lib.bindings.get_controller(sweep).sensor
+    binding = ss.lib.bindings.get_controller(sweep).implementation
     monkeypatch.setattr(binding, 'peripherals_cls', RecordingPeripherals)
     return opened
 

@@ -155,7 +155,7 @@ def test_default_detector_period_is_the_one_duration(loops, period):
 def test_calibration_analysis_is_the_group_of_the_binding():
     """the generated analysis is an instance of `schema.analysis`. The `check_schema`
     of the binding requires that group to declare `channel_power_time_series`."""
-    cls = quick_binding(ss.specs.ManualYFactorCalibration).sensor.sweep_spec_cls
+    cls = quick_binding(ss.specs.ManualYFactorCalibration).implementation.action_cls
     spec = cls(
         source=SOURCE,
         captures=(make_capture(),),

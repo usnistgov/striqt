@@ -362,13 +362,13 @@ def _resolve_sweep_cls(
     if not isinstance(tag, str) or tag not in get_registry():
         bound_cls = None
     elif mock_source is not None:
-        bound_cls = get_controller(tag, mock_source).sensor.sweep_spec_cls
+        bound_cls = get_controller(tag, mock_source).implementation.action_cls
         # `tree` validates as `bound_cls` only when the tag field of `tree` equals
         # the class name
         tree[specs.structs.SWEEP_TAG_FIELD] = bound_cls.__name__
         return bound_cls
     else:
-        bound_cls = get_controller(tag).sensor.sweep_spec_cls
+        bound_cls = get_controller(tag).implementation.action_cls
 
     return bound_cls if type is None else type
 

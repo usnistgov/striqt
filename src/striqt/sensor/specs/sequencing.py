@@ -298,7 +298,7 @@ def _expand_plan(
             if `plan` has a `sites` entry
     """
     require_resolved_sites(plan, before='the captures are expanded')
-    if len(plan.captures) == 0 and plan.sensor is None:
+    if len(plan.captures) == 0 and plan.implementation is None:
         raise SpecValidationError(
             'Expected a non-empty `captures` list, unless the sweep is bound to a '
             'sensor with striqt.sensor.bind_sensor',

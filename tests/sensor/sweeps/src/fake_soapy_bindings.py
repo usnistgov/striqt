@@ -21,7 +21,7 @@ class FakeSoapySourceSpec(specs.SoapySource):
     receive_retries: specs.types.ReceiveRetries = 3
 
 
-_sensor = bindings.Sensor(
+_sensor = bindings.Implementation(
     source_cls=sources.SoapySource, peripherals_cls=peripherals.NoPeripherals
 )
 _schema = bindings.Schema(

@@ -124,7 +124,7 @@ def preset_sweep(
 ):
     """return a sweep spec bound to `binding` with `NO_SINK` unless `replace` gives
     `sink`."""
-    cls = BINDINGS[binding].sensor.sweep_spec_cls
+    cls = BINDINGS[binding].implementation.action_cls
     replace.setdefault('sink', NO_SINK)
     return cls(
         source=source,
@@ -512,7 +512,7 @@ def toy_rows_sweep(durations, *, twin_rate=None, sink=None):
         analysis=ToyAnalyses,
     )
     twin = None if twin_rate is None else ToyTwin(rate=twin_rate)
-    return ctrl.sensor.sweep_spec_cls(
+    return ctrl.implementation.action_cls(
         source=SOURCE,
         captures=tuple(make_capture(port=TOY_PORTS, duration=d) for d in durations),
         analysis=ToyAnalyses(toy_rows=ToyRows(), toy_twin=twin),

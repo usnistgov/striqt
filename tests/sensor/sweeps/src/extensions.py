@@ -93,7 +93,7 @@ def _schema(capture_cls):
     )
 
 
-_site_sensor = bindings.Sensor(
+_site_sensor = bindings.Implementation(
     source_cls=SiteToneSource, peripherals_cls=peripherals.NoPeripherals
 )
 

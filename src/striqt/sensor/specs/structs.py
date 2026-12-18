@@ -906,7 +906,7 @@ class ActionSpec(SpecBase, Generic[SS, SP, SA]):
 
     # set only on the subclasses that bind_sensor creates
     schema: ClassVar[Any] = None
-    sensor: ClassVar[Any] = None
+    implementation: ClassVar[Any] = None
     controller: ClassVar[Any] = None
     sweep_cls: ClassVar[Any] = None
 

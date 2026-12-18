@@ -128,7 +128,7 @@ def test_cellular_analysis_is_the_same_for_every_channel():
 def test_cellular_analysis_is_the_group_of_the_binding():
     """the generated analysis is an instance of the `schema.analysis` of the binding,
     here a group restricted to the cellular measurements"""
-    cls = restricted_cellular_binding().sensor.sweep_spec_cls
+    cls = restricted_cellular_binding().implementation.action_cls
     block = sa.specs.Cellular5GNRAnalysis(
         channel_power_time_series=BLOCKS['channel_power_time_series']
     )
@@ -566,7 +566,7 @@ def planted_ssb(monkeypatch):
         record = ssb_record(self._capture)
         return record[np.arange(start_index, start_index + count) % record.size]
 
-    source_cls = restricted_cellular_binding().sensor.source_cls
+    source_cls = restricted_cellular_binding().implementation.source_cls
     monkeypatch.setattr(source_cls, 'get_waveform', get_waveform)
 
 

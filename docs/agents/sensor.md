@@ -9,12 +9,12 @@ state that the pipeline relies on. Paths are relative to `src/striqt/`.
 ## Sensor bindings
 
 A *sensor* is a binding of (source backend, peripherals, spec types, action).
-`sensor/lib/bindings.py:bind_sensor` pairs a `Sensor` (implementation classes) with a
+`sensor/lib/bindings.py:bind_sensor` pairs a `Implementation` (implementation classes) with a
 `Schema` (spec types) and registers a `Controller` subclass under a string key.
 
 Each binding gets one tagged subclass of the action spec type. The type is
 `Schema.action` when `Schema.action` is not None. `bind_sensor` binds `specs.Sweep`
-when `Schema.action` is None and `Sensor.sweep_spec_cls` is `specs.ActionSpec`. None and `specs.ActionSpec` are the
+when `Schema.action` is None and `Sensor.action_cls` is `specs.ActionSpec`. None and `specs.ActionSpec` are the
 defaults of those 2 fields.
 One `pydantic.create_model` call builds that subclass and re-annotates
 `source`, `peripherals`, `captures` (when the action declares that field), and
@@ -34,7 +34,7 @@ separate key from `air7101b`.
 
 The bound class has 4 class attributes:
 
-- `sensor`: the `SensorBinding`.
+- `sensor`: the `BoundImplementation`.
 - `schema`: the `Schema`.
 - `controller`: the registered `Controller` subclass.
 - `sweep_cls`: the bound `Sweep` class with the same spec types. When the action is a
@@ -214,7 +214,7 @@ captures that differ in another field share an entry, and a numpy return value i
 read-only. `io.save_calibration` clears the lookup caches and the `read_calibration`
 cache. There is no calibration peripheral, derived capture class, or toggle loop.
 
-`bind_sensor(name, ctrl_cls.sensor, dataclasses.replace(ctrl_cls.schema, action=ManualYFactorCalibration))`
+`bind_sensor(name, ctrl_cls.implementation, dataclasses.replace(ctrl_cls.schema, action=ManualYFactorCalibration))`
 binds the sensor of `ctrl_cls` for a Y-factor calibration. In
 `sensor/bindings.py`, the schema of the binding under each built-in `*_calibration` key
 has `action` set to `ManualYFactorCalibration`.

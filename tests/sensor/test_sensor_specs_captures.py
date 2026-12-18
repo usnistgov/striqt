@@ -164,7 +164,7 @@ class _UnboundSweep(
 
 def test_capture_type_of_a_bound_sweep():
     b = ss.bindings.single_tone
-    assert C.get_capture_type(b.sensor.sweep_spec_cls) is b.schema.capture
+    assert C.get_capture_type(b.implementation.action_cls) is b.schema.capture
 
 
 def test_capture_type_of_an_unbound_sweep():

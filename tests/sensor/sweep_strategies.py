@@ -37,7 +37,7 @@ class RecordingSource(ss.specs.FunctionSource):
 
 RECORDING_SOURCE = RecordingSource(master_clock_rate=MCR, num_rx_ports=2)
 CaptureCls = ss.bindings.single_tone.schema.capture
-SweepCls = ss.bindings.single_tone.sensor.sweep_spec_cls
+SweepCls = ss.bindings.single_tone.implementation.action_cls
 
 LO_SHIFTS = ('left', 'right', 'none')
 LIST_LOOP_FIELDS = ('frequency_offset', 'snr', 'lo_shift')
@@ -96,7 +96,7 @@ def rebound(
     """
     schema = dataclasses.replace(origin.schema, **schema_changes)
     return ss.bindings.bind_sensor(
-        name, origin.sensor, schema, register=register, module=module
+        name, origin.implementation, schema, register=register, module=module
     )
 
 
@@ -264,7 +264,7 @@ def sweeps(draw, min_captures: int = 1):
 
 
 CAL = ss.bindings.air7101b_calibration
-CalSweepCls = CAL.sensor.sweep_spec_cls
+CalSweepCls = CAL.implementation.action_cls
 CalCaptureCls = CAL.schema.capture
 CalSourceCls = CAL.schema.source
 
@@ -549,7 +549,7 @@ def cellular_sweep_cls():
     """
     from site_strategies import EXT
 
-    return EXT.site_cellular.sensor.sweep_spec_cls
+    return EXT.site_cellular.implementation.action_cls
 
 
 def make_cellular_capture(capture_cls=None, **kws):
@@ -629,7 +629,7 @@ def air_sweep(*captures, analysis=None, loops=(), **source_kws):
     if not captures:
         captures = (soapy_capture(),)
     kws = {} if analysis is None else {'analysis': analysis}
-    return AIR.sensor.sweep_spec_cls(
+    return AIR.implementation.action_cls(
         source=AirSourceIndependentLO(**source_kws),
         captures=captures,
         loops=loops,

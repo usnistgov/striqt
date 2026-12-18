@@ -190,7 +190,7 @@ class BlockedPeripherals(TaggingPeripherals):
         return super().acquire(capture)
 
 
-class ReleasingSource(BINDINGS['single_tone'].sensor.source_cls):
+class ReleasingSource(BINDINGS['single_tone'].implementation.source_cls):
     """a source that sets `release` at the start of read number `release_at`"""
 
     release: ClassVar[threading.Event] = threading.Event()
@@ -215,7 +215,9 @@ def test_a_peripheral_read_may_last_the_whole_burst(
     resolves."""
     burst = 4
     release = threading.Event()
-    monkeypatch.setattr(BINDINGS['single_tone'].sensor, 'source_cls', ReleasingSource)
+    monkeypatch.setattr(
+        BINDINGS['single_tone'].implementation, 'source_cls', ReleasingSource
+    )
     for cls in (ReleasingSource, BlockedPeripherals):
         monkeypatch.setattr(cls, 'release', release)
     monkeypatch.setattr(ReleasingSource, 'release_at', burst)
@@ -495,7 +497,7 @@ def test_on_cached_fires_once_per_capture_when_the_spectrogram_cache_fills():
 # %% iterate_captures: bursts
 
 
-class RecordingSource(BINDINGS['single_tone'].sensor.source_cls):
+class RecordingSource(BINDINGS['single_tone'].implementation.source_cls):
     """a source that records each `arm` and `read` call"""
 
     events: ClassVar[list] = []
@@ -513,7 +515,9 @@ class RecordingSource(BINDINGS['single_tone'].sensor.source_cls):
 
 def test_one_arm_per_capture_and_one_read_per_segment(monkeypatch, isolated_lookup):
     """the function source has no transient holdoff, so each segment is one read"""
-    monkeypatch.setattr(BINDINGS['single_tone'].sensor, 'source_cls', RecordingSource)
+    monkeypatch.setattr(
+        BINDINGS['single_tone'].implementation, 'source_cls', RecordingSource
+    )
     monkeypatch.setattr(RecordingSource, 'events', [])
     sweep = burst_sweep(TONE_OFFSETS[:2], burst=3)
     datasets = run_in_memory(sweep)
@@ -564,7 +568,7 @@ def test_trigger_on_selects_the_members_that_run_the_trigger(
 # %% iterate_captures: a blocked on_analyzed hook
 
 
-class PacedSource(BINDINGS['single_tone'].sensor.source_cls):
+class PacedSource(BINDINGS['single_tone'].implementation.source_cls):
     """a source that waits for `entered` before each read after the first"""
 
     entered: ClassVar[threading.Event] = threading.Event()
@@ -619,7 +623,9 @@ def blocked_hook(monkeypatch, returns) -> BlockedHook:
                 release.set()
 
     monkeypatch.setattr(ss.lib.controller.Controller, 'acquire_burst', counted)
-    monkeypatch.setattr(BINDINGS['single_tone'].sensor, 'source_cls', PacedSource)
+    monkeypatch.setattr(
+        BINDINGS['single_tone'].implementation, 'source_cls', PacedSource
+    )
     monkeypatch.setattr(PacedSource, 'entered', entered)
     monkeypatch.setattr(PacedSource, 'reads', 0)
     return BlockedHook(entered, release)

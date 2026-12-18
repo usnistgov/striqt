@@ -31,7 +31,7 @@ class Capture(TONE.schema.capture):
 
 site_sensor = ss.bindings.bind_sensor(
     'site_sensor',
-    TONE.sensor,
+    TONE.implementation,
     dataclasses.replace(TONE.schema, capture=Capture, arm_like=Capture),
 )
 {tail}
@@ -228,7 +228,7 @@ RUNNER = """
 from striqt.sensor.lib.actions import registry
 
 
-class SiteSweep(TONE.sensor.sweep_spec_cls):
+class SiteSweep(TONE.implementation.action_cls):
     pass
 
 

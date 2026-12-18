@@ -422,10 +422,12 @@ class ZarrCaptureSink(ZarrSinkBase):
     def _acquisition_info_cls(self) -> type[specs.AcquisitionInfo]:
         from .sources.base import acquisition_info_cls
 
-        sensor = getattr(type(self._sweep), 'sensor', None)
-        if sensor is None:
-            sensor = controller.lookup.instance(self._sweep.source).sensor
-        return acquisition_info_cls(sensor.source_cls)
+        implementation = getattr(type(self._sweep), 'implementation', None)
+        if implementation is None:
+            implementation = controller.lookup.instance(
+                self._sweep.source
+            ).implementation
+        return acquisition_info_cls(implementation.source_cls)
 
     def open(self):
         from striqt.analysis.lib import stores

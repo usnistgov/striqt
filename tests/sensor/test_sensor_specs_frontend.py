@@ -230,7 +230,7 @@ def test_unbound_sweep_has_no_binding():
 
 
 def test_bound_calibration_sections():
-    spec_cls = ss.bindings.air7101b_calibration.sensor.sweep_spec_cls
+    spec_cls = ss.bindings.air7101b_calibration.implementation.action_cls
     s = schema.spec_schema(spec_cls)
     assert s.sensor_binding == 'air7101b_calibration'
     secs = {sec.name: sec for sec in s.sections}
@@ -245,7 +245,7 @@ def test_bound_calibration_sections():
 
 
 def test_bound_cellular_sections():
-    spec_cls = ss.bindings.air7101b_cellular.sensor.sweep_spec_cls
+    spec_cls = ss.bindings.air7101b_cellular.implementation.action_cls
     secs = sections(spec_cls)
     assert secs['captures'].schema.cls == qualname(ss.specs.CellCapture)
     capture = by_name(secs['captures'].schema.fields)

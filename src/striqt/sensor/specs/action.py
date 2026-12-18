@@ -362,7 +362,7 @@ def _validate_measurement_names(sweep: structs.Sweep) -> None:
     Raises:
         SpecValidationError: at ``$.analysis``, for the first such measurement
     """
-    if len(sweep.captures) == 0 and sweep.sensor is None:
+    if len(sweep.captures) == 0 and sweep.implementation is None:
         return
     coord_fields = set(sa.specs.helpers.field_names(captures.get_capture_type(sweep)))
 

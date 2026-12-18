@@ -569,7 +569,7 @@ def test_cellular_sweep_accepts_only_30_khz_spacing(field: str) -> None:
         'sites': {'sites': site_entries({SOURCE_ID: (capture,)})},
     }
     with pytest.raises(sa.specs.ValidationError) as info:
-        ss.bindings.air7101b_cellular.sensor.sweep_spec_cls(
+        ss.bindings.air7101b_cellular.implementation.action_cls(
             source=ss.bindings.air7101b.schema.source(),
             subcarrier_spacing=15e3,
             **captures[field],

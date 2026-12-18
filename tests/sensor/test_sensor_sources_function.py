@@ -45,7 +45,7 @@ def _rows(source, ports):
 def test_noise_rows_match_the_generator_and_differ_per_port(port):
     """row ``i`` is the port at position ``i`` of the `port` field, in that order"""
     source, capture = _armed(
-        BINDINGS['noise'].sensor.source_cls,
+        BINDINGS['noise'].implementation.source_cls,
         BINDINGS['noise'].schema.capture,
         port=port,
         noise_psd=NOISE_PSD,
@@ -88,7 +88,7 @@ def _armed_binding(binding, **capture_kws):
         **SIGNALS[binding],
         **capture_kws,
     })
-    source = BINDINGS[binding].sensor.source_cls(SOURCE)
+    source = BINDINGS[binding].implementation.source_cls(SOURCE)
     source.setup()
     source.arm(capture)
     return source, capture

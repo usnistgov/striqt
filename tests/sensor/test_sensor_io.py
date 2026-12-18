@@ -332,7 +332,7 @@ def test_read_zarr_spec_keeps_the_fields_a_bound_sweep_adds(tmp_path):
 def test_read_zarr_spec_keeps_the_analysis_group_of_the_binding(tmp_path):
     """the attrs of a store written by a binding over a restricted group decode
     `analysis` as that group"""
-    cls = EXT.site_quick.sensor.sweep_spec_cls
+    cls = EXT.site_quick.implementation.action_cls
     analysis = EXT.SiteQuickAnalyses.from_dict({
         'channel_power_time_series': {'detector_period': 1e-4}
     })

@@ -97,9 +97,9 @@ def _binding_docstring(obj: Any) -> str | None:
     if not (isinstance(obj, type) and issubclass(obj, controller.Controller)):
         return None
 
-    source_cls = obj.sensor.source_cls
+    source_cls = obj.implementation.source_cls
     schema = obj.schema
-    action_type = obj.sensor.sweep_spec_cls.__mro__[1]
+    action_type = obj.implementation.action_cls.__mro__[1]
     key = next((k for k, v in bindings.registry.items() if v is obj), None)
 
     backend = f'`{source_cls.__name__}` backend'

@@ -52,7 +52,7 @@ def run(path: str) -> None:
     manager = ss.open_resources(run_spec, path, test_only=True)
 
     with manager as res:
-        assert isinstance(spec.sensor, ss.lib.bindings.SensorBinding)
+        assert isinstance(spec.implementation, ss.lib.bindings.BoundImplementation)
         source_id = res['source'].backend.get_id()
         # the resources are opened with a null sink, but the sink path printed below
         # is the path set in the spec file

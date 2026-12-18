@@ -9,8 +9,8 @@ import dataclasses
 from . import specs
 from .lib import peripherals, sources
 from .lib.bindings import (
-    Sensor,
-    SensorBinding,
+    BoundImplementation,
+    Implementation,
     bind_sensor,
 )
 from .lib.controller import Controller
@@ -19,7 +19,7 @@ from .specs import Schema
 # %% Synthetic data sources for testing/warmup/post-analysis
 warmup = bind_sensor(
     'warmup',
-    Sensor(source_cls=sources.NoSource),
+    Implementation(source_cls=sources.NoSource),
     Schema(
         source=specs.NoSource,
         init_like=specs.NoSource,
@@ -32,7 +32,7 @@ warmup = bind_sensor(
 
 mat_file = bind_sensor(
     'mat_file',
-    Sensor(source_cls=sources.MATSource),
+    Implementation(source_cls=sources.MATSource),
     Schema(
         source=specs.MATSource,
         init_like=specs.MATSource,
@@ -45,7 +45,7 @@ mat_file = bind_sensor(
 
 tdms_file = bind_sensor(
     'tdms_file',
-    Sensor(source_cls=sources.TDMSSource),
+    Implementation(source_cls=sources.TDMSSource),
     Schema(
         source=specs.TDMSSource,
         init_like=specs.TDMSSource,
@@ -58,7 +58,7 @@ tdms_file = bind_sensor(
 
 zarr_iq = bind_sensor(
     'zarr_iq',
-    Sensor(source_cls=sources.ZarrIQSource),
+    Implementation(source_cls=sources.ZarrIQSource),
     Schema(
         source=specs.ZarrIQSource,
         init_like=specs.ZarrIQSource,
@@ -71,7 +71,7 @@ zarr_iq = bind_sensor(
 
 zarr_iq_cellular = bind_sensor(
     'zarr_iq_cellular',
-    zarr_iq.sensor,
+    zarr_iq.implementation,
     dataclasses.replace(
         zarr_iq.schema,
         capture=specs.CellFileCapture,
@@ -84,7 +84,7 @@ zarr_iq_cellular = bind_sensor(
 # %% Function generator sources
 noise = bind_sensor(
     'noise',
-    Sensor(source_cls=sources.NoiseSource),
+    Implementation(source_cls=sources.NoiseSource),
     Schema(
         source=specs.FunctionSource,
         init_like=specs.FunctionSource,
@@ -96,7 +96,7 @@ noise = bind_sensor(
 
 dirac_delta = bind_sensor(
     'dirac_delta',
-    Sensor(source_cls=sources.DiracDeltaSource),
+    Implementation(source_cls=sources.DiracDeltaSource),
     Schema(
         source=specs.FunctionSource,
         init_like=specs.FunctionSource,
@@ -108,7 +108,7 @@ dirac_delta = bind_sensor(
 
 single_tone = bind_sensor(
     'single_tone',
-    Sensor(source_cls=sources.SingleToneSource),
+    Implementation(source_cls=sources.SingleToneSource),
     Schema(
         source=specs.FunctionSource,
         init_like=specs.FunctionSource,
@@ -120,7 +120,7 @@ single_tone = bind_sensor(
 
 sawtooth = bind_sensor(
     'sawtooth',
-    Sensor(source_cls=sources.SawtoothSource),
+    Implementation(source_cls=sources.SawtoothSource),
     Schema(
         source=specs.FunctionSource,
         init_like=specs.FunctionSource,
@@ -134,7 +134,7 @@ sawtooth = bind_sensor(
 # %% Hardware data sources
 air7101b = bind_sensor(
     'air7101b',
-    Sensor(source_cls=sources.deepwave.Airstack1Source),
+    Implementation(source_cls=sources.deepwave.Airstack1Source),
     Schema(
         source=sources.deepwave.Air7101BSourceSpec,
         init_like=sources.deepwave.Air7101BSourceSpec,
@@ -146,13 +146,13 @@ air7101b = bind_sensor(
 
 air7101b_calibration = bind_sensor(
     'air7101b_calibration',
-    air7101b.sensor,
+    air7101b.implementation,
     dataclasses.replace(air7101b.schema, action=specs.ManualYFactorCalibration),
 )
 
 air7101b_cellular = bind_sensor(
     'air7101b_cellular',
-    air7101b.sensor,
+    air7101b.implementation,
     dataclasses.replace(
         air7101b.schema,
         capture=specs.CellCapture,
@@ -163,7 +163,7 @@ air7101b_cellular = bind_sensor(
 
 air7201b = bind_sensor(
     'air7201b',
-    Sensor(source_cls=sources.deepwave.Airstack1Source),
+    Implementation(source_cls=sources.deepwave.Airstack1Source),
     Schema(
         source=sources.deepwave.Air7201BSourceSpec,
         init_like=sources.deepwave.Air7201BSourceSpec,
@@ -175,13 +175,13 @@ air7201b = bind_sensor(
 
 air7201b_calibration = bind_sensor(
     'air7201b_calibration',
-    air7201b.sensor,
+    air7201b.implementation,
     dataclasses.replace(air7201b.schema, action=specs.ManualYFactorCalibration),
 )
 
 air7201b_cellular = bind_sensor(
     'air7201b_cellular',
-    air7201b.sensor,
+    air7201b.implementation,
     dataclasses.replace(
         air7201b.schema,
         capture=specs.CellCapture,
@@ -192,7 +192,7 @@ air7201b_cellular = bind_sensor(
 
 air8201b = bind_sensor(
     'air8201b',
-    Sensor(source_cls=sources.deepwave.Airstack1Source),
+    Implementation(source_cls=sources.deepwave.Airstack1Source),
     Schema(
         source=sources.deepwave.Air8201BSourceSpec,
         init_like=sources.deepwave.Air8201BSourceSpec,
@@ -204,13 +204,13 @@ air8201b = bind_sensor(
 
 air8201b_calibration = bind_sensor(
     'air8201b_calibration',
-    air8201b.sensor,
+    air8201b.implementation,
     dataclasses.replace(air8201b.schema, action=specs.ManualYFactorCalibration),
 )
 
 air8201b_cellular = bind_sensor(
     'air8201b_cellular',
-    air8201b.sensor,
+    air8201b.implementation,
     dataclasses.replace(
         air8201b.schema,
         capture=specs.CellCapture,

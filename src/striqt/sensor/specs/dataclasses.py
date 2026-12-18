@@ -35,9 +35,9 @@ class Schema(Generic[SS, SP, SC, SA, PS, PC]):
     alone"""
 
     action: Optional[type[structs.ActionSpec[SS, SP, SA]]] = None
-    """the action spec type of the binding; None selects the `sweep_spec_cls` of the
-    `Sensor` passed to `bind_sensor`, or `Sweep` when that `Sensor` is a
-    `SensorBinding` or has `sweep_spec_cls` set to `ActionSpec`"""
+    """the action spec type of the binding; None selects the `action_cls` of the
+    `Implementation` passed to `bind_sensor`, or `Sweep` when that `Implementation` is a
+    `BoundImplementation` or has `action_cls` set to `ActionSpec`"""
     analysis: type[SA] = dataclasses.field(
         default=cast('type[SA]', sa.specs.BuiltinAnalyses)
     )

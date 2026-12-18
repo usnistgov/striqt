@@ -29,8 +29,8 @@ from striqt.analysis.specs.helpers import SpecValidationError
 TONE = ss.bindings.single_tone
 
 
-def tone_sensor(**kws) -> ss.bindings.Sensor:
-    return ss.bindings.Sensor(source_cls=TONE.sensor.source_cls, **kws)
+def tone_sensor(**kws) -> ss.bindings.Implementation:
+    return ss.bindings.Implementation(source_cls=TONE.implementation.source_cls, **kws)
 
 
 def tone_schema(**kws) -> ss.bindings.Schema:
@@ -54,7 +54,7 @@ def test_tagged_union_arms_match_the_registry():
     assert {tag[1] for tag in tags.values()} == set(registry)
     for cls, (field, tag) in tags.items():
         assert field == ss.specs.structs.SWEEP_TAG_FIELD
-        assert registry[tag].sensor.sweep_spec_cls is cls
+        assert registry[tag].implementation.action_cls is cls
 
 
 def test_unregister_removes_a_binding_and_the_mock_bindings_derived_from_it(
@@ -62,7 +62,7 @@ def test_unregister_removes_a_binding_and_the_mock_bindings_derived_from_it(
 ):
     origin = ss.bindings.bind_sensor('unregister_test', tone_sensor(), tone_schema())
     mock = isolated_bindings.mock_binding(origin, 'warmup')
-    mock_key = sa.specs.helpers.tag_of(mock.sensor.sweep_spec_cls)[1]
+    mock_key = sa.specs.helpers.tag_of(mock.implementation.action_cls)[1]
     assert {'unregister_test', mock_key} <= set(isolated_bindings.registry)
 
     isolated_bindings.unregister(['unregister_test', 'not_registered'])
@@ -90,7 +90,7 @@ def test_the_site_block_of_a_bound_spec_is_the_site_type_of_the_schema(
     bound = ss.bindings.bind_sensor(
         'site_type_test', tone_sensor(), tone_schema(site=_MastSite)
     )
-    spec_cls = bound.sensor.sweep_spec_cls
+    spec_cls = bound.implementation.action_cls
     source = {'master_clock_rate': 125e6, 'num_rx_ports': 1}
     site = {'name': 'ridge', 'mast_height': 12.0}
     spec = spec_cls.from_dict({'source': source, 'site': site})
@@ -113,12 +113,12 @@ def test_a_mock_binding_opens_the_source_of_a_rebound_target(isolated_bindings):
     noise = ss.bindings.noise
     ss.bindings.bind_sensor('rebind_target', tone_sensor(), tone_schema())
     first = isolated_bindings.get_controller('dirac_delta', 'rebind_target')
-    assert first.sensor.source_cls is TONE.sensor.source_cls
+    assert first.implementation.source_cls is TONE.implementation.source_cls
 
     isolated_bindings.unregister(['rebind_target'])
     ss.bindings.bind_sensor(
         'rebind_target',
-        ss.bindings.Sensor(source_cls=noise.sensor.source_cls),
+        ss.bindings.Implementation(source_cls=noise.implementation.source_cls),
         ss.bindings.Schema(
             source=noise.schema.source,
             init_like=noise.schema.source,
@@ -129,8 +129,8 @@ def test_a_mock_binding_opens_the_source_of_a_rebound_target(isolated_bindings):
     )
     second = isolated_bindings.get_controller('dirac_delta', 'rebind_target')
 
-    assert second.sensor.source_cls is noise.sensor.source_cls
-    mock_key = sa.specs.helpers.tag_of(second.sensor.sweep_spec_cls)[1]
+    assert second.implementation.source_cls is noise.implementation.source_cls
+    mock_key = sa.specs.helpers.tag_of(second.implementation.action_cls)[1]
     assert isolated_bindings.registry[mock_key] is second
 
 
@@ -139,7 +139,7 @@ def test_a_mock_binding_is_bound_again_after_the_registries_are_restored():
     for _ in range(2):
         with sw.util.registry_scope():
             mock = bindings.get_controller('dirac_delta', 'warmup')
-            mock_key = sa.specs.helpers.tag_of(mock.sensor.sweep_spec_cls)[1]
+            mock_key = sa.specs.helpers.tag_of(mock.implementation.action_cls)[1]
             assert bindings.registry[mock_key] is mock
         assert mock_key not in bindings.registry
 
@@ -154,13 +154,13 @@ def test_yaml_spec_decodes_into_the_tagged_class_of_its_binding(subtests):
         assert isinstance(spec.peripherals, ctrl_cls.schema.peripherals)
         assert isinstance(spec.source, ctrl_cls.schema.source)
     with subtests.test(msg='tagged class'):
-        assert cls is ctrl_cls.sensor.sweep_spec_cls
+        assert cls is ctrl_cls.implementation.action_cls
         assert cls.__mro__[1] is ss.specs.Sweep, 'one bound class, no nesting'
         assert cls.sweep_cls is cls
     with subtests.test(msg='controller and binding'):
         assert ss.lib.bindings.get_controller(spec) is ctrl_cls
         assert cls.controller is ctrl_cls
-        assert cls.sensor is ctrl_cls.sensor
+        assert cls.implementation is ctrl_cls.implementation
 
 
 # %% get_controller
@@ -181,12 +181,12 @@ class TestBindSensor:
         ctrl_cls = ss.bindings.bind_sensor(
             'default_action_test', tone_sensor(), tone_schema(), register=False
         )
-        sweep_cls = ctrl_cls.sensor.sweep_spec_cls
+        sweep_cls = ctrl_cls.implementation.action_cls
         assert sweep_cls.__mro__[1] is ss.specs.Sweep
         assert sweep_cls.sweep_cls is sweep_cls
 
     def test_builtin_calibration_binding_derives_from_the_calibration_action(self):
-        cls = ss.bindings.air7101b_calibration.sensor.sweep_spec_cls
+        cls = ss.bindings.air7101b_calibration.implementation.action_cls
         assert cls.__mro__[1] is ss.specs.ManualYFactorCalibration
 
     def test_schema_action_selects_the_sweep_base(self, isolated_bindings):
@@ -196,7 +196,7 @@ class TestBindSensor:
             tone_schema(action=ss.specs.ManualYFactorCalibration),
             register=False,
         )
-        sweep_cls = ctrl_cls.sensor.sweep_spec_cls
+        sweep_cls = ctrl_cls.implementation.action_cls
         assert issubclass(sweep_cls, ss.specs.ManualYFactorCalibration)
         assert sweep_cls.__name__ == 'action_test'
         assert 'calibration' in sa.specs.helpers.field_names(sweep_cls)
@@ -206,12 +206,12 @@ class TestBindSensor:
         ctrl_cls = ss.bindings.bind_sensor(
             'companion_test', tone_sensor(), schema, register=False
         )
-        action_cls = ctrl_cls.sensor.sweep_spec_cls
+        action_cls = ctrl_cls.implementation.action_cls
         companion = action_cls.sweep_cls
         assert companion is not action_cls
         assert issubclass(companion, ss.specs.Sweep)
         assert companion.schema is schema
-        assert companion.sensor is ctrl_cls.sensor
+        assert companion.implementation is ctrl_cls.implementation
         assert companion.controller is ctrl_cls
         assert companion.sweep_cls is companion
         assert 'companion_test.sweep' not in isolated_bindings.registry
@@ -220,33 +220,32 @@ class TestBindSensor:
     def test_sweep_spec_cls_still_selects_the_sweep_base(self, isolated_bindings):
         ctrl_cls = ss.bindings.bind_sensor(
             'legacy_test',
-            tone_sensor(sweep_spec_cls=ss.specs.ManualYFactorCalibration),
+            tone_sensor(action_cls=ss.specs.ManualYFactorCalibration),
             tone_schema(),
             register=False,
         )
         assert issubclass(
-            ctrl_cls.sensor.sweep_spec_cls, ss.specs.ManualYFactorCalibration
+            ctrl_cls.implementation.action_cls, ss.specs.ManualYFactorCalibration
         )
 
     def test_an_existing_binding_derives_through_schema_action(self, isolated_bindings):
-        """the `sweep_spec_cls` of a `SensorBinding` is the tagged class, and the
-        tagged class is not a base for a second binding. The action comes from the
-        schema."""
+        # `bind_sensor` does not accept the tagged class of a `BoundImplementation`
+        # as the base of a second binding
         ctrl_cls = ss.bindings.bind_sensor(
             'derived_test',
-            TONE.sensor,
+            TONE.implementation,
             tone_schema(action=ss.specs.ManualYFactorCalibration),
             register=False,
         )
-        sweep_cls = ctrl_cls.sensor.sweep_spec_cls
+        sweep_cls = ctrl_cls.implementation.action_cls
         assert issubclass(sweep_cls, ss.specs.ManualYFactorCalibration)
-        assert not issubclass(sweep_cls, TONE.sensor.sweep_spec_cls)
+        assert not issubclass(sweep_cls, TONE.implementation.action_cls)
 
     def test_conflicting_action_types_are_rejected(self, isolated_bindings):
         with pytest.raises(TypeError):
             ss.bindings.bind_sensor(
                 'conflict_test',
-                tone_sensor(sweep_spec_cls=ss.specs.ManualYFactorCalibration),
+                tone_sensor(action_cls=ss.specs.ManualYFactorCalibration),
                 tone_schema(action=SweepCls),
                 register=False,
             )
@@ -276,7 +275,7 @@ class TestCellularBinding:
     def test_cellular_binding_shares_the_sensor_of_its_origin(self, name):
         origin = getattr(ss.bindings, name)
         cellular = getattr(ss.bindings, f'{name}_cellular')
-        assert cellular.sensor.source_cls is origin.sensor.source_cls
+        assert cellular.implementation.source_cls is origin.implementation.source_cls
         assert cellular.schema == dataclasses.replace(
             origin.schema,
             capture=ss.specs.CellCapture,
@@ -300,7 +299,7 @@ class TestCheckSchema:
             capture=ss.specs.SoapyCapture,
             arm_like=ss.specs.SoapyCapture,
         )
-        sensor = ss.bindings.Sensor(source_cls=ss.lib.sources.ZarrIQSource)
+        sensor = ss.bindings.Implementation(source_cls=ss.lib.sources.ZarrIQSource)
         with pytest.raises(TypeError, match='FileCapture'):
             ss.bindings.bind_sensor('probe', sensor, schema, register=False)
 
@@ -358,7 +357,7 @@ class TestAnalysisSchema:
             tone_schema(analysis=ss.specs.Peripherals)
 
     def test_bound_sweep_annotates_analysis_with_the_group(self):
-        cls = quick_binding().sensor.sweep_spec_cls
+        cls = quick_binding().implementation.action_cls
         field = analysis_field(cls)
         assert field.type is QuickAnalyses
         assert field.default_factory is QuickAnalyses
@@ -367,7 +366,7 @@ class TestAnalysisSchema:
         assert cls.__mro__.index(ss.specs.Sweep) == 1
 
     def test_measurement_in_the_group_decodes_as_the_group(self):
-        cls = quick_binding().sensor.sweep_spec_cls
+        cls = quick_binding().implementation.action_cls
         kws = make_sweep_kws(captures=(make_capture(),), analysis=QUICK_ANALYSIS)
         sweep = cls(**kws)
         assert type(sweep.analysis) is QuickAnalyses
@@ -381,7 +380,7 @@ class TestAnalysisSchema:
         ids=['builtin_analyses_instance', 'dict'],
     )
     def test_measurement_outside_the_group_is_rejected(self, analysis):
-        cls = quick_binding().sensor.sweep_spec_cls
+        cls = quick_binding().implementation.action_cls
         kws = make_sweep_kws(captures=(make_capture(),), analysis=analysis)
         with pytest.raises(SpecValidationError) as info:
             cls(**kws)
@@ -413,11 +412,14 @@ class TestAnalysisSchema:
             quick_binding(), ss.bindings.noise, register=False
         )
         assert mock.schema.analysis is QuickAnalyses
-        assert analysis_field(mock.sensor.sweep_spec_cls).type is QuickAnalyses
+        assert analysis_field(mock.implementation.action_cls).type is QuickAnalyses
 
     def test_calibration_companion_sweep_carries_the_group(self):
         cal = quick_binding(ss.specs.ManualYFactorCalibration)
-        assert analysis_field(cal.sensor.sweep_spec_cls.sweep_cls).type is QuickAnalyses
+        assert (
+            analysis_field(cal.implementation.action_cls.sweep_cls).type
+            is QuickAnalyses
+        )
 
 
 # %% extension measurements
@@ -450,7 +452,9 @@ def test_an_extension_measurement_runs_from_the_analysis_block(
         channel_power_time_series: Optional[sa.specs.ChannelPowerTimeSeries] = None
 
     ctrl = ss.bindings.bind_sensor(
-        'toy_tone', TONE.sensor, dataclasses.replace(TONE.schema, analysis=ToyAnalyses)
+        'toy_tone',
+        TONE.implementation,
+        dataclasses.replace(TONE.schema, analysis=ToyAnalyses),
     )
     tree = {
         'source': SOURCE.to_dict(),
@@ -458,7 +462,7 @@ def test_an_extension_measurement_runs_from_the_analysis_block(
         'analysis': {'toy_power': {'scale': 3.0}},
         'sink': {'path': None},
     }
-    sweep = ctrl.sensor.sweep_spec_cls.from_dict(tree)
+    sweep = ctrl.implementation.action_cls.from_dict(tree)
     assert type(sweep.analysis) is ToyAnalyses
 
     (ds,) = run_in_memory(sweep)
