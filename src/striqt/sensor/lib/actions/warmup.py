@@ -19,7 +19,11 @@ from ..resources import Resources
 from ..typing import SA, SC
 
 if TYPE_CHECKING:
+    from collections.abc import Callable
+
     from ..controller import Controller
+    from ..sources import NoSource
+    from ..typing import Array
     from .core import ActionRunner
 
 
@@ -178,25 +182,65 @@ def warmup_sweep_for(
     return derive_warmup_sweep(sweep)
 
 
+def _post_acquire_hook(
+    origin: specs.Sweep[Any, Any, Any, Any],
+) -> Callable[[specs.AcquiredIQ, Array], None] | None:
+    """return the `post_acquire` of the source class of `origin`, bound to the source.
+
+    The return value is None when the source class does not declare `post_acquire`. A
+    `calibration` path with a ``{field}`` template is replaced by None in the bound
+    source spec.
+    """
+    source_cls = type(origin).controller.sensor.source_cls
+    post_acquire = getattr(source_cls, 'post_acquire', None)
+    if post_acquire is None:
+        return None
+
+    source = origin.source
+    calibration = source.calibration
+    if calibration is not None and specs.paths.get_format_fields(calibration):
+        # a `calibration` path with a `{field}` template is formatted with the id of
+        # the open device, but the warmup does not open the device
+        source = source.replace(calibration=None)
+    return functools.partial(post_acquire, source)
+
+
 def open_warmup_resources(
     runner: ActionRunner[
         Any, specs.NoSource, specs.NoPeripherals, specs.SensorCapture, SA, ..., ...
     ],
+    origin: specs.Sweep[Any, Any, Any, Any] | None = None,
 ) -> Resources[specs.NoSource, specs.NoPeripherals, specs.SensorCapture, SA, ..., ...]:
-    """return the `Resources` of a warmup `runner` with no hardware or files.
+    """return the `Resources` for a run of the warmup `runner`.
 
-    The ``source`` entry is a `NoSource` controller for `runner.sweep.source`, not
-    entered. The peripherals are `NoPeripherals`, the sink is a `NoSink`, and
-    `calibration` and `format_path` are None.
+    The return value has these entries:
+
+    - ``source``: a `NoSource` controller for `runner.sweep.source`, not entered
+    - ``peripherals``: a `NoPeripherals`
+    - ``sink``: a `NoSink`
+    - ``calibration`` and ``format_path``: None
+
+    When the source class of `origin` declares `post_acquire`, the `NoSource` backend
+    calls that function with the source spec of `origin` on each acquisition.
+
+    Args:
+        runner: the runner of the warmup sweep
+        origin: the sweep from which the warmup sweep was derived; None selects no
+            `post_acquire` call
     """
     from ...bindings import warmup
 
     sweep = runner.sweep
+    source = warmup.from_source_spec(sweep.source, analysis=sweep.analysis)
+    if origin is not None:
+        backend = cast('NoSource', source.backend)
+        backend.post_acquire_hook = _post_acquire_hook(origin)
+
     return Resources(
         action_spec=runner.spec,
         sweep_spec=sweep,
         runner=runner,
-        source=warmup.from_source_spec(sweep.source, analysis=sweep.analysis),
+        source=source,
         peripherals=warmup.sensor.peripherals_cls(sweep),
         sink=sinks.NoSink(sweep),
         calibration=None,

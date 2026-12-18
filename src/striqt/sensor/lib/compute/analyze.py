@@ -208,7 +208,7 @@ def prepare_compute(
         return
 
     warm_runner = sweep_action.SweepRunner(warm)
-    res = warmup.open_warmup_resources(warm_runner)
+    res = warmup.open_warmup_resources(warm_runner, origin=spec)
 
     with res['source']:
         yield from warm_runner.iterate(res, always_yield=True)

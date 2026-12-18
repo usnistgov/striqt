@@ -7,6 +7,7 @@ from __future__ import annotations
 import dataclasses
 
 import pytest
+from soapy_factories import MCR, soapy_capture
 from sweep_strategies import (
     SOURCE,
     QuickAnalyses,
@@ -19,6 +20,8 @@ from sweep_strategies import (
 from synthetic_sources import (
     ANALYSIS,
     CUPY_SOURCE,
+    IQ_ONLY,
+    NO_SINK,
     cupy_sweep,
     preset_sweep,
     scale_only,
@@ -209,10 +212,10 @@ def test_a_warmup_has_no_warmup():
 # %% open_warmup_resources
 
 
-def run_warmup(warm):
+def run_warmup(warm, origin=None):
     """return the yields of a `SweepRunner` over the warmup sweep `warm`"""
     runner = SweepRunner(warm)
-    res = warmup.open_warmup_resources(runner)
+    res = warmup.open_warmup_resources(runner, origin=origin)
     with res['source']:
         return list(runner.iterate(res, always_yield=True))
 
@@ -227,6 +230,31 @@ def test_warmup_runs_a_sweep_with_a_named_signal_trigger(isolated_lookup):
     )
     items = run_warmup(warmup.derive_warmup_sweep(as_sweep(spec)))
     assert isinstance(items[-1], ss.lib.compute.DelayedDataset)
+
+
+def test_warmup_runs_the_post_acquire_of_the_source_class(isolated_lookup):
+    sweep_cls = ss.bindings.air7201b.sensor.sweep_spec_cls
+    sweep = sweep_cls(
+        source=sweep_cls.schema.source(
+            master_clock_rate=MCR,
+            array_backend='numpy',
+            adc_overload_limit=-1,
+            transport_dtype='int16',
+        ),
+        captures=(soapy_capture(port=(0, 1)),),
+        analysis=IQ_ONLY,
+        sink=NO_SINK,
+    )
+    items = run_warmup(warmup.derive_warmup_sweep(sweep), origin=sweep)
+
+    headroom = items[-1].extra_data['adc_headroom']
+    assert headroom.dtype == 'int8'
+    assert headroom.shape == (2,)
+
+
+def test_warmup_without_an_origin_has_no_post_acquire(isolated_lookup):
+    warm = warmup.derive_warmup_sweep(preset_sweep('single_tone', (scale_only(),)))
+    assert run_warmup(warm)[-1].extra_data == {}
 
 
 def test_warmup_yields_2_segments_of_each_capture_shape(isolated_lookup):

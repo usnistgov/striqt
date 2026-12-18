@@ -227,10 +227,10 @@ def _probe_channel(
     )
 
 
-def _assign_iq_calibration(iq: specs.AcquiredIQ) -> None:
+def _assign_iq_calibration(iq: specs.AcquiredIQ, spec: specs.SoapySource) -> None:
     """set the calibration values on `iq`, in place.
 
-    The 3 values are set when `iq.source_spec.calibration` is not None:
+    The 3 values are set when `spec.calibration` is not None:
 
     - `voltage_scale`: the factor that scales the transport samples to the square
       root of mW, one value per receiver port
@@ -249,9 +249,9 @@ def _assign_iq_calibration(iq: specs.AcquiredIQ) -> None:
 
     assert isinstance(iq.capture, specs.SoapyCapture)
 
-    xp = buffers.get_array_namespace(iq.source_spec.array_backend)
-    cal_data = iq.source_spec.calibration
-    master_clock_rate = iq.source_spec.master_clock_rate
+    xp = buffers.get_array_namespace(spec.array_backend)
+    cal_data = spec.calibration
+    master_clock_rate = spec.master_clock_rate
 
     power_scale = lookup_power_correction(
         cal_data, iq.capture, master_clock_rate, iq.format_path, xp=xp
@@ -259,7 +259,7 @@ def _assign_iq_calibration(iq: specs.AcquiredIQ) -> None:
     if power_scale is None:
         return
 
-    voltage_scale = buffers.get_dtype_scale(iq.source_spec.transport_dtype)
+    voltage_scale = buffers.get_dtype_scale(spec.transport_dtype)
     iq.voltage_scale = voltage_scale * (power_scale**0.5)
     system_noise = lookup_system_noise_power(
         cal_data, iq.capture, master_clock_rate, iq.format_path
@@ -269,8 +269,36 @@ def _assign_iq_calibration(iq: specs.AcquiredIQ) -> None:
     if sw.is_cupy_array(power_scale):
         power_scale = power_scale.get()
     iq.dynamic_range_dB = specs.structs.capture_dynamic_range(
-        iq.source_spec, iq.capture, power_scale=power_scale, system_noise=system_noise
+        spec, iq.capture, power_scale=power_scale, system_noise=system_noise
     )
+
+
+def post_acquire(spec: specs.SoapySource, iq: specs.AcquiredIQ, samples: Array) -> None:
+    """set on `iq`, in place, the values computed without the device.
+
+    The values are computed from `samples`, `spec`, and `iq.capture`:
+
+    - ``extra_data``: the entries returned by `compute_overload_info`
+    - the 3 calibration values set by `_assign_iq_calibration`
+    - `conjugate`: one flag per receiver port, True for a positive value of
+      `compute.radio_frequency_offsets`
+
+    Args:
+        spec: the source spec with the overload limits, the `calibration`, and the
+            `transport_dtype`
+        iq: the acquisition of a `SoapyCapture`
+        samples: the acquired samples in transport units, with shape (ports, count)
+    """
+    from .. import compute
+
+    capture = typing.cast(specs.SoapyCapture, iq.capture)
+
+    iq.extra_data.update(compute_overload_info(samples, spec, capture))
+    _assign_iq_calibration(iq, spec)
+
+    # a high-side external LO inverts the spectrum
+    offsets = compute.radio_frequency_offsets(capture, spec.master_clock_rate)
+    iq.conjugate = tuple(offset > 0 for offset in offsets)
 
 
 def probe_soapy_info(device: SoapySDR.Device, retries: int | None = None) -> SoapyInfo:
@@ -701,6 +729,7 @@ class SoapySource(SourceBackend[SS, specs.SoapyCapture]):
     acquisition_info_cls: typing.ClassVar[type[specs.AcquisitionInfo]] = (
         specs.SoapyAcquisitionInfo
     )
+    post_acquire = staticmethod(post_acquire)
 
     # %% connection
     @sa.util.stage(
@@ -866,8 +895,6 @@ class SoapySource(SourceBackend[SS, specs.SoapyCapture]):
         samples: Array,
         time_ns: int | None,
     ) -> specs.AcquiredIQ:
-        from .. import compute
-
         capture = typing.cast(specs.SoapyCapture, iq.capture)
 
         # timestamps
@@ -882,12 +909,7 @@ class SoapySource(SourceBackend[SS, specs.SoapyCapture]):
             **iq.info.to_dict(),
         )
 
-        iq.extra_data.update(compute_overload_info(samples, self.spec, capture))
+        post_acquire(self.spec, iq, samples)
         iq.extra_data.update(self.read_peripherals())
-        _assign_iq_calibration(iq)
-
-        # a high-side external LO inverts the spectrum
-        offsets = compute.radio_frequency_offsets(capture, self.spec.master_clock_rate)
-        iq.conjugate = tuple(offset > 0 for offset in offsets)
 
         return iq
