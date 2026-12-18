@@ -33,23 +33,7 @@ worker_ctx: WorkerData | None = None
     required=False,
     default=None,
 )
-@click.option(
-    '--interactive',
-    '-i',
-    type=click.Choice(['sixel', 'kitty']),
-    default=None,
-    show_default=True,
-    help='render the plots in the terminal through this graphics protocol',
-)
-@click.option(
-    '--no-save',
-    '-n',
-    is_flag=True,
-    show_default=True,
-    default=False,
-    help="don't save the resulting plots",
-)
-def cli(zarr_path: str, yaml_path: str, interactive=None, no_save=False):
+def cli(zarr_path: str, yaml_path: str | None) -> None:
     """plot the analysis results in the dataset at ZARR_PATH.
 
     ZARR_PATH is a `.zarr` directory or `.zarr.zip` archive written by a sweep.
@@ -59,14 +43,7 @@ def cli(zarr_path: str, yaml_path: str, interactive=None, no_save=False):
     run(**locals())
 
 
-def run(
-    zarr_path: str,
-    yaml_path: str | None,
-    interactive: sf.backend.TerminalGraphics | None = None,
-    no_save=False,
-):
-    import multiprocessing
-
+def run(zarr_path: str, yaml_path: str | None) -> None:
     from striqt import figures as sf
 
     if yaml_path is None:
@@ -93,13 +70,11 @@ def run(
         ncores = os.cpu_count() or 1
 
     assert ncores is not None
-    manager = multiprocessing.Manager()
-    sf.backend.term_graphics_notice(interactive)
 
     executor = futures.ProcessPoolExecutor(
         max(1, ncores - 1),
         initializer=worker_init,
-        initargs=(zarr_path, opts, interactive, no_save, manager.Lock()),
+        initargs=(zarr_path, opts),
     )
 
     dataset = load_data(zarr_path, opts, index=False)
@@ -159,20 +134,14 @@ def load_data(zarr_path: str, opts: sf.specs.PlotOptions, index=True) -> xr.Data
     return dataset
 
 
-def worker_init(
-    zarr_path,
-    opts: sf.specs.PlotOptions,
-    interactive: sf.backend.TerminalGraphics | None,
-    no_save: bool,
-    lock,
-):
+def worker_init(zarr_path: str, opts: sf.specs.PlotOptions) -> None:
     from pathlib import Path
     from warnings import filterwarnings
 
     import striqt.figures as sf
     import striqt.sensor as ss
 
-    sf.backend.select_mpl_backend(opts.plotter.style, interactive)
+    sf.backend.select_mpl_backend(opts.plotter.style)
 
     filterwarnings('ignore', r'.*figure layout has changed.*', UserWarning)
     filterwarnings('ignore', '.*artists with labels.*', UserWarning)
@@ -180,16 +149,11 @@ def worker_init(
     dataset = load_data(zarr_path, opts)
     dataset = dataset.sel(**opts.data.select)
 
-    if no_save:
-        output_path = None
-    else:
-        output_name = Path(zarr_path).name.split('.', 1)[0]
-        output_path = (Path(zarr_path).parent / output_name).with_suffix('.plots')
-        output_path.mkdir(exist_ok=True)
+    output_name = Path(zarr_path).name.split('.', 1)[0]
+    output_path = (Path(zarr_path).parent / output_name).with_suffix('.plots')
+    output_path.mkdir(exist_ok=True)
 
-    plotter = sf.backend.MatplotlibBackend(
-        opts.plotter, output_dir=output_path, interactive=interactive, lock=lock
-    )
+    plotter = sf.backend.MatplotlibBackend(opts.plotter, output_dir=output_path)
 
     for name in ss.lib.compute.get_looped_coords(dataset):
         if name in (opts.plotter.col, opts.plotter.row):
