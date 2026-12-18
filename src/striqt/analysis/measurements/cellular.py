@@ -733,12 +733,6 @@ def cellular_5g_ssb_spectrogram(
 
 
 # %% cellular_cyclic_autocorrelation
-class SlotBySymbol(typing.TypedDict):
-    d: str
-    u: str
-    s: str | None
-
-
 @dataclasses.dataclass(frozen=True, eq=False)
 class NormalizedTDDSlotConfig:
     """the TDD slot layout of one 10 ms frame, in lowercase slot and symbol codes."""
@@ -747,16 +741,19 @@ class NormalizedTDDSlotConfig:
     """one of ``'d'``, ``'u'``, or ``'s'`` per slot of the frame"""
     special_symbols: str | None
     """one of ``'d'``, ``'u'``, or ``'f'`` per symbol of an ``'s'`` slot"""
-    code_maps: dict[str, dict[str, float]]
-    """the weight of each symbol code, keyed by ``'downlink'`` or ``'uplink'`` and
-    then by code: 1 for a symbol of that link direction, `nan` otherwise"""
-    slot_by_symbol: SlotBySymbol
-    """the symbol codes of one slot, keyed by slot type"""
     downlink_slot_indexes: tuple[int, ...]
     uplink_slot_indexes: tuple[int, ...]
     frame_by_symbol: str
     """one symbol code per symbol of the frame; one ``'d'`` per slot when the
     frame has an ``'s'`` slot and `special_symbols` is None"""
+
+
+def _slot_symbols(slot: str, symbols_per_slot: int, special_symbols: str | None) -> str:
+    if slot != 's':
+        return symbols_per_slot * slot
+    if special_symbols is None:
+        raise ValueError("an 's' slot requires special_symbols")
+    return special_symbols
 
 
 @util.lru_cache()
@@ -826,38 +823,19 @@ def tdd_config_from_str(
     else:
         symbols_per_slot = 12
 
-    downlink_code_to_value = {
-        'd': 1.0,
-        'u': float('nan'),
-        'f': float('nan'),
-    }
-    uplink_code_to_value = {
-        'd': float('nan'),
-        'u': 1.0,
-        'f': float('nan'),
-    }
-
-    code_mapping = {'downlink': downlink_code_to_value, 'uplink': uplink_code_to_value}
-
-    slot_by_symbol = SlotBySymbol(
-        d=symbols_per_slot * 'd',
-        u=symbols_per_slot * 'u',
-        s=special_symbols,
-    )
-
     downlink_slots = [i for i, s in enumerate(frame_slots) if s == 'd']
     uplink_slots = [i for i, s in enumerate(frame_slots) if s == 'u']
 
     if 's' not in frame_slots or special_symbols is not None:
-        frame_by_symbol = ''.join([slot_by_symbol[k] for k in frame_slots])  # ty: ignore[non-literal-typed-dict-key]
+        frame_by_symbol = ''.join(
+            _slot_symbols(k, symbols_per_slot, special_symbols) for k in frame_slots
+        )
     else:
         frame_by_symbol = 'd' * len(frame_slots)
 
     return NormalizedTDDSlotConfig(
         frame_slots=frame_slots,
         special_symbols=special_symbols,
-        code_maps=code_mapping,
-        slot_by_symbol=slot_by_symbol,
         uplink_slot_indexes=tuple(uplink_slots),
         downlink_slot_indexes=tuple(downlink_slots),
         frame_by_symbol=frame_by_symbol,
@@ -1257,6 +1235,14 @@ def apply_mask(
     return out
 
 
+def _link_symbol_code(direction: str) -> str:
+    if direction == 'downlink':
+        return 'd'
+    if direction == 'uplink':
+        return 'u'
+    raise ValueError(f'unsupported link direction {direction!r}')
+
+
 @util.lru_cache()
 def build_tdd_link_symbol_masks(
     tdd_config: NormalizedTDDSlotConfig,
@@ -1274,12 +1260,17 @@ def build_tdd_link_symbol_masks(
     Returns:
         float32 numpy array of shape (len(`link_direction`), `count`), with 1 at the
         OFDM symbols of the link direction and NaN elsewhere
+
+    Raises:
+        ValueError: an entry of `link_direction` is neither ``'downlink'`` nor
+            ``'uplink'``
     """
     out_shape = (len(link_direction), count)
     out = np.empty(out_shape, dtype='float32')
     for i, direction in enumerate(link_direction):
+        code = _link_symbol_code(direction)
         single_mask = [
-            tdd_config.code_maps[direction][k] for k in tdd_config.frame_by_symbol
+            1.0 if k == code else float('nan') for k in tdd_config.frame_by_symbol
         ]
 
         frame_count = ceil(count / len(single_mask))
