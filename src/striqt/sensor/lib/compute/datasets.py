@@ -77,7 +77,7 @@ def port_layout(sweep: specs.Sweep[Any, Any, Any, Any]) -> PortLayout | None:
     returned by `specs.sequencing.loop_captures` sets to a tuple.
 
     Raises:
-        ValidationError: if `sweep` has a `sites` entry
+        ValidationError: if `sweep` has a `by_source` entry
     """
     captures = specs.sequencing.loop_captures(sweep)
     values = specs.sequencing.port_values(sweep)
@@ -129,16 +129,35 @@ def resolve_extra_data(dd: DelayedDataset) -> dict[str, Any]:
     return dd.extra_data | peripheral_result(pending) | pending.override
 
 
+def sensor_coords(sweep: specs.Sweep) -> dict[str, xr.Variable]:
+    """return the coordinates without a dimension for the `sensor` block of `sweep`.
+
+    Returns:
+        one variable per coordinate returned by `specs.captures.sensor_info_coords`,
+        keyed by coordinate name, with a str value as a numpy unicode scalar; an
+        empty dict when the return value of `specs.captures.sensor_info_values` is
+        empty
+    """
+    values = specs.captures.sensor_info_values(sweep.sensor)
+    if not values:
+        return {}
+    return {
+        coord.name: xr.Variable((), np.asarray(values[coord.name]), dict(coord.attrs))
+        for coord in specs.captures.sensor_info_coords(type(sweep.sensor))
+    }
+
+
 def from_delayed(dd: DelayedDataset) -> xr.Dataset:
     """return the materialized dataset of the capture in `dd`.
 
-    The dataset has 4 parts:
+    The dataset has 5 parts:
 
     - one ``capture`` entry per port of `dd.capture`, or one ``capture`` entry and
       a ``port`` dimension when `port_layout` returns a layout for
       ``dd.config.sweep_spec``;
     - the coordinates returned by `build_capture_coords` for the `ports` field and
       the layout of ``dd.config.sweep_spec``;
+    - the coordinates returned by `sensor_coords` for ``dd.config.sweep_spec``;
     - one variable per measurement and per key of the dict returned by
       `resolve_extra_data`;
     - ``dd.config.extra_attrs`` among the attrs.
@@ -168,6 +187,7 @@ def from_delayed(dd: DelayedDataset) -> xr.Dataset:
         )
 
         analysis = analysis.assign_coords(coords)
+        analysis = analysis.assign_coords(sensor_coords(dd.config.sweep_spec))
 
     # don't duplicate coords as attrs
     if coords is not None:
@@ -1151,14 +1171,16 @@ def capture_coords_template(
     info_cls: type[specs.AcquisitionInfo],
     port_info: tuple[specs.PortInfoBase | None, ...] = (),
     layout: PortLayout | None = None,
+    *,
+    source_name: str = '',
 ) -> tuple[xr.Coordinates, dict[str, dict[str, Any]], dict[str, Callable]]:
     """return the zero-row per-capture coordinates, xarray encodings, and row encoders for `captures`.
 
     The coordinates are those returned by `build_capture_coords` for a capture of
     the type of ``captures[0]``, an acquisition info of the type `info_cls`,
     `port_info`, and `layout`. The width of each string coordinate is at least the
-    length of the longest value of that coordinate in `captures`, `source_id`, and
-    `port_info`. With a `layout`, a coordinate without the ``capture`` dim has the
+    length of the longest value of that coordinate in `captures`, `source_id`,
+    `source_name`, and `port_info`. With a `layout`, a coordinate without the ``capture`` dim has the
     values for ``layout.ports`` and no row encoder.
 
     Returns:
@@ -1182,6 +1204,7 @@ def capture_coords_template(
             if name in template:
                 known[name].extend(specs.captures.ensure_tuple(value))
     known[SOURCE_ID_NAME].append(source_id)
+    known['source_name'].append(source_name)
 
     coords: dict[str, Any] = {}
     encoding: dict[str, dict[str, Any]] = {}
@@ -1232,6 +1255,7 @@ def sweep_template(
     *,
     attrs: Mapping[str, Any],
     power_units: sw.units.PowerUnits,
+    source_name: str = '',
 ) -> tuple[
     xr.Dataset, dict[str, VariableGrid], dict[str, dict[str, Any]], dict[str, Callable]
 ]:
@@ -1242,7 +1266,8 @@ def sweep_template(
     `measurement_grids`. When `port_layout` returns a layout for `sweep`, a ``port``
     axis follows the ``capture`` axis. A dim without a coordinate in the grids has no coordinate
     variable. The dataset has the per-capture coordinates returned by
-    `capture_coords_template` for `sweep.ports`. The returned encodings are the entries returned by
+    `capture_coords_template` for `sweep.ports`, and the coordinates returned by
+    `sensor_coords` for `sweep`. The returned encodings are the entries returned by
     `capture_coords_template` and `rounded_output_encoding`. The dataset attrs are
     `attrs` and the capture fields that are equal on every capture and are not
     coordinates. Where `attrs` and a capture field have the same key, the value
@@ -1254,6 +1279,8 @@ def sweep_template(
             is at least the length of the id
         info_cls: the `AcquisitionInfo` subclass with the fields that become
             per-capture coordinates
+        source_name: the name of the source; the string width of the
+            ``source_name`` coordinate is at least the length of the name
         attrs: attrs added to the dataset attrs
         power_units: the power unit of the acquisition, into which a power-form
             `units` attr is resolved
@@ -1299,7 +1326,7 @@ def sweep_template(
             grid.attrs,
         )
     capture_coords, encoding, encoders = capture_coords_template(
-        captures, source_id, info_cls, sweep.ports, layout
+        captures, source_id, info_cls, sweep.ports, layout, source_name=source_name
     )
     encoding.update(rounded_output_encoding(sweep))
 
@@ -1309,4 +1336,5 @@ def sweep_template(
 
     ds = xr.Dataset(data_vars, coords=coords, attrs={**capture_attrs, **attrs})
     ds = ds.assign_coords(capture_coords)
+    ds = ds.assign_coords(sensor_coords(sweep))
     return ds, grids, encoding, encoders

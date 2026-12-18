@@ -370,10 +370,10 @@ def _resolve_trigger(
 
 
 def bind_controller(
-    binding: bindings.SensorBinding[SS, SP, SC],
+    binding: bindings.BoundImplementation[SS, SP, SC],
     schema: specs.Schema[SS, SP, SC, SA, PS, PC],
 ) -> type[Controller[SS, SP, SC, SA, PS, PC]]:
-    class cls(Controller, sensor=binding, schema=schema):
+    class cls(Controller, implementation=binding, schema=schema):
         # wrapper shims for customized docstrings
         def __init__(self, *args: PS.args, **kwargs: PS.kwargs):
             super().__init__(*args, **kwargs)
@@ -381,11 +381,11 @@ def bind_controller(
         def arm(self, *args: PC.args, **kwargs: PC.kwargs) -> SC | None:
             return super().arm(*args, **kwargs)
 
-    sensor = cls.sensor
-    sensor_cls = type(sensor)
-    cls.__module__ = sensor_cls.__module__
-    cls.__name__ = f'{sensor_cls.__name__}.controller'
-    cls.__qualname__ = f'{sensor_cls.__qualname__}.controller'
+    implementation = cls.implementation
+    implementation_cls = type(implementation)
+    cls.__module__ = implementation_cls.__module__
+    cls.__name__ = f'{implementation_cls.__name__}.controller'
+    cls.__qualname__ = f'{implementation_cls.__qualname__}.controller'
 
     return cls
 
@@ -418,15 +418,15 @@ class Controller(Generic[SS, SP, SC, SA, PS, PC]):
     _overlaps: tuple[int, int] | None = None
     _config: ControllerConfig
     schema: ClassVar[specs.Schema[Any, Any, Any, Any, Any, Any]]
-    sensor: ClassVar[bindings.SensorBinding[Any, Any, Any]]
+    implementation: ClassVar[bindings.BoundImplementation[Any, Any, Any]]
 
     @sa.util.stage(
         'open IQ source', log_level=sa.util.PERFORMANCE_INFO, logger_suffix='sweep'
     )
     def __init__(self, *args: PS.args, **kwargs: PS.kwargs):
-        if not hasattr(self, 'sensor'):
+        if not hasattr(self, 'implementation'):
             raise TypeError(
-                'use a subclass of Controller that has been bound with bind_sensor'
+                'use a subclass of Controller that has been bound with bind_action'
             )
 
         config = ControllerConfig(
@@ -438,7 +438,7 @@ class Controller(Generic[SS, SP, SC, SA, PS, PC]):
     def __init_subclass__(
         cls,
         *,
-        sensor: bindings.SensorBinding[SS, SP, SC],
+        implementation: bindings.BoundImplementation[SS, SP, SC],
         schema: specs.Schema[SS, SP, SC, SA, PS, PC],
     ):
         """customize documentation on subclassing"""
@@ -448,9 +448,9 @@ class Controller(Generic[SS, SP, SC, SA, PS, PC]):
                 'schema argment is not a striqt.sensor.specs.Schema instance'
             )
         cls.schema = schema
-        cls.sensor = sensor
+        cls.implementation = implementation
         super().__init_subclass__()
-        source_cls = cls.sensor.source_cls
+        source_cls = cls.implementation.source_cls
         backend_name = sa.util.qualified_name(source_cls)
 
         # document cls.__init__()
@@ -480,11 +480,11 @@ class Controller(Generic[SS, SP, SC, SA, PS, PC]):
         lookup._register(spec, self)
 
         try:
-            if not hasattr(self, 'sensor'):
+            if not hasattr(self, 'implementation'):
                 raise TypeError('access controller from a binding')
             self._buffers = buffers.ReceiveBuffers(self)
             self._retry_count = 0
-            self.backend = self.sensor.source_cls(spec)
+            self.backend = self.implementation.source_cls(spec)
             # weakref.finalize calls _close_backend at garbage collection of the
             # controller and at interpreter exit, before CPython clears the module
             # globals. The finalizer references the backend alone, because a
@@ -967,7 +967,9 @@ class Controller(Generic[SS, SP, SC, SA, PS, PC]):
                 samples, time_ns = self.read_iq(overlaps, burst_index=burst_index)
 
             info = specs.AcquisitionInfo(
-                source_id=self.source_id, burst_index=burst_index
+                source_id=self.source_id,
+                source_name=self.source_name or '',
+                burst_index=burst_index,
             )
 
             iq = specs.AcquiredIQ(

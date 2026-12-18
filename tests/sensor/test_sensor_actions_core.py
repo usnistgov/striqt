@@ -196,7 +196,7 @@ class BlockedPeripherals(TaggingPeripherals):
         return super().acquire(capture)
 
 
-class ReleasingSource(BINDINGS['single_tone'].sensor.source_cls):
+class ReleasingSource(BINDINGS['single_tone'].implementation.source_cls):
     """a source that sets `release` at the start of read number `release_at`"""
 
     release: ClassVar[threading.Event] = threading.Event()
@@ -221,7 +221,9 @@ def test_a_peripheral_read_may_last_the_whole_burst(
     resolves."""
     burst = 4
     release = threading.Event()
-    monkeypatch.setattr(BINDINGS['single_tone'].sensor, 'source_cls', ReleasingSource)
+    monkeypatch.setattr(
+        BINDINGS['single_tone'].implementation, 'source_cls', ReleasingSource
+    )
     for cls in (ReleasingSource, BlockedPeripherals):
         monkeypatch.setattr(cls, 'release', release)
     monkeypatch.setattr(ReleasingSource, 'release_at', burst)
@@ -501,7 +503,7 @@ def test_on_cached_fires_once_per_capture_when_the_spectrogram_cache_fills():
 # %% iterate_captures: bursts
 
 
-class RecordingSource(BINDINGS['single_tone'].sensor.source_cls):
+class RecordingSource(BINDINGS['single_tone'].implementation.source_cls):
     """a source that records each `arm` and `read` call"""
 
     events: ClassVar[list] = []
@@ -519,7 +521,9 @@ class RecordingSource(BINDINGS['single_tone'].sensor.source_cls):
 
 def test_one_arm_per_capture_and_one_read_per_segment(monkeypatch, isolated_lookup):
     """the function source has no transient holdoff, so each segment is one read"""
-    monkeypatch.setattr(BINDINGS['single_tone'].sensor, 'source_cls', RecordingSource)
+    monkeypatch.setattr(
+        BINDINGS['single_tone'].implementation, 'source_cls', RecordingSource
+    )
     monkeypatch.setattr(RecordingSource, 'events', [])
     sweep = burst_sweep(TONE_OFFSETS[:2], burst=3)
     datasets = run_in_memory(sweep)
@@ -811,16 +815,16 @@ def test_derive_sweep_requires_a_bound_spec_class():
         core.derive_sweep(_UnboundAction())
 
 
-def test_derive_sweep_rejects_a_spec_with_an_unresolved_site_entry():
+def test_derive_sweep_rejects_a_spec_with_an_unresolved_source_entry():
     resolved = make_calibration_sweep()
-    sites = site_entries({'beef': resolved.captures})
-    spec = resolved.replace(captures=(), sites=sites)
+    by_source = site_entries({'beef': resolved.captures}, {'beef': resolved.ports})
+    spec = resolved.replace(captures=(), ports=(), by_source=by_source)
 
     with pytest.raises(ss.specs.ValidationError) as info:
         core.derive_sweep(spec)
 
-    assert info.value.path == ('.sites',)
-    by_id = ss.specs.action.resolve_site(spec, 'beef', None)
+    assert info.value.path == ('.by_source',)
+    by_id = ss.specs.action.resolve_source_entry(spec, 'beef', None)
     assert core.derive_sweep(by_id).captures == resolved.captures
 
 
@@ -830,6 +834,7 @@ def test_derive_sweep_rejects_a_spec_with_an_unresolved_site_entry():
 def test_open_capture_sink_forwards_force(monkeypatch: pytest.MonkeyPatch) -> None:
     lookup = ss.lib.controller.lookup
     monkeypatch.setattr(lookup, 'id', lambda spec, timeout=0.5: 'beef')
+    monkeypatch.setattr(lookup, 'name', lambda spec, timeout=0.5: None)
     monkeypatch.setattr(lookup, 'power_units', lambda spec, timeout=0.5: 'FS')
     sweep = tone_sweep((1e6,), sink=ss.specs.ZarrSink(path='out.zarr'))
     action = sweep.replace(options=sweep.options.replace(reuse_iq=True))

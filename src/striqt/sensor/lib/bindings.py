@@ -19,7 +19,7 @@ from typing import (
     cast,
 )
 
-from pydantic import Field, create_model, model_validator
+from pydantic import BeforeValidator, Field, create_model, model_validator
 
 import striqt.analysis as sa
 import striqt.waveform as sw
@@ -41,7 +41,7 @@ TS2 = TypeVar('TS2', bound=specs.Source)
 class BindingRegistry(
     sw.util.Registry[str, 'type[Controller[Any, Any, Any, Any, Any, Any]]']
 ):
-    """map from a ``sensor_binding`` key to the bound controller class."""
+    """map from the registry key of a binding to the bound controller class."""
 
     def unregister(self, keys: Iterable[str]) -> None:
         """remove the bindings registered under `keys`.
@@ -71,12 +71,12 @@ _mocks: sw.util.Registry[
 
 
 @dataclasses.dataclass()
-class Sensor(Generic[SS, SP, SC]):
+class Implementation(Generic[SS, SP, SC]):
     """the implementation classes of a sensor"""
 
     source_cls: type[SourceBackend[SS, SC]]
     """the source backend class instantiated from the `source` block of a spec"""
-    sweep_spec_cls: type[specs.ActionSpec[SS, SP, Any]] = specs.ActionSpec
+    action_cls: type[specs.ActionSpec[SS, SP, Any]] = specs.ActionSpec
     """the action spec type to bind; the default `specs.ActionSpec` selects
     `Schema.action`, or `specs.Sweep` when `Schema.action` is None"""
     peripherals_cls: type[Peripherals[SP, SC] | NoPeripherals[SP, SC]] = NoPeripherals
@@ -85,60 +85,61 @@ class Sensor(Generic[SS, SP, SC]):
 
     def __post_init__(self):
         assert issubclass(self.source_cls, SourceBackend)
-        assert issubclass(self.sweep_spec_cls, specs.ActionSpec)
+        assert issubclass(self.action_cls, specs.ActionSpec)
         assert issubclass(self.peripherals_cls, Peripherals)
 
 
 @dataclasses.dataclass()
-class SensorBinding(Sensor[SS, SP, SC]):
-    """a bound `Sensor` with the tagged action spec class as `sweep_spec_cls`"""
+class BoundImplementation(Implementation[SS, SP, SC]):
+    """a bound `Implementation` with the tagged action spec class as `action_cls`"""
 
     def __post_init__(self) -> None:
         super().__post_init__()
-        assert isinstance(self.sweep_spec_cls, type)
-        if not issubclass(self.sweep_spec_cls, specs.ActionSpec):
-            raise TypeError('sweep_spec_cls is not an ActionSpec subclass')
+        assert isinstance(self.action_cls, type)
+        if not issubclass(self.action_cls, specs.ActionSpec):
+            raise TypeError('action_cls is not an ActionSpec subclass')
 
 
 def _resolve_action_type(
-    sensor: Sensor[Any, Any, Any], schema: specs.Schema[Any, Any, Any, Any, Any, Any]
+    implementation: Implementation[Any, Any, Any],
+    schema: specs.Schema[Any, Any, Any, Any, Any, Any],
 ) -> type[specs.ActionSpec[Any, Any, Any]]:
-    """return the action spec type selected by `sensor.sweep_spec_cls` and `schema.action`.
+    """return the action spec type selected by `implementation.action_cls` and `schema.action`.
 
-    The `sweep_spec_cls` of a `SensorBinding` is read as `specs.ActionSpec`. The
+    The `action_cls` of a `BoundImplementation` is read as `specs.ActionSpec`. The
     return value is selected by 3 rules:
 
-    - `sensor.sweep_spec_cls` is `specs.ActionSpec` and `schema.action` is None:
+    - `implementation.action_cls` is `specs.ActionSpec` and `schema.action` is None:
       `specs.Sweep`;
-    - `sensor.sweep_spec_cls` is `specs.ActionSpec` and `schema.action` is a type:
+    - `implementation.action_cls` is `specs.ActionSpec` and `schema.action` is a type:
       `schema.action`;
-    - `sensor.sweep_spec_cls` is another type, and `schema.action` is None or that
-      type: `sensor.sweep_spec_cls`.
+    - `implementation.action_cls` is another type, and `schema.action` is None or that
+      type: `implementation.action_cls`.
 
     Raises:
-        TypeError: if `sensor.sweep_spec_cls` is not `specs.ActionSpec`, and
-            `schema.action` is a type other than `sensor.sweep_spec_cls`
+        TypeError: if `implementation.action_cls` is not `specs.ActionSpec`, and
+            `schema.action` is a type other than `implementation.action_cls`
     """
-    if isinstance(sensor, SensorBinding):
-        from_sensor = specs.ActionSpec
+    if isinstance(implementation, BoundImplementation):
+        from_implementation = specs.ActionSpec
     else:
-        from_sensor = sensor.sweep_spec_cls
+        from_implementation = implementation.action_cls
     from_schema = schema.action
 
-    if from_sensor is specs.ActionSpec:
+    if from_implementation is specs.ActionSpec:
         return specs.Sweep if from_schema is None else from_schema
-    if from_schema is None or from_schema is from_sensor:
-        return from_sensor
+    if from_schema is None or from_schema is from_implementation:
+        return from_implementation
 
     raise TypeError(
-        f'sensor.sweep_spec_cls {from_sensor!r} and schema.action {from_schema!r} '
+        f'implementation.action_cls {from_implementation!r} and schema.action {from_schema!r} '
         'name different action spec types'
     )
 
 
-def bind_sensor(
+def bind_action(
     key: str,
-    sensor: Sensor[TS2, TP2, TC2],
+    implementation: Implementation[TS2, TP2, TC2],
     schema: specs.Schema[SS, SP, SC, SA, PS, PC],
     register: bool = True,
     *,
@@ -146,20 +147,20 @@ def bind_sensor(
 ) -> type[Controller[SS, SP, SC, SA, PS, PC]]:
     """bind the implementation classes of a sensor to spec types under `key`.
 
-    `bind_sensor` creates a tagged subclass of the action spec type, with `key` as
-    the tag in the ``sensor_binding`` field.
+    `bind_action` creates a tagged subclass of the action spec type, with `key` as
+    the tag in the ``binding`` field.
 
     The tagged subclass has 4 class attributes:
 
-    - `sensor`: the `SensorBinding` with the tagged subclass as `sweep_spec_cls`
+    - `implementation`: the `BoundImplementation` with the tagged subclass as `action_cls`
     - `schema`: the `schema` argument
     - `controller`: the returned class
     - `sweep_cls`: the bound `Sweep` class with the same spec types, or the tagged
       subclass when the action spec type is a `Sweep` subclass
 
     Args:
-        key: the ``sensor_binding`` value of sweep files, and the registry key
-        sensor: the source backend class and the peripherals class of the binding
+        key: the ``binding`` value of sweep files, and the registry key
+        implementation: the source backend class and the peripherals class of the binding
         schema: the spec types of the source, the peripherals, the captures, and
             the analysis group
         register: if True, the binding is registered under `key` for
@@ -169,29 +170,29 @@ def bind_sensor(
             the caller
 
     Returns:
-        a `Controller` subclass with the `sensor` and `schema` class attributes of
+        a `Controller` subclass with the `implementation` and `schema` class attributes of
         the tagged subclass
 
     Raises:
-        TypeError: if `sensor` is not a `Sensor` or `schema` is not a `Schema`
+        TypeError: if `implementation` is not a `Implementation` or `schema` is not a `Schema`
         TypeError: if `register` is True and `key` is already registered
-        TypeError: if `sensor` is not a `SensorBinding`, `sensor.sweep_spec_cls` is
+        TypeError: if `implementation` is not a `BoundImplementation`, `implementation.action_cls` is
             not `specs.ActionSpec`, and `schema.action` is a type other than
-            `sensor.sweep_spec_cls`
+            `implementation.action_cls`
         TypeError: if `schema.source` is a `FileSource` subclass and
             `schema.capture` is not a `FileCapture` subclass
         TypeError: if the `check_schema` of the action spec type rejects `schema`
         TypeError: if the spec type of a field in `schema.analysis` has no
             registered measurement
     """
-    if not isinstance(sensor, Sensor):
-        raise TypeError('sensor argument must be a Sensor instance')
+    if not isinstance(implementation, Implementation):
+        raise TypeError('implementation argument must be an Implementation instance')
 
     if not isinstance(schema, specs.Schema):
         raise TypeError('schema argument must be a Schema instance')
 
     if register and key in registry:
-        raise TypeError(f'a sensor binding named {key!r} was already registered')
+        raise TypeError(f'an action binding named {key!r} was already registered')
 
     if issubclass(schema.source, specs.FileSource) and not issubclass(
         schema.capture, specs.FileCapture
@@ -201,15 +202,17 @@ def bind_sensor(
             f'that is a subclass of FileCapture, but {schema.capture.__name__} is not'
         )
 
-    action_type = _resolve_action_type(sensor, schema)
+    action_type = _resolve_action_type(implementation, schema)
     action_type.check_schema(schema)
     check_group_registered(schema.analysis)
+    specs.captures.sensor_info_coords(schema.sensor)
 
-    binding = SensorBinding(
-        source_cls=cast(type[SourceBackend[SS, SC]], sensor.source_cls),
-        sweep_spec_cls=cast('type[specs.ActionSpec[SS, SP, Any]]', action_type),
+    binding = BoundImplementation(
+        source_cls=cast(type[SourceBackend[SS, SC]], implementation.source_cls),
+        action_cls=cast('type[specs.ActionSpec[SS, SP, Any]]', action_type),
         peripherals_cls=cast(
-            'type[Peripherals[SP, SC] | NoPeripherals[SP, SC]]', sensor.peripherals_cls
+            'type[Peripherals[SP, SC] | NoPeripherals[SP, SC]]',
+            implementation.peripherals_cls,
         ),
     )
 
@@ -221,9 +224,9 @@ def bind_sensor(
         sweep_cls = _bind_spec_class(f'{key}.sweep', specs.Sweep, schema, binding)
     _set_class_attrs(tagged_cls, sweep_cls, sweep_cls=sweep_cls)
 
-    # assigned in place because the bound spec classes and the controller reference
-    # this same `SensorBinding` object
-    binding.sweep_spec_cls = tagged_cls
+    # `binding.action_cls` is assigned in place because the bound spec classes and
+    # the controller reference this same `BoundImplementation` object
+    binding.action_cls = tagged_cls
 
     cls = bind_controller(binding, schema)
     _set_class_attrs(tagged_cls, sweep_cls, controller=cls)
@@ -280,13 +283,13 @@ def mock_binding(
     if mock in _mocks:
         return _mocks[mock][1]
 
-    mock_name = f'mock_{target}_{origin.sensor.sweep_spec_cls.__name__}'
-    cls = bind_sensor(
+    mock_name = f'mock_{target}_{origin.implementation.action_cls.__name__}'
+    cls = bind_action(
         mock_name,
-        Sensor(
-            source_cls=ctrl_cls.sensor.source_cls,
-            peripherals_cls=ctrl_cls.sensor.peripherals_cls,
-            sweep_spec_cls=origin.sensor.sweep_spec_cls,
+        Implementation(
+            source_cls=ctrl_cls.implementation.source_cls,
+            peripherals_cls=ctrl_cls.implementation.peripherals_cls,
+            action_cls=origin.implementation.action_cls,
         ),
         specs.Schema(
             source=ctrl_cls.schema.source,
@@ -295,6 +298,7 @@ def mock_binding(
             arm_like=origin.schema.arm_like,
             init_like=ctrl_cls.schema.init_like,
             analysis=origin.schema.analysis,
+            sensor=origin.schema.sensor,
         ),
         register=register,
         module=origin.__module__,
@@ -309,13 +313,14 @@ def get_controller(
     """return the controller class bound to `key`.
 
     Args:
-        key: a registry key, or an instance of a spec class bound by `bind_sensor`
-        mock_source: the registry key of the binding with the source backend of the
-            returned class; None selects the source backend of `key`
+        key: a registry key, or an instance of a spec class bound by `bind_action`
+        mock_source: the registry key of the `target` binding given to `mock_binding`,
+            with the controller bound to `key` as `origin`; None selects the
+            controller bound to `key`
 
     Raises:
-        KeyError: if `key` is a string that is not registered, or an instance of a
-            spec class that `bind_sensor` did not bind
+        KeyError: if `key` or `mock_source` is a string that is not registered, or
+            if `key` is an instance of a spec class that `bind_action` did not bind
         TypeError: if `key` is neither a string nor an `ActionSpec`
     """
     if isinstance(key, specs.ActionSpec):
@@ -341,7 +346,7 @@ def get_tagged_sweep_type() -> type[specs.ActionSpec]:
     """
     if not registry:
         raise TypeError('no bindings have been defined')
-    tagged = [cls.sensor.sweep_spec_cls for cls in registry.values()]
+    tagged = [cls.implementation.action_cls for cls in registry.values()]
     return cast(Any, Union[tuple(tagged)])
 
 
@@ -349,15 +354,15 @@ def _bind_spec_class(
     name: str,
     base: type[specs.ActionSpec[Any, Any, Any]],
     schema: specs.Schema[Any, Any, Any, Any, Any, Any],
-    binding: SensorBinding[Any, Any, Any],
+    binding: BoundImplementation[Any, Any, Any],
     *,
     tag: bool = False,
 ) -> type[specs.ActionSpec[Any, Any, Any]]:
     """return a subclass of `base` with the spec fields typed from `schema`.
 
-    With `tag`, the class is tagged `name` in the ``sensor_binding`` field. The
-    constructor of the returned class raises `TypeError` when `mock_source` names
-    no registered binding.
+    With `tag`, the class is tagged `name` in the ``binding`` field. The
+    constructor of the returned class raises `TypeError` when `mock_source` is a
+    string that is not a registry key.
     """
     fields: dict[str, Any] = {
         'mock_source': (Optional[str], None),
@@ -369,12 +374,35 @@ def _bind_spec_class(
     }
     if 'captures' in sa.specs.helpers.field_names(base):
         fields['captures'] = (tuple[schema.capture, ...], ())
-        fields['sites'] = (
+        fields['sensor'] = (
+            Annotated[schema.sensor, specs.structs.SENSOR_META],
+            Field(default_factory=schema.sensor),
+        )
+        entry_cls = cast(Any, create_model)(
+            f'{name}.SourceEntry',
+            __base__=specs.structs.SourceEntry[schema.capture],
+            peripherals=(
+                schema.peripherals,
+                Field(default_factory=schema.peripherals),
+            ),
+            sensor=(schema.sensor, Field(default_factory=schema.sensor)),
+        )
+
+        def widen_entry(value: Any) -> Any:
+            # a `SourceEntry` of another class validates as `entry_cls` with the same
+            # field values, e.g., an instance of the unbound `SourceEntry`
+            is_entry = isinstance(value, specs.structs.SourceEntry)
+            if is_entry and not isinstance(value, entry_cls):
+                return value.to_dict()
+            return value
+
+        # ty reads the validator classes of pydantic as `object` under the 3.9 rules
+        widened = cast(Any, BeforeValidator)(widen_entry)
+
+        fields['by_source'] = (
             Annotated[
-                sa.specs.helpers.frozendict[
-                    str, specs.structs.SiteEntry[schema.capture]
-                ],
-                specs.structs.SITES_META,
+                sa.specs.helpers.frozendict[str, Annotated[entry_cls, widened]],
+                specs.structs.BY_SOURCE_META,
             ],
             Field(default_factory=sa.specs.helpers.frozendict),
         )
@@ -383,12 +411,12 @@ def _bind_spec_class(
     if issubclass(base, specs.Sweep):
         fields['analysis'] = (schema.analysis, Field(default_factory=schema.analysis))
     if tag:
-        fields[specs.SWEEP_TAG_FIELD] = (Literal[name], name)
+        fields[specs.BINDING_TAG_FIELD] = (Literal[name], name)
 
     def check_mock_source(self: Any) -> Any:
         if self.mock_source is not None and self.mock_source not in registry:
             raise TypeError(
-                f'mock_source {self.mock_source!r}: no sensor was bound with this name. '
+                f'mock_source {self.mock_source!r}: no action was bound with this name. '
                 f'valid binding names are {tuple(registry)!r}'
             )
         return self
@@ -402,8 +430,8 @@ def _bind_spec_class(
         **fields,
     )
     if tag:
-        cls.__tag_field__ = specs.SWEEP_TAG_FIELD
-    _set_class_attrs(cls, sensor=binding, schema=schema)
+        cls.__tag_field__ = specs.BINDING_TAG_FIELD
+    _set_class_attrs(cls, implementation=binding, schema=schema)
     return cast('type[specs.ActionSpec[Any, Any, Any]]', cls)
 
 

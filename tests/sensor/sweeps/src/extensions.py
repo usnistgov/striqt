@@ -1,10 +1,4 @@
-"""a site-style sensor binding over the synthetic single-tone source.
-
-The module has the shape of an out-of-tree extension module loaded through the
-`extensions:` block of a sweep YAML file: capture and peripheral spec subclasses, a
-source with a fixed hardware id, and a Y-factor calibration binding derived from the
-sensor.
-"""
+"""bind the synthetic single-tone source to capture and peripherals spec subclasses"""
 
 from __future__ import annotations
 
@@ -41,7 +35,6 @@ class SiteCapture(specs.SingleToneCapture):
     elevation_offset: float = 0
 
     radio_name: Label = ''
-    site_name: Label = ''
     channel_name: Label = ''
     antenna_name: Label = ''
     antenna_model: Label = ''
@@ -94,25 +87,25 @@ def _schema(capture_cls):
     )
 
 
-_site_sensor = bindings.Sensor(
+_site_sensor = bindings.Implementation(
     source_cls=SiteToneSource, peripherals_cls=peripherals.NoPeripherals
 )
 
-site_single_tone = bindings.bind_sensor(
+site_single_tone = bindings.bind_action(
     'site_single_tone', _site_sensor, _schema(SiteCapture)
 )
 
-site_survey = bindings.bind_sensor(
+site_survey = bindings.bind_action(
     'site_survey', _site_sensor, _schema(SiteSurveyCapture)
 )
 
-site_single_tone_calibration = bindings.bind_sensor(
+site_single_tone_calibration = bindings.bind_action(
     'site_single_tone_calibration',
     _site_sensor,
     dataclasses.replace(_schema(SiteCapture), action=specs.ManualYFactorCalibration),
 )
 
-site_cellular = bindings.bind_sensor(
+site_cellular = bindings.bind_action(
     'site_cellular',
     _site_sensor,
     dataclasses.replace(_schema(SiteCellCapture), action=specs.Cellular5GNRSweep),
@@ -128,7 +121,7 @@ class SiteQuickAnalyses(specs.AnalysisGroup):
     channel_power_time_series: Optional[sa.specs.ChannelPowerTimeSeries] = None
 
 
-site_quick = bindings.bind_sensor(
+site_quick = bindings.bind_action(
     'site_quick',
     _site_sensor,
     dataclasses.replace(_schema(SiteCapture), analysis=SiteQuickAnalyses),

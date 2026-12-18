@@ -21,8 +21,8 @@ RADIO_ID: str = EXT.RADIO_ID
 
 SiteCaptureCls = EXT.SiteCapture
 SurveyCaptureCls = EXT.SiteSurveyCapture
-SiteSweepCls = EXT.site_single_tone.sensor.sweep_spec_cls
-SurveySweepCls = EXT.site_survey.sensor.sweep_spec_cls
+SiteSweepCls = EXT.site_single_tone.implementation.action_cls
+SurveySweepCls = EXT.site_survey.implementation.action_cls
 
 
 def make_site_capture_kws(**kws) -> dict:

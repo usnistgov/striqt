@@ -30,16 +30,16 @@ class Capture(TONE.schema.capture):
     {field}: float = 0.0
 
 
-site_sensor = ss.bindings.bind_sensor(
+site_sensor = ss.bindings.bind_action(
     'site_sensor',
-    TONE.sensor,
+    TONE.implementation,
     dataclasses.replace(TONE.schema, capture=Capture, arm_like=Capture),
 )
 {tail}
 """
 
 SPEC = """
-sensor_binding: site_sensor
+binding: site_sensor
 extensions:
   import_path: ../ext
   import_name: site_ext
@@ -238,7 +238,7 @@ RUNNER = """
 from striqt.sensor.lib.actions import registry
 
 
-class SiteSweep(TONE.sensor.sweep_spec_cls):
+class SiteSweep(TONE.implementation.action_cls):
     pass
 
 

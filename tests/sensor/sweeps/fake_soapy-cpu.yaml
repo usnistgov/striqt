@@ -2,7 +2,7 @@
 # Every capture has a matching grid point in fake_soapy-calibration-cpu.yaml, and the
 # 2 ms duration follows the FAKE_TOL_DB derivation in test_sensor_compute_cal_lookups.py.
 
-sensor_binding: fake_soapy
+binding: fake_soapy
 extensions:
   import_path: src
   import_name: fake_soapy_bindings

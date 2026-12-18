@@ -8,6 +8,7 @@ from typing import ClassVar, Optional
 import pytest
 from sweep_strategies import (
     CELL_CHANNEL_FIELDS,
+    SOURCE,
     CalSourceCls,
     CalSweepCls,
     PlanCls,
@@ -371,11 +372,11 @@ def test_sweep_sink_is_a_zarr_sink():
         assert spec.sink == ZarrSink(path='x')
 
 
-# %% CapturePlan.sites
+# %% CapturePlan.by_source
 
 SOURCE_ID = '48b02d17a587'
 SOURCE_NAME = 'radio-03'
-AT_ID = ('.sites', f'[{SOURCE_ID!r}]', '.captures')
+AT_ID = ('.by_source', f'[{SOURCE_ID!r}]', '.captures')
 PORT_INFO = (
     ss.specs.AntennaInfo(name='Omni', polarization='Vertical'),
     None,
@@ -391,14 +392,16 @@ PORT_INFO_DICTS = (
 class TestSites:
     def test_an_entry_is_converted_as_a_capture_list_and_round_trips(self):
         deployed = {SOURCE_ID: (make_capture(),), SOURCE_NAME: (make_capture(port=1),)}
-        kws = make_sweep_kws(sites=site_entries(deployed))
+        kws = make_sweep_kws(by_source=site_entries(deployed))
         direct = SweepCls(**kws)
 
-        assert {k: entry.captures for k, entry in direct.sites.items()} == deployed
-        assert all(entry.ports is None for entry in direct.sites.values())
+        assert {k: entry.captures for k, entry in direct.by_source.items()} == deployed
+        assert all(entry.ports == () for entry in direct.by_source.values())
         assert direct.captures == ()
         assert SweepCls.from_dict(direct.to_dict(True)) == direct
-        assert direct.to_dict(True)['sites'][SOURCE_NAME]['captures'][0]['port'] == 1
+        assert (
+            direct.to_dict(True)['by_source'][SOURCE_NAME]['captures'][0]['port'] == 1
+        )
 
     @pytest.mark.parametrize(
         ('cls', 'field', 'value'),
@@ -406,35 +409,46 @@ class TestSites:
             (PlanCls, 'captures', (make_capture(),)),
             (SweepCls, 'captures', (make_capture(),)),
             (SweepCls, 'ports', PORT_INFO),
+            (SweepCls, 'sensor', ss.specs.SensorInfo(latitude=40.0)),
         ],
-        ids=['plan_captures', 'sweep_captures', 'sweep_ports'],
+        ids=['plan_captures', 'sweep_captures', 'sweep_ports', 'sweep_sensor'],
     )
-    def test_a_field_set_in_the_spec_and_in_a_site_entry_is_rejected(
-        self, cls: type, field: str, value: tuple
+    def test_a_field_set_in_a_spec_with_a_source_entry_is_rejected(
+        self, cls: type, field: str, value: object
     ) -> None:
-        kws = make_sweep_kws(
-            captures=(make_capture(),), sites={SOURCE_ID: {field: value}}
-        )
+        kws = make_sweep_kws(by_source=site_entries({SOURCE_ID: (make_capture(),)}))
         with pytest.raises(sa.specs.ValidationError) as info:
             cls(**{**kws, field: value})
         assert info.value.path == (f'.{field}',)
+
+    def test_peripherals_set_in_the_spec_and_in_a_source_entry_are_rejected(self):
+        from site_strategies import SiteSweepCls, make_site_capture
+
+        block = {'control_orientation': True}
+        entry = {'captures': (make_site_capture(),), 'peripherals': block}
+        SiteSweepCls(source=SOURCE, by_source={SOURCE_ID: entry})
+        with pytest.raises(sa.specs.ValidationError) as info:
+            SiteSweepCls(source=SOURCE, peripherals=block, by_source={SOURCE_ID: entry})
+        assert info.value.path == ('.peripherals',)
 
     def test_a_field_failure_in_an_entry_is_located_by_key_and_index(self):
         entry = [
             make_capture().to_dict(),
             {**make_capture().to_dict(), 'duration': 'x'},
         ]
-        kws = make_sweep_kws(sites=site_entries({SOURCE_NAME: (), SOURCE_ID: entry}))
+        kws = make_sweep_kws(
+            by_source=site_entries({SOURCE_NAME: (), SOURCE_ID: entry})
+        )
 
         with pytest.raises(sa.specs.ValidationError) as info:
             SweepCls.from_dict(sa.specs.helpers.to_builtins(kws))
 
         assert info.value.path == (*AT_ID, '[1]', '.duration')
         assert str(info.value).startswith(
-            f'$.sites[{SOURCE_ID!r}].captures[1].duration: '
+            f'$.by_source[{SOURCE_ID!r}].captures[1].duration: '
         )
         assert sa.specs.helpers.pointers_of(info.value) == (
-            f'/sites/{SOURCE_ID}/captures/1/duration',
+            f'/by_source/{SOURCE_ID}/captures/1/duration',
             [],
         )
 
@@ -447,7 +461,7 @@ class TestSites:
             ),
         }
         kws = make_sweep_kws(
-            sites=site_entries(deployed),
+            by_source=site_entries(deployed),
             loops=(List(field='frequency_offset', values=(0.0,)),),
         )
         for cls in (PlanCls, SweepCls):
@@ -455,36 +469,38 @@ class TestSites:
                 cls(**kws)
             assert info.value.path == ('.loops', '[0]')
             assert info.value.locations == (
-                f'.sites[{SOURCE_ID!r}].captures[0]',
-                f'.sites[{SOURCE_ID!r}].captures[1]',
+                f'.by_source[{SOURCE_ID!r}].captures[0]',
+                f'.by_source[{SOURCE_ID!r}].captures[1]',
             )
 
     def test_a_sweep_check_of_an_entry_is_located_at_the_entry(self):
         # a 5 MHz analysis bandwidth exceeds the 1 MS/s sample rate of the capture
         entry = (make_capture(), make_capture(analysis_bandwidth=5e6))
-        kws = make_sweep_kws(sites=site_entries({SOURCE_ID: entry}))
+        kws = make_sweep_kws(by_source=site_entries({SOURCE_ID: entry}))
 
         with pytest.raises(sa.specs.ValidationError) as info:
             SweepCls(**kws)
 
         assert info.value.path == (*AT_ID, '[1]', '.analysis_bandwidth')
-        assert info.value.locations == (f'.sites[{SOURCE_ID!r}].captures[1]',)
+        assert info.value.locations == (f'.by_source[{SOURCE_ID!r}].captures[1]',)
 
     def test_the_calibration_rules_apply_to_each_entry(self):
         kws = make_calibration_sweep_kws(captures=())
+        ports = {SOURCE_ID: kws.pop('ports')}
         accepted = CalSweepCls(
-            **kws, sites=site_entries({SOURCE_ID: (make_calibration_capture(),)})
+            **kws,
+            by_source=site_entries({SOURCE_ID: (make_calibration_capture(),)}, ports),
         )
         assert accepted.captures == ()
 
         entry = (make_calibration_capture(), make_calibration_capture(gain=-10))
         with pytest.raises(sa.specs.ValidationError) as info:
-            CalSweepCls(**kws, sites=site_entries({SOURCE_ID: entry}))
+            CalSweepCls(**kws, by_source=site_entries({SOURCE_ID: entry}, ports))
         assert info.value.path == AT_ID
 
         entry = (make_calibration_capture(burst=2),)
         with pytest.raises(sa.specs.ValidationError) as info:
-            CalSweepCls(**kws, sites=site_entries({SOURCE_ID: entry}))
+            CalSweepCls(**kws, by_source=site_entries({SOURCE_ID: entry}, ports))
         assert info.value.path == (*AT_ID, '[0]', '.burst')
 
 
@@ -527,20 +543,35 @@ class TestManualYFactorCalibration:
 # %% Cellular5GNRSweep
 
 
-@pytest.mark.parametrize('field', ['captures', 'sites'])
-def test_cellular_sweep_accepts_only_30_khz_spacing(field: str) -> None:
-    capture = make_cellular_capture(ss.specs.CellCapture, port=(0, 1), duration=0.1)
-    captures = {
-        'captures': {'captures': (capture,)},
-        'sites': {'sites': site_entries({SOURCE_ID: (capture,)})},
-    }
+def test_cellular_sweep_accepts_a_15_khz_spacing_with_a_channel_of_that_spacing():
+    # The minimum guard band of a 20 MHz channel is 452.5 kHz at a subcarrier spacing
+    # of 15 kHz (3GPP TS 38.101-1 Table 5.3.3-1). A radio frame has 10 slots at that
+    # subcarrier spacing.
+    capture = make_cellular_capture(
+        ss.specs.CellCapture,
+        port=(0, 1),
+        duration=0.1,
+        analysis_bandwidth=20e6,
+        sample_rate=26.88e6,
+        guard_bandwidth_lower=452.5e3,
+        guard_bandwidth_upper=452.5e3,
+        frame_slots='dddsuuddds',
+    )
+    sweep = ss.bindings.air7101b_cellular.implementation.action_cls(
+        source=ss.bindings.air7101b.schema.source(),
+        subcarrier_spacing=15e3,
+        captures=(capture,),
+    )
+    assert sweep.subcarrier_spacing == 15e3
+
+    # a `frame_slots` string of 20 slots is rejected at a subcarrier spacing of 15 kHz
     with pytest.raises(sa.specs.ValidationError) as info:
-        ss.bindings.air7101b_cellular.sensor.sweep_spec_cls(
+        ss.bindings.air7101b_cellular.implementation.action_cls(
             source=ss.bindings.air7101b.schema.source(),
             subcarrier_spacing=15e3,
-            **captures[field],
+            captures=(capture.replace(frame_slots='dddsuudddddddsuudddd'),),
         )
-    assert info.value.path == ('.subcarrier_spacing',)
+    assert info.value.path == ('.frame_slots',)
 
 
 # %% CapturePlan.ports
@@ -575,19 +606,19 @@ class TestPortInfo:
             SweepCls.from_dict(sa.specs.helpers.to_builtins(kws))
         assert info.value.path == path
 
-    def test_the_ports_of_a_site_entry_are_validated_with_the_captures_of_the_entry(
+    def test_the_ports_of_a_source_entry_are_validated_with_the_captures_of_the_entry(
         self,
     ):
         kws = make_sweep_kws(
-            sites=site_entries(
+            by_source=site_entries(
                 {SOURCE_ID: (make_capture(port=2),), SOURCE_NAME: (make_capture(),)},
                 {SOURCE_ID: PORT_INFO[:2], SOURCE_NAME: PORT_INFO[:1]},
             )
         )
         with pytest.raises(sa.specs.ValidationError) as info:
             SweepCls(**kws)
-        assert info.value.path == ('.sites', f'[{SOURCE_ID!r}]', '.ports')
-        assert info.value.locations == (f'.sites[{SOURCE_ID!r}].captures[0]',)
+        assert info.value.path == ('.by_source', f'[{SOURCE_ID!r}]', '.ports')
+        assert info.value.locations == (f'.by_source[{SOURCE_ID!r}].captures[0]',)
 
 
 def test_a_field_failure_in_a_loop_is_located_without_the_kind():

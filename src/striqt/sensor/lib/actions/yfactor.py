@@ -272,7 +272,7 @@ def build_calibration_sweep(
         a `Sweep` of the type ``type(spec).sweep_cls``, memoized by `spec`
 
     Raises:
-        TypeError: if the class of `spec` is not bound to a sensor
+        TypeError: if the class of `spec` is not bound by `bind_action`
         SpecValidationError: if `calibration_analysis` rejects `spec`, if
             `spec.ports` has no `NoiseDiodeInfo` entry for a port returned by
             `calibration_ports`, or if `derive_sweep` rejects `spec`
@@ -460,8 +460,8 @@ class ManualYFactorRunner(Generic[SS, SP, SC, SA, PS, PC]):
         """the `Sweep` built by `build_calibration_sweep` from `spec`.
 
         Raises:
-            TypeError: if the class of `spec` is not bound to a sensor
-            ValidationError: if `build_calibration_sweep` rejects `spec`
+            TypeError: if the class of `spec` is not bound by `bind_action`
+            SpecValidationError: if `build_calibration_sweep` rejects `spec`
         """
         return build_calibration_sweep(self.spec)
 

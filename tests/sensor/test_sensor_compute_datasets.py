@@ -131,18 +131,18 @@ def test_port_layout_follows_a_loop_over_port():
     assert datasets.port_layout(sweep.replace(loops=cycled)) is None
 
 
-def test_port_layout_rejects_a_sweep_with_site_entries():
+def test_port_layout_rejects_a_sweep_with_source_entries():
     sweep = two_port_run()[0].config.sweep_spec
-    entry = ss.specs.SiteEntry(captures=sweep.captures)
-    unresolved = sweep.replace(captures=(), sites={'radio-01': entry})
+    entry = ss.specs.SourceEntry(captures=sweep.captures)
+    unresolved = sweep.replace(captures=(), by_source={'radio-01': entry})
     with pytest.raises(sa.specs.ValidationError) as info:
         datasets.port_layout(unresolved)
-    assert info.value.path == ('.sites',)
+    assert info.value.path == ('.by_source',)
 
 
 def test_from_delayed_attrs_hold_the_sweep_but_not_the_coordinates():
     ds = compute.from_delayed(two_port_run()[0])
-    assert ds.attrs['sensor_binding'] == 'single_tone'
+    assert ds.attrs['binding'] == 'single_tone'
     assert ds.attrs['loops'] == [loop.to_dict(unfreeze=True) for loop in LOOPS]
     assert set(ds.attrs).isdisjoint(ds.coords)
 
@@ -455,6 +455,40 @@ def test_from_delayed_and_the_sweep_template_carry_the_port_info_coordinates():
     assert template.measurement_name.values.tolist() == ['', 'generator']
 
 
+SENSOR = ss.specs.SensorInfo(latitude=40.13, longitude=-105.24)
+
+
+def test_from_delayed_and_the_sweep_template_carry_the_sensor_coordinates():
+    sweep = preset_sweep('single_tone', two_port_captures(), analysis=IQ_ONLY)
+    sweep = sweep.replace(sensor=SENSOR)
+    (ds, *_) = [compute.from_delayed(dd) for dd in delayed_results(sweep)]
+    template, *_ = datasets.sweep_template(
+        sweep, '', ss.specs.AcquisitionInfo, attrs={}, power_units='mW'
+    )
+
+    names = [f'sensor_{field}' for field in ('latitude', 'longitude', 'altitude')]
+    for data in (ds, template):
+        assert [n for n in data.coords if str(n).startswith('sensor_')] == names
+        assert all(data[n].dims == () for n in names)
+        assert data.sensor_latitude.item() == SENSOR.latitude
+        assert data.sensor_longitude.item() == SENSOR.longitude
+        assert np.isnan(data.sensor_altitude.item())
+        assert data.sensor_latitude.attrs == {
+            'standard_name': 'Sensor latitude',
+            'units': 'deg',
+        }
+
+
+def test_a_default_sensor_adds_no_coordinate():
+    sweep = preset_sweep('single_tone', two_port_captures(), analysis=IQ_ONLY)
+    (ds, *_) = [compute.from_delayed(dd) for dd in delayed_results(sweep)]
+    template, *_ = datasets.sweep_template(
+        sweep, '', ss.specs.AcquisitionInfo, attrs={}, power_units='mW'
+    )
+    for data in (ds, template):
+        assert not [n for n in data.coords if str(n).startswith('sensor_')]
+
+
 def test_build_capture_coords_carries_burst_and_burst_index():
     """`burst` is a capture field and `burst_index` an acquisition info field, so both
     are ``capture`` coordinates. The ``standard_name`` attr of `burst` is the `Meta`
@@ -759,10 +793,10 @@ def test_sweep_template_attrs_hold_the_shared_capture_fields_and_the_given_attrs
         sweep,
         'x',
         ss.specs.AcquisitionInfo,
-        attrs={'sensor_binding': 'single_tone'},
+        attrs={'binding': 'single_tone'},
         power_units='mW',
     )
-    assert dict(template.attrs) == {**capture_level, 'sensor_binding': 'single_tone'}
+    assert dict(template.attrs) == {**capture_level, 'binding': 'single_tone'}
     assert 'sample_rate' not in template.attrs
 
 

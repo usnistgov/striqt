@@ -1,4 +1,4 @@
-sensor_binding: site_single_tone_calibration
+binding: site_single_tone_calibration
 
 extensions:
   import_path: ../src

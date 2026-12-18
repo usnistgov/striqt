@@ -204,15 +204,15 @@ def test_sweep_sections():
 
 def test_sites_is_a_read_only_section_beside_captures():
     secs = sections(ss.specs.Sweep)
-    sites = secs['sites']
-    assert sites.kind == 'opaque'
-    assert sites.read_only
-    assert sites.field.kind == 'dict'
-    assert sites.field.item.kind == 'struct'
-    entry = {f.name: f for f in sites.field.item.fields}
-    assert set(entry) == {'captures', 'ports'}
+    by_source = secs['by_source']
+    assert by_source.kind == 'opaque'
+    assert by_source.read_only
+    assert by_source.field.kind == 'dict'
+    assert by_source.field.item.kind == 'struct'
+    entry = {f.name: f for f in by_source.field.item.fields}
+    assert set(entry) == {'captures', 'ports', 'peripherals', 'sensor'}
     assert entry['captures'].item.kind == 'struct'
-    assert sites.field.default == {}
+    assert by_source.field.default == {}
 
     assert secs['captures'].kind == 'struct_list'
     assert not secs['captures'].read_only
@@ -220,14 +220,14 @@ def test_sites_is_a_read_only_section_beside_captures():
 
 def test_unbound_sweep_has_no_binding():
     s = schema.spec_schema(ss.specs.Sweep)
-    assert s.sensor_binding is None
+    assert s.binding is None
     assert s.action_cls == qualname(ss.specs.Sweep)
 
 
 def test_bound_calibration_sections():
-    spec_cls = ss.bindings.air7101b_calibration.sensor.sweep_spec_cls
+    spec_cls = ss.bindings.air7101b_calibration.implementation.action_cls
     s = schema.spec_schema(spec_cls)
-    assert s.sensor_binding == 'air7101b_calibration'
+    assert s.binding == 'air7101b_calibration'
     secs = {sec.name: sec for sec in s.sections}
     assert 'plot_hint' not in secs
     assert secs['calibration'].kind == 'struct'
@@ -240,7 +240,7 @@ def test_bound_calibration_sections():
 
 
 def test_bound_cellular_sections():
-    spec_cls = ss.bindings.air7101b_cellular.sensor.sweep_spec_cls
+    spec_cls = ss.bindings.air7101b_cellular.implementation.action_cls
     secs = sections(spec_cls)
     assert secs['captures'].schema.cls == qualname(ss.specs.CellCapture)
     capture = by_name(secs['captures'].schema.fields)

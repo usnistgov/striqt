@@ -714,6 +714,10 @@ class AntennaInfo(PortInfoBase):
     name: Annotated[str, Meta('Antenna name')] = ''
     model: Annotated[str, Meta('Antenna model')] = ''
     polarization: Annotated[str, Meta('Antenna polarization')] = ''
+    height: Annotated[
+        Optional[float],
+        Meta('Antenna height', 'm', description='Antenna height above ground level'),
+    ] = None
 
 
 class MeasurementInfo(PortInfoBase):
@@ -740,13 +744,37 @@ PortInfo = Annotated[
 PortInfoList = tuple[Optional[PortInfo], ...]
 
 
+# %% Sensor description specs
+
+
+class SensorInfo(SpecBase):
+    """the location of a sensor, in the ``sensor`` block of a `CapturePlan`.
+
+    Each field of a subclass must be a float, a str, an int, or a bool. An int or
+    bool field of a subclass must not be optional.
+    """
+
+    latitude: Annotated[
+        Optional[float], Meta('Sensor latitude', 'deg', ge=-90, le=90)
+    ] = None
+    longitude: Annotated[
+        Optional[float], Meta('Sensor longitude', 'deg', ge=-180, le=180)
+    ] = None
+    altitude: Annotated[
+        Optional[float],
+        Meta(
+            'Sensor altitude', 'm', description='Sensor altitude above mean sea level'
+        ),
+    ] = None
+
+
 # %% Peripheral specs
 class Peripherals(SpecBase):
     """the base of the ``peripherals`` block of an action spec, with no fields of its own"""
 
 
 class NoPeripherals(Peripherals):
-    """the ``peripherals`` block of a sensor binding without peripheral hardware, with no fields"""
+    """the ``peripherals`` block of an action binding without peripheral hardware, with no fields"""
 
 
 class ManualYFactorSpec(Peripherals):
@@ -800,12 +828,7 @@ else:
 
 
 class Extension(SpecBase):
-    """the `extensions:` block of an action spec.
-
-    `import_path` is inserted into ``sys.path`` and `import_name` is imported before
-    the rest of the spec is decoded. The module may call `bind_sensor` for the
-    ``sensor_binding`` that the spec names.
-    """
+    """the `extensions:` block of an action spec"""
 
     import_path: Optional[types.ExtensionPath] = None
     import_name: types.ModuleName = None
@@ -819,7 +842,7 @@ class SweepOptions(SpecBase):
     skip_warmup: types.SkipWarmup = False
 
 
-SWEEP_TAG_FIELD = 'sensor_binding'
+BINDING_TAG_FIELD = 'binding'
 
 
 def _require_group_fields(
@@ -859,17 +882,17 @@ sa.specs.helpers.TYPES_NAMESPACE.update(specs=_TypeVarBounds, sa=sa)
 
 
 class ActionSpec(SpecBase, Generic[SS, SP, SA]):
-    """the top-level spec that an action runs.
+    """the top-level spec of an action.
 
-    An instance is decoded from a file against the tagged class of a sensor binding
+    An instance is decoded from a file against the tagged class of an action binding
     or constructed in code. The `source`, `peripherals`, and `sink` blocks name
-    the resources that every action opens. `source` and `peripherals` are the spec
-    types of the binding named by the ``sensor_binding`` tag.
+    the resources opened by every action. The types of `source` and `peripherals`
+    are the spec types of the binding named by the ``binding`` tag.
     """
 
-    # `bind_sensor` adds the tag field to the tagged subclass of each binding:
+    # `bind_action` adds the tag field to the tagged subclass of each binding:
     #
-    # sensor_binding: str
+    # binding: str
 
     description: Description = Description()
     source: SS
@@ -877,9 +900,10 @@ class ActionSpec(SpecBase, Generic[SS, SP, SA]):
     extensions: Extension = Extension()
     sink: Sink = Sink()
 
-    # set only on the subclasses that bind_sensor creates
+    # each of these 4 class variables is None, other than on the classes created by
+    # `bind_action` for a binding
     schema: ClassVar[Any] = None
-    sensor: ClassVar[Any] = None
+    implementation: ClassVar[Any] = None
     controller: ClassVar[Any] = None
     sweep_cls: ClassVar[Any] = None
 
@@ -904,22 +928,37 @@ PORTS_META = Meta(
         '`null` for a port without a description'
     ),
 )
-SITES_META = Meta(
-    'Site entries',
+SENSOR_META = Meta(
+    'Sensor description',
     description=(
-        'The `captures` and `ports` of each source, by source id or source name; '
-        'the entry for the open source replaces the fields that the entry sets'
+        'The location of the sensor; each field that is '
+        'set is stored as a `sensor_<field>` coordinate without a dimension'
+    ),
+)
+BY_SOURCE_META = Meta(
+    'Source entries',
+    description=(
+        'The `captures`, `ports`, `peripherals`, and `sensor` of each source, by '
+        'source id or source name; the entry for the open source replaces those 4 '
+        'fields of the spec'
     ),
 )
 
 
-class SiteEntry(SpecBase, Generic[SC]):
-    """the fields of a `CapturePlan` for one source, in the ``sites`` block."""
+class SourceEntry(SpecBase, Generic[SC]):
+    """the fields of a `CapturePlan` for one source, in the ``by_source`` block."""
 
-    captures: Optional[tuple[SC, ...]] = None
-    """the captures of the plan for the source; None selects `captures` of the plan"""
-    ports: Optional[PortInfoList] = None
-    """the port descriptions for the source; None selects `ports` of the plan"""
+    captures: tuple[SC, ...] = ()
+    """the entries over which the `loops` of the plan are expanded for the source;
+    empty selects captures built only from the loop points"""
+    ports: PortInfoList = ()
+    """the device connected to each receiver port of the source, in the order of the
+    receiver port index; None for a receiver port without a description"""
+    peripherals: Peripherals = Peripherals()
+    """the ``peripherals`` block that replaces `CapturePlan.peripherals` for the
+    source; the default has no fields"""
+    sensor: SensorInfo = SensorInfo()
+    """the location of the sensor for the source; the default has no location"""
 
 
 class CapturePlan(ActionSpec[SS, SP, SA], Generic[SS, SP, SC, SA]):
@@ -930,14 +969,15 @@ class CapturePlan(ActionSpec[SS, SP, SA], Generic[SS, SP, SC, SA]):
     2 loops over the same field, and a loop over a field that the `captures` entries
     set to different values.
 
-    Construction rejects a spec that sets `captures` or `ports` and has a `sites`
-    entry that sets the same field.
+    Construction rejects a spec that has a `by_source` entry and a value other than
+    the default in `captures`, `ports`, `peripherals`, or `sensor`.
     """
 
     captures: tuple[SC, ...] = ()
     loops: tuple[LoopSpec, ...] = ()
     ports: Annotated[PortInfoList, PORTS_META] = ()
-    sites: Annotated[frozendict[str, SiteEntry[SC]], SITES_META] = Field(
+    sensor: Annotated[SensorInfo, SENSOR_META] = SensorInfo()
+    by_source: Annotated[frozendict[str, SourceEntry[SC]], BY_SOURCE_META] = Field(
         default_factory=frozendict
     )
 
@@ -946,8 +986,8 @@ class CapturePlan(ActionSpec[SS, SP, SA], Generic[SS, SP, SC, SA]):
         from . import action
 
         action._validate_loops(self.loops)
-        if action.has_site_entries(self):
-            action._validate_site_entries(self)
+        if action.has_source_entries(self):
+            action._validate_source_entries(self)
         else:
             action._validate_loop_capture_collisions(self.loops, self.captures)
         return self
@@ -969,7 +1009,7 @@ class Sweep(CapturePlan[SS, SP, SC, SA]):
     def _validate_sweep(self) -> Self:
         from . import action
 
-        if action.has_site_entries(self):
+        if action.has_source_entries(self):
             return self
         group = action.analysis_group_type(self)
         if not isinstance(self.analysis, group):
@@ -999,7 +1039,7 @@ class ManualYFactorCalibration(CapturePlan[SS, SP, SC, SA]):
     def _validate_manual_y_factor_calibration(self) -> Self:
         from . import action
 
-        if action.has_site_entries(self):
+        if action.has_source_entries(self):
             return self
         if len(self.captures) > 1 and not self.calibration.implied_loops:
             raise SpecValidationError(
@@ -1030,10 +1070,6 @@ class ManualYFactorCalibration(CapturePlan[SS, SP, SC, SA]):
         )
 
 
-# the cellular sweep is verified on hardware only at a subcarrier spacing of 30 kHz
-SUPPORTED_SUBCARRIER_SPACINGS = frozenset({30e3})
-
-
 class Cellular5GNRSweep(CapturePlan[SS, SP, SC, SA]):
     """the spec of a sweep over 5G NR channels, with one `CellCapture` per channel.
 
@@ -1051,13 +1087,8 @@ class Cellular5GNRSweep(CapturePlan[SS, SP, SC, SA]):
     def _validate_cellular5_g_n_r_sweep(self) -> Self:
         from . import action
 
-        if action.has_site_entries(self):
+        if action.has_source_entries(self):
             return self
-        if self.subcarrier_spacing not in SUPPORTED_SUBCARRIER_SPACINGS:
-            raise SpecValidationError(
-                f'Expected one of {sorted(SUPPORTED_SUBCARRIER_SPACINGS)!r}',
-                ('.subcarrier_spacing',),
-            )
         action.validate_action(self)
         return self
 
@@ -1093,6 +1124,7 @@ class AcquisitionInfo(SpecBase):
     """the metadata of one acquisition"""
 
     source_id: types.SourceID = ''
+    source_name: types.SourceName = ''
     sweep_index: int = 0
     capture_index: int = 0
     burst_index: int = 0

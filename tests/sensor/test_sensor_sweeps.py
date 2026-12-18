@@ -12,6 +12,7 @@ remaining -33 dB spills into the neighboring block.
 
 from __future__ import annotations
 
+import ast
 import math
 import re
 from fractions import Fraction
@@ -188,16 +189,16 @@ def check_site(ds):
 def check_site_captures(ds, written, stored):
     # site_entries/radio02.yaml is keyed on the RADIO_ID of extensions.py, and
     # site_entries/bench.yaml on a source name
-    assert set(written.sites) == {RADIO_ID, 'bench-jetson'}
-    assert stored.captures == written.sites[RADIO_ID].captures
-    assert not stored.sites
+    assert set(written.by_source) == {RADIO_ID, 'bench-jetson'}
+    assert stored.captures == written.by_source[RADIO_ID].captures
+    assert not stored.by_source
     assert set(ds.source_id.values) == {RADIO_ID}
     assert ds.center_frequency.values.tolist() == [3750e6, 3829.8e6]
     assert ds.channel_name.values.tolist() == ['3750 MHz', '3830 MHz']
     assert ds.antenna_name.values.tolist() == ['Omni', '1x32']
     assert set(ds.radio_name.values) == {'radio02'}
 
-    assert stored.ports == written.sites[RADIO_ID].ports
+    assert stored.ports == written.by_source[RADIO_ID].ports
     assert ds.port.values.tolist() == [0, 1]
     assert ds.port_kind.values.tolist() == ['measurement'] * 2
     assert ds.measurement_name.values.tolist() == [
@@ -225,8 +226,8 @@ def test_cli_run(name, tmp_path, subtests):
     sensor_sweep.run(str(path), output_path=str(out_path))
 
     written = ss.read_yaml_spec(path, output_path=str(out_path))
-    # the stored spec has the captures of the `sites` entry for the source
-    spec = ss.specs.action.resolve_site(written, RADIO_ID, None)
+    # the stored spec has the captures of the `by_source` entry for the source
+    spec = ss.specs.action.resolve_source_entry(written, RADIO_ID, None)
     stored = ss.read_zarr_spec(out_path, extension_root=path.parent)
     assert stored == spec
     stored_ds = sa.load(out_path)
@@ -299,7 +300,7 @@ def test_check_sweep_prints_the_error_budget(capsys):
 
 
 SINK_SPEC = """
-sensor_binding: single_tone
+binding: single_tone
 source:
   master_clock_rate: 125e6
   num_rx_ports: 1
@@ -331,21 +332,65 @@ def test_check_sweep_reports_the_measurements_and_writes_no_store(
     assert not (path.parent / 'out').exists()
 
 
-def test_convert_spec_keeps_the_site_entries(sweeps_copy):
+def test_convert_spec_keeps_the_source_entries(sweeps_copy):
     path = sweeps_copy / 'site' / 'site-captures.yaml'
 
     json_path = convert_spec.run(str(path), yaml=False)
 
     spec = ss.read_json_spec(json_path)
     assert spec == ss.read_yaml_spec(path)
-    assert {key: len(entry.captures) for key, entry in spec.sites.items()} == {
+    assert {key: len(entry.captures) for key, entry in spec.by_source.items()} == {
         RADIO_ID: 2,
         'bench-jetson': 1,
     }
     assert spec.captures == ()
+    assert spec.sensor == ss.specs.SensorInfo()
+    assert {key: entry.sensor.latitude for key, entry in spec.by_source.items()} == {
+        RADIO_ID: 39.99,
+        'bench-jetson': None,
+    }
+    assert {
+        key: entry.peripherals.control_orientation
+        for key, entry in spec.by_source.items()
+    } == {RADIO_ID: True, 'bench-jetson': False}
 
 
-def test_check_sweep_of_a_spec_with_site_entries_writes_no_store(
+def printed_fields(out: str, block: str) -> dict[str, object]:
+    """return the ``field: value`` lines indented under the line ``block:`` in `out`.
+
+    Returns:
+        a dict keyed by field name, with each value evaluated as a literal
+    """
+    lines = out.splitlines()
+    fields = {}
+    for line in lines[lines.index(f'{block}:') + 1 :]:
+        if not line.startswith('  '):
+            break
+        name, _, value = line.strip().partition(': ')
+        fields[name] = ast.literal_eval(value)
+    return fields
+
+
+def test_check_sweep_prints_the_sensor_and_the_peripherals_of_the_open_source(
+    sweeps_copy, capsys
+) -> None:
+    path = sweeps_copy / 'site' / 'site-captures.yaml'
+
+    check_sweep.run(str(path))
+
+    out = capsys.readouterr().out
+    assert printed_fields(out, 'sensor') == {
+        'latitude': 39.99,
+        'longitude': -105.26,
+        'altitude': 1655.0,
+    }
+    assert printed_fields(out, 'peripherals') == {
+        'control_orientation': True,
+        'connect_x410': False,
+    }
+
+
+def test_check_sweep_of_a_spec_with_source_entries_writes_no_store(
     sweeps_copy, capsys
 ) -> None:
     path = sweeps_copy / 'site' / 'site-captures.yaml'

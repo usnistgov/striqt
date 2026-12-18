@@ -12,9 +12,10 @@ bench-jetson:
       host_resample: true
       backend_sample_rate: null
       radio_name: radio05
-      site_name: bench
       channel_name: "3900 MHz"
       antenna_name: Omni
       antenna_index: 0
   ports:
     - null
+  peripherals:
+    control_orientation: false

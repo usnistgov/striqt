@@ -201,7 +201,7 @@ PAGES: tuple[Page, ...] = (
         (
             Group(
                 None,
-                'Sensor bindings, which pair a sweep spec type with the source, sink, '
+                'Action bindings, which pair a sweep spec type with the source, sink, '
                 'and peripheral implementations that run it.',
             ),
         ),

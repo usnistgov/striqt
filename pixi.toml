@@ -6,7 +6,6 @@ platforms = ["osx-arm64","linux-aarch64", "linux-64", "win-64"]
 version = "0.1.0"
 
 [tasks]
-warmup = "_warmup_striqt"
 # benchmarks under tests/profiling; results land in tests/profiling/results/<host>/
 benchmark = "pytest --benchmark-only tests/profiling"
 # tests of the commit hook and its lint; a default pytest run does not collect them

@@ -2,7 +2,7 @@
 # schema: inline source and captures, every loop kind, YAML
 # anchors and merge keys in the analysis block, and a Fraction-valued field.
 
-sensor_binding: single_tone
+binding: single_tone
 
 source:
   master_clock_rate: 125e6 # Hz

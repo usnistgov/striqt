@@ -3,7 +3,7 @@
 from __future__ import annotations
 
 import math
-from typing import Union
+from typing import Optional, Union
 
 import pytest
 from hypothesis import given
@@ -164,7 +164,7 @@ class _UnboundSweep(
 
 def test_capture_type_of_a_bound_sweep():
     b = ss.bindings.single_tone
-    assert C.get_capture_type(b.sensor.sweep_spec_cls) is b.schema.capture
+    assert C.get_capture_type(b.implementation.action_cls) is b.schema.capture
 
 
 def test_capture_type_of_an_unbound_sweep():
@@ -173,7 +173,7 @@ def test_capture_type_of_an_unbound_sweep():
 
 # %% port_info_coords, port_info_values
 
-ANTENNA = ss.specs.AntennaInfo(name='Omni', polarization='Vertical')
+ANTENNA = ss.specs.AntennaInfo(name='Omni', polarization='Vertical', height=10.5)
 DEVICE = ss.specs.MeasurementInfo(name='generator', model='SG-1')
 DIODE = ss.specs.NoiseDiodeInfo(enr=14.8, ambient_temperature=294.5)
 
@@ -187,6 +187,7 @@ def test_port_info_coords_follow_the_entry_classes_in_order_of_first_use():
         'antenna_name',
         'antenna_model',
         'antenna_polarization',
+        'antenna_height',
     ]
 
 
@@ -200,6 +201,8 @@ def test_port_info_coord_attrs_are_the_meta_of_the_field():
     coords = {c.name: c for c in C.port_info_coords((DIODE, DEVICE))}
     assert coords['noise_diode_enr'].attrs['units'] == 'dB'
     assert coords['noise_diode_ambient_temperature'].attrs['units'] == 'K'
+    antenna = {c.name: c for c in C.port_info_coords((ANTENNA,))}
+    assert antenna['antenna_height'].attrs['units'] == 'm'
     assert coords['measurement_model'].attrs == {
         'standard_name': 'Connected device model'
     }
@@ -210,5 +213,55 @@ def test_port_info_values_are_indexed_by_port_and_filled_elsewhere():
     assert values['port_kind'] == ['noise_diode', 'antenna', '', '']
     assert values['antenna_name'] == ['', 'Omni', '', '']
     assert values['antenna_polarization'] == ['', 'Vertical', '', '']
+    assert values['antenna_height'][1] == 10.5
+    assert all(math.isnan(values['antenna_height'][i]) for i in (0, 2, 3))
     assert values['noise_diode_enr'][0] == 14.8
     assert all(math.isnan(v) for v in values['noise_diode_enr'][1:])
+
+
+# %% sensor_info_coords, sensor_info_values
+
+
+def test_sensor_info_coords_are_named_for_the_fields_in_order():
+    coords = C.sensor_info_coords(ss.specs.SensorInfo)
+    assert [c.name for c in coords] == [
+        'sensor_latitude',
+        'sensor_longitude',
+        'sensor_altitude',
+    ]
+    assert coords[0].attrs == {'standard_name': 'Sensor latitude', 'units': 'deg'}
+
+
+def test_sensor_info_values_fill_a_none_field():
+    values = C.sensor_info_values(ss.specs.SensorInfo(latitude=40.0))
+    assert values['sensor_latitude'] == 40.0
+    assert math.isnan(values['sensor_altitude'])
+
+
+def test_a_sensor_with_every_field_at_the_default_sets_no_coordinate():
+    assert C.sensor_info_values(ss.specs.SensorInfo()) == {}
+
+
+class _MastSensor(ss.specs.SensorInfo):
+    mast_height: float
+    staffed: bool = False
+
+
+def test_a_sensor_subclass_adds_coordinates_and_a_required_field_has_no_default():
+    values = C.sensor_info_values(_MastSensor(mast_height=12.0))
+    assert values['sensor_mast_height'] == 12.0
+    assert values['sensor_staffed'] is False
+
+
+class _TupleSensor(ss.specs.SensorInfo):
+    offsets: tuple[float, ...] = ()
+
+
+class _OptionalIntSensor(ss.specs.SensorInfo):
+    count: Optional[int] = None
+
+
+@pytest.mark.parametrize('sensor_cls', [_TupleSensor, _OptionalIntSensor])
+def test_a_sensor_field_without_a_scalar_coordinate_value_is_rejected(sensor_cls):
+    with pytest.raises(TypeError):
+        C.sensor_info_coords(sensor_cls)

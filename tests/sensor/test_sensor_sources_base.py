@@ -173,5 +173,5 @@ def test_no_source_read_leaves_the_buffers_alone():
     ids=['air7101b', 'mat_file'],
 )
 def test_acquisition_info_cls_of_a_binding(name, expected):
-    source_cls = ss.lib.bindings.registry[name].sensor.source_cls
+    source_cls = ss.lib.bindings.registry[name].implementation.source_cls
     assert sources.acquisition_info_cls(source_cls) is expected

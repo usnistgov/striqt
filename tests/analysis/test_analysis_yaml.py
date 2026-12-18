@@ -226,8 +226,8 @@ def test_provenance_of_a_glob_include_names_each_matched_file(sweeps_copy):
 
     prov = load_provenance(site)
 
-    assert prov.origin['/sites/48b02d17a587'] == (radio02, '/48b02d17a587')
-    assert prov.regions['/sites'] == matched
+    assert prov.origin['/by_source/48b02d17a587'] == (radio02, '/48b02d17a587')
+    assert prov.regions['/by_source'] == matched
     assert set(matched) <= set(prov.files)
 
 

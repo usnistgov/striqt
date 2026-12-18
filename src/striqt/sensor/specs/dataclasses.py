@@ -18,7 +18,7 @@ if TYPE_CHECKING:
 
 @dataclasses.dataclass(frozen=True)
 class Schema(Generic[SS, SP, SC, SA, PS, PC]):
-    """the spec types of a sensor binding."""
+    """the spec types of an action binding."""
 
     source: type[SS]
     """the `Source` subclass of the binding"""
@@ -35,13 +35,15 @@ class Schema(Generic[SS, SP, SC, SA, PS, PC]):
     alone"""
 
     action: Optional[type[structs.ActionSpec[SS, SP, SA]]] = None
-    """the action spec type of the binding; None selects the `sweep_spec_cls` of the
-    `Sensor` passed to `bind_sensor`, or `Sweep` when that `Sensor` is a
-    `SensorBinding` or has `sweep_spec_cls` set to `ActionSpec`"""
+    """the action spec type of the binding; None selects the `action_cls` of the
+    `Implementation` passed to `bind_action`, or `Sweep` when that `Implementation` is a
+    `BoundImplementation` or has `action_cls` set to `ActionSpec`"""
     analysis: type[SA] = dataclasses.field(
         default=cast('type[SA]', sa.specs.BuiltinAnalyses)
     )
     """the `AnalysisGroup` subclass of the ``analysis:`` block of a bound `Sweep`"""
+    sensor: type[structs.SensorInfo] = structs.SensorInfo
+    """the `SensorInfo` subclass of the ``sensor:`` block of a bound `CapturePlan`"""
 
     def __post_init__(self):
         assert issubclass(self.source, structs.Source)
@@ -49,6 +51,7 @@ class Schema(Generic[SS, SP, SC, SA, PS, PC]):
         assert issubclass(self.peripherals, structs.Peripherals)
         assert self.action is None or issubclass(self.action, structs.ActionSpec)
         assert issubclass(self.analysis, sa.specs.AnalysisGroup)
+        assert issubclass(self.sensor, structs.SensorInfo)
 
 
 @dataclasses.dataclass

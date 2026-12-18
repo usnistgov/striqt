@@ -104,7 +104,7 @@ def test_warmup_source_copies_the_fields_of_the_source():
     sweep = as_sweep(spec)
     warm = warmup.derive_warmup_sweep(sweep)
 
-    assert warm.sensor.source_cls is ss.sources.NoSource
+    assert warm.implementation.source_cls is ss.sources.NoSource
     for name in set(ss.specs.Source.model_fields) - WARMUP_SOURCE_OVERRIDES:
         assert getattr(warm.source, name) == getattr(sweep.source, name), name
     assert warm.source.transport_dtype == sweep.source.transport_dtype == 'complex64'
@@ -135,22 +135,22 @@ def test_one_warmup_binding_per_origin():
     a = warmup.warmup_binding(ss.bindings.single_tone)
     assert a is warmup.warmup_binding(ss.bindings.single_tone)
     assert a is not warmup.warmup_binding(ss.bindings.noise)
-    assert a.sensor.sweep_spec_cls.__name__ not in ss.lib.bindings.registry
+    assert a.implementation.action_cls.__name__ not in ss.lib.bindings.registry
 
 
 def test_warmup_binding_and_sweep_keep_the_analysis_group(isolated_bindings):
     assert warmup.warmup_binding(quick_binding()).schema.analysis is QuickAnalyses
 
     origin = ss.bindings.single_tone
-    ctrl = ss.bindings.bind_sensor(
+    ctrl = ss.bindings.bind_action(
         'quick_registered',
-        origin.sensor,
+        origin.implementation,
         dataclasses.replace(origin.schema, analysis=QuickAnalyses),
     )
     analysis = QuickAnalyses.from_dict({
         'channel_power_time_series': {'detector_period': 1e-4}
     })
-    sweep = ctrl.sensor.sweep_spec_cls(
+    sweep = ctrl.implementation.action_cls(
         source=SOURCE, captures=(scale_only(),), analysis=analysis
     )
     warm = warmup.derive_warmup_sweep(sweep)
@@ -227,7 +227,7 @@ def test_warmup_runs_a_sweep_with_a_named_signal_trigger(isolated_lookup):
 
 
 def test_warmup_runs_the_post_acquire_of_the_source_class(isolated_lookup):
-    sweep_cls = ss.bindings.air7201b.sensor.sweep_spec_cls
+    sweep_cls = ss.bindings.air7201b.implementation.action_cls
     sweep = sweep_cls(
         source=sweep_cls.schema.source(
             master_clock_rate=MCR,

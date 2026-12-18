@@ -118,7 +118,7 @@ def load_extension(
 def unload_extension(import_name: str) -> None:
     """remove the module loaded under `import_name` and the registrations of its import.
 
-    The sensor bindings, the mock bindings derived from those bindings, the
+    The action bindings, the mock bindings derived from those bindings, the
     measurements, the coordinates, the dimensions, the signal triggers, and the
     action runners registered by the import are removed. The module and each module
     imported from the same directory during the import are removed from

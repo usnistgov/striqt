@@ -2,7 +2,7 @@
 # Each capture is one channel: analysis_bandwidth is the channel bandwidth, and
 # sample_rate is the smallest multiple of 26.88 MS/s that fits the channel.
 
-sensor_binding: fake_soapy_cellular
+binding: fake_soapy_cellular
 extensions:
   import_path: src
   import_name: fake_soapy_bindings

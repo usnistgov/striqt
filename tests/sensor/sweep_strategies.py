@@ -37,7 +37,7 @@ class RecordingSource(ss.specs.FunctionSource):
 
 RECORDING_SOURCE = RecordingSource(master_clock_rate=MCR, num_rx_ports=2)
 CaptureCls = ss.bindings.single_tone.schema.capture
-SweepCls = ss.bindings.single_tone.sensor.sweep_spec_cls
+SweepCls = ss.bindings.single_tone.implementation.action_cls
 
 LO_SHIFTS = ('left', 'right', 'none')
 LIST_LOOP_FIELDS = ('frequency_offset', 'snr', 'lo_shift')
@@ -61,10 +61,13 @@ def make_sweep(captures=(), loops=(), **kws):
 
 
 def site_entries(captures=None, ports=None) -> dict:
-    """return a `sites` mapping from the captures and the port descriptions by key."""
+    """return a `by_source` mapping from the captures and the port descriptions by key."""
     captures, ports = captures or {}, ports or {}
     return {
-        key: {'captures': captures.get(key), 'ports': ports.get(key)}
+        key: {
+            **({'captures': captures[key]} if key in captures else {}),
+            **({'ports': ports[key]} if key in ports else {}),
+        }
         for key in dict.fromkeys([*captures, *ports])
     }
 
@@ -84,19 +87,20 @@ def rebound(
     module: str = __name__,
     **schema_changes: Any,
 ) -> type[ss.lib.controller.Controller]:
-    """return a controller class that binds the sensor of `origin`, with the schema
-    fields named in `schema_changes` replaced.
+    """return a `Controller` subclass bound from `origin.implementation` and
+    `origin.schema`, with the `Schema` fields named in `schema_changes` replaced.
 
     Args:
-        origin: the bound controller class that supplies the sensor and the schema
-        name: the binding key given to `bind_sensor`
+        origin: the bound controller class from which `implementation` and `schema`
+            are read
+        name: the ``binding`` tag of the bound spec class
         register: if True, the binding is registered under `name`
         module: the `__module__` of the returned class
         **schema_changes: values of `Schema` fields, keyed by field name
     """
     schema = dataclasses.replace(origin.schema, **schema_changes)
-    return ss.bindings.bind_sensor(
-        name, origin.sensor, schema, register=register, module=module
+    return ss.bindings.bind_action(
+        name, origin.implementation, schema, register=register, module=module
     )
 
 
@@ -264,7 +268,7 @@ def sweeps(draw, min_captures: int = 1):
 
 
 CAL = ss.bindings.air7101b_calibration
-CalSweepCls = CAL.sensor.sweep_spec_cls
+CalSweepCls = CAL.implementation.action_cls
 CalCaptureCls = CAL.schema.capture
 CalSourceCls = CAL.schema.source
 
@@ -549,7 +553,7 @@ def cellular_sweep_cls():
     """
     from site_strategies import EXT
 
-    return EXT.site_cellular.sensor.sweep_spec_cls
+    return EXT.site_cellular.implementation.action_cls
 
 
 def make_cellular_capture(capture_cls=None, **kws):
@@ -629,7 +633,7 @@ def air_sweep(*captures, analysis=None, loops=(), **source_kws):
     if not captures:
         captures = (soapy_capture(),)
     kws = {} if analysis is None else {'analysis': analysis}
-    return AIR.sensor.sweep_spec_cls(
+    return AIR.implementation.action_cls(
         source=AirSourceIndependentLO(**source_kws),
         captures=captures,
         loops=loops,

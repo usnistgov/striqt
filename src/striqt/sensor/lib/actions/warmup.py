@@ -49,11 +49,12 @@ def warmup_binding(
         arm_like=origin.schema.arm_like,
         peripherals=origin.schema.peripherals,
         analysis=origin.schema.analysis,
+        sensor=origin.schema.sensor,
         action=specs.Sweep,
     )
-    return bindings.bind_sensor(
-        f'warmup_{origin.sensor.sweep_spec_cls.__name__}',
-        warmup.sensor,
+    return bindings.bind_action(
+        f'warmup_{origin.implementation.action_cls.__name__}',
+        warmup.implementation,
         schema,
         register=False,
         module=__name__,
@@ -133,7 +134,7 @@ def derive_warmup_sweep(
 
     sweep_cls = cast(
         'type[specs.Sweep[specs.NoSource, specs.NoPeripherals, SC, SA]]',
-        binding.sensor.sweep_spec_cls,
+        binding.implementation.action_cls,
     )
     looped = sweep_cls(
         source=source,
@@ -195,7 +196,7 @@ def _post_acquire_hook(
     `calibration` path with a ``{field}`` template is replaced by None in the bound
     source spec.
     """
-    source_cls = type(origin).controller.sensor.source_cls
+    source_cls = type(origin).controller.implementation.source_cls
     post_acquire = getattr(source_cls, 'post_acquire', None)
     if post_acquire is None:
         return None
@@ -245,7 +246,7 @@ def open_warmup_resources(
         sweep_spec=sweep,
         runner=runner,
         source=source,
-        peripherals=warmup.sensor.peripherals_cls(sweep),
+        peripherals=warmup.implementation.peripherals_cls(sweep),
         sink=sinks.NoSink(sweep),
         calibration=None,
         format_path=None,

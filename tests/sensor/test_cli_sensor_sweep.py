@@ -112,7 +112,7 @@ def test_read_spec_or_exit_raises_a_click_exception_for_a_failed_extension(
 ):
     import yaml
 
-    tree = {'sensor_binding': 'single_tone', 'extensions': extensions}
+    tree = {'binding': 'single_tone', 'extensions': extensions}
     path = tmp_path / 'spec.yaml'
     path.write_text(yaml.safe_dump(tree))
 

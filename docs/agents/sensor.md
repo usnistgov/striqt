@@ -6,30 +6,35 @@ analyze, and write pipeline. This page describes the binding mechanism, the acti
 runners, the per-capture signal path, and the process-global logging and concurrency
 state that the pipeline relies on. Paths are relative to `src/striqt/`.
 
-## Sensor bindings
+## Action bindings
 
-A *sensor* is a binding of (source backend, peripherals, spec types, action).
-`sensor/lib/bindings.py:bind_sensor` pairs a `Sensor` (implementation classes) with a
+A binding pairs a source backend and a peripherals class with the spec types of one action.
+`sensor/lib/bindings.py:bind_action` pairs an `Implementation` (implementation classes) with a
 `Schema` (spec types) and registers a `Controller` subclass under a string key.
 
 Each binding gets one tagged subclass of the action spec type. The type is
-`Schema.action` when `Schema.action` is not None. `bind_sensor` binds `specs.Sweep`
-when `Schema.action` is None and `Sensor.sweep_spec_cls` is `specs.ActionSpec`. None and `specs.ActionSpec` are the
+`Schema.action` when `Schema.action` is not None. `bind_action` binds `specs.Sweep`
+when `Schema.action` is None and `Implementation.action_cls` is `specs.ActionSpec`. None and `specs.ActionSpec` are the
 defaults of those 2 fields.
 One `pydantic.create_model` call builds that subclass and re-annotates
 `source`, `peripherals`, `captures` (when the action declares that field), and
-`analysis` (when the action is a `Sweep`) with the types of the schema. The tagged
+`analysis` (when the action is a `Sweep`) with the types of the schema. For an
+action that declares `captures`, the call also annotates `sensor` with `Schema.sensor`,
+and annotates `by_source` with an entry class that has the `peripherals` and `sensor` types
+of the schema (see "Source entries" below). `bind_action` raises `TypeError` for a
+`Schema.sensor` with a field that `specs.captures.sensor_info_coords` rejects (see "Sensor
+description" below). The tagged
 classes of registered bindings are unioned into the type returned by
 `get_tagged_sweep_type()`.
 
-The tag is the `sensor_binding:` key at the top of every sweep YAML. The tag selects
+The tag is the `binding:` key at the top of every sweep YAML. The tag selects
 the capture, source, peripheral, and analysis spec types that the rest of the file is
 validated against. Each binding key maps to one action: `air7101b_calibration` is a
 separate key from `air7101b`.
 
 The bound class has 4 class attributes:
 
-- `sensor`: the `SensorBinding`.
+- `sensor`: the `BoundImplementation`.
 - `schema`: the `Schema`.
 - `controller`: the registered `Controller` subclass.
 - `sweep_cls`: the bound `Sweep` class with the same spec types. When the action is a
@@ -43,7 +48,8 @@ Action specs form a data-only chain in `specs/structs.py`:
 - `ActionSpec`: `description`, `source`, `peripherals`, `extensions`, and `sink`. The
   `sink` is a `Sink` with `path`, `log_path`, and `log_level`.
 - `CapturePlan` subclasses `ActionSpec` and adds `captures`, `loops`, `ports` (see
-  "Port descriptions" below), and `sites` (see "Site entries" below). Construction
+  "Port descriptions" below), `sensor` (see "Sensor description" below), and `by_source`
+  (see "Source entries" below). Construction
   rejects a `Repeat` loop that is not the outermost loop, 2 loops over the same
   field, and a loop over a field that the `captures` entries set to different
   values.
@@ -69,7 +75,7 @@ class of `captures[0]`, otherwise `schema.capture` of the binding) and applies
 `options.loop_only_nyquist` only to a plan with an `options` field. `plan_choices` and
 `select_plan` read the value of a loop from the looped field of each expanded
 capture. `specs/paths.py:PathFormatter` reads the action spec. The class name of the
-action spec is the `{sensor_binding}` field.
+action spec is the `{binding}` field.
 
 `SensorCapture.burst` is the number of back-to-back acquisitions that one capture
 produces with the stream left enabled, 1 by default. `Source.bursts` is a `BurstOptions`
@@ -111,7 +117,7 @@ frequency requested from the radio for a port is the magnitude of
 frequency and the conjugate flag from the same functions.
 
 `validate_sweep` runs once for each spec, at `Sweep` construction, with `info=None`.
-For a spec with `sites` entries, `resolve_site` constructs the resolved copy
+For a spec with `by_source` entries, `resolve_source_entry` constructs the resolved copy
 after the source opens, so the resolved copy is validated at that construction.
 `lib/resources.py` does not call `validate_sweep` at open.
 
@@ -168,7 +174,7 @@ with `sa.specs.helpers.convert_spec`, which copies each field of the `sweep_cls`
 the attribute with the same name on the spec, other than the fields named in
 `overrides`.
 
-`ActionSpec.check_schema(schema)` is a classmethod hook that `bind_sensor` calls, so an
+`ActionSpec.check_schema(schema)` is a classmethod hook that `bind_action` calls, so an
 action can reject spec types at bind time. The calibration requires
 `channel_power_time_series` in `schema.analysis`. The cellular sweep requires every
 `Cellular5GNRAnalysis` field. The runners build a generated analysis as the group of the
@@ -208,38 +214,46 @@ captures that differ in another field share an entry, and a numpy return value i
 read-only. `io.save_calibration` clears the lookup caches and the `read_calibration`
 cache. There is no calibration peripheral, derived capture class, or toggle loop.
 
-`bind_sensor(name, ctrl_cls.sensor, dataclasses.replace(ctrl_cls.schema, action=ManualYFactorCalibration))`
+`bind_action(name, ctrl_cls.implementation, dataclasses.replace(ctrl_cls.schema, action=ManualYFactorCalibration))`
 binds the sensor of `ctrl_cls` for a Y-factor calibration. In
 `sensor/bindings.py`, the schema of the binding under each built-in `*_calibration` key
 has `action` set to `ManualYFactorCalibration`.
 
-### Site entries
+### Source entries
 
-`CapturePlan.sites` maps a source id or a source name to a `SiteEntry`, so that the
+`CapturePlan.by_source` maps a source id or a source name to a `SourceEntry`, so that the
 same spec file runs on each sensor of a deployment with the settings of that sensor.
-A `SiteEntry` has 2 optional fields, `captures` and `ports`, and each replaces the
-field of the spec with the same name. A field that is None in the entry keeps the
-value from the spec, so an entry with only `ports` runs the `captures` of the spec.
-Construction rejects a spec that sets `captures` or `ports` when an entry sets the
-same field. Construction validates one copy of the spec for each key, with the
-fields of the entry at that key and an empty `sites`. The validators of `Sweep`,
+A `SourceEntry` has 4 fields: `captures`, `ports`, `peripherals`, and `sensor`.
+Each field has the default of the spec field with the same name, and does not
+accept None. The entry for the open source replaces all 4 fields of the spec, so an
+entry without `ports` resolves to a spec without port descriptions.
+Construction rejects a spec with a `by_source` entry and a value other than the
+default in `captures`, `ports`, `peripherals`, or `sensor`. Construction validates one copy of the spec for each key, with the
+fields of the entry at that key and an empty `by_source`. The validators of `Sweep`,
 `ManualYFactorCalibration`, and `Cellular5GNRSweep` run on each copy and return early
-for the spec itself. A failure in a field set by the entry is located under
-`.sites['key']` (`.sites['key'].captures[0].gain`, `.sites['key'].ports`).
+for the spec itself. A failure in one of the 4 fields is located under
+`.by_source['key']` (`.by_source['key'].captures[0].gain`, `.by_source['key'].ports`).
 `specs/sequencing.py:_expand_plan` and `actions/core.py:derive_sweep` call
-`sequencing.require_resolved_sites`, which raises
-`SpecValidationError` at `.sites` for a spec with an entry, so a caller of
+`sequencing.require_resolved_sources`, which raises
+`SpecValidationError` at `.by_source` for a spec with an entry, so a caller of
 `loop_captures`, `plan_choices`, or `count_acquisitions` passes a resolved spec.
 
-`specs.action.resolve_site(spec, source_id, source_name)` returns the resolved
-spec: a copy with the fields of one entry and an empty `sites`. One key selects the
-`captures` and the `ports` of the copy. The entry is selected by 2 rules, in order:
+The entry class of a bound spec class is a subclass of `SourceEntry` named
+`<key>.SourceEntry`, with the `peripherals` and `sensor` types of the schema. The bound
+class validates each `by_source` value as that entry class, so an entry accepts the
+fields of `Schema.peripherals` and `Schema.sensor`. An instance of the unbound
+`SourceEntry` is accepted, and is validated as the entry class from the field values
+of the instance.
+
+`specs.action.resolve_source_entry(spec, source_id, source_name)` returns the resolved
+spec: a copy with the fields of one entry and an empty `by_source`. One key selects the
+`captures`, the `ports`, the `peripherals`, and the `sensor` of the copy. The entry is selected by 2 rules, in order:
 
 1. the entry with the key `source_id`;
 2. the entry with the key `source_name`, when `source_name` is not None.
 
 The id is tried first because Jetsons cloned from the same image share a hostname.
-The function raises `SpecValidationError` at `.sites` when neither key is
+The function raises `SpecValidationError` at `.by_source` when neither key is
 present. An entry sets no field of another entry. The layout of the stored dataset
 follows the resolved spec, so 2 entries with different port patterns give one dataset
 with a `port` dimension and one without (see "The `port` dimension" under "Sweep
@@ -247,19 +261,23 @@ execution").
 
 `lib/resources.py:_open` resolves the spec once, with `lookup.id` and `lookup.name`
 for `spec.source`. Both calls block until `Controller._setup` has constructed the
-backend and stored the id and the name. The runner, the sink, and the setup of the
+backend and stored the id and the name. The runner, the sink, and the
 peripherals follow the resolved spec, so
 `resources['action_spec']`, `resources['sweep_spec']`, and the attrs of the stored
-dataset have the `captures` and the `ports` of the selected entry. 3 steps of `_open` start before the id
-is stored, and use every site key or the first site key:
+dataset have the `captures`, `ports`, `peripherals`, and `sensor` of the selected
+entry. For a spec with source entries, `_open_devices` constructs the peripherals from
+the sweep of the resolved runner, after the id of the source is stored. For a spec
+without source entries, `_open_devices` constructs the peripherals concurrently with
+the source. 3 steps of `_open` start before the id
+is stored, and use every source key or the first source key:
 
-- The stream opens on the receiver ports of the sweep for every site key
+- The stream opens on the receiver ports of the sweep for every source key
   (`more_rx_ports` of `Controller.from_sweep_spec`).
-- The controller is constructed for the sweep of the first site key. After the spec
+- The controller is constructed for the sweep of the first source key. After the spec
   is resolved, `Controller.set_sweep` replaces the analysis, the signal trigger, and
   `reuse_iq` of the controller with those of the resolved sweep.
-- The compute warmup runs the captures of the first site key, so the warmup
-  overlaps the open of the device as for a spec without site entries.
+- The compute warmup runs the captures of the first source key, so the warmup
+  overlaps the open of the device as for a spec without source entries.
 
 `get_id` and `get_name` return the id and the name, by source class:
 
@@ -273,14 +291,17 @@ is stored, and use every site key or the first site key:
 `Controller.source_name` is the return value of `get_name` on the open backend.
 `{source_id}` and `{source_name}` are the per-source path fields that
 `specs.paths.get_path_fields` returns. The `{source_name}` path field is that name,
-or an empty string for None. The `{start_time}` path field is the time at which the
+or an empty string for None. The controller sets the same string on the
+`source_name` field of each `AcquisitionInfo`, so the name is stored as the
+`source_name` capture coordinate beside `source_id`. The `{start_time}` path field is the time at which the
 `PathFormatter` was constructed, so every path formatted for one run has the same
 start time.
 
 A front end reads one of 2 specs. `check-sweep`, `sensor-sweep`, and the preview and
-run of `striqt-studio` read the resolved spec from the open resources. `convert-spec`
+run of `striqt-studio` read the resolved spec from the open resources. `check-sweep`
+prints the `sensor` and `peripherals` blocks of the resolved spec. `convert-spec`
 and the spec editor of `striqt-studio` read the spec decoded from the files, so both
-keep every entry. The editor shows `sites` as a read-only section
+keep every entry. The editor shows `by_source` as a read-only section
 (`_OPAQUE_SECTIONS` in `specs/frontend.py`).
 `tests/sensor/sweeps/site/site-captures.yaml` includes one file per key from
 `tests/sensor/sweeps/site_entries/`.
@@ -292,7 +313,9 @@ port index, which is the value of `capture.port` and not the position in a `port
 tuple. An entry is None or a member of the `PortInfo` union, which is tagged by
 `kind` as `LoopSpec` is:
 
-- `AntennaInfo` (`antenna`): `name`, `model`, and `polarization`.
+- `AntennaInfo` (`antenna`): `name`, `model`, `polarization`, and `height` (m, above
+  ground level). A `height` of None is stored as `nan` in the `antenna_height`
+  coordinate.
 - `MeasurementInfo` (`measurement`), for a port cabled to a device under test or a
   test instrument: `name` and `model`.
 - `NoiseDiodeInfo` (`noise_diode`): `enr` (dB), `ambient_temperature` (K), `name`,
@@ -305,7 +328,8 @@ source opens.
 
 `specs/captures.py:port_info_coords(port_info)` returns the coordinates of a
 `ports` tuple: `port_kind`, and one coordinate named `<kind>_<field>` for each field
-of each entry class in the tuple (`antenna_name`, `noise_diode_enr`). The value at a
+of each entry class in the tuple (`antenna_name`, `antenna_height`,
+`noise_diode_enr`). The value at a
 port is read from the entry at the index of the port. The value is the fill value
 (an empty string or `nan`) when the entry is None, has another `kind`,
 or has None in the field. `validate_sweep` rejects a `ports` tuple with a coordinate
@@ -316,13 +340,42 @@ sink store the same set. The coordinates span `port` in the dataset of a multi-p
 sweep, and span `capture` otherwise (see "The `port` dimension" under "Sweep
 execution").
 
-A `sites` entry may set the `ports` of one source (see "Site entries" above). The
+A `by_source` entry sets the `ports` of one source (see "Source entries" above). The
 editor shows `ports` as a tagged list.
 
 The Y-factor action reads the ENR and the ambient temperature from the
 `noise_diode_enr` and `noise_diode_ambient_temperature` coordinates of the collected
 captures, so each port may have a different noise diode. The `calibration` block has
 only `implied_loops` and `detector_period`.
+
+### Sensor description
+
+`CapturePlan.sensor` is a `SensorInfo` with 3 fields: `latitude` and `longitude`
+(deg), and `altitude` (m, above mean sea level). Each field defaults to None.
+
+`Schema.sensor` names the `SensorInfo` subclass of a binding, so a subclass adds the
+sensor fields of a binding. A field of the subclass is a float, a str, an int, or a
+bool. Only a float or a str field may be optional. `bind_action` raises `TypeError` for a
+field of another type, and for an optional int or bool field.
+
+`specs/captures.py` has 2 functions for the coordinates of a `SensorInfo`:
+
+- `sensor_info_coords(sensor_cls)` returns one `SensorInfoCoord` for each field of
+  `sensor_cls`, in field order. A `SensorInfoCoord` has the coordinate name
+  `sensor_<field>`, the `standard_name` and `units` attrs from the `Meta` of the
+  field, and the fill value for None (`nan` for a float field, an empty string for
+  a str field).
+- `sensor_info_values(sensor)` returns the value of each coordinate by coordinate name,
+  with the fill value for a None field. The return value is an empty dict for a
+  `SensorInfo` with every field at the default, so that block sets no coordinate.
+
+`validate_sweep` raises `SpecValidationError` at `.sensor` for a `sensor` block with a
+coordinate named like a field of the capture type or like a coordinate returned by
+`port_info_coords`. `compute/datasets.py:from_delayed` and `sweep_template` store
+each `sensor_<field>` coordinate without a dimension, so the zarr sink writes each
+value once to the store.
+
+A `by_source` entry sets the `sensor` of one source (see "Source entries" above).
 
 ## The cellular sweep
 
@@ -337,7 +390,7 @@ The `captures` of a `Cellular5GNRSweep` have the 6 channel fields of
 `gain`. `check_schema` requires a subclass of `CellChannelFields`. The channel bandwidth is the
 `analysis_bandwidth` of the capture, and `sample_rate` is written in the spec. Each
 channel field is stored as a capture coordinate.
-The action spec has `subcarrier_spacing` (30 kHz only). The `analysis` is a
+The action spec has `subcarrier_spacing`; the cellular sweep is verified on hardware only at 30 kHz. The `analysis` is a
 `Cellular5GNRAnalysis` (`analysis/specs/structs.py`) with one optional field per
 measurement. The value of a field is the settings class of the measurement spec with
 the same name (see "Composed measurement specs" in `architecture.md`).
@@ -382,12 +435,12 @@ the measurements that take the context). Under `options.reuse_iq`,
 are a `CellChannelFields`, so captures that differ only in channel fields
 share one acquisition.
 
-Bind the action with `bind_sensor`, `action=Cellular5GNRSweep`, and a `CellCapture`
+Bind the action with `bind_action`, `action=Cellular5GNRSweep`, and a `CellCapture`
 or a `CellFileCapture` as `capture` and `arm_like`. `sensor/bindings.py` has 4
 built-in keys: `air7101b_cellular`, `air7201b_cellular`, and `air8201b_cellular` with
 a `CellCapture`, and `zarr_iq_cellular` with a `CellFileCapture`. The `air7101b`,
 `air7201b`, and `air8201b` bindings and the `*_calibration` binding of each have a
-`SoapyCapture`. `bind_sensor` raises `TypeError` for a `FileSource` spec with a
+`SoapyCapture`. `bind_action` raises `TypeError` for a `FileSource` spec with a
 capture type that is not a `FileCapture` subclass.
 
 A `FileSource` spec gives the sample rate of the IQ samples in the file as
@@ -404,7 +457,7 @@ before the rest of the spec is decoded (`sensor/lib/extensions.py:load_extension
 
 `load_extension` records each import as a `LoadedExtension`: the resolved directory,
 a hash of the source files, and the keys that the import added to each named
-`sw.util.Registry` (sensor bindings, mock bindings, measurements, measurement
+`sw.util.Registry` (action bindings, mock bindings, measurements, measurement
 caches, coordinates, dimensions, signal triggers, action runners, plot functions).
 The keys are the difference between 2 calls of `sw.util.snapshot_registries`, so a
 registry created as a named `sw.util.Registry` is unloaded without a change to the
@@ -434,7 +487,7 @@ classes of an unloaded module are not garbage collected.
 Four other mechanisms were measured for these registries and are not used:
 
 - entry points: a site `extensions.py` is not an installed distribution, and several
-  sites bind the same `site_sensor` key;
+  by_source bind the same `site_sensor` key;
 - `functools.singledispatch`: a second registration replaces the first without an
   error, and the public API has no removal;
 - registries in a `contextvars.ContextVar`: a value set in the main thread is not
@@ -442,7 +495,7 @@ Four other mechanisms were measured for these registries and are not used:
 - the union from `__subclasses__()`: an unregistered binding and the class of an
   unloaded module are subclasses too.
 
-`bind_sensor` records the module of the caller on the controller class (`module=`
+`bind_action` records the module of the caller on the controller class (`module=`
 overrides that), so that the API docs group derived bindings with the extension that
 defines the derived bindings.
 
@@ -466,7 +519,7 @@ cannot be executed on a laptop. A cupy-only change is unverified until someone r
 entry the manager builds the runner registered for the type of the spec and opens the
 source, peripherals, and sink for `runner.sweep`. The yielded `Resources` dict has the
 keys `action_spec` (the spec passed in, resolved for the source when the spec has
-`sites` entries), `sweep_spec` (the built sweep), `runner`, and `callbacks`.
+`by_source` entries), `sweep_spec` (the built sweep), `runner`, and `callbacks`.
 
 The analysis of a sweep is `sweep.analysis` for every capture, and every loop sets a
 capture field. The radio context of one capture is `source.radio_context(capture)`,

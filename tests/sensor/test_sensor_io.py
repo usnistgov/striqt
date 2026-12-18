@@ -31,7 +31,7 @@ from striqt.sensor.lib.io import _decode_spec_tree
 FRAGMENTS = SWEEP_DIR / 'fragments'
 
 INLINE_SPEC = """
-sensor_binding: single_tone
+binding: single_tone
 extensions:
   import_path: {import_path}
   import_name: {import_name}
@@ -45,7 +45,7 @@ captures:
 """
 
 INLINE_SITE_SPEC = f"""
-sensor_binding: site_single_tone
+binding: site_single_tone
 extensions:
   import_path: {SWEEP_DIR / 'src'}
   import_name: extensions
@@ -215,9 +215,6 @@ CELLULAR_SPECS = {
 
 @pytest.mark.parametrize('name', list(CELLULAR_SPECS), ids=list(CELLULAR_SPECS))
 def test_cellular_sweeps_decode(name):
-    """a `sensor_binding` bound with the `Cellular5GNRSweep` action decodes to the
-    tagged subclass of that action. The `sweep_cls` of that subclass is the companion
-    `Sweep` class with the capture type of the binding."""
     spec = ss.read_yaml_spec(CELLULAR_SPECS[name])
     cls = type(spec)
     assert issubclass(cls, ss.specs.Cellular5GNRSweep)
@@ -332,7 +329,7 @@ def test_read_zarr_spec_keeps_the_fields_a_bound_sweep_adds(tmp_path):
 def test_read_zarr_spec_keeps_the_analysis_group_of_the_binding(tmp_path):
     """the attrs of a store written by a binding over a restricted group decode
     `analysis` as that group"""
-    cls = EXT.site_quick.sensor.sweep_spec_cls
+    cls = EXT.site_quick.implementation.action_cls
     analysis = EXT.SiteQuickAnalyses.from_dict({
         'channel_power_time_series': {'detector_period': 1e-4}
     })

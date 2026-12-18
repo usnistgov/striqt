@@ -8,8 +8,10 @@ from pathlib import Path
 
 import pytest
 from conftest import FAKE_SOAPY_SPEC, assert_source_released
+from site_strategies import RADIO_ID, SiteSweepCls, make_site_capture, make_site_sweep
 from sweep_strategies import make_cellular_sweep, site_entries
 from synthetic_sources import (
+    NO_SINK,
     SCALE_ONLY,
     preset_capture,
     preset_sweep,
@@ -68,7 +70,7 @@ class BindingPeripherals(ss.peripherals.NoPeripherals):
 
 def test_test_only_substitutes_no_peripherals(monkeypatch):
     sweep = tone_sweep(OFFSETS)
-    binding = ss.lib.bindings.get_controller(sweep).sensor
+    binding = ss.lib.bindings.get_controller(sweep).implementation
     monkeypatch.setattr(binding, 'peripherals_cls', BindingPeripherals)
     with ss.open_resources(sweep, None, test_only=True) as res:
         assert type(res['peripherals']) is ss.peripherals.NoPeripherals
@@ -214,7 +216,7 @@ def test_on_source_opened_is_called_once_with_the_spec_and_id():
     assert calls == [(sweep, source_id)]
 
 
-# %% sites
+# %% by_source
 
 
 SOURCE_CLS = ss.lib.sources.SingleToneSource
@@ -228,7 +230,7 @@ def deployed_sweep(key: str):
     under `key`, and another site entry under ``'elsewhere'``."""
     deployed = {'elsewhere': ELSEWHERE, key: tone_captures(OFFSETS)}
     ports = {'elsewhere': PANEL, key: OMNI}
-    return tone_sweep((), sites=site_entries(deployed, ports))
+    return tone_sweep((), by_source=site_entries(deployed, ports))
 
 
 def patch_identity(monkeypatch, source_id, source_name):
@@ -236,12 +238,30 @@ def patch_identity(monkeypatch, source_id, source_name):
     monkeypatch.setattr(SOURCE_CLS, 'get_name', lambda self: source_name)
 
 
+def record_peripherals(monkeypatch, sweep) -> list:
+    """replace the peripherals class of the action binding for `sweep`.
+
+    Returns:
+        a list that receives the `spec` of each peripherals instance when `open`
+        is called on the instance
+    """
+    opened = []
+
+    class RecordingPeripherals(ss.peripherals.NoPeripherals):
+        def open(self):
+            opened.append(self.spec)
+
+    binding = ss.lib.bindings.get_controller(sweep).implementation
+    monkeypatch.setattr(binding, 'peripherals_cls', RecordingPeripherals)
+    return opened
+
+
 @pytest.mark.parametrize(
     'identity, key',
     [(None, ''), (('a1b2', None), 'a1b2'), (('a1b2', 'radio03'), 'radio03')],
     ids=['class id', 'id', 'name'],
 )
-def test_open_selects_the_site_entry_of_the_source(
+def test_open_selects_the_source_entry_of_the_source(
     identity, key, isolated_lookup, monkeypatch
 ):
     if identity is not None:
@@ -252,13 +272,13 @@ def test_open_selects_the_site_entry_of_the_source(
         for name in ('action_spec', 'sweep_spec'):
             assert res[name].captures == tone_captures(OFFSETS)
             assert res[name].ports == OMNI
-            assert res[name].sites == {}
+            assert res[name].by_source == {}
         assert res['runner'].sweep is res['sweep_spec']
         assert res['runner'].spec is res['action_spec']
         assert type(res['action_spec']) is type(sweep)
 
 
-def test_the_stream_opens_on_the_ports_of_every_site_key(monkeypatch):
+def test_the_stream_opens_on_the_ports_of_every_source_key(monkeypatch):
     patch_identity(monkeypatch, 'a1b2', None)
     setups = []
     setup = SOURCE_CLS.setup
@@ -274,7 +294,7 @@ def test_the_stream_opens_on_the_ports_of_every_site_key(monkeypatch):
     there = tuple(c.replace(port=1) for c in ELSEWHERE)
     sweep = tone_sweep(
         (),
-        sites=site_entries({'elsewhere': there, 'a1b2': here}),
+        by_source=site_entries({'elsewhere': there, 'a1b2': here}),
         source=tone_sweep(OFFSETS).source.replace(num_rx_ports=2),
     )
 
@@ -288,14 +308,14 @@ def test_the_stream_opens_on_the_ports_of_every_site_key(monkeypatch):
     [('a1b2', (0, 1)), ('elsewhere', None)],
     ids=['2_ports', '1_port'],
 )
-def test_the_port_dimension_follows_the_site_entry_of_the_source(
+def test_the_port_dimension_follows_the_source_entry_of_the_source(
     monkeypatch, source_id, ports
 ):
     patch_identity(monkeypatch, source_id, None)
     here = tuple(c.replace(port=(0, 1)) for c in tone_captures(OFFSETS))
     sweep = tone_sweep(
         (),
-        sites=site_entries({'elsewhere': ELSEWHERE, 'a1b2': here}),
+        by_source=site_entries({'elsewhere': ELSEWHERE, 'a1b2': here}),
         source=tone_sweep(OFFSETS).source.replace(num_rx_ports=2),
     )
 
@@ -304,12 +324,47 @@ def test_the_port_dimension_follows_the_site_entry_of_the_source(
     assert (None if layout is None else layout.ports) == ports
 
 
-def test_a_source_without_a_site_key_raises_on_entry_and_closes_the_source(
+def test_the_peripherals_open_with_the_block_of_the_source_entry_of_the_source(
+    isolated_lookup, monkeypatch
+):
+    captures = (make_site_capture(),)
+    here = {'control_orientation': True, 'connect_x410': False}
+    there = {'control_orientation': False, 'connect_x410': True}
+    sweep = SiteSweepCls(
+        source=make_site_sweep().source,
+        sink=NO_SINK,
+        by_source={
+            'elsewhere': {'captures': captures, 'peripherals': there},
+            RADIO_ID: {'captures': captures, 'peripherals': here},
+        },
+    )
+    opened = record_peripherals(monkeypatch, sweep)
+
+    with ss.open_resources(sweep, None) as res:
+        assert res['peripherals'].spec == sweep.by_source[RADIO_ID].peripherals
+        assert res['sweep_spec'].peripherals == sweep.by_source[RADIO_ID].peripherals
+    assert opened == [type(sweep.peripherals)(**here)]
+
+
+def test_the_peripherals_open_with_the_block_of_a_spec_without_sites(
+    isolated_lookup, monkeypatch
+):
+    block = {'control_orientation': True, 'connect_x410': False}
+    sweep = make_site_sweep(peripherals=block, sink=NO_SINK)
+    opened = record_peripherals(monkeypatch, sweep)
+
+    with ss.open_resources(sweep, None) as res:
+        assert res['peripherals'].spec == sweep.peripherals
+    assert opened == [type(sweep.peripherals)(**block)]
+
+
+def test_a_source_without_a_source_key_raises_on_entry_and_closes_the_source(
     isolated_lookup, monkeypatch, tmp_path
 ):
     monkeypatch.chdir(tmp_path)
     patch_identity(monkeypatch, 'a1b2', 'radio03')
     sweep = deployed_sweep('other')
+    peripherals = record_peripherals(monkeypatch, sweep)
     opened = []
     monkeypatch.setattr(
         ss.lib.actions.SweepRunner, 'open_sink', lambda *a: opened.append(a)
@@ -322,8 +377,9 @@ def test_a_source_without_a_site_key_raises_on_entry_and_closes_the_source(
     ):
         pass
 
-    assert info.value.path == ('.sites',)
+    assert info.value.path == ('.by_source',)
     assert opened == []
+    assert peripherals == []
     assert Path.cwd().resolve() == tmp_path.resolve()
     assert_source_released(isolated_lookup, sweep)
 

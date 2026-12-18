@@ -46,13 +46,15 @@ class _FileInfoMixin:
     ) -> specs.AcquiredIQ:
         """set `iq.info` in place to the radio settings read from the file.
 
-        The `source_id` and `burst_index` of `iq.info` are kept.
+        The `source_id`, `source_name`, and `burst_index` of `iq.info` are kept.
 
         Returns:
             `iq`
         """
         iq.info = self._file_info.replace(
-            source_id=iq.info.source_id, burst_index=iq.info.burst_index
+            source_id=iq.info.source_id,
+            source_name=iq.info.source_name,
+            burst_index=iq.info.burst_index,
         )
         return iq
 

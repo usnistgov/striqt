@@ -74,7 +74,7 @@ LOFrequency = Annotated[
 LOShift = Annotated[Literal['left', 'right', 'none'], Meta('LO shift direction')]
 ModuleName = Annotated[
     Union[str, None],
-    Meta('name of the extension module that calls bind_sensor'),
+    Meta('name of the extension module that calls bind_action'),
 ]
 OnOverflow = Literal['ignore', 'except', 'log']
 PortScalar = Annotated[int, Meta('Input port index', ge=0)]
@@ -101,6 +101,7 @@ SNR = Annotated[
     ),
 ]
 SourceID = Annotated[str, Meta('Source UUID string')]
+SourceName = Annotated[str, Meta('Source name')]
 StartTime = Annotated[np.datetime64, Meta('Capture acquisition start time')]
 StoreFormat = Annotated[
     Literal['zip', 'directory'], Meta('serialization output format of the sink')

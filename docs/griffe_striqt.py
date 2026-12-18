@@ -89,7 +89,7 @@ def _binding_docstring(obj: Any) -> str | None:
     """return the docstring of a bound sensor controller class `obj`, or None.
 
     The docstring consists of the source backend name with its summary line, the
-    ``sensor_binding`` key of the binding, and the spec types to which the ``source``
+    ``binding`` key of the binding, and the spec types to which the ``source``
     block, the captures, and the action decode.
     """
     from striqt.sensor.lib import bindings, controller
@@ -97,16 +97,16 @@ def _binding_docstring(obj: Any) -> str | None:
     if not (isinstance(obj, type) and issubclass(obj, controller.Controller)):
         return None
 
-    source_cls = obj.sensor.source_cls
+    source_cls = obj.implementation.source_cls
     schema = obj.schema
-    action_type = obj.sensor.sweep_spec_cls.__mro__[1]
+    action_type = obj.implementation.action_cls.__mro__[1]
     key = next((k for k, v in bindings.registry.items() if v is obj), None)
 
     backend = f'`{source_cls.__name__}` backend'
     summary = (inspect.getdoc(source_cls) or '').partition('\n')[0].rstrip('.')
     if summary:
         backend += f' ({summary})'
-    selector = f', selected by ``sensor_binding: {key}``' if key else ''
+    selector = f', selected by ``binding: {key}``' if key else ''
 
     return (
         f'control the {backend}{selector}.\n\n'
@@ -137,7 +137,7 @@ class StriqtRuntimeDocs(griffe.Extension):
     The hooks set the filled docstring and the `__signature__` of the wrapper on a
     registered measurement, the `Meta` description and the field type on each field
     of a spec class, and a docstring naming the backend and spec types on a
-    module attribute bound by `bind_sensor`.
+    module attribute bound by `bind_action`.
     """
 
     def on_function_instance(
@@ -198,7 +198,7 @@ class StriqtRuntimeDocs(griffe.Extension):
         agent: griffe.Visitor | griffe.Inspector,
         **kwargs: Any,
     ) -> None:
-        """set the docstring of a module attribute bound by `bind_sensor`."""
+        """set the docstring of a module attribute bound by `bind_action`."""
         # `_binding_docstring` imports `striqt.sensor`, and only that package binds
         # sensors
         if (

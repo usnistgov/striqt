@@ -322,7 +322,7 @@ def test_zarr_sweep_rejects_a_cellular_measurement(zarr_iq_file):
     })
     capture = file_capture(sample_rate=30.72e6, duration=10e-3)
     with pytest.raises(sa.specs.ValidationError) as info:
-        ss.bindings.zarr_iq.sensor.sweep_spec_cls(
+        ss.bindings.zarr_iq.implementation.action_cls(
             source=zarr_spec(zarr_iq_file), captures=(capture,), analysis=analysis
         )
     assert info.value.path == ('.analysis', '.cellular_5g_pss_sync')
@@ -370,7 +370,7 @@ def test_zarr_cellular_sweep_counts_the_candidate_ssbs_at_the_store_frequency(
     analysis = sa.specs.Cellular5GNRAnalysis(
         cellular_5g_pss_correlation=sa.specs.Cellular5GNRSSBCorrelatorSettings()
     )
-    spec = ss.bindings.zarr_iq_cellular.sensor.sweep_spec_cls(
+    spec = ss.bindings.zarr_iq_cellular.implementation.action_cls(
         source=source,
         captures=(capture,),
         analysis=analysis,
@@ -701,7 +701,7 @@ def test_burst_segments_keep_the_source_id_and_burst_index(
     # the queue sized by `buffers=4` holds the 4 segments, so the acquisition thread
     # does not drop a segment at a full queue
     source = make_spec(file).replace(bursts=ss.specs.BurstOptions(buffers=4))
-    sweep = binding.sensor.sweep_spec_cls(
+    sweep = binding.implementation.action_cls(
         source=source, captures=captures, analysis=IQ_ONLY, sink=NO_SINK
     )
 

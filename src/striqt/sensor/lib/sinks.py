@@ -395,6 +395,7 @@ class ZarrCaptureSink(ZarrSinkBase):
         _ = (pd.__version__, xr.__version__)
 
         self._source_id = controller.lookup.id(sweep_spec.source)
+        self._source_name = controller.lookup.name(sweep_spec.source) or ''
         self._power_units = controller.lookup.power_units(sweep_spec.source)
         self._layout = compute.datasets.port_layout(sweep_spec)
         self._planned_rows = compute.datasets.sweep_row_count(sweep_spec)
@@ -422,10 +423,12 @@ class ZarrCaptureSink(ZarrSinkBase):
     def _acquisition_info_cls(self) -> type[specs.AcquisitionInfo]:
         from .sources.base import acquisition_info_cls
 
-        sensor = getattr(type(self._sweep), 'sensor', None)
-        if sensor is None:
-            sensor = controller.lookup.instance(self._sweep.source).sensor
-        return acquisition_info_cls(sensor.source_cls)
+        implementation = getattr(type(self._sweep), 'implementation', None)
+        if implementation is None:
+            implementation = controller.lookup.instance(
+                self._sweep.source
+            ).implementation
+        return acquisition_info_cls(implementation.source_cls)
 
     def open(self):
         from striqt.analysis.lib import stores
@@ -450,6 +453,7 @@ class ZarrCaptureSink(ZarrSinkBase):
                 self._acquisition_info_cls(),
                 attrs=self._action_spec.to_dict(True),
                 power_units=self._power_units,
+                source_name=self._source_name,
             )
             self._grids = grids
             self._encoders = encoders

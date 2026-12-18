@@ -21,7 +21,7 @@ class FakeSoapySourceSpec(specs.SoapySource):
     receive_retries: specs.types.ReceiveRetries = 3
 
 
-_sensor = bindings.Sensor(
+_sensor = bindings.Implementation(
     source_cls=sources.SoapySource, peripherals_cls=peripherals.NoPeripherals
 )
 _schema = bindings.Schema(
@@ -31,14 +31,14 @@ _schema = bindings.Schema(
     arm_like=specs.SoapyCapture,
     peripherals=specs.Peripherals,
 )
-fake_soapy = bindings.bind_sensor('fake_soapy', _sensor, _schema)
+fake_soapy = bindings.bind_action('fake_soapy', _sensor, _schema)
 
-fake_soapy_calibration = bindings.bind_sensor(
+fake_soapy_calibration = bindings.bind_action(
     'fake_soapy_calibration',
     _sensor,
     dataclasses.replace(_schema, action=specs.ManualYFactorCalibration),
 )
-fake_soapy_cellular = bindings.bind_sensor(
+fake_soapy_cellular = bindings.bind_action(
     'fake_soapy_cellular',
     _sensor,
     dataclasses.replace(

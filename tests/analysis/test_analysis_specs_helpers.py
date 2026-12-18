@@ -368,7 +368,7 @@ def test_to_jsonable_of_a_finite_tree_only_converts_tuples(tree):
 def test_json_schema_of_bound_sweep(synthetic_sweep):
     schema = json_schema(type(synthetic_sweep))
     name = schema['title']
-    assert schema['properties']['sensor_binding']['const'] == name
+    assert schema['properties']['binding']['const'] == name
 
     # the schema descriptions are the `Meta` standard names of the capture fields
     capture_ref = schema['properties']['captures']['items']['$ref']
@@ -843,8 +843,8 @@ def test_narrow_analysis_group_rejects_a_name_that_is_not_enabled(
         (".loops: {'repeat': 0, 'snr': 60.0}", '/loops'),
         ('', ''),
         (
-            ".sites['48b02d17a587'].captures[0].gain",
-            '/sites/48b02d17a587/captures/0/gain',
+            ".by_source['48b02d17a587'].captures[0].gain",
+            '/by_source/48b02d17a587/captures/0/gain',
         ),
         # RFC 6901 section 3: `~` is written `~0` and `/` is written `~1`
         (".paths['a/b~c'][1]", '/paths/a~1b~0c/1'),

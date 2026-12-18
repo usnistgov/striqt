@@ -266,7 +266,7 @@ def test_failed_setup_entry_is_cleared_for_the_next_open(monkeypatch, caplog):
     def fail(spec):
         raise RuntimeError('simulated backend failure')
 
-    monkeypatch.setattr(TONE.sensor, 'source_cls', fail)
+    monkeypatch.setattr(TONE.implementation, 'source_cls', fail)
     with pytest.raises(RuntimeError):
         TONE.from_source_spec(SOURCE)
     assert isinstance(lookup._get(SOURCE), Event)
@@ -770,7 +770,7 @@ def test_one_port_capture_after_a_two_port_capture_has_one_row(isolated_lookup):
     assert_close(third.x, expected)
 
 
-class HalfReads(BINDINGS['sawtooth'].sensor.source_cls):
+class HalfReads(BINDINGS['sawtooth'].implementation.source_cls):
     """a source that returns at most half of each read request"""
 
     read_calls = 0
@@ -783,7 +783,7 @@ class HalfReads(BINDINGS['sawtooth'].sensor.source_cls):
         )
 
 
-class OverReports(BINDINGS['sawtooth'].sensor.source_cls):
+class OverReports(BINDINGS['sawtooth'].implementation.source_cls):
     """a source that reports 2 more samples than were requested"""
 
     def read(self, buffers, offset, count, timeout_sec=None, *, on_overflow='except'):
@@ -794,7 +794,7 @@ class OverReports(BINDINGS['sawtooth'].sensor.source_cls):
 
 
 def test_partial_reads_are_completed_contiguously(monkeypatch, isolated_lookup):
-    monkeypatch.setattr(BINDINGS['sawtooth'].sensor, 'source_cls', HalfReads)
+    monkeypatch.setattr(BINDINGS['sawtooth'].implementation, 'source_cls', HalfReads)
     capture = preset_capture('sawtooth', **SCALE_ONLY)
     with BINDINGS['sawtooth'].from_source_spec(SOURCE) as ctrl:
         ctrl._arm_spec(capture)
@@ -806,7 +806,7 @@ def test_partial_reads_are_completed_contiguously(monkeypatch, isolated_lookup):
 
 
 def test_overfilled_buffer_is_a_memory_error(monkeypatch, isolated_lookup):
-    monkeypatch.setattr(BINDINGS['sawtooth'].sensor, 'source_cls', OverReports)
+    monkeypatch.setattr(BINDINGS['sawtooth'].implementation, 'source_cls', OverReports)
     with BINDINGS['sawtooth'].from_source_spec(SOURCE) as ctrl:
         ctrl._arm_spec(preset_capture('sawtooth', **SCALE_ONLY))
         with pytest.raises(MemoryError):

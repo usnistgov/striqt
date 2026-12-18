@@ -156,7 +156,7 @@ def test_default_detector_period_is_the_one_duration(loops, period):
 def test_calibration_analysis_is_the_group_of_the_binding():
     """the generated analysis is an instance of `schema.analysis`. The `check_schema`
     of the binding requires that group to declare `channel_power_time_series`."""
-    cls = quick_binding(ss.specs.ManualYFactorCalibration).sensor.sweep_spec_cls
+    cls = quick_binding(ss.specs.ManualYFactorCalibration).implementation.action_cls
     spec = cls(
         source=SOURCE,
         captures=(make_capture(),),
@@ -263,11 +263,9 @@ def test_calibration_fields_follow_the_implied_loops_and_the_loops(case: str) ->
 
 
 def test_corrections_path_is_the_formatted_sink_path(fake_source_id):
-    runner = make_calibration_runner(sink=ss.specs.Sink(path='cal-{sensor_binding}.nc'))
+    runner = make_calibration_runner(sink=ss.specs.Sink(path='cal-{binding}.nc'))
     fmt = ss.specs.paths.PathFormatter(runner.spec)
-    assert yfactor.corrections_path(runner.sweep, None) == Path(
-        'cal-{sensor_binding}.nc'
-    )
+    assert yfactor.corrections_path(runner.sweep, None) == Path('cal-{binding}.nc')
     assert yfactor.corrections_path(runner.sweep, fmt) == Path(
         'cal-air7101b_calibration.nc'
     )
@@ -431,7 +429,7 @@ def test_iterate_prompts_through_the_callbacks_hook(pipeline_calls, no_stdin) ->
     ]
 
 
-class CountingSource(ss.bindings.single_tone.sensor.source_cls):
+class CountingSource(ss.bindings.single_tone.implementation.source_cls):
     """a source that counts the calls of `read`"""
 
     reads: ClassVar[int] = 0
@@ -447,9 +445,9 @@ def test_a_pass_reads_the_source_once_for_the_bandwidths_of_one_radio_setting(
     monkeypatch, isolated_lookup
 ) -> None:
     binding = quick_binding(ss.specs.ManualYFactorCalibration)
-    monkeypatch.setattr(binding.sensor, 'source_cls', CountingSource)
+    monkeypatch.setattr(binding.implementation, 'source_cls', CountingSource)
     monkeypatch.setattr(CountingSource, 'reads', 0)
-    spec = binding.sensor.sweep_spec_cls(
+    spec = binding.implementation.action_cls(
         source=SOURCE,
         captures=(make_capture(sample_rate=2e6),),
         loops=(BANDWIDTH_LOOP,),

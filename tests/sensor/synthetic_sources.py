@@ -125,7 +125,7 @@ def preset_sweep(
 ):
     """return a sweep spec bound to `binding` with `NO_SINK` unless `replace` gives
     `sink`."""
-    cls = BINDINGS[binding].sensor.sweep_spec_cls
+    cls = BINDINGS[binding].implementation.action_cls
     replace.setdefault('sink', NO_SINK)
     return cls(
         source=source,
@@ -513,7 +513,7 @@ def toy_rows_sweep(durations, *, twin_rate=None, sink=None):
         analysis=ToyAnalyses,
     )
     twin = None if twin_rate is None else ToyTwin(rate=twin_rate)
-    return ctrl.sensor.sweep_spec_cls(
+    return ctrl.implementation.action_cls(
         source=SOURCE,
         captures=tuple(make_capture(port=TOY_PORTS, duration=d) for d in durations),
         analysis=ToyAnalyses(toy_rows=ToyRows(), toy_twin=twin),
@@ -541,7 +541,7 @@ def toy_rows_reference(duration_ms: int, shape: tuple[int, ...]) -> np.ndarray:
 # %% a blocked `on_analyzed` hook
 
 
-class PacedSource(BINDINGS['single_tone'].sensor.source_cls):
+class PacedSource(BINDINGS['single_tone'].implementation.source_cls):
     """a source that waits for `entered` before each read after the first"""
 
     entered: ClassVar[threading.Event] = threading.Event()
@@ -596,7 +596,9 @@ def blocked_hook(monkeypatch, returns) -> BlockedHook:
                 release.set()
 
     monkeypatch.setattr(ss.lib.controller.Controller, 'acquire_burst', counted)
-    monkeypatch.setattr(BINDINGS['single_tone'].sensor, 'source_cls', PacedSource)
+    monkeypatch.setattr(
+        BINDINGS['single_tone'].implementation, 'source_cls', PacedSource
+    )
     monkeypatch.setattr(PacedSource, 'entered', entered)
     monkeypatch.setattr(PacedSource, 'reads', 0)
     return BlockedHook(entered, release)

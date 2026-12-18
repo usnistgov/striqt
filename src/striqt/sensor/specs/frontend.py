@@ -37,7 +37,7 @@ SectionKind = Literal[
 
 # top-level fields that an editor shows but does not edit, whatever the hint
 _OPAQUE_SECTIONS = frozenset({
-    'sites',
+    'by_source',
     'plot_hint',
     'mock_source',
 })
@@ -125,8 +125,8 @@ class SpecSchema:
 
     action_cls: str
     """qualified name of the action spec class"""
-    sensor_binding: Optional[str]
-    """the ``sensor_binding`` tag of a bound class; None for an unbound class"""
+    binding: Optional[str]
+    """the ``binding`` tag of a bound class; None for an unbound class"""
     sections: tuple[SectionSchema, ...]
     """the sections in declaration order"""
 
@@ -416,16 +416,19 @@ def _section(spec_cls: type, name: str, hint: Any, field: FieldSchema) -> Sectio
 def spec_schema(spec_cls: type[structs.ActionSpec]) -> SpecSchema:
     """return the editor schema of the action spec class `spec_cls`.
 
+    A field of an unbound class that is annotated with a type variable resolves to
+    the class of the field default when the default is a spec instance, and to the
+    bound of the type variable (`Source`, `SensorCapture`, `Peripherals`,
+    `AnalysisGroup`) otherwise.
+
     Args:
-        spec_cls: a bound action class from a sensor binding, or an unbound class
-            such as `Sweep`; a generic parameter of an unbound class resolves to
-            the bound of the parameter (`Source`, `SensorCapture`, `Peripherals`,
-            `AnalysisGroup`), and a field with a struct default resolves to the
-            class of the default
+        spec_cls: a bound action class from an action binding, or an unbound class
+            such as `Sweep`
 
     Returns:
-        a `SpecSchema` with one section per top-level field in declaration order
-        and `sensor_binding` from the tag of `spec_cls`
+        a `SpecSchema` with one section per top-level field other than the
+        ``binding`` tag field, in declaration order; `binding` is the tag of
+        `spec_cls`, or None for a class without a tag
     """
     owners = field_owners(spec_cls)
     tag = helpers.tag_of(spec_cls)
@@ -447,7 +450,7 @@ def spec_schema(spec_cls: type[structs.ActionSpec]) -> SpecSchema:
         sections.append(_section(spec_cls, info.name, hint, field))
     return SpecSchema(
         action_cls=qualname(spec_cls),
-        sensor_binding=None if tag is None else tag[1],
+        binding=None if tag is None else tag[1],
         sections=tuple(sections),
     )
 
