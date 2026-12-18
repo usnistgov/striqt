@@ -174,7 +174,11 @@ def test_warmup_binding_and_sweep_keep_the_analysis_group(isolated_bindings):
 # test_sensor_compute_gpu.py covers the GPU condition. These rows are the
 # `skip_warmup` option, set directly and by the sweep a calibration builds
 NO_WARMUP = {
-    'skip_option': cupy_sweep((scale_only(),), analysis=ANALYSIS),
+    'skip_option': cupy_sweep(
+        (scale_only(),),
+        analysis=ANALYSIS,
+        options=ss.specs.SweepOptions(skip_warmup=True),
+    ),
     'calibration': make_calibration_sweep(),
 }
 

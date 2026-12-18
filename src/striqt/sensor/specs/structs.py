@@ -812,17 +812,11 @@ class Extension(SpecBase):
 
 
 class SweepOptions(SpecBase):
-    """the ``options`` block of a `Sweep`: IQ reuse, the Nyquist filter of the expansion, and the GPU warmup.
+    """the ``options`` block of a `Sweep`: IQ reuse, the Nyquist filter of the expansion, and the GPU warmup."""
 
-    With IQ reuse, the IQ of the previous acquisition serves a capture with the same
-    radio settings, and the Nyquist filter drops each expanded capture with a finite
-    analysis bandwidth above the sample rate of the capture. The warmup runs the sweep once
-    over empty buffers before the first acquisition when a GPU backend is in use.
-    """
-
-    reuse_iq: bool = False
-    loop_only_nyquist: bool = False
-    skip_warmup: types.SkipWarmup = True
+    reuse_iq: types.ReuseIQ = False
+    loop_only_nyquist: types.LoopOnlyNyquist = False
+    skip_warmup: types.SkipWarmup = False
 
 
 SWEEP_TAG_FIELD = 'sensor_binding'
