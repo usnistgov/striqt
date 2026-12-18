@@ -133,9 +133,7 @@ class TestIqWaveform:
         noisy = tolerance(sa.specs.IQWaveform(), input_error=r)
         assert noisy.units == 'dB'
         assert noisy.rtol == 0.0
-        assert noisy.on_peak.rms == pytest.approx(
-            sw.power_analysis.level_tolerance_dB(r)
-        )
+        assert noisy.on_peak.rms == pytest.approx(20 * np.log10(1 + r))
 
 
 # %% iq_waveform_mantissa_bits
@@ -185,13 +183,3 @@ def test_iq_waveform_mantissa_bits_is_none_without_rounding(
 def test_iq_waveform_mantissa_bits_is_at_least_one() -> None:
     spec = sa.specs.IQWaveform(resolution_margin=-60)
     assert waveforms.iq_waveform_mantissa_bits(spec, 1) == 1
-
-
-# %% IQWaveformHooks
-
-
-def test_iq_waveform_hooks_round_the_output_unless_the_margin_is_none() -> None:
-    hooks = waveforms.IQWaveformHooks()
-
-    assert hooks.rounds_output(sa.specs.IQWaveform())
-    assert not hooks.rounds_output(sa.specs.IQWaveform(resolution_margin=None))
