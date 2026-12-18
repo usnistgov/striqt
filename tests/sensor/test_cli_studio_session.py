@@ -235,6 +235,34 @@ def test_revalidate_reports_every_bad_value(sweeps_copy):
 # %% the worker thread
 
 
+def test_worker_previews_a_burst_under_on_gap_except_with_a_slow_consumer():
+    """check that the preview continues when each dataset callback takes 50 ms"""
+    import time
+
+    import striqt.sensor as ss
+
+    base = looped_sweep()
+    bursts = ss.specs.BurstOptions(buffers=1, on_gap='except')
+    spec = base.replace(
+        source=base.source.replace(bursts=bursts),
+        captures=tuple(c.replace(burst=4) for c in base.captures),
+    )
+    state = session.StudioSession(applied_spec=spec)
+    events, _modes, datasets, closed = recording_events(state, lambda: time.sleep(0.05))
+
+    thread = session.start(state, events)
+    try:
+        wait_for(lambda: len(datasets) >= 6, what='6 preview datasets')
+        assert state.mode == 'preview'
+        assert thread.is_alive()
+        state.commands.put(session.Close())
+        wait_for(closed.is_set, what='the close')
+    finally:
+        state.stop.set()
+        thread.join(60)
+    assert not thread.is_alive()
+
+
 def wait_for(condition, timeout=60.0, what='the condition'):
     """block until `condition()` is true, failing after `timeout` s"""
     import time

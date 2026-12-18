@@ -449,20 +449,14 @@ def run_preview(
         on_analyzed=on_analyzed,
         select_analysis=lambda capture, analysis: select_displayed(session, analysis),
     )
-    with ss.sinks.NoSink(resources['sweep_spec']) as sink:
-        generator = actions.iterate_captures(
-            resources,
-            captures=selected_captures(session),
-            yield_values=False,
-            always_yield=True,
-            sink=sink,
-            callbacks=callbacks,
-        )
-        try:
-            for _ in generator:
-                pass
-        finally:
-            generator.close()
+    generator = actions.iterate_preview(
+        resources, selected_captures(session), callbacks=callbacks
+    )
+    try:
+        for _ in generator:
+            pass
+    finally:
+        generator.close()
 
 
 def run_sweep(
