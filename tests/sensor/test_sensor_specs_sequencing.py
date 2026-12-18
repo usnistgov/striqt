@@ -204,13 +204,13 @@ def test_loops_that_leave_a_required_field_unset_name_the_loop_point():
 
 
 def test_site_entries_are_not_expanded_before_a_source_selects_an_entry():
-    sweep = make_sweep(sites=site_entries({RADIO_ID: (make_capture(),)}))
+    sweep = make_sweep(by_source=site_entries({RADIO_ID: (make_capture(),)}))
 
     with pytest.raises(ss.specs.ValidationError) as info:
         S.loop_captures(sweep)
-    assert info.value.path == ('.sites',)
+    assert info.value.path == ('.by_source',)
 
-    resolved = ss.specs.action.resolve_site(sweep, RADIO_ID, None)
+    resolved = ss.specs.action.resolve_source_entry(sweep, RADIO_ID, None)
     assert S.loop_captures(resolved) == (make_capture(),)
 
 
@@ -383,22 +383,22 @@ def test_field_values_are_the_loop_points_or_the_distinct_capture_values(
     assert S.field_values(plan, 'duration') == expected
 
 
-# %% require_resolved_sites
+# %% require_resolved_sources
 
 
 def test_require_resolved_sites_rejects_a_sites_entry_at_sites():
-    spec = make_sweep(sites=site_entries({'beef': (make_capture(),)}))
+    spec = make_sweep(by_source=site_entries({'beef': (make_capture(),)}))
 
     with pytest.raises(ss.specs.ValidationError) as info:
-        S.require_resolved_sites(spec, before='the captures are expanded')
+        S.require_resolved_sources(spec, before='the captures are expanded')
 
-    assert info.value.path == ('.sites',)
+    assert info.value.path == ('.by_source',)
     assert info.value.message.endswith('before the captures are expanded')
 
 
 def test_require_resolved_sites_accepts_a_spec_without_a_sites_entry():
-    S.require_resolved_sites(make_sweep(captures=(make_capture(),)), before='x')
-    S.require_resolved_sites(ss.specs.ActionSpec(source=SOURCE), before='x')
+    S.require_resolved_sources(make_sweep(captures=(make_capture(),)), before='x')
+    S.require_resolved_sources(ss.specs.ActionSpec(source=SOURCE), before='x')
 
 
 # %% port_values, sweep_ports

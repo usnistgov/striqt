@@ -43,19 +43,19 @@ def validate_action(spec: structs.ActionSpec[Any, Any, Any]) -> None:
     _ = runner.sweep
 
 
-def _sites(
+def _by_source(
     spec: structs.ActionSpec[Any, Any, Any],
-) -> Mapping[str, structs.SiteEntry[Any]]:
-    """return `spec.sites`, or an empty mapping for a spec without the field."""
-    return getattr(spec, 'sites', None) or {}
+) -> Mapping[str, structs.SourceEntry[Any]]:
+    """return `spec.by_source`, or an empty mapping for a spec without the field."""
+    return getattr(spec, 'by_source', None) or {}
 
 
-def has_site_entries(spec: structs.ActionSpec[Any, Any, Any]) -> bool:
-    """return whether `spec` has an entry in `sites`."""
-    return len(_sites(spec)) > 0
+def has_source_entries(spec: structs.ActionSpec[Any, Any, Any]) -> bool:
+    """return whether `spec` has an entry in `by_source`."""
+    return len(_by_source(spec)) > 0
 
 
-_SITE_FIELDS = ('captures', 'ports', 'peripherals', 'site')
+_ENTRY_FIELDS = ('captures', 'ports', 'peripherals', 'site')
 
 
 def _sets_field(plan: structs.CapturePlan[Any, Any, Any, Any], field: str) -> bool:
@@ -71,111 +71,111 @@ def _sets_field(plan: structs.CapturePlan[Any, Any, Any, Any], field: str) -> bo
     return value != default
 
 
-def _validate_site_entries(plan: structs.CapturePlan[Any, Any, Any, Any]) -> None:
-    """validate one copy of `plan` for each key of `sites`.
+def _validate_source_entries(plan: structs.CapturePlan[Any, Any, Any, Any]) -> None:
+    """validate one copy of `plan` for each key of `by_source`.
 
-    Each copy is the return value of `_replace_site_entry` for one key.
+    Each copy is the return value of `_replace_source_entry` for one key.
 
     Raises:
         ValidationError: if `plan` has a value other than the default in
             `captures`, `ports`, `peripherals`, or `site` and an entry sets the
             same field, or if a copy is rejected; a failure in a field set by the
-            entry at the key ``k`` is located under ``.sites['k']``, e.g.,
-            ``.sites['k'].captures[0]``
+            entry at the key ``k`` is located under ``.by_source['k']``, e.g.,
+            ``.by_source['k'].captures[0]``
     """
-    for field in _SITE_FIELDS:
+    for field in _ENTRY_FIELDS:
         if not _sets_field(plan, field):
             continue
-        if any(getattr(entry, field) is not None for entry in plan.sites.values()):
+        if any(getattr(entry, field) is not None for entry in plan.by_source.values()):
             raise SpecValidationError(
-                f'Expected no `{field}` in a spec with `{field}` in a `sites` entry',
+                f'Expected no `{field}` in a spec with `{field}` in a `by_source` entry',
                 (f'.{field}',),
             )
-    for key in plan.sites:
-        _replace_site_entry(plan, key)
+    for key in plan.by_source:
+        _replace_source_entry(plan, key)
 
 
-def site_specs(
+def source_entry_specs(
     spec: structs.ActionSpec[Any, Any, Any],
 ) -> tuple[structs.ActionSpec[Any, Any, Any], ...]:
-    """return one copy of `spec` for each key of `sites`.
+    """return one copy of `spec` for each key of `by_source`.
 
     Returns:
-        ``(spec,)`` for a spec for which `has_site_entries` returns False;
-        otherwise the return value of `resolve_site` for each key as the source
+        ``(spec,)`` for a spec for which `has_source_entries` returns False;
+        otherwise the return value of `resolve_source_entry` for each key as the source
         id, in key order
 
     Raises:
         ValidationError: if a copy is rejected
     """
-    if not has_site_entries(spec):
+    if not has_source_entries(spec):
         return (spec,)
-    return tuple(_replace_site_entry(spec, key) for key in _sites(spec))
+    return tuple(_replace_source_entry(spec, key) for key in _by_source(spec))
 
 
-def _replace_site_entry(
+def _replace_source_entry(
     spec: structs.ActionSpec[Any, Any, Any], key: str
 ) -> structs.ActionSpec[Any, Any, Any]:
-    """return a validated copy of `spec` with the fields of one `sites` entry.
+    """return a validated copy of `spec` with the fields of one `by_source` entry.
 
     Args:
-        spec: a spec with the `sites` field
+        spec: a spec with the `by_source` field
         key: the key of the entry
 
     Returns:
-        a copy with an empty `sites`; `captures`, `ports`, `peripherals`, and
+        a copy with an empty `by_source`; `captures`, `ports`, `peripherals`, and
         `site` are those of the entry, or those of `spec` for a field that is None
         in the entry
 
     Raises:
         ValidationError: if the copy is rejected; the path of a failure in a field
-            set by the entry starts with ``.sites[k]``, where ``k`` is the repr of
+            set by the entry starts with ``.by_source[k]``, where ``k`` is the repr of
             `key`
     """
-    entry = _sites(spec)[key]
+    entry = _by_source(spec)[key]
     changes = {
         field: getattr(entry, field)
-        for field in _SITE_FIELDS
+        for field in _ENTRY_FIELDS
         if getattr(entry, field) is not None
     }
     try:
-        return spec.replace(sites={}, **changes)
+        return spec.replace(by_source={}, **changes)
     except SpecValidationError as ex:
-        raise _at_site_entry(ex, key, tuple(changes)) from None
+        raise _at_source_entry(ex, key, tuple(changes)) from None
 
 
-def _at_site_entry(
+def _at_source_entry(
     error: SpecValidationError, key: str, fields: tuple[str, ...]
 ) -> SpecValidationError:
-    """return a copy of `error` located in the `sites` entry at `key`.
+    """return a copy of `error` located in the `by_source` entry at `key`.
 
-    `_at_site_entry` writes ``.sites[k]`` before each path and each location that
+    `_at_source_entry` writes ``.by_source[k]`` before each path and each location that
     starts with a field name in `fields`, where ``k`` is the repr of `key`. For
-    example, ``.captures[2]`` becomes ``.sites['radio-03'].captures[2]``. The same
+    example, ``.captures[2]`` becomes ``.by_source['radio-03'].captures[2]``. The same
     rule applies to each error in `error.others`. Any other path or location is
     copied from `error`.
     """
     path = error.path
     if path[:1] in {(f'.{field}',) for field in fields}:
-        path = ('.sites', f'[{key!r}]', *path)
+        path = ('.by_source', f'[{key!r}]', *path)
     # `(?!\w)` rejects a longer field name that starts with a name in `fields`,
     # e.g., ``.captures_extra``
     names = '|'.join(re.escape(field) for field in fields)
     token = re.compile(rf'^\.({names})(?!\w)')
     locations = tuple(
-        token.sub(lambda m: f'.sites[{key!r}]{m.group()}', location, count=1)
+        token.sub(lambda m: f'.by_source[{key!r}]{m.group()}', location, count=1)
         for location in error.locations
     )
-    others = tuple(_at_site_entry(other, key, fields) for other in error.others)
+    others = tuple(_at_source_entry(other, key, fields) for other in error.others)
     return type(error)(error.message, path, locations, others)
 
 
-def resolve_site(
+def resolve_source_entry(
     spec: structs.ActionSpec[Any, Any, Any],
     source_id: types.SourceID | None,
     source_name: str | None,
 ) -> structs.ActionSpec[Any, Any, Any]:
-    """return `spec` with the fields of the `sites` entry for a source.
+    """return `spec` with the fields of the `by_source` entry for a source.
 
     The entry is selected by 2 rules, in order:
 
@@ -183,30 +183,30 @@ def resolve_site(
     2. the entry with the key `source_name`, when `source_name` is not None.
 
     Args:
-        spec: an action spec; a spec for which `has_site_entries` returns False is
+        spec: an action spec; a spec for which `has_source_entries` returns False is
             returned unchanged
         source_id: the id of the source; None selects by `source_name` only
         source_name: the name of the source; None selects by `source_id` only
 
     Returns:
-        a validated copy of `spec` with an empty `sites`, and with the `captures`,
+        a validated copy of `spec` with an empty `by_source`, and with the `captures`,
         `ports`, `peripherals`, and `site` set by the selected entry; a field that
         is None in the entry keeps the value from `spec`
 
     Raises:
-        ValidationError: if `sites` has entries and no key equal to `source_id` or
+        ValidationError: if `by_source` has entries and no key equal to `source_id` or
             `source_name`, or if the copy is rejected
     """
-    if not has_site_entries(spec):
+    if not has_source_entries(spec):
         return spec
-    sites = _sites(spec)
+    by_source = _by_source(spec)
     for key in (source_id, source_name):
-        if key is not None and key in sites:
-            return _replace_site_entry(spec, key)
+        if key is not None and key in by_source:
+            return _replace_source_entry(spec, key)
     raise SpecValidationError(
         f'Expected a key equal to the source id {source_id!r} or the source '
-        f'name {source_name!r}, got {sorted(sites)!r}',
-        ('.sites',),
+        f'name {source_name!r}, got {sorted(by_source)!r}',
+        ('.by_source',),
     )
 
 

@@ -687,13 +687,13 @@ def test_spec_and_schema_messages_of_a_sweep_with_site_entries():
     assert state.validation_errors == []
 
     message = json.loads(server._encode(server.spec_message(state)))
-    sites = message['tree']['sites']
-    assert {key: len(entry['captures']) for key, entry in sites.items()} == {
+    by_source = message['tree']['by_source']
+    assert {key: len(entry['captures']) for key, entry in by_source.items()} == {
         '48b02d17a587': 2,
         'bench-jetson': 1,
     }
     assert 'captures' not in message['tree']
-    assert sorted(message['files'][i] for i in message['regions']['/sites']) == [
+    assert sorted(message['files'][i] for i in message['regions']['/by_source']) == [
         '../site_entries/bench.yaml',
         '../site_entries/radio02.yaml',
     ]
@@ -702,7 +702,7 @@ def test_spec_and_schema_messages_of_a_sweep_with_site_entries():
     kinds = {
         s['name']: (s['kind'], s['read_only']) for s in schema['schema']['sections']
     }
-    assert kinds['sites'] == ('opaque', True)
+    assert kinds['by_source'] == ('opaque', True)
     assert kinds['captures'] == ('struct_list', False)
 
 

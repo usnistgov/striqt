@@ -17,7 +17,7 @@ source: !include [../fragments/source/tone.yaml, ../fragments/source/tone_unsync
 
 # the captures, the device cabled to each receiver port, the site, and the
 # peripherals, by source
-sites: !include "../site_entries/*.yaml"
+by_source: !include "../site_entries/*.yaml"
 
 loops:
   - kind: repeat

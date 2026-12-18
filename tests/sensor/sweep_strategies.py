@@ -61,7 +61,7 @@ def make_sweep(captures=(), loops=(), **kws):
 
 
 def site_entries(captures=None, ports=None) -> dict:
-    """return a `sites` mapping from the captures and the port descriptions by key."""
+    """return a `by_source` mapping from the captures and the port descriptions by key."""
     captures, ports = captures or {}, ports or {}
     return {
         key: {'captures': captures.get(key), 'ports': ports.get(key)}

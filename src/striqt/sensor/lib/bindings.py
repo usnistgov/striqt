@@ -378,16 +378,16 @@ def _bind_spec_class(
             Field(default_factory=schema.site),
         )
         entry_cls = cast(Any, create_model)(
-            f'{name}.SiteEntry',
-            __base__=specs.structs.SiteEntry[schema.capture],
+            f'{name}.SourceEntry',
+            __base__=specs.structs.SourceEntry[schema.capture],
             peripherals=(Optional[schema.peripherals], None),
             site=(Optional[schema.site], None),
         )
 
         def widen_entry(value: Any) -> Any:
-            # a `SiteEntry` of another class validates as `entry_cls` with the same
-            # field values, e.g., an instance of the unbound `SiteEntry`
-            is_entry = isinstance(value, specs.structs.SiteEntry)
+            # a `SourceEntry` of another class validates as `entry_cls` with the same
+            # field values, e.g., an instance of the unbound `SourceEntry`
+            is_entry = isinstance(value, specs.structs.SourceEntry)
             if is_entry and not isinstance(value, entry_cls):
                 return value.to_dict()
             return value
@@ -395,10 +395,10 @@ def _bind_spec_class(
         # ty reads the validator classes of pydantic as `object` under the 3.9 rules
         widened = cast(Any, BeforeValidator)(widen_entry)
 
-        fields['sites'] = (
+        fields['by_source'] = (
             Annotated[
                 sa.specs.helpers.frozendict[str, Annotated[entry_cls, widened]],
-                specs.structs.SITES_META,
+                specs.structs.BY_SOURCE_META,
             ],
             Field(default_factory=sa.specs.helpers.frozendict),
         )

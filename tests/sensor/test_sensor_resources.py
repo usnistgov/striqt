@@ -216,7 +216,7 @@ def test_on_source_opened_is_called_once_with_the_spec_and_id():
     assert calls == [(sweep, source_id)]
 
 
-# %% sites
+# %% by_source
 
 
 SOURCE_CLS = ss.lib.sources.SingleToneSource
@@ -230,7 +230,7 @@ def deployed_sweep(key: str):
     under `key`, and another site entry under ``'elsewhere'``."""
     deployed = {'elsewhere': ELSEWHERE, key: tone_captures(OFFSETS)}
     ports = {'elsewhere': PANEL, key: OMNI}
-    return tone_sweep((), sites=site_entries(deployed, ports))
+    return tone_sweep((), by_source=site_entries(deployed, ports))
 
 
 def patch_identity(monkeypatch, source_id, source_name):
@@ -272,7 +272,7 @@ def test_open_selects_the_site_entry_of_the_source(
         for name in ('action_spec', 'sweep_spec'):
             assert res[name].captures == tone_captures(OFFSETS)
             assert res[name].ports == OMNI
-            assert res[name].sites == {}
+            assert res[name].by_source == {}
         assert res['runner'].sweep is res['sweep_spec']
         assert res['runner'].spec is res['action_spec']
         assert type(res['action_spec']) is type(sweep)
@@ -294,7 +294,7 @@ def test_the_stream_opens_on_the_ports_of_every_site_key(monkeypatch):
     there = tuple(c.replace(port=1) for c in ELSEWHERE)
     sweep = tone_sweep(
         (),
-        sites=site_entries({'elsewhere': there, 'a1b2': here}),
+        by_source=site_entries({'elsewhere': there, 'a1b2': here}),
         source=tone_sweep(OFFSETS).source.replace(num_rx_ports=2),
     )
 
@@ -315,7 +315,7 @@ def test_the_port_dimension_follows_the_site_entry_of_the_source(
     here = tuple(c.replace(port=(0, 1)) for c in tone_captures(OFFSETS))
     sweep = tone_sweep(
         (),
-        sites=site_entries({'elsewhere': ELSEWHERE, 'a1b2': here}),
+        by_source=site_entries({'elsewhere': ELSEWHERE, 'a1b2': here}),
         source=tone_sweep(OFFSETS).source.replace(num_rx_ports=2),
     )
 
@@ -333,7 +333,7 @@ def test_the_peripherals_open_with_the_block_of_the_site_entry_of_the_source(
     sweep = SiteSweepCls(
         source=make_site_sweep().source,
         sink=NO_SINK,
-        sites={
+        by_source={
             'elsewhere': {'captures': captures, 'peripherals': there},
             RADIO_ID: {'captures': captures, 'peripherals': here},
         },
@@ -341,8 +341,8 @@ def test_the_peripherals_open_with_the_block_of_the_site_entry_of_the_source(
     opened = record_peripherals(monkeypatch, sweep)
 
     with ss.open_resources(sweep, None) as res:
-        assert res['peripherals'].spec == sweep.sites[RADIO_ID].peripherals
-        assert res['sweep_spec'].peripherals == sweep.sites[RADIO_ID].peripherals
+        assert res['peripherals'].spec == sweep.by_source[RADIO_ID].peripherals
+        assert res['sweep_spec'].peripherals == sweep.by_source[RADIO_ID].peripherals
     assert opened == [type(sweep.peripherals)(**here)]
 
 
@@ -377,7 +377,7 @@ def test_a_source_without_a_site_key_raises_on_entry_and_closes_the_source(
     ):
         pass
 
-    assert info.value.path == ('.sites',)
+    assert info.value.path == ('.by_source',)
     assert opened == []
     assert peripherals == []
     assert Path.cwd().resolve() == tmp_path.resolve()

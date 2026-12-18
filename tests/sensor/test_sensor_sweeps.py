@@ -189,16 +189,16 @@ def check_site(ds):
 def check_site_captures(ds, written, stored):
     # site_entries/radio02.yaml is keyed on the RADIO_ID of extensions.py, and
     # site_entries/bench.yaml on a source name
-    assert set(written.sites) == {RADIO_ID, 'bench-jetson'}
-    assert stored.captures == written.sites[RADIO_ID].captures
-    assert not stored.sites
+    assert set(written.by_source) == {RADIO_ID, 'bench-jetson'}
+    assert stored.captures == written.by_source[RADIO_ID].captures
+    assert not stored.by_source
     assert set(ds.source_id.values) == {RADIO_ID}
     assert ds.center_frequency.values.tolist() == [3750e6, 3829.8e6]
     assert ds.channel_name.values.tolist() == ['3750 MHz', '3830 MHz']
     assert ds.antenna_name.values.tolist() == ['Omni', '1x32']
     assert set(ds.radio_name.values) == {'radio02'}
 
-    assert stored.ports == written.sites[RADIO_ID].ports
+    assert stored.ports == written.by_source[RADIO_ID].ports
     assert ds.port.values.tolist() == [0, 1]
     assert ds.port_kind.values.tolist() == ['measurement'] * 2
     assert ds.measurement_name.values.tolist() == [
@@ -226,8 +226,8 @@ def test_cli_run(name, tmp_path, subtests):
     sensor_sweep.run(str(path), output_path=str(out_path))
 
     written = ss.read_yaml_spec(path, output_path=str(out_path))
-    # the stored spec has the captures of the `sites` entry for the source
-    spec = ss.specs.action.resolve_site(written, RADIO_ID, None)
+    # the stored spec has the captures of the `by_source` entry for the source
+    spec = ss.specs.action.resolve_source_entry(written, RADIO_ID, None)
     stored = ss.read_zarr_spec(out_path, extension_root=path.parent)
     assert stored == spec
     stored_ds = sa.load(out_path)
@@ -339,18 +339,19 @@ def test_convert_spec_keeps_the_site_entries(sweeps_copy):
 
     spec = ss.read_json_spec(json_path)
     assert spec == ss.read_yaml_spec(path)
-    assert {key: len(entry.captures) for key, entry in spec.sites.items()} == {
+    assert {key: len(entry.captures) for key, entry in spec.by_source.items()} == {
         RADIO_ID: 2,
         'bench-jetson': 1,
     }
     assert spec.captures == ()
     assert spec.site == ss.specs.SiteInfo()
-    assert {key: entry.site.name for key, entry in spec.sites.items()} == {
+    assert {key: entry.site.name for key, entry in spec.by_source.items()} == {
         RADIO_ID: 'WAPA-north',
         'bench-jetson': 'bench',
     }
     assert {
-        key: entry.peripherals.control_orientation for key, entry in spec.sites.items()
+        key: entry.peripherals.control_orientation
+        for key, entry in spec.by_source.items()
     } == {RADIO_ID: True, 'bench-jetson': False}
 
 

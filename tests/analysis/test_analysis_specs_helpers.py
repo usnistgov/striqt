@@ -872,8 +872,8 @@ def test_narrow_analysis_group_rejects_a_name_that_is_not_enabled(
         (".loops: {'repeat': 0, 'snr': 60.0}", '/loops'),
         ('', ''),
         (
-            ".sites['48b02d17a587'].captures[0].gain",
-            '/sites/48b02d17a587/captures/0/gain',
+            ".by_source['48b02d17a587'].captures[0].gain",
+            '/by_source/48b02d17a587/captures/0/gain',
         ),
         # RFC 6901 section 3: `~` is written `~0` and `/` is written `~1`
         (".paths['a/b~c'][1]", '/paths/a~1b~0c/1'),

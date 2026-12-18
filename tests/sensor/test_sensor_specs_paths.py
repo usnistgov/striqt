@@ -194,4 +194,4 @@ def test_formatter_rejects_the_site_name_of_a_source_without_a_site_key(
     assert formatter('{source_id}.zarr') == 'a1b2.zarr'
     with pytest.raises(SpecValidationError) as info:
         formatter('{site_name}.zarr')
-    assert info.value.path == ('.sites',)
+    assert info.value.path == ('.by_source',)

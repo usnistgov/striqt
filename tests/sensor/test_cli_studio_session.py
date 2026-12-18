@@ -358,7 +358,7 @@ def test_configure_and_run_use_the_site_entry_of_the_open_source(sweeps_copy):
     path = sweeps_copy / 'site' / 'site-captures.yaml'
     spec = ss.read_yaml_spec(path)
     radio_id = '48b02d17a587'
-    entry = spec.sites[radio_id].captures
+    entry = spec.by_source[radio_id].captures
     state = session.StudioSession(spec_path=str(path))
     events, _, _, _ = recording_events(state)
 

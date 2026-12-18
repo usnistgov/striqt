@@ -75,9 +75,8 @@ def loop_captures(
         of the sweep
 
     Raises:
-        ValidationError: if a loop names a field that the capture class
-            does not declare, if the sweep has neither captures nor a sensor
-            binding, if the sweep has a `sites` entry, if a loop point does not
+        ValidationError: if a loop names a field not declared by the capture
+            class, if the sweep has neither captures nor an action binding, if the sweep has a `by_source` entry, if a loop point does not
             convert to the type of the capture field, or if an expanded capture does not convert to the capture class
             (a `Meta` bound, a rule of a `Capture` validator, or a required field
             left unset)
@@ -266,24 +265,24 @@ def sweep_ports(
     return tuple(sorted(ports))
 
 
-def require_resolved_sites(
+def require_resolved_sources(
     spec: structs.ActionSpec[Any, Any, Any], *, before: str
 ) -> None:
-    """raise for a `spec` with an entry in `sites`.
+    """raise for a `spec` with an entry in `by_source`.
 
     Args:
-        spec: an action spec, with or without a `sites` field
-        before: the clause that ends the message, naming the step that reads the
-            resolved spec
+        spec: an action spec, with or without a `by_source` field
+        before: a clause that names the step that reads the resolved spec, e.g.,
+            ``'the captures are expanded'``; the message ends with the clause
 
     Raises:
-        SpecValidationError: at ``$.sites``, if `spec.sites` has an entry
+        SpecValidationError: at ``$.by_source``, if `spec.by_source` has an entry
     """
-    if getattr(spec, 'sites', None):
+    if getattr(spec, 'by_source', None):
         raise SpecValidationError(
-            'Expected no entries, since `sites` is resolved for a source by '
-            f'`resolve_site` before {before}',
-            ('.sites',),
+            'Expected no entries, since `by_source` is resolved for a source by '
+            f'`resolve_source_entry` before {before}',
+            ('.by_source',),
         )
 
 
@@ -295,9 +294,9 @@ def _expand_plan(
 
     Raises:
         SpecValidationError: if `plan` has neither captures nor an action binding, or
-            if `plan` has a `sites` entry
+            if `plan` has a `by_source` entry
     """
-    require_resolved_sites(plan, before='the captures are expanded')
+    require_resolved_sources(plan, before='the captures are expanded')
     if len(plan.captures) == 0 and plan.implementation is None:
         raise SpecValidationError(
             'Expected a non-empty `captures` list, unless the sweep is bound to a '

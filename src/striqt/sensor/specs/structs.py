@@ -938,8 +938,8 @@ SITE_META = Meta(
         'set is stored as a `site_<field>` coordinate without a dimension'
     ),
 )
-SITES_META = Meta(
-    'Site entries',
+BY_SOURCE_META = Meta(
+    'Source entries',
     description=(
         'The `captures`, `ports`, `peripherals`, and `site` of each source, by '
         'source id or source name; the entry for the open source replaces the '
@@ -948,8 +948,8 @@ SITES_META = Meta(
 )
 
 
-class SiteEntry(SpecBase, Generic[SC]):
-    """the fields of a `CapturePlan` for one source, in the ``sites`` block."""
+class SourceEntry(SpecBase, Generic[SC]):
+    """the fields of a `CapturePlan` for one source, in the ``by_source`` block."""
 
     captures: Optional[tuple[SC, ...]] = None
     """the captures of the plan for the source; None selects `captures` of the plan"""
@@ -970,14 +970,14 @@ class CapturePlan(ActionSpec[SS, SP, SA], Generic[SS, SP, SC, SA]):
     set to different values.
 
     Construction rejects a spec that sets `captures`, `ports`, `peripherals`, or
-    `site` and has a `sites` entry that sets the same field.
+    `site` and has a `by_source` entry that sets the same field.
     """
 
     captures: tuple[SC, ...] = ()
     loops: tuple[LoopSpec, ...] = ()
     ports: Annotated[PortInfoList, PORTS_META] = ()
     site: Annotated[SiteInfo, SITE_META] = SiteInfo()
-    sites: Annotated[frozendict[str, SiteEntry[SC]], SITES_META] = Field(
+    by_source: Annotated[frozendict[str, SourceEntry[SC]], BY_SOURCE_META] = Field(
         default_factory=frozendict
     )
 
@@ -986,8 +986,8 @@ class CapturePlan(ActionSpec[SS, SP, SA], Generic[SS, SP, SC, SA]):
         from . import action
 
         action._validate_loops(self.loops)
-        if action.has_site_entries(self):
-            action._validate_site_entries(self)
+        if action.has_source_entries(self):
+            action._validate_source_entries(self)
         else:
             action._validate_loop_capture_collisions(self.loops, self.captures)
         return self
@@ -1009,7 +1009,7 @@ class Sweep(CapturePlan[SS, SP, SC, SA]):
     def _validate_sweep(self) -> Self:
         from . import action
 
-        if action.has_site_entries(self):
+        if action.has_source_entries(self):
             return self
         group = action.analysis_group_type(self)
         if not isinstance(self.analysis, group):
@@ -1039,7 +1039,7 @@ class ManualYFactorCalibration(CapturePlan[SS, SP, SC, SA]):
     def _validate_manual_y_factor_calibration(self) -> Self:
         from . import action
 
-        if action.has_site_entries(self):
+        if action.has_source_entries(self):
             return self
         if len(self.captures) > 1 and not self.calibration.implied_loops:
             raise SpecValidationError(
@@ -1091,7 +1091,7 @@ class Cellular5GNRSweep(CapturePlan[SS, SP, SC, SA]):
     def _validate_cellular5_g_n_r_sweep(self) -> Self:
         from . import action
 
-        if action.has_site_entries(self):
+        if action.has_source_entries(self):
             return self
         if self.subcarrier_spacing not in SUPPORTED_SUBCARRIER_SPACINGS:
             raise SpecValidationError(

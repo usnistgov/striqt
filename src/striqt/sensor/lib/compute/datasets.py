@@ -77,7 +77,7 @@ def port_layout(sweep: specs.Sweep[Any, Any, Any, Any]) -> PortLayout | None:
     returned by `specs.sequencing.loop_captures` sets to a tuple.
 
     Raises:
-        ValidationError: if `sweep` has a `sites` entry
+        ValidationError: if `sweep` has a `by_source` entry
     """
     captures = specs.sequencing.loop_captures(sweep)
     values = specs.sequencing.port_values(sweep)

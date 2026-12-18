@@ -204,23 +204,23 @@ def test_sweep_sections():
 
 def test_sites_is_a_read_only_section_beside_captures():
     secs = sections(ss.specs.Sweep)
-    sites = secs['sites']
-    assert sites.kind == 'opaque'
-    assert sites.read_only
-    assert sites.field.kind == 'dict'
-    assert sites.field.item.kind == 'struct'
-    entry = {f.name: f for f in sites.field.item.fields}
+    by_source = secs['by_source']
+    assert by_source.kind == 'opaque'
+    assert by_source.read_only
+    assert by_source.field.kind == 'dict'
+    assert by_source.field.item.kind == 'struct'
+    entry = {f.name: f for f in by_source.field.item.fields}
     assert set(entry) == {'captures', 'ports', 'peripherals', 'site'}
     assert entry['captures'].item.kind == 'struct'
-    assert sites.field.default == {}
-    assert 'source id' in sites.field.description
+    assert by_source.field.default == {}
+    assert 'source id' in by_source.field.description
 
     assert secs['captures'].kind == 'struct_list'
     assert not secs['captures'].read_only
 
     properties = sa.specs.helpers.json_schema(ss.specs.Sweep)['properties']
-    assert properties['sites']['type'] == 'object'
-    assert '$ref' in properties['sites']['additionalProperties']
+    assert properties['by_source']['type'] == 'object'
+    assert '$ref' in properties['by_source']['additionalProperties']
 
 
 def test_unbound_sweep_has_no_binding():

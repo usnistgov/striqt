@@ -116,14 +116,16 @@ class PathFormatter:
             the name, or None for a spec type without a `site` field
 
         Raises:
-            ValidationError: if the spec has `sites` entries and no key equal to
+            ValidationError: if the spec has `by_source` entries and no key equal to
                 `source_id` or `source_name`
         """
         from . import action
 
         key = (source_id, source_name)
         if key not in self._site_names:
-            resolved = action.resolve_site(self.sweep_spec, source_id, source_name)
+            resolved = action.resolve_source_entry(
+                self.sweep_spec, source_id, source_name
+            )
             site = getattr(resolved, 'site', None)
             self._site_names[key] = None if site is None else site.name
         return self._site_names[key]
@@ -133,13 +135,13 @@ class PathFormatter:
 
         The call blocks until the controller for the source of the spec has stored
         the source id, when `path` has a field. The ``{site_name}`` field is read
-        from the return value of `action.resolve_site` for the id and the name of
+        from the return value of `action.resolve_source_entry` for the id and the name of
         the source.
 
         Raises:
             KeyError: if `path` has a field that `get_path_fields` does not return
             ValidationError: if `path` has the ``{site_name}`` field, and the spec
-                has `sites` entries and no key equal to the id or the name of the
+                has `by_source` entries and no key equal to the id or the name of the
                 source
         """
         path_fields = get_format_fields(str(path))

@@ -130,12 +130,12 @@ def derive_sweep(
     Raises:
         TypeError: if the class of `spec` is not bound by `bind_action`
         SpecValidationError: if the `sweep_cls` rejects the derived sweep, or if
-            `spec` has a `sites` entry
+            `spec` has a `by_source` entry
     """
     sweep_cls = type(spec).sweep_cls
     if sweep_cls is None:
         raise TypeError(f'{type(spec).__name__} is not bound by bind_action')
-    specs.sequencing.require_resolved_sites(spec, before='the sweep is derived')
+    specs.sequencing.require_resolved_sources(spec, before='the sweep is derived')
     return sa.specs.helpers.convert_spec(spec, sweep_cls, **overrides)
 
 

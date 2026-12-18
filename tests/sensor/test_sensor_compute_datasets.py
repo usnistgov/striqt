@@ -150,9 +150,9 @@ def test_port_layout_follows_a_loop_over_port():
 
 def test_port_layout_rejects_a_sweep_with_site_entries():
     sweep = two_port_run()[0].config.sweep_spec
-    entry = ss.specs.SiteEntry(captures=sweep.captures)
-    unresolved = sweep.replace(captures=(), sites={'radio-01': entry})
-    with pytest.raises(sa.specs.ValidationError, match='sites'):
+    entry = ss.specs.SourceEntry(captures=sweep.captures)
+    unresolved = sweep.replace(captures=(), by_source={'radio-01': entry})
+    with pytest.raises(sa.specs.ValidationError, match='by_source'):
         datasets.port_layout(unresolved)
 
 

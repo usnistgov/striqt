@@ -20,8 +20,8 @@ One `pydantic.create_model` call builds that subclass and re-annotates
 `source`, `peripherals`, `captures` (when the action declares that field), and
 `analysis` (when the action is a `Sweep`) with the types of the schema. For an
 action that declares `captures`, the call also annotates `site` with `Schema.site`,
-and annotates `sites` with an entry class that has the `peripherals` and `site` types
-of the schema (see "Site entries" below). `bind_action` raises `TypeError` for a
+and annotates `by_source` with an entry class that has the `peripherals` and `site` types
+of the schema (see "Source entries" below). `bind_action` raises `TypeError` for a
 `Schema.site` with a field that `specs.captures.site_info_coords` rejects (see "Site
 description" below). The tagged
 classes of registered bindings are unioned into the type returned by
@@ -48,8 +48,8 @@ Action specs form a data-only chain in `specs/structs.py`:
 - `ActionSpec`: `description`, `source`, `peripherals`, `extensions`, and `sink`. The
   `sink` is a `Sink` with `path`, `log_path`, and `log_level`.
 - `CapturePlan` subclasses `ActionSpec` and adds `captures`, `loops`, `ports` (see
-  "Port descriptions" below), `site` (see "Site description" below), and `sites`
-  (see "Site entries" below). Construction
+  "Port descriptions" below), `site` (see "Site description" below), and `by_source`
+  (see "Source entries" below). Construction
   rejects a `Repeat` loop that is not the outermost loop, 2 loops over the same
   field, and a loop over a field that the `captures` entries set to different
   values.
@@ -117,7 +117,7 @@ frequency requested from the radio for a port is the magnitude of
 frequency and the conjugate flag from the same functions.
 
 `validate_sweep` runs once for each spec, at `Sweep` construction, with `info=None`.
-For a spec with `sites` entries, `resolve_site` constructs the resolved copy
+For a spec with `by_source` entries, `resolve_source_entry` constructs the resolved copy
 after the source opens, so the resolved copy is validated at that construction.
 `lib/resources.py` does not call `validate_sweep` at open.
 
@@ -219,42 +219,42 @@ binds the sensor of `ctrl_cls` for a Y-factor calibration. In
 `sensor/bindings.py`, the schema of the binding under each built-in `*_calibration` key
 has `action` set to `ManualYFactorCalibration`.
 
-### Site entries
+### Source entries
 
-`CapturePlan.sites` maps a source id or a source name to a `SiteEntry`, so that the
+`CapturePlan.by_source` maps a source id or a source name to a `SourceEntry`, so that the
 same spec file runs on each sensor of a deployment with the settings of that sensor.
-A `SiteEntry` has 4 optional fields: `captures`, `ports`, `peripherals`, and `site`.
+A `SourceEntry` has 4 optional fields: `captures`, `ports`, `peripherals`, and `site`.
 Each field that an entry sets replaces the whole field of the spec with the same
 name, so an entry `site` with only `name` has the default in every other `site`
 field. A field that is None in the entry keeps the
 value from the spec, so an entry with only `ports` runs the `captures` of the spec.
 Construction rejects a spec with a value other than the default in `captures`,
 `ports`, `peripherals`, or `site` when an entry sets the same field. Construction validates one copy of the spec for each key, with the
-fields of the entry at that key and an empty `sites`. The validators of `Sweep`,
+fields of the entry at that key and an empty `by_source`. The validators of `Sweep`,
 `ManualYFactorCalibration`, and `Cellular5GNRSweep` run on each copy and return early
 for the spec itself. A failure in a field set by the entry is located under
-`.sites['key']` (`.sites['key'].captures[0].gain`, `.sites['key'].ports`).
+`.by_source['key']` (`.by_source['key'].captures[0].gain`, `.by_source['key'].ports`).
 `specs/sequencing.py:_expand_plan` and `actions/core.py:derive_sweep` call
-`sequencing.require_resolved_sites`, which raises
-`SpecValidationError` at `.sites` for a spec with an entry, so a caller of
+`sequencing.require_resolved_sources`, which raises
+`SpecValidationError` at `.by_source` for a spec with an entry, so a caller of
 `loop_captures`, `plan_choices`, or `count_acquisitions` passes a resolved spec.
 
-The entry class of a bound spec class is a subclass of `SiteEntry` named
-`<key>.SiteEntry`, with the `peripherals` and `site` types of the schema. The bound
-class validates each `sites` value as that entry class, so an entry accepts the
+The entry class of a bound spec class is a subclass of `SourceEntry` named
+`<key>.SourceEntry`, with the `peripherals` and `site` types of the schema. The bound
+class validates each `by_source` value as that entry class, so an entry accepts the
 fields of `Schema.peripherals` and `Schema.site`. An instance of the unbound
-`SiteEntry` is accepted, and is validated as the entry class from the field values
+`SourceEntry` is accepted, and is validated as the entry class from the field values
 of the instance.
 
-`specs.action.resolve_site(spec, source_id, source_name)` returns the resolved
-spec: a copy with the fields of one entry and an empty `sites`. One key selects the
+`specs.action.resolve_source_entry(spec, source_id, source_name)` returns the resolved
+spec: a copy with the fields of one entry and an empty `by_source`. One key selects the
 `captures`, the `ports`, the `peripherals`, and the `site` of the copy. The entry is selected by 2 rules, in order:
 
 1. the entry with the key `source_id`;
 2. the entry with the key `source_name`, when `source_name` is not None.
 
 The id is tried first because Jetsons cloned from the same image share a hostname.
-The function raises `SpecValidationError` at `.sites` when neither key is
+The function raises `SpecValidationError` at `.by_source` when neither key is
 present. An entry sets no field of another entry. The layout of the stored dataset
 follows the resolved spec, so 2 entries with different port patterns give one dataset
 with a `port` dimension and one without (see "The `port` dimension" under "Sweep
@@ -266,19 +266,19 @@ backend and stored the id and the name. The runner, the sink, and the
 peripherals follow the resolved spec, so
 `resources['action_spec']`, `resources['sweep_spec']`, and the attrs of the stored
 dataset have the `captures`, `ports`, `peripherals`, and `site` of the selected
-entry. For a spec with site entries, `_open_devices` constructs the peripherals from
+entry. For a spec with source entries, `_open_devices` constructs the peripherals from
 the sweep of the resolved runner, after the id of the source is stored. For a spec
-without site entries, `_open_devices` constructs the peripherals concurrently with
+without source entries, `_open_devices` constructs the peripherals concurrently with
 the source. 3 steps of `_open` start before the id
-is stored, and use every site key or the first site key:
+is stored, and use every source key or the first source key:
 
-- The stream opens on the receiver ports of the sweep for every site key
+- The stream opens on the receiver ports of the sweep for every source key
   (`more_rx_ports` of `Controller.from_sweep_spec`).
-- The controller is constructed for the sweep of the first site key. After the spec
+- The controller is constructed for the sweep of the first source key. After the spec
   is resolved, `Controller.set_sweep` replaces the analysis, the signal trigger, and
   `reuse_iq` of the controller with those of the resolved sweep.
-- The compute warmup runs the captures of the first site key, so the warmup
-  overlaps the open of the device as for a spec without site entries.
+- The compute warmup runs the captures of the first source key, so the warmup
+  overlaps the open of the device as for a spec without source entries.
 
 `get_id` and `get_name` return the id and the name, by source class:
 
@@ -301,7 +301,7 @@ A front end reads one of 2 specs. `check-sweep`, `sensor-sweep`, and the preview
 run of `striqt-studio` read the resolved spec from the open resources. `check-sweep`
 prints the `site` and `peripherals` blocks of the resolved spec. `convert-spec`
 and the spec editor of `striqt-studio` read the spec decoded from the files, so both
-keep every entry. The editor shows `sites` as a read-only section
+keep every entry. The editor shows `by_source` as a read-only section
 (`_OPAQUE_SECTIONS` in `specs/frontend.py`).
 `tests/sensor/sweeps/site/site-captures.yaml` includes one file per key from
 `tests/sensor/sweeps/site_entries/`.
@@ -340,7 +340,7 @@ sink store the same set. The coordinates span `port` in the dataset of a multi-p
 sweep, and span `capture` otherwise (see "The `port` dimension" under "Sweep
 execution").
 
-A `sites` entry may set the `ports` of one source (see "Site entries" above). The
+A `by_source` entry may set the `ports` of one source (see "Source entries" above). The
 editor shows `ports` as a tagged list.
 
 The Y-factor action reads the ENR and the ambient temperature from the
@@ -376,7 +376,7 @@ coordinate named like a field of the capture type or like a coordinate returned 
 each `site_<field>` coordinate without a dimension, so the zarr sink writes each
 value once to the store.
 
-A `sites` entry may set the `site` of one source (see "Site entries" above).
+A `by_source` entry may set the `site` of one source (see "Source entries" above).
 
 ## The cellular sweep
 
@@ -488,7 +488,7 @@ classes of an unloaded module are not garbage collected.
 Four other mechanisms were measured for these registries and are not used:
 
 - entry points: a site `extensions.py` is not an installed distribution, and several
-  sites bind the same `site_sensor` key;
+  by_source bind the same `site_sensor` key;
 - `functools.singledispatch`: a second registration replaces the first without an
   error, and the public API has no removal;
 - registries in a `contextvars.ContextVar`: a value set in the main thread is not
@@ -520,7 +520,7 @@ cannot be executed on a laptop. A cupy-only change is unverified until someone r
 entry the manager builds the runner registered for the type of the spec and opens the
 source, peripherals, and sink for `runner.sweep`. The yielded `Resources` dict has the
 keys `action_spec` (the spec passed in, resolved for the source when the spec has
-`sites` entries), `sweep_spec` (the built sweep), `runner`, and `callbacks`.
+`by_source` entries), `sweep_spec` (the built sweep), `runner`, and `callbacks`.
 
 The analysis of a sweep is `sweep.analysis` for every capture, and every loop sets a
 capture field. The radio context of one capture is `source.radio_context(capture)`,
