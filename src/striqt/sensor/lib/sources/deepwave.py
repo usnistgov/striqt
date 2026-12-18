@@ -45,7 +45,7 @@ class Air7201BSourceSpec(specs.SoapySource):
 
 # `dynamic_range` (dB) is estimated from lab tests of the receiver
 @specs.tweak_soapy(
-    rx_enable_delay=1.4,
+    rx_enable_delay=0.5,
     transient_holdoff_time=2e-3,
     shared_internal_rx_lo=True,
     share_stream_across_ports=True,
