@@ -141,6 +141,13 @@ def test_warmup_capture_has_at_most_2_burst_segments(burst, buffers, expected):
     assert (warm.captures[0].burst, warm.source.bursts.buffers) == expected
 
 
+def test_warmup_capture_has_the_largest_burst_of_its_shape():
+    """check a loop over `burst` with the value 1 before the value 3"""
+    loop = ss.specs.List(field='burst', values=(1, 3))
+    warm = warmup.derive_warmup_sweep(cupy_sweep((scale_only(),), loops=(loop,)))
+    assert [c.burst for c in warm.captures] == [2]
+
+
 def test_one_warmup_binding_per_origin():
     a = warmup.warmup_binding(ss.bindings.single_tone)
     assert a is warmup.warmup_binding(ss.bindings.single_tone)
