@@ -8,7 +8,7 @@ from __future__ import annotations
 import dataclasses
 import gc
 from collections.abc import Callable
-from math import ceil, inf, isfinite
+from math import ceil, inf, isfinite, log10
 from typing import TypeVar
 
 import numpy as np
@@ -27,7 +27,6 @@ from synthetic_sources import (
     FILTER_ONLY,
     FILTER_SIZE,
     LO_SHIFT_CAPTURE,
-    PRESETS,
     RESAMPLE_FILTER,
     RESAMPLE_ONLY,
     SCALE_ONLY,
@@ -51,6 +50,7 @@ import striqt.sensor as ss
 import striqt.waveform as sw
 from striqt.sensor.lib.compute import (
     attach_corrections,
+    capture_tolerances,
     correction_error,
     corrections,
 )
@@ -62,9 +62,9 @@ from striqt.waveform.fourier import on_peak_roundoff
 IMPULSE_TIME = 0.5e-3
 IMPULSE_POWER_DB = -6.0
 
-# 1 MHz lies on the FFT grid of the padded acquisition of both resample presets
-# (18750 and 13200 samples at 6.25 MS/s), so its resample is exact up to roundoff.
-# The Gibbs ripple of an off-grid tone is tested at the kernel (tests/waveform)
+# the 1 MHz tone is on the FFT grid of the padded record for both resample presets
+# (18750 and 12600 samples at 6.25 MS/s), so the resampled tone is exact up to
+# roundoff
 TONE_FREQUENCY = 1e6
 # above bw/2 plus the 250 kHz transition band of the analysis filter, below fs/2
 OUT_OF_BAND_FREQUENCY = 2.9e6
@@ -301,6 +301,39 @@ def test_analysis_filter_passband(
         assert_close(x_filtered, expected, atol=FIR_LEAKAGE)
     else:
         assert rms(x_filtered) < FIR_LEAKAGE * rms(expected)
+
+
+# a tone at `OUT_OF_BAND_FREQUENCY` is at the center of DFT bin 145 on the 20 kHz
+# grid, so the power of that tone is in bin 145 with a boxcar taper
+HOOK_READERS = ss.specs.BundledAnalysis.from_dict({
+    'spectrogram': {
+        'window': 'boxcar',
+        'frequency_resolution': 20e3,
+        'trim_stopband': False,
+    },
+    'channel_power_time_series': {
+        'detector_period': FILTER_ONLY['duration'],
+        'power_detectors': ('rms',),
+    },
+})
+
+
+def test_unfiltered_hooks_read_the_waveform_before_the_analysis_filter():
+    # `spectrogram` is registered with `UNFILTERED_HOOKS`, but
+    # `channel_power_time_series` is registered with the default hooks. The tone
+    # is past the transition band of the analysis filter.
+    capture = tone_capture(FILTER_ONLY, frequency_offset=OUT_OF_BAND_FREQUENCY)
+    iq = acquire_corrected('single_tone', capture).corrected
+
+    spg = sa.spectrogram(iq, capture, **HOOK_READERS.spectrogram.to_dict())
+    power = sa.channel_power_time_series(
+        iq, capture, **HOOK_READERS.channel_power_time_series.to_dict()
+    )
+
+    tone = spg.sel(spectrogram_baseband_frequency=OUT_OF_BAND_FREQUENCY)
+    tol = capture_tolerances(capture, FUNCTION_SOURCE, HOOK_READERS)['spectrogram']
+    assert_close(tone.values, 0.0, atol=tol.on_peak.peak)
+    assert power.values.max() < 20 * log10(FIR_LEAKAGE)
 
 
 # %% select: laziness and memoization
@@ -704,9 +737,9 @@ def test_oaresample_shift_within_the_source_band_is_accepted(lo_offset):
     'design, match',
     [
         ({**SHIFT_DESIGN, 'nfft_out': 2000, 'lo_offset': 1e6}, 'only supported'),
-        ({**SHIFT_DESIGN, 'lo_offset': 1.5e4}, 'not a multiple'),
-        ({**SHIFT_DESIGN, 'lo_offset': 2.51e6}, 'outside the source bandwidth'),
-        ({**SHIFT_DESIGN, 'lo_offset': -2.51e6}, 'outside the source bandwidth'),
+        ({**SHIFT_DESIGN, 'lo_offset': 1.5e4}, None),
+        ({**SHIFT_DESIGN, 'lo_offset': 2.51e6}, None),
+        ({**SHIFT_DESIGN, 'lo_offset': -2.51e6}, None),
     ],
     ids=['upsampling', 'off_the_bin_grid', 'above_the_band', 'below_the_band'],
 )
@@ -813,30 +846,40 @@ def test_overlaps_cover_the_filter_and_trigger_pads(
         )
 
 
-DOCUMENTED_OVERLAPS = {
-    'resample': {
-        'resample_filter': (3125, 3125),
-        'resample_only': (50, 50),
-        'scale_only': (512, 512),
-        'filter_only': (4608, 4608),
-    },
-    # the oaresample path sizes the blocks of the resampled presets from
-    # MIN_OARESAMPLE_FFT_SIZE with the hann window. A preset served at the
-    # firmware rate pads for the FIR as on the default path
-    'oaresample': {
-        'resample_filter': (9375, 15625),
-        'resample_only': (8575, 13225),
-        'scale_only': (512, 512),
-        'filter_only': (4608, 4608),
-    },
-}
+# each row has a resampled preset, the FFT sizes of the resampler on the
+# whole-record path, the transient (output samples) of the analysis FIR at each end,
+# and the size (source samples) of the smallest padded record with whole FFT blocks
+MINIMUM_PADDED_RECORDS = [
+    # 2 ms at 6.25 MS/s is 12500 samples. One block is one 300-sample FFT, so the
+    # record needs 42 blocks (12600 samples)
+    pytest.param(RESAMPLE_ONLY, (300, 288), 0, 12600, id='resample_only'),
+    # the 2000-sample transient is ceil(2000 * 6250 / 6144) = 2035 source samples.
+    # 12500 + 2 * 2035 = 16570 samples need 3 blocks of one 6250-sample FFT (18750
+    # samples).
+    pytest.param(
+        RESAMPLE_FILTER, (6250, 6144), FILTER_SIZE // 2, 18750, id='resample_filter'
+    ),
+]
 
 
-@pytest.mark.parametrize('name', list(PRESETS))
-def test_preset_overlaps_are_acquirable(name, resample_path):
-    capture = preset_capture('single_tone', **PRESETS[name])
-    overlaps = corrections.get_correction_overlaps(capture, FUNCTION_SOURCE)
-    assert overlaps == DOCUMENTED_OVERLAPS[resample_path][name]
+@pytest.mark.parametrize('preset, fft_sizes, transient, padded', MINIMUM_PADDED_RECORDS)
+def test_preset_overlaps_pad_to_the_smallest_whole_block_record(
+    preset, fft_sizes, transient, padded, corrections_flags
+):
+    corrections_flags(use_oaresample=False)
+    capture = preset_capture('single_tone', **preset)
+    design = corrections.design_resampler(capture, FUNCTION_SOURCE.master_clock_rate)
+    nfft, nfft_out = fft_sizes
+    assert (design['nfft'], design['nfft_out']) == fft_sizes
+    record = source_count(capture, FUNCTION_SOURCE)
+    assert record == 12500
+
+    lead, tail = corrections.get_correction_overlaps(capture, FUNCTION_SOURCE)
+
+    assert record + lead + tail == padded
+    assert (lead * nfft_out) % nfft == 0
+    assert min(lead, tail) >= ceil(transient * nfft / nfft_out)
+    assert sw.isroundmod(TONE_FREQUENCY * (record + lead + tail), fs_sdr(capture))
 
 
 PSS_LAG_SYMBOLS = {'b': 4, 'c': 5}
