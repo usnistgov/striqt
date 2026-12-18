@@ -680,3 +680,50 @@ class TestSweepAnalysisValidation:
             SweepCls(**kws)
         assert info.value.path == ('.analysis', '.spectrogram')
         assert info.value.locations == locations
+
+
+# %% resolve_site with peripherals and site in the entries
+
+
+def test_the_site_of_the_entry_for_the_source_replaces_site():
+    ridge = ss.specs.SiteInfo(name='ridge', latitude=40.0)
+    entries = {
+        SOURCE_ID: {'captures': BY_ID, 'site': ridge},
+        SOURCE_NAME: {'captures': BY_NAME},
+    }
+    sweep = make_sweep(sites=entries)
+
+    assert ss.specs.action.resolve_site(sweep, SOURCE_ID, None).site == ridge
+    by_name = ss.specs.action.resolve_site(sweep, None, SOURCE_NAME)
+    assert by_name.site == ss.specs.SiteInfo()
+
+
+def test_the_peripherals_of_the_entry_for_the_source_replace_peripherals():
+    from site_strategies import SiteSweepCls, make_site_capture
+
+    captures = (make_site_capture(),)
+    entries = {
+        SOURCE_ID: {'captures': captures, 'peripherals': {'control_orientation': True}},
+        SOURCE_NAME: {'captures': captures},
+    }
+    sweep = SiteSweepCls(source=SOURCE, sites=entries)
+
+    by_id = ss.specs.action.resolve_site(sweep, SOURCE_ID, None)
+    assert by_id.peripherals.control_orientation is True
+    assert type(by_id.peripherals) is type(sweep.peripherals)
+    by_name = ss.specs.action.resolve_site(sweep, None, SOURCE_NAME)
+    assert by_name.peripherals == sweep.peripherals
+
+
+def test_an_unknown_peripherals_field_in_an_entry_is_located_in_the_entry():
+    from site_strategies import SiteSweepCls, make_site_capture
+
+    entries = {
+        SOURCE_ID: {
+            'captures': (make_site_capture().to_dict(),),
+            'peripherals': {'control_orientation': 'x'},
+        }
+    }
+    with pytest.raises(SpecValidationError) as info:
+        SiteSweepCls.from_dict({'source': SOURCE.to_dict(), 'sites': entries})
+    assert info.value.path[:3] == ('.sites', f'[{SOURCE_ID!r}]', '.peripherals')

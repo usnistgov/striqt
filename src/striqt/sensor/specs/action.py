@@ -55,7 +55,20 @@ def has_site_entries(spec: structs.ActionSpec[Any, Any, Any]) -> bool:
     return len(_sites(spec)) > 0
 
 
-_SITE_FIELDS = ('captures', 'ports')
+_SITE_FIELDS = ('captures', 'ports', 'peripherals', 'site')
+
+
+def _sets_field(plan: structs.CapturePlan[Any, Any, Any, Any], field: str) -> bool:
+    """return whether `plan` has a value other than the default in `field`."""
+    value = getattr(plan, field)
+    if isinstance(value, tuple):
+        return len(value) > 0
+    try:
+        default = type(plan).model_fields[field].get_default(call_default_factory=True)
+    except SpecValidationError:
+        # a block type with a required field has no default
+        return True
+    return value != default
 
 
 def _validate_site_entries(plan: structs.CapturePlan[Any, Any, Any, Any]) -> None:
@@ -64,13 +77,14 @@ def _validate_site_entries(plan: structs.CapturePlan[Any, Any, Any, Any]) -> Non
     Each copy is the return value of `_replace_site_entry` for one key.
 
     Raises:
-        ValidationError: if `plan` sets `captures` or `ports` and an entry sets the
+        ValidationError: if `plan` has a value other than the default in
+            `captures`, `ports`, `peripherals`, or `site` and an entry sets the
             same field, or if a copy is rejected; a failure in a field set by the
             entry at the key ``k`` is located under ``.sites['k']``, e.g.,
             ``.sites['k'].captures[0]``
     """
     for field in _SITE_FIELDS:
-        if len(getattr(plan, field)) == 0:
+        if not _sets_field(plan, field):
             continue
         if any(getattr(entry, field) is not None for entry in plan.sites.values()):
             raise SpecValidationError(
@@ -109,8 +123,9 @@ def _replace_site_entry(
         key: the key of the entry
 
     Returns:
-        a copy with an empty `sites`; `captures` and `ports` are those of the
-        entry, or those of `spec` for a field that is None in the entry
+        a copy with an empty `sites`; `captures`, `ports`, `peripherals`, and
+        `site` are those of the entry, or those of `spec` for a field that is None
+        in the entry
 
     Raises:
         ValidationError: if the copy is rejected; the path of a failure in a field
@@ -174,9 +189,9 @@ def resolve_site(
         source_name: the name of the source; None selects by `source_id` only
 
     Returns:
-        a validated copy of `spec` with an empty `sites`, and with the `captures`
-        and the `ports` set by the selected entry; a field that is None in the
-        entry keeps the value from `spec`
+        a validated copy of `spec` with an empty `sites`, and with the `captures`,
+        `ports`, `peripherals`, and `site` set by the selected entry; a field that
+        is None in the entry keeps the value from `spec`
 
     Raises:
         ValidationError: if `sites` has entries and no key equal to `source_id` or
@@ -466,7 +481,7 @@ def _validate_site(
 ) -> None:
     """check the names of the `sweep.site` coordinates against the other coordinates.
 
-    A `site` with every field at the default sets no coordinate and is not checked.
+    A `site` with every field at the default is not checked.
 
     Raises:
         SpecValidationError: at ``$.site``, if a coordinate returned by

@@ -210,7 +210,7 @@ def test_sites_is_a_read_only_section_beside_captures():
     assert sites.field.kind == 'dict'
     assert sites.field.item.kind == 'struct'
     entry = {f.name: f for f in sites.field.item.fields}
-    assert set(entry) == {'captures', 'ports'}
+    assert set(entry) == {'captures', 'ports', 'peripherals', 'site'}
     assert entry['captures'].item.kind == 'struct'
     assert sites.field.default == {}
     assert 'source id' in sites.field.description

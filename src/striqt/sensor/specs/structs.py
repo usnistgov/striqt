@@ -750,9 +750,8 @@ PortInfoList = tuple[Optional[PortInfo], ...]
 class SiteInfo(SpecBase):
     """the description of the site of a sensor, in the ``site`` block of a `CapturePlan`.
 
-    Each field is stored as a dataset coordinate without a dimension, named
-    ``site_<field>``, unless every field has the default value. A field of a subclass is a float or a str, which may be
-    optional, or an int or a bool.
+    A field of a subclass is a float, a str, an int, or a bool. Only a float or a
+    str field may be optional.
     """
 
     name: Annotated[str, Meta('Site name')] = ''
@@ -934,13 +933,17 @@ PORTS_META = Meta(
 )
 SITE_META = Meta(
     'Site description',
-    description='The name and the location of the site of the sensor',
+    description=(
+        'The name and the location of the site of the sensor; each field that is '
+        'set is stored as a `site_<field>` coordinate without a dimension'
+    ),
 )
 SITES_META = Meta(
     'Site entries',
     description=(
-        'The `captures` and `ports` of each source, by source id or source name; '
-        'the entry for the open source replaces the fields that the entry sets'
+        'The `captures`, `ports`, `peripherals`, and `site` of each source, by '
+        'source id or source name; the entry for the open source replaces the '
+        'fields that the entry sets'
     ),
 )
 
@@ -952,6 +955,10 @@ class SiteEntry(SpecBase, Generic[SC]):
     """the captures of the plan for the source; None selects `captures` of the plan"""
     ports: Optional[PortInfoList] = None
     """the port descriptions for the source; None selects `ports` of the plan"""
+    peripherals: Optional[Peripherals] = None
+    """the peripherals block for the source; None selects `peripherals` of the plan"""
+    site: Optional[SiteInfo] = None
+    """the site description for the source; None selects `site` of the plan"""
 
 
 class CapturePlan(ActionSpec[SS, SP, SA], Generic[SS, SP, SC, SA]):
@@ -962,8 +969,8 @@ class CapturePlan(ActionSpec[SS, SP, SA], Generic[SS, SP, SC, SA]):
     2 loops over the same field, and a loop over a field that the `captures` entries
     set to different values.
 
-    Construction rejects a spec that sets `captures` or `ports` and has a `sites`
-    entry that sets the same field.
+    Construction rejects a spec that sets `captures`, `ports`, `peripherals`, or
+    `site` and has a `sites` entry that sets the same field.
     """
 
     captures: tuple[SC, ...] = ()

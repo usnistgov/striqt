@@ -19,7 +19,7 @@ from typing import (
     cast,
 )
 
-from pydantic import Field, create_model, model_validator
+from pydantic import BeforeValidator, Field, create_model, model_validator
 
 import striqt.analysis as sa
 import striqt.waveform as sw
@@ -375,11 +375,27 @@ def _bind_spec_class(
             Annotated[schema.site, specs.structs.SITE_META],
             Field(default_factory=schema.site),
         )
+        entry_cls = cast(Any, create_model)(
+            f'{name}.SiteEntry',
+            __base__=specs.structs.SiteEntry[schema.capture],
+            peripherals=(Optional[schema.peripherals], None),
+            site=(Optional[schema.site], None),
+        )
+
+        def widen_entry(value: Any) -> Any:
+            # a `SiteEntry` of another class validates as `entry_cls` with the same
+            # field values, e.g., an instance of the unbound `SiteEntry`
+            is_entry = isinstance(value, specs.structs.SiteEntry)
+            if is_entry and not isinstance(value, entry_cls):
+                return value.to_dict()
+            return value
+
+        # ty reads the validator classes of pydantic as `object` under the 3.9 rules
+        widened = cast(Any, BeforeValidator)(widen_entry)
+
         fields['sites'] = (
             Annotated[
-                sa.specs.helpers.frozendict[
-                    str, specs.structs.SiteEntry[schema.capture]
-                ],
+                sa.specs.helpers.frozendict[str, Annotated[entry_cls, widened]],
                 specs.structs.SITES_META,
             ],
             Field(default_factory=sa.specs.helpers.frozendict),

@@ -9,6 +9,7 @@ import pydantic
 import pytest
 from sweep_strategies import (
     CELL_CHANNEL_FIELDS,
+    SOURCE,
     CalSourceCls,
     CalSweepCls,
     PlanCls,
@@ -428,11 +429,12 @@ class TestSites:
             (PlanCls, 'captures', (make_capture(),)),
             (SweepCls, 'captures', (make_capture(),)),
             (SweepCls, 'ports', PORT_INFO),
+            (SweepCls, 'site', ss.specs.SiteInfo(name='ridge')),
         ],
-        ids=['plan_captures', 'sweep_captures', 'sweep_ports'],
+        ids=['plan_captures', 'sweep_captures', 'sweep_ports', 'sweep_site'],
     )
     def test_a_field_set_in_the_spec_and_in_a_site_entry_is_rejected(
-        self, cls: type, field: str, value: tuple
+        self, cls: type, field: str, value: object
     ) -> None:
         kws = make_sweep_kws(
             captures=(make_capture(),), sites={SOURCE_ID: {field: value}}
@@ -440,6 +442,16 @@ class TestSites:
         with pytest.raises(sa.specs.ValidationError) as info:
             cls(**{**kws, field: value})
         assert info.value.path == (f'.{field}',)
+
+    def test_peripherals_set_in_the_spec_and_in_a_site_entry_are_rejected(self):
+        from site_strategies import SiteSweepCls, make_site_capture
+
+        block = {'control_orientation': True}
+        entry = {'captures': (make_site_capture(),), 'peripherals': block}
+        SiteSweepCls(source=SOURCE, sites={SOURCE_ID: entry})
+        with pytest.raises(sa.specs.ValidationError) as info:
+            SiteSweepCls(source=SOURCE, peripherals=block, sites={SOURCE_ID: entry})
+        assert info.value.path == ('.peripherals',)
 
     def test_a_field_failure_in_an_entry_is_located_by_key_and_index(self):
         entry = [
