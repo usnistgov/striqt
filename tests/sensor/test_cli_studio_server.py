@@ -699,7 +699,7 @@ def test_spec_and_schema_messages_of_a_sweep_with_source_entries():
     kinds = {
         s['name']: (s['kind'], s['read_only']) for s in schema['schema']['sections']
     }
-    assert kinds['by_source'] == ('opaque', True)
+    assert kinds['by_source'] == ('struct_dict', False)
     assert kinds['captures'] == ('struct_list', False)
     assert kinds['plot_hint'] == ('struct', False)
 

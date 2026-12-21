@@ -5,13 +5,11 @@
 // `files`, `errors`, `editable`, `changed`, `busy`, `review`, `schema`, `send`, and
 // `revert(section)`.
 
-import { el, addTitle, iconButton, preOf } from './util.js';
+import { el, isObject, addTitle, iconButton, lockIcon } from './util.js';
 import {
     pointer, child, parentPointer, valueAt, shortName, scalarText, flowText, displayText,
     typedText, setEdit, commit, resizePorts,
 } from './spec_yaml.js';
-
-export const READ_ONLY_GLYPH = '\u{1F512}';
 
 // %% schema fields
 
@@ -98,12 +96,14 @@ export function markErrors(node, ptr, ctx, exact = false) {
 
 // %% sections and grids
 
-export function sectionShell(section, ctx) {
-    const wrap = el('section', 'spec-section');
+// `at` is the pointer of a section nested in another section (a field of a
+// `by_source` entry); such a section has a subheading and no Revert button
+export function sectionShell(section, ctx, at = null) {
+    const wrap = el('section', at === null ? 'spec-section' : 'spec-section sub');
     const header = el('header', 'section-header');
-    const ptr = pointer([section.name]);
-    header.append(el('h2', '', section.name));
-    if (ctx.changed.has(section.name) && ctx.editable) {
+    const ptr = at === null ? pointer([section.name]) : at;
+    header.append(el(at === null ? 'h2' : 'h3', '', section.name));
+    if (at === null && ctx.changed.has(section.name) && ctx.editable) {
         const revert = el('button', 'revert-button button outline', 'Revert');
         revert.type = 'button';
         revert.title = 'discard the edits to this section since the last apply';
@@ -112,7 +112,7 @@ export function sectionShell(section, ctx) {
         header.append(revert);
     }
     if (section.read_only) {
-        header.append(el('span', 'lock-glyph', READ_ONLY_GLYPH), el('span', 'note', 'read-only'));
+        header.append(lockIcon(), el('span', 'note', 'read-only'));
     }
     addTitle(header, fieldTip(section.field));
     markProvenance(header, ptr, ctx);
@@ -121,8 +121,8 @@ export function sectionShell(section, ctx) {
     return wrap;
 }
 
-// One table: the rows of `fields` grouped by owner with a vertical class label,
-// and one value column per entry of `columns` ({pointer, label, span, capture,
+// One table: the rows of `fields` grouped by owner under a heading row with the
+// class name, and one value column per entry of `columns` ({pointer, label, span, capture,
 // removable}); a column with `span` > 1 has one sub-column per port, which the
 // split per-port fields of a capture occupy one cell each. `options.heads` adds
 // the column heading row, `options.add` a trailing column with an add button,
@@ -136,7 +136,7 @@ export function renderGrid(fields, columns, ctx, options = {}) {
     if (options.heads) {
         const thead = el('thead');
         const tr = el('tr');
-        tr.append(el('th', 'group-label'), el('th', 'field-name'));
+        tr.append(el('th', 'field-name'));
         for (const column of columns) {
             const th = el('th', 'column-head');
             th.colSpan = column.span || 1;
@@ -163,19 +163,29 @@ export function renderGrid(fields, columns, ctx, options = {}) {
     }
     const tbody = el('tbody');
     rows.forEach((row, index) => {
-        const tr = el('tr');
         if (index === 0 || rows[index - 1].owner !== row.owner) {
-            tr.classList.add('group-start');
-            let span = 1;
-            while (index + span < rows.length && rows[index + span].owner === row.owner) {
-                span += 1;
-            }
+            // the heading row of a group; the cell under each column keeps the
+            // provenance bar of the column unbroken
+            const head = el('tr', 'group-start group-head');
             const th = el('th', 'group-label');
-            th.rowSpan = span;
-            th.append(el('span', 'vertical', shortName(row.owner)));
+            th.append(el('span', 'group-name', shortName(row.owner)));
             th.title = row.owner;
-            tr.append(th);
+            head.append(th);
+            for (const column of columns) {
+                const td = el('td', 'group-fill');
+                td.colSpan = column.span || 1;
+                const file = fileOf(column.pointer, ctx);
+                if (file !== null) {
+                    td.dataset.file = String(file);
+                }
+                head.append(td);
+            }
+            if (options.add) {
+                head.append(el('td', 'column-add'));
+            }
+            tbody.append(head);
         }
+        const tr = el('tr');
         const name = el('th', 'field-name');
         name.style.paddingLeft = `${0.5 + row.depth}rem`;
         name.append(document.createTextNode(row.field.name));
@@ -243,11 +253,52 @@ export function valueCell(field, ptr, ctx, custom = null) {
         td.append(custom(field, ptr, value, present, ctx));
     } else if (isReadOnly(field)) {
         td.classList.add('read-only');
-        td.append(preOf(present ? value : field.default));
+        td.append(readOnlyValue(present ? value : field.default));
     } else {
         td.append(control(field, ptr, value, present, ctx));
     }
     return td;
+}
+
+// One line of JSON with the lock mark, at the height of an input. The tooltip has
+// the indented JSON, and a click on a value of more than 48 characters shows the
+// indented JSON in the cell.
+function readOnlyValue(value) {
+    const shown = value === undefined ? null : value;
+    const line = Array.isArray(shown) || isObject(shown) ? flowText(shown) : String(shown);
+    const full = JSON.stringify(shown, null, 1);
+    const box = el('div', 'read-only-value');
+    const text = el('span', 'read-only-text', line);
+    box.append(lockIcon(), text);
+    box.title = `${full}\nread-only: edited in the file`;
+    if (line.length > 48) {
+        box.classList.add('expandable');
+        box.tabIndex = 0;
+        const toggle = () => {
+            const expanded = box.classList.toggle('expanded');
+            text.textContent = expanded ? full : line;
+        };
+        box.addEventListener('click', toggle);
+        box.addEventListener('keydown', (event) => {
+            if (event.key === 'Enter' || event.key === ' ') {
+                event.preventDefault();
+                toggle();
+            }
+        });
+    }
+    return box;
+}
+
+// the placeholder of an empty control: the default of `field`, `null` for a default
+// of None
+function defaultText(field) {
+    if (field.required) {
+        return 'required';
+    }
+    if (field.default === null) {
+        return 'null';
+    }
+    return field.default === '' ? '""' : displayText(field.default, field);
 }
 
 export function textInput(ptr, text) {
@@ -274,7 +325,9 @@ function control(field, ptr, value, present, ctx) {
         select.dataset.pointer = ptr;
         const index = choices.findIndex((c) => c === shown);
         if (field.optional || index < 0) {
-            select.append(el('option', '', ''));
+            const none = el('option', '', field.required ? '' : 'null');
+            none.value = '';
+            select.append(none);
         }
         choices.forEach((choice, i) => {
             const option = el('option', '', String(choice));
@@ -292,12 +345,8 @@ function control(field, ptr, value, present, ctx) {
         });
         return select;
     }
-    const text = present ? displayText(value, field)
-        : (field.default === null ? '' : displayText(field.default, field));
-    const input = textInput(ptr, text);
-    if (field.kind === 'list') {
-        input.placeholder = '[a, b]';
-    }
+    const input = textInput(ptr, present ? displayText(value, field) : '');
+    input.placeholder = defaultText(field);
     input.addEventListener('change', () => commit(field, ptr, present, input.value, ctx));
     return input;
 }

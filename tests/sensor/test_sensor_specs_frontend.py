@@ -206,20 +206,69 @@ def test_sweep_sections():
         assert secs[name].kind == 'struct'
 
 
-def test_sites_is_a_read_only_section_beside_captures():
+def test_by_source_is_a_struct_dict_section_with_one_section_per_entry_field():
     secs = sections(ss.specs.Sweep)
     by_source = secs['by_source']
-    assert by_source.kind == 'opaque'
-    assert by_source.read_only
+    assert by_source.kind == 'struct_dict'
+    assert not by_source.read_only
     assert by_source.field.kind == 'dict'
-    assert by_source.field.item.kind == 'struct'
-    entry = {f.name: f for f in by_source.field.item.fields}
-    assert set(entry) == {'captures', 'ports', 'peripherals', 'sensor'}
-    assert entry['captures'].item.kind == 'struct'
     assert by_source.field.default == {}
+    assert by_source.schema.cls == qualname(ss.specs.structs.SourceEntry)
 
-    assert secs['captures'].kind == 'struct_list'
-    assert not secs['captures'].read_only
+    entries = by_name(by_source.entries)
+    assert list(entries) == ['captures', 'ports', 'peripherals', 'sensor']
+    kinds = {name: (e.kind, e.read_only) for name, e in entries.items()}
+    assert kinds == {
+        'captures': ('struct_list', False),
+        'ports': ('tagged_list', False),
+        'peripherals': ('struct', False),
+        'sensor': ('struct', False),
+    }
+    for name in ('captures', 'sensor'):
+        assert entries[name].schema == secs[name].schema
+    assert entries['ports'].schema.variants == secs['ports'].schema.variants
+
+    assert all(not s.entries for s in secs.values() if s.kind != 'struct_dict')
+
+
+def test_by_source_of_a_bound_class_has_the_types_of_the_binding():
+    spec_cls = ss.bindings.air7101b_cellular.implementation.action_cls
+    secs = sections(spec_cls)
+    by_source = secs['by_source']
+    assert by_source.kind == 'struct_dict'
+    entry_cls = by_source.schema.cls
+    assert entry_cls.endswith('air7101b_cellular.SourceEntry')
+
+    entries = by_name(by_source.entries)
+    assert entries['captures'].schema.cls == qualname(ss.specs.CellCapture)
+    assert entries['peripherals'].schema == secs['peripherals'].schema
+    assert entries['sensor'].schema == secs['sensor'].schema
+
+
+def test_a_top_level_scalar_is_an_editable_field_section():
+    spec_cls = ss.bindings.air7101b_cellular.implementation.action_cls
+    secs = sections(spec_cls)
+    spacing = secs['subcarrier_spacing']
+    assert (spacing.kind, spacing.read_only) == ('field', False)
+    assert spacing.schema == spacing.field
+    assert spacing.field.kind == 'number'
+    assert not spacing.field.read_only
+    assert (secs['mock_source'].kind, secs['mock_source'].read_only) == (
+        'opaque',
+        True,
+    )
+
+
+class _ScalarList(ss.specs.Sweep):
+    labels: tuple[str, ...] = ()
+    table: tuple[tuple[int, str], ...] = ()
+
+
+def test_a_top_level_list_of_scalars_is_a_field_section():
+    secs = sections(_ScalarList)
+    assert (secs['labels'].kind, secs['labels'].read_only) == ('field', False)
+    assert secs['labels'].field.item.kind == 'string'
+    assert (secs['table'].kind, secs['table'].read_only) == ('opaque', True)
 
 
 def test_unbound_sweep_has_no_binding():
@@ -263,6 +312,13 @@ def test_bound_cellular_sections():
 def test_schema_json_round_trips():
     j = schema.schema_json(ss.specs.Sweep)
     assert json.loads(json.dumps(j)) == j
+    by_source = next(s for s in j['sections'] if s['name'] == 'by_source')
+    assert [e['name'] for e in by_source['entries']] == [
+        'captures',
+        'ports',
+        'peripherals',
+        'sensor',
+    ]
     assert j['action_cls'] == qualname(ss.specs.Sweep)
     assert [s['name'] for s in j['sections']] == list(
         sa.specs.helpers.field_names(ss.specs.Sweep)
