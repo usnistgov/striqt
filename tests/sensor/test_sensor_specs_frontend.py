@@ -195,8 +195,12 @@ def test_sweep_sections():
     assert store.kind == 'literal'
     assert store.choices == ('zip', 'directory')
 
-    assert secs['plot_hint'].kind == 'opaque'
-    assert secs['plot_hint'].read_only
+    plot_hint = secs['plot_hint']
+    assert (plot_hint.kind, plot_hint.read_only) == ('struct', False)
+    hint_fields = by_name(plot_hint.schema.fields)
+    assert hint_fields['data'].read_only
+    assert not hint_fields['plotter'].read_only
+    assert by_name(hint_fields['plotter'].fields)['col'].kind == 'string'
 
     for name in ('source', 'peripherals', 'description', 'extensions', 'options'):
         assert secs[name].kind == 'struct'

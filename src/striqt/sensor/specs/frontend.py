@@ -38,9 +38,11 @@ SectionKind = Literal[
 # top-level fields that an editor shows but does not edit, whatever the hint
 _OPAQUE_SECTIONS = frozenset({
     'by_source',
-    'plot_hint',
     'mock_source',
 })
+
+# fields of a ``'struct'`` section that an editor shows but does not edit, by section
+_READ_ONLY_FIELDS: dict[str, tuple[str, ...]] = {'plot_hint': ('data',)}
 
 
 @dataclasses.dataclass(frozen=True)
@@ -88,7 +90,8 @@ class FieldSchema:
     variants: tuple[StructSchema, ...] = ()
     """the structs of a tagged union, in declaration order"""
     read_only: bool = False
-    """True for kind ``'opaque'``"""
+    """True for a field that an editor shows but does not edit: a field of kind
+    ``'opaque'``, or the ``data`` field of the ``plot_hint`` section"""
 
 
 @dataclasses.dataclass(frozen=True)
@@ -379,7 +382,8 @@ def _section(spec_cls: type, name: str, hint: Any, field: FieldSchema) -> Sectio
     - a name in `_OPAQUE_SECTIONS`, or a field of kind ``'opaque'``: ``'opaque'``
     - a struct with one or more fields, all optional structs (an analysis group):
       ``'optional_struct_dict'``
-    - any other struct: ``'struct'``
+    - any other struct: ``'struct'``, with `read_only` set on the ``data`` field of
+      ``plot_hint``
     - a list of a tagged union: ``'tagged_list'``
     - a list of one struct: ``'struct_list'``, with the capture type of `spec_cls`
       for ``captures``
@@ -396,6 +400,12 @@ def _section(spec_cls: type, name: str, hint: Any, field: FieldSchema) -> Sectio
         struct = struct_schema(cls)
         if _is_optional_struct_dict(struct):
             return SectionSchema(name, 'optional_struct_dict', field, struct, False)
+        locked = _READ_ONLY_FIELDS.get(name, ())
+        fields = tuple(
+            dataclasses.replace(f, read_only=True) if f.name in locked else f
+            for f in struct.fields
+        )
+        struct = dataclasses.replace(struct, fields=fields)
         return SectionSchema(name, 'struct', field, struct, False)
 
     if field.kind == 'list' and field.item is not None and field.item.kind == 'struct':
