@@ -185,10 +185,11 @@ the attribute with the same name on the spec, other than the fields named in
 
 `ActionSpec.check_schema(schema)` is a classmethod hook that `bind_action` calls, so an
 action can reject spec types at bind time. The calibration requires
-`channel_power_time_series` in `schema.analysis`. The cellular sweep requires every
-`Cellular5GNRAnalysis` field. The runners build a generated analysis as the group of the
-binding through `specs.action.analysis_group_type(spec)`, which is `BuiltinAnalyses` for
-an unbound spec.
+`channel_power_time_series` in `schema.analysis`. The cellular sweep requires a
+`schema.analysis` that is `Cellular5GNRAnalysis` or a subclass. The runners build a
+generated analysis as the group of the binding through
+`specs.action.analysis_group_type(spec)`, which is `BuiltinAnalyses` for an unbound
+spec.
 
 ### The sweep runner
 
@@ -439,43 +440,47 @@ The `captures` of a `Cellular5GNRSweep` have the 7 channel fields of
 `analysis_bandwidth` of the capture, and `sample_rate` is written in the spec. Each
 channel field is stored as a capture coordinate.
 `subcarrier_spacing` is a field of `CellChannelFields` with a default of 30 kHz, and
-the cellular sweep is verified on hardware only at 30 kHz. The validator of
+each capture may set a different value. The cellular sweep is verified on hardware
+only at 30 kHz. The validator of
 `CellChannelFields` (`analysis/specs/structs.py:check_cell_channel`) rejects a
 `subcarrier_spacing` other than 15 kHz times a power of 2, a `frame_slots` with a
 length other than 1 or the slot count of the 10 ms radio frame at
 `subcarrier_spacing`, and an `s` slot in `frame_slots` without `special_symbols`.
 The `analysis` is a
-`Cellular5GNRAnalysis` (`analysis/specs/structs.py`) with one optional field per
-measurement. The value of a field is the settings class of the measurement spec with
-the same name (see "Composed measurement specs" in `architecture.md`).
+`Cellular5GNRAnalysis` (`analysis/specs/structs.py`), the analysis group of the
+binding, with one optional field per measurement. No measurement spec in the group has
+a subcarrier spacing field: each measurement reads `subcarrier_spacing` from the
+`CellularContext` of the capture (see "Measurements at the subcarrier spacing of a
+capture" in `architecture.md`).
 
 The action does 2 things:
 
-1. **Settings to analysis group.** `cellular_analysis` (`actions/cellular.py`) calls
-   `sa.specs.cellular.cellular_analyses(spec.analysis, sweep_subcarrier_spacing(spec))`
-   (`analysis/specs/cellular.py`), which merges the settings of each enabled
-   measurement with the fields computed from the subcarrier spacing: SCS/2
-   resolution with the 13/28 and 15/28 OFDM grid, 1 resource block and 1 subcarrier
-   integration bandwidths, a 10 ms cyclic period, and a 1 symbol detector period.
-   The result is converted to the analysis group of the binding, and is the
-   analysis of every capture.
-2. **Checks.** `build_cellular_sweep` runs 4 checks in order, and each error of a
+1. **Derived sweep.** `build_cellular_sweep` (`actions/cellular.py`) returns
+   `core.derive_sweep(spec)`, so the `analysis` of the derived `Sweep` is
+   `spec.analysis`, and is the analysis of every capture. The output of a
+   measurement for one capture has the time and frequency resolution of the
+   `subcarrier_spacing` of that capture: SCS/2 resolution with the 13/28 and 15/28
+   OFDM grid, 1 resource block and 1 subcarrier integration bandwidths, a 10 ms
+   cyclic period, and a 1 symbol detector period. `measurement_grids` stores the
+   outputs of captures with different spacings on the union of each coordinate
+   (see "Sweep execution"), and the coordinates at 15, 30, and 60 kHz nest, so the
+   union is the coordinate at the largest spacing in time and at the smallest
+   spacing in frequency. An attr that differs between the captures
+   (`frequency_resolution`, `noise_bandwidth`, `detector_period`) is not stored.
+2. **Checks.** `build_cellular_sweep` runs 3 checks in order, and each error of a
    capture is located at the capture field:
    - `check_signal_trigger` requires the analysis to enable the measurement of a
      string `signal_trigger`.
-   - `sweep_subcarrier_spacing` requires the expanded captures to have the same
-     `subcarrier_spacing`, because the analysis group of a sweep is built for one
-     subcarrier spacing.
    - `check_sample_rates` requires the `sample_rate` of each expanded capture to be
      at least `striqt.waveform.comms_5gnr.nr_sample_rate` for the
      `analysis_bandwidth` and the `subcarrier_spacing` of that capture, and the error
      names that rate.
    - `check_ssb_cases` passes the `ssb_case` of each expanded capture and the
      `center_frequency` of the radio context of that capture to
-     `striqt.waveform.comms_5gnr.select_ssb_case`, with the `subcarrier_spacing` and
-     `shared_spectrum` of each PSS correlation measurement or PSS sync
-     measurement that the analysis or a struct `source.signal_trigger` enables
-     (`ssb_case_specs(spec)`). The measurements call the same function, so a capture
+     `striqt.waveform.comms_5gnr.select_ssb_case`, with the `subcarrier_spacing` of
+     the capture and the `shared_spectrum` of each PSS correlation measurement or
+     PSS sync measurement that the analysis or a struct `source.signal_trigger`
+     enables (`ssb_case_specs(spec)`). The measurements call the same function, so a capture
      that passes the check has candidate SSBs. A case letter is rejected at a
      spacing other than its own (`b` or `c` at 30 kHz). `'auto'` at 30 kHz selects
      case C at a `center_frequency` inside a band of `SSB_CASE_C_BANDS` (3GPP TS
@@ -486,9 +491,11 @@ construction. The channel fields reach the measurements, and the signal trigger,
 through the `sa.specs.CellularContext` of each capture (see "Sweep execution" for the
 source side, and "Registry features in a measurement module" in `architecture.md` for
 the measurements that take the context). Under `options.reuse_iq`,
-`sources/buffers.py:is_reusable` ignores the 6 channel fields when both captures
+`sources/buffers.py:is_reusable` ignores the channel fields when both captures
 are a `CellChannelFields`, so captures that differ only in channel fields
-share one acquisition.
+share one acquisition when `get_correction_overlaps` returns the same overlaps for
+both. The overlap of the signal trigger follows from `subcarrier_spacing`, so the
+controller reads a capture at another spacing again when a trigger is set.
 
 Bind the action with `bind_action`, `action=Cellular5GNRSweep`, and a `CellCapture`
 or a `CellFileCapture` as `capture` and `arm_like`. `sensor/bindings.py` has 4
@@ -582,7 +589,7 @@ capture field. The radio context of one capture is `source.radio_context(capture
 where the capture is an expanded capture. The context is selected by 2 rules:
 
 - `Source.radio_context`, for every source class: the `sa.specs.CellularContext`
-  that `specs.structs.cellular_context` builds from the 6 channel fields of a capture
+  that `specs.structs.cellular_context` builds from the channel fields of a capture
   that is a `CellChannelFields`, and otherwise a `sa.specs.RadioContext`. The
   `center_frequency` is the field of a `SoapyCapture`, and None for another capture
   type. Both contexts have the `trigger_strobe` of the source.

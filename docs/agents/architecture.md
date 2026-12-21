@@ -114,16 +114,38 @@ A spec is an instance of both parts. Each field is declared in one part.
 Every other measurement spec with a settings class subclasses that class, which
 subclasses `Analysis`, and declares the remaining fields in the class body:
 `CyclicChannelPower(CyclicChannelPowerSettings)` declares `detector_period` and
-`cyclic_period`, and `CellularResourcePowerHistogram` declares `subcarrier_spacing`.
-The remaining fields include every field that a cellular sweep computes from the
-subcarrier spacing. `Cellular5GNRAnalysis` has one optional field per measurement, with the
-settings class as the type. `specs.cellular.cellular_analyses(settings,
-subcarrier_spacing)` (`analysis/specs/cellular.py`) returns a `BuiltinAnalyses`: for
-each enabled entry, `_build` constructs the measurement spec with `from_spec` from
-the settings and the fields computed from the subcarrier spacing.
-`symbol_stft_fields` returns the STFT fields with one hop per OFDM symbol for the
-spectrogram and PSD entries, and for the spectrogram specs of the SSB and resource
-grid measurements.
+`cyclic_period`. The remaining fields include every field that a cellular sweep
+computes from the subcarrier spacing.
+
+### Measurements at the subcarrier spacing of a capture
+
+`Cellular5GNRAnalysis` is an `AnalysisGroup` with one optional field per measurement
+of a cellular sweep. No spec in the group has a subcarrier spacing field, because
+`subcarrier_spacing` is a field of the `CellularContext` of each capture. The group
+has 2 kinds of spec:
+
+- The cellular measurements (`cellular_5g_pss_correlation`, `cellular_5g_pss_sync`,
+  `cellular_5g_ssb_spectrogram`, `cellular_resource_power_histogram`,
+  `cellular_cyclic_autocorrelation`) read `radio.subcarrier_spacing`. A
+  `subcarrier_spacings` of None on the autocorrelation selects that spacing, and a
+  tuple selects the candidates along the `candidate_subcarrier_spacing` dimension.
+- 5 specs subclass the settings class of a general measurement
+  (`CellularSpectrogram`, `CellularPowerSpectralDensity`,
+  `CellularCyclicChannelPower`, `CellularChannelPowerTimeSeries`,
+  `CellularChannelPowerHistogram`). `register.remap(base, spec_type,
+  radio_context=..., convert=...)` registers each one as another parameterization
+  of the general measurement: a spec of `spec_type` is evaluated as `base` with the
+  spec returned by `convert(spec, radio)`, and the output has the name, dimensions,
+  coordinates, and attrs of `base`. The convert functions are in
+  `analysis/specs/cellular.py`, and `symbol_stft_fields` returns the STFT fields
+  with one hop per OFDM symbol for the spectrogram and PSD specs, and for the
+  spectrogram specs of the SSB and resource grid measurements.
+
+A registration made by `remap` shares the name of the base measurement, so
+`registry.names` and `measurements_by_name` list the base registration only.
+`register.resolve(info, spec, radio)` returns the base registration and the converted
+spec. The registry calls `resolve` for the tolerance of a group, and
+`measurement_grids` in the sensor calls `resolve` for the coordinates of each capture.
 
 ## The measurement registry
 
@@ -314,8 +336,8 @@ field set. The spec in that field then wins over the sweep analysis.
 - **Radio context (`specs.RadioContext`, `radio_context=`).** `RadioContext` is a
   struct with 2 optional fields, `center_frequency` and `trigger_strobe`, where None
   states that the setting is not known. `specs.CellularContext` subclasses
-  `RadioContext` and adds the 6 parameters of a 5G NR channel, which are not fields
-  of the measurement specs: `ssb_frequency_offset`, `ssb_case` (a
+  `RadioContext` and adds the 7 parameters of a 5G NR channel, which are not fields
+  of the measurement specs: `subcarrier_spacing`, `ssb_frequency_offset`, `ssb_case` (a
   `Literal['auto', 'a', 'b', 'c']`), `guard_bandwidth_lower`,
   `guard_bandwidth_upper`, `frame_slots`, and `special_symbols`. The `radio_context`
   argument of a registration is a `RadioContext` subclass or None, and a registered
@@ -323,8 +345,9 @@ field set. The spec in that field then wins over the sweep analysis.
   - `register.coordinates(..., radio_context=<type>)`: the factory is called as
     `func(capture, spec, radio)`.
   - `register.measurement(..., radio_context=<type>)`: the function is called as
-    `func(x, capture, radio, **kwargs)` and `validate` as
-    `validate(capture, spec, radio)`.
+    `func(x, capture, radio, **kwargs)`, `validate` as
+    `validate(capture, spec, radio)`, and `tolerance` as
+    `tolerance(capture, spec, radio, *, array_backend, input_error)`.
 
   `register.measurement` raises `TypeError` at registration
   (`_check_factory_contexts`) unless its `radio_context` is a subclass of the type
@@ -351,13 +374,15 @@ field set. The spec in that field then wins over the sweep analysis.
   `max_lag`) take the context as an argument. The sensor builds the context from the
   source spec and the capture (see "Sweep execution" in `sensor.md`).
 
-  5 measurements and 4 coordinate factories in `measurements/cellular.py` register
+  5 measurements and 8 coordinate factories in `measurements/cellular.py` register
   with `radio_context=specs.CellularContext`:
   - the measurements `cellular_5g_pss_sync`, `cellular_5g_pss_correlation`,
     `cellular_5g_ssb_spectrogram`, `cellular_cyclic_autocorrelation`, and
     `cellular_resource_power_histogram`;
   - the coordinate factories `cellular_ssb_beam_index`, `cellular_ssb_start_time`,
-    `cellular_ssb_lag`, and `cellular_ssb_baseband_frequency`.
+    `cellular_ssb_lag`, `cellular_ssb_symbol_index`,
+    `cellular_ssb_baseband_frequency`, `cyclic_sample_lag`,
+    `candidate_subcarrier_spacing`, and `cellular_resource_power_bin`.
 
   A function cached with `lru_cache_on_converted` takes the context as a positional
   argument, which the cache hashes, and receives the `specs.Capture` projection of
