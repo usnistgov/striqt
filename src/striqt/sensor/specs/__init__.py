@@ -18,6 +18,7 @@ del k
 from striqt.analysis.specs import SpecValidationError, ValidationError, frozendict
 
 from . import action, captures, frontend, paths, sequencing, structs, types
+from .action import deployed
 from .dataclasses import AcquiredIQ, PendingExtraData, Schema
 from .structs import SA, SC, SP, SS, tweak_soapy
 from .types import Annotated, Meta

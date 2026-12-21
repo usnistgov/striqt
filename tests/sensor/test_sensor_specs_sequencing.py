@@ -11,12 +11,10 @@ import pytest
 from conftest import SITE_CELLULAR_SSB_SPEC
 from hypothesis import given, settings, strategies as st
 from site_strategies import (
-    RADIO_ID,
     SurveySweepCls,
     make_site_sweep,
 )
 from sweep_strategies import (
-    SOURCE,
     SPG,
     CaptureCls,
     frequency_bin_range_loop,
@@ -24,7 +22,6 @@ from sweep_strategies import (
     make_plan,
     make_sweep,
     range_loop,
-    site_entries,
     sweeps,
 )
 
@@ -203,17 +200,6 @@ def test_loops_that_leave_a_required_field_unset_name_the_loop_point():
     assert info.value.locations == (".loops: {'snr': 1.0}",)
 
 
-def test_source_entries_are_not_expanded_before_a_source_selects_an_entry():
-    sweep = make_sweep(by_source=site_entries({RADIO_ID: (make_capture(),)}))
-
-    with pytest.raises(ss.specs.ValidationError) as info:
-        S.loop_captures(sweep)
-    assert info.value.path == ('.by_source',)
-
-    resolved = ss.specs.action.resolve_source_entry(sweep, RADIO_ID, None)
-    assert S.loop_captures(resolved) == (make_capture(),)
-
-
 def test_unknown_loop_field_raises():
     loops = (ss.specs.List(field='nope', values=(1,)),)
     with pytest.raises(ss.specs.ValidationError) as info:
@@ -381,23 +367,6 @@ def test_field_values_are_the_loop_points_or_the_distinct_capture_values(
 ):
     plan = make_plan(captures=captures, loops=loops)
     assert S.field_values(plan, 'duration') == expected
-
-
-# %% require_resolved_sources
-
-
-def test_require_resolved_sources_rejects_an_entry_at_by_source():
-    spec = make_sweep(by_source=site_entries({'beef': (make_capture(),)}))
-
-    with pytest.raises(ss.specs.ValidationError) as info:
-        S.require_resolved_sources(spec, before='the captures are expanded')
-
-    assert info.value.path == ('.by_source',)
-
-
-def test_require_resolved_sources_accepts_a_spec_without_an_entry():
-    S.require_resolved_sources(make_sweep(captures=(make_capture(),)), before='x')
-    S.require_resolved_sources(ss.specs.ActionSpec(source=SOURCE), before='x')
 
 
 # %% port_values, sweep_ports

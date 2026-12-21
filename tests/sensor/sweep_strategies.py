@@ -72,6 +72,12 @@ def site_entries(captures=None, ports=None) -> dict:
     }
 
 
+def make_deployed_sweep(by_source, loops=(), cls=SweepCls, **kws):
+    """return a spec of the class ``ss.specs.deployed(cls)``, with `SOURCE` as the default `source`."""
+    kws.setdefault('source', SOURCE)
+    return ss.specs.deployed(cls)(by_source=by_source, loops=tuple(loops), **kws)
+
+
 class QuickAnalyses(sa.specs.AnalysisGroup):
     """an analysis group over 2 of the built-in measurements"""
 

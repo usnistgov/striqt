@@ -22,6 +22,7 @@ from sweep_strategies import (
     SOURCE,
     make_calibration_sweep,
     make_cellular_sweep,
+    make_deployed_sweep,
     site_entries,
 )
 from synthetic_sources import (
@@ -821,15 +822,19 @@ def test_derive_sweep_requires_a_bound_spec_class():
         core.derive_sweep(_UnboundAction())
 
 
-def test_derive_sweep_rejects_a_spec_with_an_unresolved_source_entry():
+def test_derive_sweep_rejects_a_deployed_spec():
     resolved = make_calibration_sweep()
     by_source = site_entries({'beef': resolved.captures}, {'beef': resolved.ports})
-    spec = resolved.replace(captures=(), ports=(), by_source=by_source)
+    spec = make_deployed_sweep(
+        by_source,
+        cls=type(resolved),
+        source=resolved.source,
+        calibration=resolved.calibration,
+    )
 
-    with pytest.raises(ss.specs.ValidationError) as info:
+    with pytest.raises(TypeError):
         core.derive_sweep(spec)
 
-    assert info.value.path == ('.by_source',)
     by_id = ss.specs.action.resolve_source_entry(spec, 'beef', None)
     assert core.derive_sweep(by_id).captures == resolved.captures
 

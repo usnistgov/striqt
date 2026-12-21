@@ -182,7 +182,7 @@ class ConnectionManager(contextlib.ExitStack, Generic[SS, SP, SC, SA, PS, PC]):
 
     def __init__(
         self,
-        spec: specs.ActionSpec[SS, SP, SA],
+        spec: specs.ActionBase[SS, SA],
         spec_path: str | Path | None = None,
         *,
         test_only: bool = False,
@@ -343,14 +343,14 @@ def _prepare_sweep(spec: specs.Sweep, callbacks: SweepCallbacks) -> None:
 
 
 def _resolve_source_entry(
-    spec: specs.ActionSpec[SS, SP, SA],
+    spec: specs.ActionBase[SS, SA],
 ) -> specs.ActionSpec[SS, SP, SA]:
-    """return `spec` with the fields of the `by_source` entry for its source.
+    """return the plan of `spec` for its source, or `spec` when `spec` is not a `DeployedCapturePlan`.
 
     The call blocks until the controller for `spec.source` has set the source id.
 
     Raises:
-        ValidationError: if `by_source` has entries and no key equal to the id or the
+        ValidationError: if `spec.by_source` has no key equal to the id or the
             name of the source, or if the resolved copy of `spec` is rejected
         TimeoutError: if no controller is constructed for `spec.source` within
             the timeout of `controller.lookup`
@@ -417,7 +417,7 @@ def _prepare_entry_sweep(
 
 
 def open_resources(
-    spec: specs.ActionSpec[SS, SP, SA],
+    spec: specs.ActionBase[SS, SA],
     spec_path: str | Path | None = None,
     *,
     test_only: bool = False,
@@ -434,7 +434,7 @@ def open_resources(
     With a `spec_path`, the process working directory between entry and exit is the
     parent directory of `spec_path`.
 
-    For a `spec` with a `by_source` entry, the runner, the peripherals, the sink, and
+    For a `DeployedCapturePlan`, the runner, the peripherals, the sink, and
     the `Resources` are built from the return value of `specs.action.resolve_source_entry`
     for the id and the name of the open source. The
     stream of the source opens on the receiver ports named in the captures at every
@@ -451,7 +451,7 @@ def open_resources(
     Raises:
         TypeError: on entry, if no action runner is registered for the type of `spec`
         KeyError: on entry, if `bind_action` did not bind the type of `spec`
-        ValidationError: on entry, if `spec` has a `by_source` entry and no key equals
+        ValidationError: on entry, if `spec` is a `DeployedCapturePlan` and no key equals
             the id or the name of the open source
         ExceptionGroup: on entry, if more than one resource fails to open; when one
             resource fails, entry raises the exception from that resource

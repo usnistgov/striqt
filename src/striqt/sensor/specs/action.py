@@ -3,12 +3,15 @@
 from __future__ import annotations as __
 
 import contextlib
+import copy
 import functools
 import math
 import re
 from collections import Counter
-from collections.abc import Generator, Mapping
-from typing import TYPE_CHECKING, Any, Callable
+from collections.abc import Generator
+from typing import TYPE_CHECKING, Annotated, Any, Callable, cast
+
+import pydantic
 
 import striqt.analysis as sa
 import striqt.waveform as sw
@@ -18,7 +21,11 @@ from striqt.analysis.specs.helpers import SpecValidationError, validation_path
 from . import captures, sequencing, structs, types
 
 if TYPE_CHECKING:
+    from typing_extensions import TypeVar
+
     from ..lib.typing import SC
+
+    _AB = TypeVar('_AB', bound='structs.ActionBase[Any, Any]')
 
 
 def validate_action(spec: structs.ActionSpec[Any, Any, Any]) -> None:
@@ -43,96 +50,166 @@ def validate_action(spec: structs.ActionSpec[Any, Any, Any]) -> None:
     _ = runner.sweep
 
 
-def _by_source(
-    spec: structs.ActionSpec[Any, Any, Any],
-) -> Mapping[str, structs.SourceEntry[Any]]:
-    """return `spec.by_source`, or an empty mapping for a spec without the field."""
-    return getattr(spec, 'by_source', None) or {}
-
-
-def has_source_entries(spec: structs.ActionSpec[Any, Any, Any]) -> bool:
-    """return whether `spec` has an entry in `by_source`."""
-    return len(_by_source(spec)) > 0
+def has_source_entries(spec: structs.ActionBase[Any, Any]) -> bool:
+    """return whether `spec` is a `DeployedCapturePlan`."""
+    return isinstance(spec, structs.DeployedCapturePlan)
 
 
 _ENTRY_FIELDS = ('captures', 'ports', 'peripherals', 'sensor')
+_DEPLOYED_ATTR = '_striqt_deployed_cls'
 
 
-def _sets_field(plan: structs.CapturePlan[Any, Any, Any, Any], field: str) -> bool:
-    """return whether `plan` has a value other than the default in `field`."""
-    value = getattr(plan, field)
-    if isinstance(value, tuple):
-        return len(value) > 0
-    try:
-        default = type(plan).model_fields[field].get_default(call_default_factory=True)
-    except SpecValidationError:
-        # a block type with a required field has no default
-        return True
-    return value != default
+def _entry_type(plan_cls: type[structs.CapturePlan[Any, Any, Any, Any]]) -> Any:
+    """return the `by_source` value type for `plan_cls`.
+
+    The type is a `SourceEntry` subclass with the capture, `peripherals`, and
+    `sensor` types of `plan_cls`. An instance of another `SourceEntry` class
+    validates as that subclass from its field values.
+    """
+    capture_cls = captures.get_capture_type(plan_cls)
+    if not isinstance(capture_cls, type):
+        # an unbound plan class leaves the capture type variable free
+        capture_cls = structs.SensorCapture
+    fields = plan_cls.model_fields
+    peripherals_cls = fields['peripherals'].annotation
+    sensor_cls = fields['sensor'].annotation
+    if not isinstance(peripherals_cls, type):
+        peripherals_cls = structs.Peripherals
+    entry_cls = cast(Any, pydantic.create_model)(
+        f'{plan_cls.__name__}.SourceEntry',
+        __base__=structs.SourceEntry[capture_cls],
+        peripherals=(peripherals_cls, pydantic.Field(default_factory=peripherals_cls)),
+        sensor=(sensor_cls, pydantic.Field(default_factory=sensor_cls)),
+    )
+
+    def widen_entry(value: Any) -> Any:
+        is_entry = isinstance(value, structs.SourceEntry)
+        if is_entry and not isinstance(value, entry_cls):
+            return value.to_dict()
+        return value
+
+    # ty reads the validator classes of pydantic as `object` under the 3.9 rules
+    widened = cast(Any, pydantic.BeforeValidator)(widen_entry)
+    return Annotated[entry_cls, widened]
 
 
-def _validate_source_entries(plan: structs.CapturePlan[Any, Any, Any, Any]) -> None:
-    """validate one copy of `plan` for each key of `by_source`.
+def deployed(
+    plan_cls: type[structs.CapturePlan[Any, Any, Any, Any]],
+) -> type[structs.DeployedCapturePlan[Any, Any]]:
+    """return the `DeployedCapturePlan` class for the capture plan class `plan_cls`.
 
-    Each copy is the return value of `_replace_source_entry` for one key.
+    The returned class has each field of `plan_cls` other than `captures`, `ports`,
+    `peripherals`, and `sensor`, and has `by_source` with those 4 fields for each
+    source. Repeated calls with the same `plan_cls` return the same class. The
+    binding attributes of the returned class (`schema`, `implementation`,
+    `controller`, `sweep_cls`) are those of `plan_cls` at the first call.
+
+    Args:
+        plan_cls: a `CapturePlan` subclass, bound by `bind_action` or unbound
 
     Raises:
-        ValidationError: if `plan` has a value other than the default in
-            `captures`, `ports`, `peripherals`, or `sensor`, or if a copy is
-            rejected; a failure in a field of the entry at the key ``k`` is located
-            under ``.by_source['k']``, e.g., ``.by_source['k'].captures[0]``
+        TypeError: if `plan_cls` is not a `CapturePlan` subclass
     """
-    for field in _ENTRY_FIELDS:
-        if _sets_field(plan, field):
-            raise SpecValidationError(
-                f'Expected the default in a spec with a `by_source` entry, since '
-                f'the entry for the open source replaces `{field}`',
-                (f'.{field}',),
-            )
+    if not (isinstance(plan_cls, type) and issubclass(plan_cls, structs.CapturePlan)):
+        raise TypeError(f'{plan_cls!r} is not a CapturePlan subclass')
+    cached = plan_cls.__dict__.get(_DEPLOYED_ATTR)
+    if cached is not None:
+        return cached
+
+    fields: dict[str, Any] = {}
+    for name, info in plan_cls.model_fields.items():
+        if name in _ENTRY_FIELDS:
+            continue
+        fields[name] = (info.annotation, copy.copy(info))
+    fields['by_source'] = (
+        Annotated[
+            sa.specs.helpers.frozendict[str, _entry_type(plan_cls)],
+            structs.BY_SOURCE_META,
+        ],
+        ...,
+    )
+    cls = cast(Any, pydantic.create_model)(
+        f'{plan_cls.__name__}.deployed',
+        __base__=structs.DeployedCapturePlan,
+        __module__=plan_cls.__module__,
+        **fields,
+    )
+    cls.__tag_field__ = plan_cls.__tag_field__
+    for attr in ('schema', 'implementation', 'controller', 'sweep_cls'):
+        setattr(cls, attr, getattr(plan_cls, attr))
+    cls.plan_cls = plan_cls
+    setattr(plan_cls, _DEPLOYED_ATTR, cls)
+    return cls
+
+
+def _validate_source_entries(plan: structs.DeployedCapturePlan[Any, Any]) -> None:
+    """validate the `CapturePlan` for each key of ``plan.by_source``.
+
+    The `CapturePlan` for a key is validated only when ``type(plan).plan_cls`` is
+    not None.
+
+    Raises:
+        ValidationError: if `by_source` is empty, or if the `CapturePlan` for a
+            key is rejected
+    """
+    if len(plan.by_source) == 0:
+        raise SpecValidationError(
+            'Expected at least 1 entry, keyed by a source id or a source name',
+            ('.by_source',),
+        )
+    if type(plan).plan_cls is None:
+        return
     for key in plan.by_source:
         _replace_source_entry(plan, key)
 
 
 def source_entry_specs(
-    spec: structs.ActionSpec[Any, Any, Any],
+    spec: structs.ActionBase[Any, Any],
 ) -> tuple[structs.ActionSpec[Any, Any, Any], ...]:
-    """return one copy of `spec` for each key of `by_source`.
+    """return the `CapturePlan` for each key of the `by_source` of `spec`.
 
     Returns:
-        ``(spec,)`` for a spec for which `has_source_entries` returns False;
-        otherwise the return value of `resolve_source_entry` for each key as the source
-        id, in key order
+        ``(spec,)`` for a `spec` that is not a `DeployedCapturePlan`; otherwise
+        the return value of `resolve_source_entry` for each key as the source id,
+        in key order
 
     Raises:
-        ValidationError: if a copy is rejected
+        ValidationError: if the `CapturePlan` for a key is rejected
     """
-    if not has_source_entries(spec):
-        return (spec,)
-    return tuple(_replace_source_entry(spec, key) for key in _by_source(spec))
+    if not isinstance(spec, structs.DeployedCapturePlan):
+        return (cast('structs.ActionSpec[Any, Any, Any]', spec),)
+    return tuple(_replace_source_entry(spec, key) for key in spec.by_source)
 
 
 def _replace_source_entry(
-    spec: structs.ActionSpec[Any, Any, Any], key: str
-) -> structs.ActionSpec[Any, Any, Any]:
-    """return a validated copy of `spec` with the fields of one `by_source` entry.
+    spec: structs.DeployedCapturePlan[Any, Any], key: str
+) -> structs.CapturePlan[Any, Any, Any, Any]:
+    """return the validated `CapturePlan` for one `by_source` entry of `spec`.
 
     Args:
-        spec: a spec with the `by_source` field
+        spec: a spec of a class returned by `deployed`
         key: the key of the entry
 
     Returns:
-        a copy with an empty `by_source`, and with the `captures`, `ports`,
-        `peripherals`, and `sensor` of the entry
+        an instance of ``type(spec).plan_cls`` with the `captures`, `ports`,
+        `peripherals`, and `sensor` of the entry, and with every other field of
+        `spec`
 
     Raises:
-        ValidationError: if the copy is rejected; the path of a failure in one of
+        ValidationError: if the plan is rejected; the path of a failure in one of
             those 4 fields starts with ``.by_source[k]``, where ``k`` is the repr of
             `key`
     """
-    entry = _by_source(spec)[key]
-    changes = {field: getattr(entry, field) for field in _ENTRY_FIELDS}
+    plan_cls = type(spec).plan_cls
+    entry = spec.by_source[key]
+    values = {
+        name: getattr(spec, name)
+        for name in type(spec).model_fields
+        if name != 'by_source' and name in plan_cls.model_fields
+    }
+    values.update({field: getattr(entry, field) for field in _ENTRY_FIELDS})
     try:
-        return spec.replace(by_source={}, **changes)
+        return plan_cls(**values)
     except SpecValidationError as ex:
         raise _at_source_entry(ex, key, _ENTRY_FIELDS) from None
 
@@ -164,54 +241,51 @@ def _at_source_entry(
 
 
 def resolve_source_entry(
-    spec: structs.ActionSpec[Any, Any, Any],
+    spec: structs.ActionBase[Any, Any],
     source_id: types.SourceID | None,
     source_name: str | None,
 ) -> structs.ActionSpec[Any, Any, Any]:
-    """return `spec` with the fields of the `by_source` entry for a source.
+    """return the `CapturePlan` of a `DeployedCapturePlan` for a source.
 
-    The entry is selected by 2 rules, in order:
+    The `by_source` entry of `spec` is selected by 2 rules, in order:
 
     1. the entry with the key `source_id`;
     2. the entry with the key `source_name`, when `source_name` is not None.
 
     Args:
-        spec: an action spec; a spec for which `has_source_entries` returns False is
+        spec: an action spec; a spec that is not a `DeployedCapturePlan` is
             returned unchanged
         source_id: the id of the source; None selects by `source_name` only
         source_name: the name of the source; None selects by `source_id` only
 
     Returns:
-        a validated copy of `spec` with an empty `by_source`, and with the
-        `captures`, `ports`, `peripherals`, and `sensor` of the selected entry
+        a validated instance of ``type(spec).plan_cls`` with the `captures`,
+        `ports`, `peripherals`, and `sensor` of the selected entry
 
     Raises:
-        ValidationError: if `by_source` has entries and no key equal to `source_id` or
-            `source_name`, or if the copy is rejected
+        ValidationError: if `by_source` has no key equal to `source_id` or
+            `source_name`, or if the plan for the entry is rejected
     """
-    if not has_source_entries(spec):
-        return spec
-    by_source = _by_source(spec)
+    if not isinstance(spec, structs.DeployedCapturePlan):
+        return cast('structs.ActionSpec[Any, Any, Any]', spec)
     for key in (source_id, source_name):
-        if key is not None and key in by_source:
+        if key is not None and key in spec.by_source:
             return _replace_source_entry(spec, key)
     raise SpecValidationError(
         f'Expected a key equal to the source id {source_id!r} or the source '
-        f'name {source_name!r}, got {sorted(by_source)!r}',
+        f'name {source_name!r}, got {sorted(spec.by_source)!r}',
         ('.by_source',),
     )
 
 
-def null_sink(
-    spec: structs.ActionSpec[Any, Any, Any],
-) -> structs.ActionSpec[Any, Any, Any]:
+def null_sink(spec: _AB) -> _AB:
     """return `spec` with ``sink.path`` None, so that a run of the spec writes no store."""
     return spec.replace(sink=spec.sink.replace(path=None))
 
 
 def restore_sink(
     resolved: structs.ActionSpec[Any, Any, Any],
-    original: structs.ActionSpec[Any, Any, Any],
+    original: structs.ActionBase[Any, Any],
 ) -> structs.ActionSpec[Any, Any, Any]:
     """return `resolved` with the `sink` of `original`, e.g., after a run of ``null_sink(original)``."""
     return resolved.replace(sink=original.sink)

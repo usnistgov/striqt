@@ -9,7 +9,13 @@ from pathlib import Path
 import pytest
 from conftest import SITE_SPEC
 from site_strategies import RADIO_ID
-from sweep_strategies import SOURCE, ActionCls
+from sweep_strategies import (
+    SOURCE,
+    ActionCls,
+    SweepCls,
+    make_capture,
+    make_deployed_sweep,
+)
 
 import striqt.sensor as ss
 import striqt.waveform as sw
@@ -61,6 +67,12 @@ def test_path_fields_of_an_action_spec_without_captures():
     fields = P.get_path_fields(ActionCls(source=SOURCE), source_id='abcd')
     assert set(fields) == {'start_time', 'binding', 'source_id', 'source_name'}
     assert fields['binding'] == 'ActionCls'
+
+
+def test_the_binding_field_of_a_deployed_spec_is_the_name_of_the_plan_class():
+    spec = make_deployed_sweep({RADIO_ID: {'captures': (make_capture(),)}})
+    fields = P.get_path_fields(spec, source_id=RADIO_ID)
+    assert fields['binding'] == SweepCls.__name__ == 'single_tone'
 
 
 def test_formatter_passes_through_paths_without_fields(synthetic_sweep, monkeypatch):

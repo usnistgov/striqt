@@ -881,13 +881,12 @@ class _TypeVarBounds:
 sa.specs.helpers.TYPES_NAMESPACE.update(specs=_TypeVarBounds, sa=sa)
 
 
-class ActionSpec(SpecBase, Generic[SS, SP, SA]):
-    """the top-level spec of an action.
+class ActionBase(SpecBase, Generic[SS, SA]):
+    """the base of the top-level specs: an `ActionSpec` or a `DeployedCapturePlan`.
 
-    An instance is decoded from a file against the tagged class of an action binding
-    or constructed in code. The `source`, `peripherals`, and `sink` blocks name
-    the resources opened by every action. The types of `source` and `peripherals`
-    are the spec types of the binding named by the ``binding`` tag.
+    An instance is decoded from a file against a class of an action binding or
+    constructed in code. The block types of a bound class are the spec types of the
+    binding named by the ``binding`` tag.
     """
 
     # `bind_action` adds the tag field to the tagged subclass of each binding:
@@ -896,7 +895,6 @@ class ActionSpec(SpecBase, Generic[SS, SP, SA]):
 
     description: Description = Description()
     source: SS
-    peripherals: SP = cast(SP, Peripherals())
     extensions: Extension = Extension()
     sink: Sink = Sink()
 
@@ -921,6 +919,16 @@ class ActionSpec(SpecBase, Generic[SS, SP, SA]):
         """
 
 
+class ActionSpec(ActionBase[SS, SA], Generic[SS, SP, SA]):
+    """the top-level spec of an action.
+
+    The `source`, `peripherals`, and `sink` blocks name the resources opened by the
+    action.
+    """
+
+    peripherals: SP = cast(SP, Peripherals())
+
+
 PORTS_META = Meta(
     'Port descriptions',
     description=(
@@ -939,14 +947,14 @@ BY_SOURCE_META = Meta(
     'Source entries',
     description=(
         'The `captures`, `ports`, `peripherals`, and `sensor` of each source, by '
-        'source id or source name; the entry for the open source replaces those 4 '
-        'fields of the spec'
+        'source id or source name; the entry for the open source sets those 4 '
+        'fields of the spec that is run'
     ),
 )
 
 
 class SourceEntry(SpecBase, Generic[SC]):
-    """the fields of a `CapturePlan` for one source, in the ``by_source`` block."""
+    """the fields of a `CapturePlan` for one source, in the ``by_source`` block of a `DeployedCapturePlan`."""
 
     captures: tuple[SC, ...] = ()
     """the entries over which the `loops` of the plan are expanded for the source;
@@ -955,8 +963,8 @@ class SourceEntry(SpecBase, Generic[SC]):
     """the device connected to each receiver port of the source, in the order of the
     receiver port index; None for a receiver port without a description"""
     peripherals: Peripherals = Peripherals()
-    """the ``peripherals`` block that replaces `CapturePlan.peripherals` for the
-    source; the default has no fields"""
+    """the ``peripherals`` block of the plan for the source; the default has no
+    fields"""
     sensor: SensorInfo = SensorInfo()
     """the location of the sensor for the source; the default has no location"""
 
@@ -968,28 +976,40 @@ class CapturePlan(ActionSpec[SS, SP, SA], Generic[SS, SP, SC, SA]):
     the action. Construction rejects a `Repeat` loop that is not the outermost entry,
     2 loops over the same field, and a loop over a field that the `captures` entries
     set to different values.
-
-    Construction rejects a spec that has a `by_source` entry and a value other than
-    the default in `captures`, `ports`, `peripherals`, or `sensor`.
     """
 
     captures: tuple[SC, ...] = ()
     loops: tuple[LoopSpec, ...] = ()
     ports: Annotated[PortInfoList, PORTS_META] = ()
     sensor: Annotated[SensorInfo, SENSOR_META] = SensorInfo()
-    by_source: Annotated[frozendict[str, SourceEntry[SC]], BY_SOURCE_META] = Field(
-        default_factory=frozendict
-    )
 
     @model_validator(mode='after')
     def _validate_capture_plan(self) -> Self:
         from . import action
 
         action._validate_loops(self.loops)
-        if action.has_source_entries(self):
-            action._validate_source_entries(self)
-        else:
-            action._validate_loop_capture_collisions(self.loops, self.captures)
+        action._validate_loop_capture_collisions(self.loops, self.captures)
+        return self
+
+
+class DeployedCapturePlan(ActionBase[SS, SA]):
+    """a capture plan with the `captures`, `ports`, `peripherals`, and `sensor` of each source.
+
+    A subclass returned by `action.deployed` has the fields of one `CapturePlan`
+    class other than those 4.
+    Construction validates the `CapturePlan` for each key of `by_source`.
+    """
+
+    by_source: Annotated[frozendict[str, SourceEntry[Any]], BY_SOURCE_META]
+
+    plan_cls: ClassVar[Any] = None
+    """the `CapturePlan` class instantiated for each key of `by_source` at construction; with None, construction does not instantiate a `CapturePlan`"""
+
+    @model_validator(mode='after')
+    def _validate_deployed_capture_plan(self) -> Self:
+        from . import action
+
+        action._validate_source_entries(self)
         return self
 
 
@@ -1009,8 +1029,6 @@ class Sweep(CapturePlan[SS, SP, SC, SA]):
     def _validate_sweep(self) -> Self:
         from . import action
 
-        if action.has_source_entries(self):
-            return self
         group = action.analysis_group_type(self)
         if not isinstance(self.analysis, group):
             raise SpecValidationError(
@@ -1039,8 +1057,6 @@ class ManualYFactorCalibration(CapturePlan[SS, SP, SC, SA]):
     def _validate_manual_y_factor_calibration(self) -> Self:
         from . import action
 
-        if action.has_source_entries(self):
-            return self
         if len(self.captures) > 1 and not self.calibration.implied_loops:
             raise SpecValidationError(
                 'Expected at most one capture in a calibration sweep, unless the '
@@ -1087,8 +1103,6 @@ class Cellular5GNRSweep(CapturePlan[SS, SP, SC, SA]):
     def _validate_cellular5_g_n_r_sweep(self) -> Self:
         from . import action
 
-        if action.has_source_entries(self):
-            return self
         action.validate_action(self)
         return self
 

@@ -9,7 +9,7 @@ from pathlib import Path
 import pytest
 from conftest import FAKE_SOAPY_SPEC, assert_source_released
 from site_strategies import RADIO_ID, SiteSweepCls, make_site_capture, make_site_sweep
-from sweep_strategies import make_cellular_sweep, site_entries
+from sweep_strategies import make_cellular_sweep, make_deployed_sweep, site_entries
 from synthetic_sources import (
     NO_SINK,
     SCALE_ONLY,
@@ -225,12 +225,21 @@ OMNI = (ss.specs.AntennaInfo(name='Omni'),)
 PANEL = (ss.specs.AntennaInfo(name='Panel'),)
 
 
+def deployed_tone_sweep(by_source: dict, **kws):
+    """return ``make_deployed_sweep(by_source, **kws)`` with the class, analysis, sink, and default `source` of ``tone_sweep(OFFSETS)``."""
+    plain = tone_sweep(OFFSETS)
+    kws = {'source': plain.source, **kws}
+    return make_deployed_sweep(
+        by_source, cls=type(plain), analysis=plain.analysis, sink=plain.sink, **kws
+    )
+
+
 def deployed_sweep(key: str):
-    """return a tone sweep with the `OFFSETS` captures and the `OMNI` ports deployed
-    under `key`, and another site entry under ``'elsewhere'``."""
+    """return a deployed tone sweep with the `OFFSETS` captures and the `OMNI` ports
+    under `key`, and another entry under ``'elsewhere'``."""
     deployed = {'elsewhere': ELSEWHERE, key: tone_captures(OFFSETS)}
     ports = {'elsewhere': PANEL, key: OMNI}
-    return tone_sweep((), by_source=site_entries(deployed, ports))
+    return deployed_tone_sweep(site_entries(deployed, ports))
 
 
 def patch_identity(monkeypatch, source_id, source_name):
@@ -272,10 +281,9 @@ def test_open_selects_the_source_entry_of_the_source(
         for name in ('action_spec', 'sweep_spec'):
             assert res[name].captures == tone_captures(OFFSETS)
             assert res[name].ports == OMNI
-            assert res[name].by_source == {}
         assert res['runner'].sweep is res['sweep_spec']
         assert res['runner'].spec is res['action_spec']
-        assert type(res['action_spec']) is type(sweep)
+        assert type(res['action_spec']) is type(sweep).plan_cls
 
 
 def test_the_stream_opens_on_the_ports_of_every_source_key(monkeypatch):
@@ -292,9 +300,8 @@ def test_the_stream_opens_on_the_ports_of_every_source_key(monkeypatch):
     )
     here = tone_captures(OFFSETS)
     there = tuple(c.replace(port=1) for c in ELSEWHERE)
-    sweep = tone_sweep(
-        (),
-        by_source=site_entries({'elsewhere': there, 'a1b2': here}),
+    sweep = deployed_tone_sweep(
+        site_entries({'elsewhere': there, 'a1b2': here}),
         source=tone_sweep(OFFSETS).source.replace(num_rx_ports=2),
     )
 
@@ -313,9 +320,8 @@ def test_the_port_dimension_follows_the_source_entry_of_the_source(
 ):
     patch_identity(monkeypatch, source_id, None)
     here = tuple(c.replace(port=(0, 1)) for c in tone_captures(OFFSETS))
-    sweep = tone_sweep(
-        (),
-        by_source=site_entries({'elsewhere': ELSEWHERE, 'a1b2': here}),
+    sweep = deployed_tone_sweep(
+        site_entries({'elsewhere': ELSEWHERE, 'a1b2': here}),
         source=tone_sweep(OFFSETS).source.replace(num_rx_ports=2),
     )
 
@@ -330,20 +336,20 @@ def test_the_peripherals_open_with_the_block_of_the_source_entry_of_the_source(
     captures = (make_site_capture(),)
     here = {'control_orientation': True, 'connect_x410': False}
     there = {'control_orientation': False, 'connect_x410': True}
-    sweep = SiteSweepCls(
-        source=make_site_sweep().source,
-        sink=NO_SINK,
-        by_source={
+    sweep = make_deployed_sweep(
+        {
             'elsewhere': {'captures': captures, 'peripherals': there},
             RADIO_ID: {'captures': captures, 'peripherals': here},
         },
+        cls=SiteSweepCls,
+        sink=NO_SINK,
     )
     opened = record_peripherals(monkeypatch, sweep)
 
     with ss.open_resources(sweep, None) as res:
         assert res['peripherals'].spec == sweep.by_source[RADIO_ID].peripherals
         assert res['sweep_spec'].peripherals == sweep.by_source[RADIO_ID].peripherals
-    assert opened == [type(sweep.peripherals)(**here)]
+    assert opened == [SiteSweepCls.schema.peripherals(**here)]
 
 
 def test_the_peripherals_open_with_the_block_of_a_spec_without_sites(

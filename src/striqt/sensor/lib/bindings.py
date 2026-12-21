@@ -19,7 +19,7 @@ from typing import (
     cast,
 )
 
-from pydantic import BeforeValidator, Field, create_model, model_validator
+from pydantic import Field, create_model, model_validator
 
 import striqt.analysis as sa
 import striqt.waveform as sw
@@ -308,7 +308,7 @@ def mock_binding(
 
 
 def get_controller(
-    key: str | specs.ActionSpec, mock_source: str | None = None
+    key: str | specs.ActionBase, mock_source: str | None = None
 ) -> type[Controller]:
     """return the controller class bound to `key`.
 
@@ -323,7 +323,7 @@ def get_controller(
             if `key` is an instance of a spec class that `bind_action` did not bind
         TypeError: if `key` is neither a string nor an `ActionSpec`
     """
-    if isinstance(key, specs.ActionSpec):
+    if isinstance(key, specs.ActionBase):
         ctrl_cls = type(key).controller
         if ctrl_cls is None:
             raise KeyError(type(key).__name__)
@@ -377,34 +377,6 @@ def _bind_spec_class(
         fields['sensor'] = (
             Annotated[schema.sensor, specs.structs.SENSOR_META],
             Field(default_factory=schema.sensor),
-        )
-        entry_cls = cast(Any, create_model)(
-            f'{name}.SourceEntry',
-            __base__=specs.structs.SourceEntry[schema.capture],
-            peripherals=(
-                schema.peripherals,
-                Field(default_factory=schema.peripherals),
-            ),
-            sensor=(schema.sensor, Field(default_factory=schema.sensor)),
-        )
-
-        def widen_entry(value: Any) -> Any:
-            # a `SourceEntry` of another class validates as `entry_cls` with the same
-            # field values, e.g., an instance of the unbound `SourceEntry`
-            is_entry = isinstance(value, specs.structs.SourceEntry)
-            if is_entry and not isinstance(value, entry_cls):
-                return value.to_dict()
-            return value
-
-        # ty reads the validator classes of pydantic as `object` under the 3.9 rules
-        widened = cast(Any, BeforeValidator)(widen_entry)
-
-        fields['by_source'] = (
-            Annotated[
-                sa.specs.helpers.frozendict[str, Annotated[entry_cls, widened]],
-                specs.structs.BY_SOURCE_META,
-            ],
-            Field(default_factory=sa.specs.helpers.frozendict),
         )
     # only `Sweep.analysis` is the analysis group. The calibration and cellular specs
     # each declare `analysis` with a different block type

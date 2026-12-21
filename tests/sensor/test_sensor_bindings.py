@@ -175,6 +175,8 @@ def test_get_controller_resolves_the_sweep_derived_by_an_action():
 
 # %% bind_action: action selection and module
 
+NOISE_DIODE = ss.specs.NoiseDiodeInfo(enr=15.0, ambient_temperature=290.0)
+
 
 class TestBindAction:
     def test_a_schema_without_an_action_binds_a_sweep(self, isolated_bindings):
@@ -184,6 +186,27 @@ class TestBindAction:
         sweep_cls = ctrl_cls.implementation.action_cls
         assert sweep_cls.__mro__[1] is ss.specs.Sweep
         assert sweep_cls.sweep_cls is sweep_cls
+
+    @pytest.mark.parametrize(
+        'action',
+        [None, ss.specs.ManualYFactorCalibration],
+        ids=['sweep', 'calibration'],
+    )
+    def test_the_deployed_class_carries_the_binding(self, isolated_bindings, action):
+        ctrl_cls = ss.bindings.bind_action(
+            'deployed_test', tone_sensor(), tone_schema(action=action), register=False
+        )
+        plan_cls = ctrl_cls.implementation.action_cls
+        deployed_cls = ss.specs.deployed(plan_cls)
+
+        assert deployed_cls.plan_cls is plan_cls
+        assert deployed_cls.implementation is ctrl_cls.implementation
+        assert deployed_cls.schema is ctrl_cls.schema
+        assert deployed_cls.controller is ctrl_cls
+        assert deployed_cls.sweep_cls is plan_cls.sweep_cls
+        entry = {'captures': (make_capture(),), 'ports': 2 * (NOISE_DIODE,)}
+        spec = deployed_cls(source=SOURCE, by_source={'beef': entry})
+        assert ss.lib.bindings.get_controller(spec) is ctrl_cls
 
     def test_schema_action_selects_the_sweep_base(self, isolated_bindings):
         ctrl_cls = ss.bindings.bind_action(
