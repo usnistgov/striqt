@@ -1089,10 +1089,8 @@ class ManualYFactorCalibration(CapturePlan[SS, SP, SC, SA]):
 class Cellular5GNRSweep(CapturePlan[SS, SP, SC, SA]):
     """the spec of a sweep over 5G NR channels, with one capture per channel.
 
-    The measurements enabled in `analysis` are evaluated on each entry of `captures`
-    with the time and frequency resolution that follow from the subcarrier spacing
-    of the captures. Construction of a bound spec rejects captures with different
-    subcarrier spacings.
+    The measurements enabled in `analysis` are evaluated on each expanded capture
+    at the `subcarrier_spacing` of that capture.
     """
 
     sink: _SweepSink = ZarrSink()
@@ -1111,13 +1109,9 @@ class Cellular5GNRSweep(CapturePlan[SS, SP, SC, SA]):
     def check_schema(cls, schema: Any) -> None:
         """raise unless `schema` can configure a sweep over 5G NR channels.
 
-        `schema.analysis` must declare every field of `Cellular5GNRAnalysis` with the
-        spec type of the `BuiltinAnalyses` field of that name.
-
         Raises:
-            TypeError: if the capture type is not a subclass of
-                `CellChannelFields`, or if `schema.analysis` lacks a field or
-                declares a different spec type
+            TypeError: if `schema.capture` is not a subclass of `CellChannelFields`,
+                or if `schema.analysis` is not a subclass of `Cellular5GNRAnalysis`
         """
         if not issubclass(schema.capture, CellChannelFields):
             raise TypeError(
@@ -1125,11 +1119,11 @@ class Cellular5GNRSweep(CapturePlan[SS, SP, SC, SA]):
                 f'CellCapture or CellFileCapture, but {schema.capture.__name__} is '
                 'not'
             )
-        _require_group_fields(
-            schema.analysis,
-            sa.specs.helpers.field_names(Cellular5GNRAnalysis),
-            cls.__name__,
-        )
+        if not issubclass(schema.analysis, Cellular5GNRAnalysis):
+            raise TypeError(
+                f'{cls.__name__} needs an analysis group that is a subclass of '
+                f'Cellular5GNRAnalysis, but {schema.analysis.__name__} is not'
+            )
 
 
 # %% Non-Sweep specs

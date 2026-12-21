@@ -892,9 +892,7 @@ def test_overlaps_include_the_trigger_lag_of_a_cell_capture(ssb_case):
         signal_trigger='cellular_5g_pss_sync',
         trigger_strobe=20e-3,
     )
-    analysis = ss.specs.BuiltinAnalyses.from_dict({
-        'cellular_5g_pss_sync': {'subcarrier_spacing': 30e3}
-    })
+    analysis = ss.specs.BuiltinAnalyses.from_dict({'cellular_5g_pss_sync': {}})
     capture = ss.specs.CellCapture(
         port=0,
         center_frequency=3.5e9,

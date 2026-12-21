@@ -198,14 +198,14 @@ class TestSSBCorrelators:
     @by_correlator_and_sync
     @given(kws=integer_delay_kwargs())
     def test_integer_delay_samples_accepted(self, cls, kws):
-        spec = cls(subcarrier_spacing=SCS, **kws)
+        spec = cls(**kws)
         assert spec.delay == kws['delay']
 
     @by_correlator_and_sync
     @given(kws=fractional_delay_kwargs())
     def test_fractional_delay_samples_rejected(self, cls, kws):
         with pytest.raises(sa.specs.ValidationError):
-            cls(subcarrier_spacing=SCS, **kws)
+            cls(**kws)
 
 
 # %% CellularCyclicAutocorrelator

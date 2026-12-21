@@ -94,29 +94,33 @@ def cellular_cyclic_autocorrelation(
 
     Args:
         data: the dataset with the `cellular_cyclic_autocorrelation` variable and its
-            `link_direction`, `subcarrier_spacing`, and `cyclic_sample_lag` coordinates
+            `link_direction`, `candidate_subcarrier_spacing`, and `cyclic_sample_lag`
+            coordinates
         plotter: the backend that draws the figure
         hue: ``'link_direction'`` draws one line per link direction at the
-            `subcarrier_spacing` with the largest peak; ``'subcarrier_spacing'`` draws
-            one line per spacing of the ``'downlink'`` row
+            `candidate_subcarrier_spacing` with the largest peak;
+            ``'candidate_subcarrier_spacing'`` draws one line per spacing of the
+            ``'downlink'`` row
         dB: True converts the values from linear power to dB before drawing
 
     Returns:
-        the path of the figure file, or `None` when the backend writes no file
+        the path of the figure file, or `None` when the backend does not write a file
 
     Raises:
         TypeError: if `hue` is neither ``'link_direction'`` nor
-            ``'subcarrier_spacing'``
+            ``'candidate_subcarrier_spacing'``
     """
     from . import backend
 
     name = sa.measurements.cellular_cyclic_autocorrelation.__name__
     sub = backend.coerce_column(data[name], plotter)
     if hue == 'link_direction':
-        scs_peaks = sub.max([n for n in sub.dims if n != 'subcarrier_spacing'])
+        scs_peaks = sub.max([
+            n for n in sub.dims if n != 'candidate_subcarrier_spacing'
+        ])
         iscs = int(_typing.cast('_DA', scs_peaks.argmax()))
-        sub = sub.isel(subcarrier_spacing=iscs)
-    elif hue == 'subcarrier_spacing':
+        sub = sub.isel(candidate_subcarrier_spacing=iscs)
+    elif hue == 'candidate_subcarrier_spacing':
         sub = sub.sel(link_direction='downlink')
     else:
         raise TypeError('invalid hue coordinate name')

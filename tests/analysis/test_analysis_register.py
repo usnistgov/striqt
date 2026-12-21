@@ -711,7 +711,6 @@ CONTRACT_SPECS = (
     sa.specs.Spectrogram(window='hamming', frequency_resolution=7.5e3),
     sa.specs.PowerSpectralDensity(window='hamming', frequency_resolution=7.5e3),
     sa.specs.Cellular5GNRSSBSpectrogram(
-        subcarrier_spacing=CONTRACT_SCS,
         sample_rate=CONTRACT_FS / 2,
         discovery_periodicity=CONTRACT_CAPTURE.duration,
     ),
@@ -729,14 +728,12 @@ CONTRACT_SPECS = (
     sa.specs.SpectrogramHistogramRatio(
         window='hamming', frequency_resolution=7.5e3, **POWER_BINS
     ),
-    sa.specs.CellularResourcePowerHistogram(
-        window='hamming', subcarrier_spacing=CONTRACT_SCS, **POWER_BINS
-    ),
+    sa.specs.CellularResourcePowerHistogram(window='hamming', **POWER_BINS),
 )
 
 CONTRACT_FRAME_CAPTURE = capture_of(CELL_FRAME, CELL_FS)
+CONTRACT_RADIO = sa.specs.CellularContext(subcarrier_spacing=CONTRACT_SCS)
 CONTRACT_SSB = {
-    'subcarrier_spacing': CONTRACT_SCS,
     'sample_rate': CELL_FS / 2,
     'discovery_periodicity': CONTRACT_FRAME_CAPTURE.duration,
 }
@@ -776,7 +773,10 @@ def measure(spec, as_xarray):
     ports = 2 if isinstance(spec, sa.specs.SpectrogramHistogramRatio) else 1
     x = sa.testing.tone(capture.duration, capture.sample_rate, ports=ports)
     iq = sa.AcquiredIQ(x, capture, power_units='mW', dynamic_range_dB=None)
-    return info, info.func(iq, capture, as_xarray=as_xarray, **spec.to_dict())
+    radio = None if info.radio_context is None else CONTRACT_RADIO
+    return info, info.func(
+        iq, capture, as_xarray=as_xarray, radio=radio, **spec.to_dict()
+    )
 
 
 @pytest.mark.parametrize('spec', CONTRACT_SPECS, ids=SPEC_IDS)
@@ -873,9 +873,10 @@ def test_measurement_geometry_matches_the_measured_dataarray(spec):
 
     assert dataarrays.measurement_dims(info) == da.dims[1:]
     capture = contract_capture(spec)
-    assert dataarrays.measurement_shape(info, capture, spec) == da.shape[1:]
+    radio = None if info.radio_context is None else CONTRACT_RADIO
+    assert dataarrays.measurement_shape(info, capture, spec, radio) == da.shape[1:]
 
-    coords = dataarrays.measurement_coords(info, capture, spec, 'mW')
+    coords = dataarrays.measurement_coords(info, capture, spec, 'mW', radio)
     assert set(coords) == set(da.coords)
     for name, (values, attrs) in coords.items():
         assert values.dtype == da[name].dtype, name
@@ -918,13 +919,15 @@ def test_registered_tolerance_is_a_dB_budget_that_grows_with_input_error(spec):
     """the registered budget bounds a level in dB with a peak at or above the rms.
     An amplitude error in the IQ widens both."""
     capture = contract_capture(spec)
-    exact = registered_tolerance(capture, spec, input_error=0.0)
+    exact = registered_tolerance(capture, spec, input_error=0.0, radio=CONTRACT_RADIO)
     assert isinstance(exact, sa.specs.Tolerance)
     assert exact.units == 'dB'
     # iq_waveform copies the input, so the exact-input bound of iq_waveform is 0
     assert exact.on_peak.peak >= exact.on_peak.rms >= 0
 
-    perturbed = registered_tolerance(capture, spec, input_error=1e-4)
+    perturbed = registered_tolerance(
+        capture, spec, input_error=1e-4, radio=CONTRACT_RADIO
+    )
     assert perturbed.on_peak.rms > exact.on_peak.rms
     assert perturbed.on_peak.peak > exact.on_peak.peak
 

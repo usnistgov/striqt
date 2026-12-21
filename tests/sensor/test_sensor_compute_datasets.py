@@ -739,9 +739,7 @@ def test_measurement_grids_evaluate_coordinates_with_the_radio_context():
         ss.specs.CellCapture(center_frequency=fc, ssb_case='c', **kws)
         for fc in (1e9, 3.5e9)
     )
-    analysis = ss.specs.BuiltinAnalyses.from_dict({
-        'cellular_5g_pss_correlation': {'subcarrier_spacing': 30e3}
-    })
+    analysis = ss.specs.BuiltinAnalyses.from_dict({'cellular_5g_pss_correlation': {}})
     source = ss.specs.SoapySource(master_clock_rate=125e6)
     # `measurement_grids` reads only these 2 attributes of the sweep
     sweep = types.SimpleNamespace(analysis=analysis, source=source)

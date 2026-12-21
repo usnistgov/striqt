@@ -35,8 +35,8 @@ def sync_params(
 
     Args:
         kind: the sync signal, ``'pss'`` or ``'sss'``
-        radio: the context that sets the candidate SSBs through `ssb_case` and
-            `center_frequency`
+        radio: the context that sets the subcarrier spacing, and the candidate
+            SSBs through `ssb_case` and `center_frequency`
     """
     if kind == 'pss':
         build = sw.comms_5gnr.pss_params
@@ -45,7 +45,7 @@ def sync_params(
 
     return build(
         sample_rate=spec.sample_rate,
-        subcarrier_spacing=spec.subcarrier_spacing,
+        subcarrier_spacing=radio.subcarrier_spacing,
         discovery_periodicity=spec.discovery_periodicity,
         shared_spectrum=spec.shared_spectrum,
         max_lag_symbols=spec.max_lag_symbols,
@@ -155,7 +155,7 @@ def validated_5g_ssb_sync_params(
 
     Raises:
         ValueError: if `radio.ssb_case` selects no candidate SSBs at
-            `spec.subcarrier_spacing`, if `radio.ssb_frequency_offset` is not a
+            `radio.subcarrier_spacing`, if `radio.ssb_frequency_offset` is not a
             multiple of the reciprocal of `capture.duration`, if
             `sw.fourier.resample_edges` rejects the resampling of `capture` to
             `spec.sample_rate`, or if `sw.comms_5gnr.sync_frame_count` rejects the
@@ -163,7 +163,7 @@ def validated_5g_ssb_sync_params(
     """
     try:
         sw.comms_5gnr.index_pss_symbols(
-            spec.subcarrier_spacing,
+            radio.subcarrier_spacing,
             spec.shared_spectrum,
             radio.ssb_case,
             radio.center_frequency,
@@ -171,7 +171,7 @@ def validated_5g_ssb_sync_params(
     except ValueError as ex:
         raise ValueError(
             f'ssb_case {radio.ssb_case!r} selects no candidate SSBs at '
-            f'subcarrier_spacing {spec.subcarrier_spacing}: {ex} '
+            f'subcarrier_spacing {radio.subcarrier_spacing}: {ex} '
             f'(shared_spectrum: {spec.shared_spectrum})'
         ) from ex
 
@@ -207,7 +207,7 @@ def validated_5g_ssb_sync_params(
         raise ValueError(
             f'duration must hold whole 10 ms frames for the correlator: {ex} '
             f'(duration: {capture.duration}, sample_rate: {spec.sample_rate}, '
-            f'subcarrier_spacing: {spec.subcarrier_spacing}, '
+            f'subcarrier_spacing: {radio.subcarrier_spacing}, '
             f'ssb_case: {radio.ssb_case!r}, '
             f'max_lag_symbols: {spec.max_lag_symbols})'
         ) from ex
@@ -280,7 +280,7 @@ def correlate_5g_sync(
 
     params = sync_params(spec, 'pss', radio)
     templates = sw.comms_5gnr.pss_5g_nr(
-        spec.sample_rate, spec.subcarrier_spacing, xp=xp
+        spec.sample_rate, radio.subcarrier_spacing, xp=xp
     )
 
     return sw.comms_5gnr.correlate_sync_spans(spans, templates, params=params)
@@ -341,7 +341,7 @@ def _sync_correlation(
     if spec.max_block_count is not None:
         R = sw.arrays.axis_slice(R, 0, spec.max_block_count, axis=-3)
 
-    metadata = shared.bandwidth_attrs(spec.subcarrier_spacing, sw.units.AMPLITUDE)
+    metadata = shared.bandwidth_attrs(radio.subcarrier_spacing, sw.units.AMPLITUDE)
 
     return R, metadata
 
@@ -413,7 +413,7 @@ def cellular_5g_pss_correlation(
         - Coordinates: {coords}
         - Attributes: {attrs}
           * `units`: power units based on acquisition (√mW when calibrated)
-          * `noise_bandwidth`: `subcarrier_spacing` (in Hz)
+          * `noise_bandwidth`: `radio.subcarrier_spacing` (in Hz)
 
     References:
         3GPP TS 38.211, "NR; Physical channels and modulation," Table 7.4.3.1-1
@@ -431,14 +431,19 @@ def cellular_5g_pss_correlation(
 
 
 # %% cellular_5g_ssb_spectrogram
-@register.coordinates(dtype='uint16', standard_name='Symbols elapsed')
-@specs.helpers.lru_cache_on_converted(specs.Capture)
+@register.coordinates(
+    dtype='uint16',
+    standard_name='Symbols elapsed',
+    radio_context=specs.CellularContext,
+)
 def cellular_ssb_symbol_index(
-    capture: specs.Capture, spec: specs.Cellular5GNRSSBSpectrogram
-):
+    capture: specs.Capture,
+    spec: specs.Cellular5GNRSSBSpectrogram,
+    radio: specs.CellularContext,
+) -> np.ndarray:
     """index of each OFDM symbol in the first 2 ms of the burst set, at
-    `subcarrier_spacing`"""
-    return np.arange(_burst_symbol_count(spec.subcarrier_spacing), dtype='uint16')
+    `radio.subcarrier_spacing`"""
+    return np.arange(_burst_symbol_count(radio.subcarrier_spacing), dtype='uint16')
 
 
 @register.coordinates(
@@ -453,10 +458,10 @@ def cellular_ssb_baseband_frequency(
     radio: specs.CellularContext,
 ) -> np.ndarray:
     """baseband frequency of each subcarrier relative to `ssb_frequency_offset`, in
-    steps of `subcarrier_spacing` across the `sample_rate` band"""
+    steps of `radio.subcarrier_spacing` across the `sample_rate` band"""
     return _ssb_subcarrier_frequencies(
         capture.sample_rate,
-        spec.subcarrier_spacing,
+        radio.subcarrier_spacing,
         spec.sample_rate,
         radio.ssb_frequency_offset,
     )
@@ -515,9 +520,11 @@ _SSB_SPECTROGRAM_COORDS = [
 
 
 @util.lru_cache()
-def _ssb_spectrogram_spec(spec: specs.Cellular5GNRSSBSpectrogram) -> specs.Spectrogram:
+def _ssb_spectrogram_spec(
+    spec: specs.Cellular5GNRSSBSpectrogram, subcarrier_spacing: float
+) -> specs.Spectrogram:
     """return the STFT spec with one bin per half-subcarrier and one hop per symbol"""
-    scs = spec.subcarrier_spacing
+    scs = subcarrier_spacing
     return specs.Spectrogram(
         window=spec.window,
         lo_bandstop=spec.lo_bandstop,
@@ -553,46 +560,46 @@ def validated_ssb_spectrogram_sizing(
     """return the burst-set and subcarrier-band sizing of the SSB spectrogram for `capture`.
 
     Raises:
-        ValueError: if the STFT does not fit the capture (as
-            `spectrum.validated_spectrogram_sizing`), if
-            `radio.ssb_frequency_offset` is not a multiple of `subcarrier_spacing`,
-            if the `sample_rate` band about `radio.ssb_frequency_offset` lies
-            outside the capture bandwidth or includes a subcarrier absent from the
-            STFT (the subcarrier at ``-capture.sample_rate / 2``), if
-            `discovery_periodicity` is shorter
-            than the burst set, or if the capture ends neither on a discovery period
-            nor after a complete burst set
+        ValueError: if `spectrum.validated_spectrogram_sizing` rejects the STFT at
+            `radio.subcarrier_spacing`, if `radio.ssb_frequency_offset` is not a
+            multiple of `radio.subcarrier_spacing`, if the `sample_rate` band about
+            `radio.ssb_frequency_offset` extends past ``±capture.sample_rate / 2``
+            or includes the subcarrier at ``-capture.sample_rate / 2``, if
+            `discovery_periodicity` is shorter than the burst set, or if the capture
+            ends neither on a discovery period nor after a complete burst set
     """
-    sizing = spectrum.validated_spectrogram_sizing(capture, _ssb_spectrogram_spec(spec))
+    scs = radio.subcarrier_spacing
+    stft_spec = _ssb_spectrogram_spec(spec, scs)
+    sizing = spectrum.validated_spectrogram_sizing(capture, stft_spec)
 
     # the frequency axis is binned to one bin per subcarrier before the band is cut
     band_count = shared.check_frequency_band(
         'sample_rate',
-        round(capture.sample_rate / spec.subcarrier_spacing),
+        round(capture.sample_rate / scs),
         capture.sample_rate,
         spec.sample_rate,
         offset=radio.ssb_frequency_offset,
         offset_field='ssb_frequency_offset',
     )
-    stft_freqs = spectrum.spectrogram_freqs(capture, _ssb_spectrogram_spec(spec))
-    lowest = radio.ssb_frequency_offset - (band_count // 2) * spec.subcarrier_spacing
-    band_start = round((lowest - stft_freqs[0]) / spec.subcarrier_spacing)
+    stft_freqs = spectrum.spectrogram_freqs(capture, stft_spec)
+    lowest = radio.ssb_frequency_offset - (band_count // 2) * scs
+    band_start = round((lowest - stft_freqs[0]) / scs)
     if band_start < 0 or band_start + band_count > stft_freqs.size:
         raise ValueError(
             'sample_rate must select a band of subcarriers between '
             f'{stft_freqs[0]} Hz and {stft_freqs[-1]} Hz '
             f'(sample_rate: {spec.sample_rate}, '
             f'ssb_frequency_offset: {radio.ssb_frequency_offset}, '
-            f'subcarrier_spacing: {spec.subcarrier_spacing})'
+            f'subcarrier_spacing: {scs})'
         )
 
-    symbol_count = _burst_symbol_count(spec.subcarrier_spacing)
-    discovery_symbols = _discovery_symbol_count(spec)
+    symbol_count = _burst_symbol_count(scs)
+    discovery_symbols = _discovery_symbol_count(spec, scs)
     if discovery_symbols < symbol_count:
         raise ValueError(
             f'discovery_periodicity must span the burst set of {symbol_count} symbols '
             f'(discovery_periodicity: {spec.discovery_periodicity}, '
-            f'subcarrier_spacing: {spec.subcarrier_spacing})'
+            f'subcarrier_spacing: {scs})'
         )
     window_count = spectrum.spectrogram_window_count(capture, sizing)
     full_periods, trailing = divmod(window_count, discovery_symbols)
@@ -603,7 +610,7 @@ def validated_ssb_spectrogram_sizing(
             f'burst set of {symbol_count} symbols '
             f'(duration: {capture.duration}, '
             f'discovery_periodicity: {spec.discovery_periodicity}, '
-            f'subcarrier_spacing: {spec.subcarrier_spacing}, '
+            f'subcarrier_spacing: {scs}, '
             f'symbols in capture: {window_count}, '
             f'symbols per discovery period: {discovery_symbols}, '
             f'burst symbols kept: {kept})'
@@ -624,8 +631,10 @@ def _burst_symbol_count(subcarrier_spacing: float) -> int:
     return round(Fraction(2, 1000) / specs.cellular.symbol_period(subcarrier_spacing))
 
 
-def _discovery_symbol_count(spec: specs.Cellular5GNRSSBSpectrogram) -> int:
-    symbol_period = float(specs.cellular.symbol_period(spec.subcarrier_spacing))
+def _discovery_symbol_count(
+    spec: specs.Cellular5GNRSSBSpectrogram, subcarrier_spacing: float
+) -> int:
+    symbol_period = float(specs.cellular.symbol_period(subcarrier_spacing))
     discovery_symbols = round(spec.discovery_periodicity / symbol_period)
     if discovery_symbols < 1:
         raise ValueError(
@@ -643,7 +652,10 @@ def ssb_spectrogram_tolerance(
     **kwargs: Unpack[ToleranceKws],
 ) -> specs.Tolerance:
     return spectrum.spectrogram_level_tolerance(
-        capture, _ssb_spectrogram_spec(spec), dtype='float16', **kwargs
+        capture,
+        _ssb_spectrogram_spec(spec, radio.subcarrier_spacing),
+        dtype='float16',
+        **kwargs,
     )
 
 
@@ -667,7 +679,7 @@ def cellular_5g_ssb_spectrogram(
 
     The input is the IQ before the `analysis_bandwidth` filter and after trigger
     alignment. The STFT hops once per OFDM symbol. Each value is the power summed
-    from the 2 DFT bins a quarter of `subcarrier_spacing` below and above the center
+    from the 2 DFT bins a quarter of `radio.subcarrier_spacing` below and above the center
     of one subcarrier. Only the OFDM symbols of the burst set in the first 2 ms of each
     `discovery_periodicity` are kept (3GPP TS 38.213 §4.1). The band of width
     `sample_rate` is centered at `radio.ssb_frequency_offset` (in Hz from the
@@ -679,7 +691,7 @@ def cellular_5g_ssb_spectrogram(
         - Coordinates: {coords}
         - Attributes: {attrs}
           * `units`: power units based on acquisition (dBm when calibrated)
-          * `noise_bandwidth`: `subcarrier_spacing` (in Hz)
+          * `noise_bandwidth`: `radio.subcarrier_spacing` (in Hz)
           * `resolution_bandwidth`: equivalent noise bandwidth (in Hz) of the nonzero
             samples of `window`
 
@@ -715,7 +727,7 @@ def cellular_5g_ssb_spectrogram(
     spg, stft_attrs = spectrum.evaluate_spectrogram(
         spans.reshape(-1, span_size),
         capture=span_capture,
-        spec=_ssb_spectrogram_spec(spec),
+        spec=_ssb_spectrogram_spec(spec, radio.subcarrier_spacing),
         dB=False,
     )
     assert spg.shape[1] == symbol_count
@@ -725,7 +737,7 @@ def cellular_5g_ssb_spectrogram(
     spg = spg.reshape((x.shape[0], block_count, symbol_count, spg.shape[2]))
 
     attrs = shared.bandwidth_attrs(
-        spec.subcarrier_spacing,
+        radio.subcarrier_spacing,
         sw.units.DB_POWER,
         resolution_bandwidth=stft_attrs['resolution_bandwidth'],
     )
@@ -843,25 +855,46 @@ def tdd_config_from_str(
     )
 
 
-@register.coordinates(dtype='float32', standard_name='Cyclic sample lag', units='s')
-@specs.helpers.lru_cache_on_converted(specs.Capture)
+@register.coordinates(
+    dtype='float32',
+    standard_name='Cyclic sample lag',
+    units='s',
+    radio_context=specs.CellularContext,
+)
 def cyclic_sample_lag(
-    capture: specs.Capture, spec: specs.CellularCyclicAutocorrelator
+    capture: specs.Capture,
+    spec: specs.CellularCyclicAutocorrelator,
+    radio: specs.CellularContext,
 ) -> pd.Index:
     """lag of each autocorrelation sample, in steps of one sample at the capture
-    `sample_rate`, spanning one OFDM symbol with cyclic prefix at the smallest of
-    `subcarrier_spacings`"""
-    max_len = _get_max_corr_size(capture, subcarrier_spacings=spec.subcarrier_spacings)
+    `sample_rate`, spanning one OFDM symbol with cyclic prefix at the smallest
+    candidate subcarrier spacing"""
+    return _cyclic_sample_lags(capture, _subcarrier_spacing_tuple(spec, radio))
+
+
+@specs.helpers.lru_cache_on_converted(specs.Capture)
+def _cyclic_sample_lags(
+    capture: specs.Capture, subcarrier_spacings: tuple[float, ...]
+) -> pd.Index:
+    max_len = _get_max_corr_size(capture, subcarrier_spacings=subcarrier_spacings)
     name = cyclic_sample_lag.__name__
     return pd.RangeIndex(0, max_len, name=name) / capture.sample_rate
 
 
-@register.coordinates(dtype='float32', standard_name='Subcarrier spacing', units='Hz')
-def subcarrier_spacing(
-    capture: specs.Capture, spec: specs.CellularCyclicAutocorrelator
-):
-    """subcarrier spacing of each numerology, in the order of `subcarrier_spacings`"""
-    return list(_subcarrier_spacing_tuple(spec))
+@register.coordinates(
+    dtype='float32',
+    standard_name='Subcarrier spacing',
+    units='Hz',
+    radio_context=specs.CellularContext,
+)
+def candidate_subcarrier_spacing(
+    capture: specs.Capture,
+    spec: specs.CellularCyclicAutocorrelator,
+    radio: specs.CellularContext,
+) -> list[float]:
+    """subcarrier spacing of each autocorrelation, in the order of
+    `subcarrier_spacings`, or `radio.subcarrier_spacing` when None"""
+    return list(_subcarrier_spacing_tuple(spec, radio))
 
 
 @register.coordinates(dtype='str', standard_name='Link direction')
@@ -955,8 +988,10 @@ def _get_spec_range(
 
 
 def _subcarrier_spacing_tuple(
-    spec: specs.CellularCyclicAutocorrelator,
+    spec: specs.CellularCyclicAutocorrelator, radio: specs.CellularContext
 ) -> tuple[float, ...]:
+    if spec.subcarrier_spacings is None:
+        return (radio.subcarrier_spacing,)
     if isinstance(spec.subcarrier_spacings, tuple):
         return spec.subcarrier_spacings
     return (spec.subcarrier_spacings,)
@@ -969,18 +1004,20 @@ def validated_autocorrelation_lag_count(
 ) -> int:
     """return the length of the `cyclic_sample_lag` axis.
 
-    The length is the largest, over `subcarrier_spacings`, of the shortest OFDM
-    symbol (in samples) at each spacing.
+    The candidate subcarrier spacings are `spec.subcarrier_spacings`, or
+    `radio.subcarrier_spacing` when `spec.subcarrier_spacings` is None. The
+    shortest OFDM symbol at each candidate has a sample count. The length is the
+    maximum of those sample counts.
 
     Raises:
-        ValueError: if `radio.frame_slots` has no downlink slot at a spacing in
-            `subcarrier_spacings`, if `frame_range` selects every frame, is empty,
+        ValueError: if `radio.frame_slots` has no downlink slot at a candidate
+            subcarrier spacing, if `frame_range` selects every frame, is empty,
             or indexes a 10 ms radio frame outside the capture, or if `symbol_range`
             is empty or indexes outside the ``[-14, 13]`` OFDM symbols of a slot
         TypeError: if `frame_range` or `symbol_range` has a stop of None with a
             start other than 0
     """
-    scs = _subcarrier_spacing_tuple(spec)
+    scs = _subcarrier_spacing_tuple(spec, radio)
 
     for one_scs in scs:
         tdd_config = tdd_config_from_str(
@@ -1044,7 +1081,7 @@ def _max_cp_index(
 
 @register.hint_keywords(specs.CellularCyclicAutocorrelator)
 @register.measurement(
-    coord_factories=[link_direction, subcarrier_spacing, cyclic_sample_lag],
+    coord_factories=[link_direction, candidate_subcarrier_spacing, cyclic_sample_lag],
     dtype='float32',
     spec_type=specs.CellularCyclicAutocorrelator,
     standard_name='Cyclic autocovariance',
@@ -1061,8 +1098,10 @@ def cellular_cyclic_autocorrelation(
 
     The input is the IQ after the `analysis_bandwidth` filter and before trigger
     alignment. For each spacing in `subcarrier_spacings`, the IQ is correlated with
-    a copy of the IQ delayed by one DFT window of that spacing. The downlink slots and the uplink
-    slots of `radio.frame_slots` are correlated separately. The output is the
+    a copy of the IQ delayed by one DFT window of that spacing. A
+    `subcarrier_spacings` of None selects the one spacing `radio.subcarrier_spacing`.
+    The downlink slots and the uplink slots of `radio.frame_slots` are correlated
+    separately. The output is the
     correlation magnitude. The ``'uplink'`` row is ``nan`` when `radio.frame_slots`
     has no uplink slot.
 
@@ -1081,7 +1120,7 @@ def cellular_cyclic_autocorrelation(
     spec = specs.CellularCyclicAutocorrelator.from_dict(kwargs)
 
     xp = sw.array_namespace(x)
-    scs = _subcarrier_spacing_tuple(spec)
+    scs = _subcarrier_spacing_tuple(spec, radio)
 
     phy_scs = _get_phy_mapping(
         capture.analysis_bandwidth,
@@ -1141,10 +1180,12 @@ def cellular_cyclic_autocorrelation(
     dtype='float32',
     standard_name='Cellular resource grid bin power',
     units=sw.units.DB_POWER,
+    radio_context=specs.CellularContext,
 )
-@specs.helpers.lru_cache_on_converted(specs.Capture)
 def cellular_resource_power_bin(
-    capture: specs.Capture, spec: specs.CellularResourcePowerHistogram
+    capture: specs.Capture,
+    spec: specs.CellularResourcePowerHistogram,
+    radio: specs.CellularContext,
 ) -> tuple[np.ndarray, dict[str, typing.Any]]:
     """center of each power bin, from `power_low` to `power_high` in steps of
     `power_resolution`, with ``-inf`` and ``inf`` catch-all bins at each end
@@ -1153,11 +1194,19 @@ def cellular_resource_power_bin(
         the bin centers, and attrs with ``'units'``, the ``'noise_bandwidth'`` (in
         Hz) of one bin, and the ``'resolution_bandwidth'`` (in Hz) of the window
     """
+    return _resource_power_bins(capture, spec, radio.subcarrier_spacing)
 
+
+@specs.helpers.lru_cache_on_converted(specs.Capture)
+def _resource_power_bins(
+    capture: specs.Capture,
+    spec: specs.CellularResourcePowerHistogram,
+    subcarrier_spacing: float,
+) -> tuple[np.ndarray, dict[str, typing.Any]]:
     bins = power.spec_power_bins(spec)
 
     sizing = spectrum.validated_spectrogram_sizing(
-        capture, _resource_grid_spectrogram_spec(spec)
+        capture, _resource_grid_spectrogram_spec(spec, subcarrier_spacing)
     )
     metadata = shared.bandwidth_attrs(
         sizing.noise_bandwidth,
@@ -1282,27 +1331,27 @@ def build_tdd_link_symbol_masks(
 
 
 def _get_integration_bandwidth(
-    spec: specs.CellularResourcePowerHistogram,
+    spec: specs.CellularResourcePowerHistogram, subcarrier_spacing: float
 ) -> float:
     if spec.average_rbs == 'half':
-        return 6 * spec.subcarrier_spacing
+        return 6 * subcarrier_spacing
     elif spec.average_rbs:
-        return 12 * spec.subcarrier_spacing
+        return 12 * subcarrier_spacing
     else:
-        return spec.subcarrier_spacing
+        return subcarrier_spacing
 
 
 @util.lru_cache()
 def _resource_grid_spectrogram_spec(
-    spec: specs.CellularResourcePowerHistogram,
+    spec: specs.CellularResourcePowerHistogram, subcarrier_spacing: float
 ) -> specs.Spectrogram:
     """return the STFT spec with one bin per half-subcarrier and one hop per symbol"""
     return specs.Spectrogram(
         window=spec.window,
         lo_bandstop=spec.lo_bandstop,
         **specs.cellular.symbol_stft_fields(
-            spec.subcarrier_spacing,
-            _get_integration_bandwidth(spec),
+            subcarrier_spacing,
+            _get_integration_bandwidth(spec, subcarrier_spacing),
             spec.cyclic_prefix,
         ),
     )
@@ -1346,16 +1395,16 @@ def validated_resource_grid_sizing(
         )
 
     tdd_config = tdd_config_from_str(
-        subcarrier_spacing=spec.subcarrier_spacing,
+        subcarrier_spacing=radio.subcarrier_spacing,
         frame_slots=radio.frame_slots,
         special_symbols=radio.special_symbols,
         normal_cp=spec.cyclic_prefix == 'normal',
     )
 
-    spg_spec = _resource_grid_spectrogram_spec(spec)
+    spg_spec = _resource_grid_spectrogram_spec(spec, radio.subcarrier_spacing)
     sizing = spectrum.validated_spectrogram_sizing(capture, spg_spec)
 
-    slot_period = sw.comms_5gnr.slot_period(spec.subcarrier_spacing)
+    slot_period = sw.comms_5gnr.slot_period(radio.subcarrier_spacing)
     if not spec.average_slots:
         time_bin_averaging = None
     elif sw.isroundmod(slot_period, sizing.hop_period):
@@ -1370,7 +1419,7 @@ def validated_resource_grid_sizing(
     else:
         raise ValueError(
             'a slot must span a counting number of STFT hops to average across slots '
-            f'(subcarrier_spacing: {spec.subcarrier_spacing}, '
+            f'(subcarrier_spacing: {radio.subcarrier_spacing}, '
             f'sample_rate: {capture.sample_rate}, '
             f'slot_period: {slot_period}, '
             f'hop_period: {sizing.hop_period})'
@@ -1413,7 +1462,7 @@ def cellular_resource_power_histogram(
         - Dimensions: {dims}
         - Coordinates: {coords}
         - Attributes: {attrs}
-          * `noise_bandwidth`: `subcarrier_spacing` (in Hz), times 6 when `average_rbs`
+          * `noise_bandwidth`: `radio.subcarrier_spacing` (in Hz), times 6 when `average_rbs`
             is ``'half'`` and times 12 when True
           * `resolution_bandwidth`: equivalent noise bandwidth (in Hz) of the nonzero
             samples of `window`
@@ -1466,3 +1515,36 @@ def cellular_resource_power_histogram(
     data = counts / norm
 
     return data, metadata
+
+
+# %% the general measurements at the subcarrier spacing of a cellular capture
+register.remap(
+    spectrum.spectrogram,
+    specs.CellularSpectrogram,
+    radio_context=specs.CellularContext,
+    convert=specs.cellular.convert_spectrogram,
+)
+register.remap(
+    spectrum.power_spectral_density,
+    specs.CellularPowerSpectralDensity,
+    radio_context=specs.CellularContext,
+    convert=specs.cellular.convert_power_spectral_density,
+)
+register.remap(
+    power.cyclic_channel_power,
+    specs.CellularCyclicChannelPower,
+    radio_context=specs.CellularContext,
+    convert=specs.cellular.convert_cyclic_channel_power,
+)
+register.remap(
+    power.channel_power_time_series,
+    specs.CellularChannelPowerTimeSeries,
+    radio_context=specs.CellularContext,
+    convert=specs.cellular.convert_channel_power_time_series,
+)
+register.remap(
+    power.channel_power_histogram,
+    specs.CellularChannelPowerHistogram,
+    radio_context=specs.CellularContext,
+    convert=specs.cellular.convert_channel_power_histogram,
+)

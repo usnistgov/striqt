@@ -222,7 +222,8 @@ def test_cellular_sweeps_decode(name):
     assert issubclass(cls.sweep_cls, ss.specs.Sweep)
     assert cls.sweep_cls.schema.capture is cls.schema.capture
     assert all(isinstance(c, cls.schema.capture) for c in spec.captures)
-    assert [c.subcarrier_spacing for c in spec.captures] == [30e3, 30e3]
+    spacings = {'fake_soapy': [30e3, 30e3], 'site': [30e3, 15e3]}
+    assert [c.subcarrier_spacing for c in spec.captures] == spacings[name]
     assert [c.ssb_frequency_offset for c in spec.captures] == [-40.08e6, -10.08e6]
     assert [c.analysis_bandwidth for c in spec.captures] == [100e6, 40e6]
 

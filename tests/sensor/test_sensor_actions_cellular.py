@@ -1,27 +1,28 @@
-"""the cellular action: the generated analysis, the sample rate check, and the runner."""
+"""Test the cellular action."""
 
 from __future__ import annotations
 
 import functools
+from fractions import Fraction
 
 import numpy as np
 import pytest
+import xarray as xr
 from numeric_checks import COLA_LEVEL_DB, level_error_dB
 from sweep_strategies import (
     CELL_FIELDS,
     SOURCE,
-    CellularAnalyses,
+    cellular_sweep_cls,
     make_cellular_capture,
     make_cellular_runner,
     make_cellular_sweep,
-    make_cellular_sweep_kws,
-    restricted_cellular_binding,
 )
-from synthetic_sources import fs_sdr, run_in_memory
+from synthetic_sources import fs_sdr, outer_join, run_in_memory
 
 import striqt.analysis as sa
 import striqt.sensor as ss
 import striqt.waveform as sw
+from striqt.sensor.lib import compute
 from striqt.sensor.lib.actions import cellular
 
 SCS = 30e3
@@ -30,32 +31,30 @@ PSS_TRIGGER = 'cellular_5g_pss_sync'
 
 # every block enabled, with the free parameters of sweeps/site/site-cellular.yaml
 BLOCKS = {
-    'spectrogram': sa.specs.SpectrogramSettings(
+    'spectrogram': sa.specs.CellularSpectrogram(
         window=('kaiser', 11.884), lo_bandstop=120e3
     ),
-    'power_spectral_density': sa.specs.PowerSpectralDensitySettings(
+    'power_spectral_density': sa.specs.CellularPowerSpectralDensity(
         window=('kaiser', 11.884), time_statistic=('mean', 0.5, 'max')
     ),
-    'cellular_resource_power_histogram': sa.specs.CellularResourcePowerHistogramSettings(
+    'cellular_resource_power_histogram': sa.specs.CellularResourcePowerHistogram(
         window=('kaiser', 11.884),
         power_low=-150,
         power_high=0,
         power_resolution=0.1,
         average_rbs=True,
     ),
-    'cellular_5g_pss_correlation': sa.specs.Cellular5GNRSSBCorrelatorSettings(),
-    'cellular_5g_pss_sync': sa.specs.Cellular5GNRSSBSyncSettings(
-        per_port=True, max_beams=4
-    ),
-    'cellular_5g_ssb_spectrogram': sa.specs.Cellular5GNRSSBSpectrogramSettings(
+    'cellular_5g_pss_correlation': sa.specs.Cellular5GNRPSSCorrelator(),
+    'cellular_5g_pss_sync': sa.specs.Cellular5GNPSSSync(per_port=True, max_beams=4),
+    'cellular_5g_ssb_spectrogram': sa.specs.Cellular5GNRSSBSpectrogram(
         lo_bandstop=120e3
     ),
-    'cyclic_channel_power': sa.specs.CyclicChannelPowerSettings(),
-    'channel_power_time_series': sa.specs.CellularChannelPowerTimeSeriesSettings(),
-    'channel_power_histogram': sa.specs.CellularChannelPowerHistogramSettings(
+    'cyclic_channel_power': sa.specs.CellularCyclicChannelPower(),
+    'channel_power_time_series': sa.specs.CellularChannelPowerTimeSeries(),
+    'channel_power_histogram': sa.specs.CellularChannelPowerHistogram(
         power_low=-150, power_high=0, power_resolution=0.1
     ),
-    'cellular_cyclic_autocorrelation': sa.specs.CellularCyclicAutocorrelatorSettings(),
+    'cellular_cyclic_autocorrelation': sa.specs.CellularCyclicAutocorrelator(),
     'iq_waveform': sa.specs.IQWaveform(),
 }
 
@@ -88,32 +87,41 @@ OTHER_CELL_FIELDS = {
     'guard_bandwidth_upper': 0.0,
 }
 
-# %% cellular_analysis and check_signal_trigger
+# a 20 MHz channel. The minimum sample rate is 26.88 MS/s at a subcarrier spacing of
+# 15 kHz or 30 kHz (2 x 896 x 15 kHz), and 53.76 MS/s at 60 kHz (896 x 60 kHz).
+NARROW = {
+    'analysis_bandwidth': 20e6,
+    'sample_rate': 26.88e6,
+    'ssb_frequency_offset': 0.0,
+    'guard_bandwidth_lower': 0.0,
+    'guard_bandwidth_upper': 0.0,
+}
+# a `frame_slots` of 1 character is accepted at each subcarrier spacing
+ONE_SLOT = {'frame_slots': 'd', 'special_symbols': None}
+NARROW_15K = {'subcarrier_spacing': 15e3, **ONE_SLOT}
+NARROW_60K = {'subcarrier_spacing': 60e3, 'sample_rate': 53.76e6, **ONE_SLOT}
 
 
-def test_cellular_analysis_is_the_same_for_every_channel():
-    analysis = sa.specs.Cellular5GNRAnalysis(**BLOCKS)
-    first = make_cellular_capture(duration=FRAME)
-    other = make_cellular_capture(duration=FRAME, **OTHER_CELL_FIELDS)
-    generated = [
-        cellular.cellular_analysis(
-            make_cellular_sweep(captures=captures, analysis=analysis)
-        )
-        for captures in ((first,), (other,), (first, other))
-    ]
-    assert generated[0] == generated[1] == generated[2]
-
-
-def test_cellular_analysis_is_the_group_of_the_binding():
-    """the generated analysis is an instance of the `schema.analysis` of the binding,
-    here a group restricted to the cellular measurements"""
-    cls = restricted_cellular_binding().implementation.action_cls
-    block = sa.specs.Cellular5GNRAnalysis(
-        channel_power_time_series=BLOCKS['channel_power_time_series']
+def narrow_captures(*fields: dict) -> tuple:
+    return tuple(
+        make_cellular_capture(**{**NARROW, 'duration': FRAME, **kws}) for kws in fields
     )
-    spec = cls(**make_cellular_sweep_kws(analysis=block))
-    assert type(cellular.cellular_analysis(spec)) is CellularAnalyses
-    assert type(cellular.build_cellular_sweep(spec).analysis) is CellularAnalyses
+
+
+# %% build_cellular_sweep and check_signal_trigger
+
+
+def test_derived_sweep_has_the_analysis_group_of_the_spec():
+    spec = one_block_sweep('spectrogram')
+    sweep = cellular.build_cellular_sweep(spec)
+    assert type(sweep) is type(spec).sweep_cls
+    assert type(sweep.analysis) is sa.specs.Cellular5GNRAnalysis
+    assert sweep.analysis == spec.analysis
+
+
+def test_build_sweep_is_cached_on_the_spec() -> None:
+    runner = make_cellular_runner()
+    assert cellular.build_cellular_sweep(runner.spec) is runner.sweep
 
 
 def test_pss_trigger_requires_the_pss_sync_block():
@@ -127,7 +135,7 @@ def test_struct_trigger_needs_no_pss_sync_block():
     """the struct form of `signal_trigger` includes the trigger spec. The derived sweep
     triggers without the `cellular_5g_pss_sync` measurement in the analysis."""
     bundle = ss.specs.BuiltinTriggers(
-        cellular_5g_pss_sync=sa.specs.Cellular5GNPSSSync(subcarrier_spacing=SCS)
+        cellular_5g_pss_sync=sa.specs.Cellular5GNPSSSync()
     )
     spec = one_block_sweep('iq_waveform', source=SOURCE.replace(signal_trigger=bundle))
     sweep = cellular.build_cellular_sweep(spec)
@@ -148,14 +156,6 @@ def test_a_string_trigger_that_is_not_registered_is_rejected(
     with pytest.raises(sa.specs.ValidationError) as info:
         one_block_sweep(field, source=source)
     assert info.value.path == ('.source', '.signal_trigger')
-
-
-# %% build_cellular_sweep and validate
-
-
-def test_build_sweep_is_cached_on_the_spec() -> None:
-    runner = make_cellular_runner()
-    assert cellular.build_cellular_sweep(runner.spec) is runner.sweep
 
 
 # %% check_sample_rates
@@ -224,7 +224,7 @@ PSS_SOURCES = {
     'string': SOURCE.replace(signal_trigger=PSS_TRIGGER),
     'struct': SOURCE.replace(
         signal_trigger=ss.specs.BuiltinTriggers(
-            cellular_5g_pss_sync=sa.specs.Cellular5GNPSSSync(subcarrier_spacing=SCS)
+            cellular_5g_pss_sync=sa.specs.Cellular5GNPSSSync()
         )
     ),
 }
@@ -291,73 +291,60 @@ def test_ssb_case_is_checked_at_the_center_frequency_of_the_radio_context(
     assert seen == [881e6]
 
 
-def test_ssb_case_is_not_checked_without_a_sync_measurement():
-    capture = make_cellular_capture(ssb_case='a')
-    spec = one_block_sweep('spectrogram', captures=(capture,))
-    assert cellular.build_cellular_sweep(spec).captures == (capture,)
-
-
-# %% sweep_subcarrier_spacing
-
-TDD = CELL_FIELDS['frame_slots']
-# a 20 MHz channel at a subcarrier spacing of 15 kHz. The minimum sample rate is
-# 26.88 MS/s (2 x 896 x 15 kHz).
-FIELDS_15K = {
-    'subcarrier_spacing': 15e3,
-    'analysis_bandwidth': 20e6,
-    'sample_rate': 26.88e6,
-    'ssb_frequency_offset': 0.0,
-    'ssb_case': 'a',
-    'guard_bandwidth_lower': 452.5e3,
-    'guard_bandwidth_upper': 452.5e3,
-    'frame_slots': 'd',
-    'special_symbols': None,
-}
-
-
-def test_sweep_subcarrier_spacing_is_the_spacing_of_the_captures():
-    captures = (make_cellular_capture(**FIELDS_15K),) * 2
-    assert cellular.sweep_subcarrier_spacing(make_cellular_sweep()) == 30e3
-    assert (
-        cellular.sweep_subcarrier_spacing(make_cellular_sweep(captures=captures))
-        == 15e3
+@pytest.mark.parametrize('trigger', [None, *PSS_SOURCES])
+def test_ssb_case_is_checked_at_the_spacing_of_each_capture(trigger):
+    # case A is a 15 kHz case, and cases B and C are 30 kHz cases (3GPP TS 38.213 §4.1)
+    captures = narrow_captures({'ssb_case': 'c'}, {**NARROW_15K, 'ssb_case': 'a'})
+    fields = {
+        None: ('cellular_5g_pss_correlation',),
+        'string': ('iq_waveform', PSS_TRIGGER),
+        'struct': ('iq_waveform',),
+    }
+    spec = make_cellular_sweep(
+        captures=captures,
+        analysis=sa.specs.Cellular5GNRAnalysis(**{
+            f: BLOCKS[f] for f in fields[trigger]
+        }),
+        source=SOURCE if trigger is None else PSS_SOURCES[trigger],
     )
+    assert cellular.build_cellular_sweep(spec).captures == captures
 
 
-def test_captures_with_different_spacings_are_rejected_at_the_second_capture():
-    captures = (make_cellular_capture(), make_cellular_capture(**FIELDS_15K))
+@pytest.mark.parametrize(
+    'fields',
+    [{**NARROW_15K, 'ssb_case': 'b'}, {**NARROW_60K, 'ssb_case': 'auto'}],
+    ids=['30_khz_case_at_15_khz', 'no_case_at_60_khz'],
+)
+@pytest.mark.parametrize('field', ['cellular_5g_pss_correlation', PSS_TRIGGER])
+def test_ssb_case_without_candidates_at_the_spacing_of_the_capture_is_rejected(
+    field, fields
+):
+    captures = narrow_captures({}, fields)
     with pytest.raises(sa.specs.ValidationError) as info:
-        make_cellular_sweep(captures=captures)
-    assert info.value.path == ('.subcarrier_spacing',)
+        one_block_sweep(field, captures=captures)
+    assert info.value.path == ('.ssb_case',)
     assert info.value.locations == ('.captures[1]',)
 
 
-def test_looped_spacing_is_rejected_at_the_loop_point():
+def test_looped_spacing_without_candidates_is_rejected_at_the_loop_point():
     loop = ss.specs.List(field='subcarrier_spacing', values=(30e3, 15e3))
-    capture = make_cellular_capture(frame_slots='d')
+    captures = narrow_captures({'ssb_case': 'c', **ONE_SLOT})
     with pytest.raises(sa.specs.ValidationError) as info:
-        make_cellular_sweep(captures=(capture,), loops=(loop,))
-    assert info.value.path == ('.subcarrier_spacing',)
+        one_block_sweep('cellular_5g_pss_correlation', captures=captures, loops=(loop,))
+    assert info.value.path == ('.ssb_case',)
     assert info.value.locations == (
         ".loops: {'subcarrier_spacing': 15000.0}",
         '.captures[0]',
     )
 
 
-def test_cellular_analysis_follows_the_spacing_of_the_captures():
-    analysis = sa.specs.Cellular5GNRAnalysis(
-        spectrogram=BLOCKS['spectrogram'],
-        cellular_5g_pss_sync=BLOCKS['cellular_5g_pss_sync'],
-    )
-    resolutions = {}
-    for spacing, fields in ((30e3, {}), (15e3, FIELDS_15K)):
-        captures = (make_cellular_capture(duration=FRAME, **fields),)
-        spec = make_cellular_sweep(captures=captures, analysis=analysis)
-        generated = cellular.cellular_analysis(spec)
-        assert generated.cellular_5g_pss_sync.subcarrier_spacing == spacing
-        resolutions[spacing] = generated.spectrogram.frequency_resolution
-    assert resolutions == {30e3: 15e3, 15e3: 7.5e3}
+def test_ssb_case_is_not_checked_without_a_sync_measurement():
+    capture = make_cellular_capture(ssb_case='a')
+    spec = one_block_sweep('spectrogram', captures=(capture,))
+    assert cellular.build_cellular_sweep(spec).captures == (capture,)
 
+
+TDD = CELL_FIELDS['frame_slots']
 
 # %% the frame rules of the capture, through a sweep
 
@@ -368,6 +355,26 @@ FRAME_SLOTS_ACCEPTED = {
     'whole_frame': {},
     'uppercase_whole_frame': {'frame_slots': TDD.upper()},
 }
+
+
+def test_frame_slots_have_the_slot_count_of_the_spacing_of_each_capture():
+    # a 10 ms radio frame has 10, 20, and 40 slots at 15, 30, and 60 kHz (3GPP TS 38.211
+    # Table 4.3.2-1)
+    captures = mixed_captures()
+    assert [len(c.frame_slots) for c in captures] == [10, 20, 40]
+    runner = make_cellular_runner(captures=captures)
+    assert runner.sweep.captures == captures
+
+
+def test_looped_spacing_is_rejected_for_frame_slots_of_another_spacing():
+    loop = ss.specs.List(field='subcarrier_spacing', values=(30e3, 15e3))
+    with pytest.raises(sa.specs.ValidationError) as info:
+        make_cellular_sweep(loops=(loop,))
+    assert info.value.path == ('.frame_slots',)
+    assert info.value.locations == (
+        ".loops: {'subcarrier_spacing': 15000.0}",
+        '.captures[0]',
+    )
 
 
 def test_looped_frame_slots_are_rejected_at_the_loop_point():
@@ -391,20 +398,6 @@ def test_frame_slots_of_a_whole_frame_are_accepted(case):
 
 
 # %% the cellular context of each capture, through a sweep
-
-NARROW = {
-    'analysis_bandwidth': 20e6,
-    'sample_rate': 26.88e6,
-    'ssb_frequency_offset': 0.0,
-    'guard_bandwidth_lower': 0.0,
-    'guard_bandwidth_upper': 0.0,
-}
-
-
-def narrow_captures(*fields: dict) -> tuple:
-    return tuple(
-        make_cellular_capture(**{**NARROW, 'duration': FRAME, **kws}) for kws in fields
-    )
 
 
 def run_block(field: str, *fields: dict) -> list:
@@ -486,7 +479,9 @@ def test_trigger_receives_the_cellular_context_of_each_capture(trigger_calls, ca
     source, fields, name = TRIGGER_SWEEPS[case]
     analysis = sa.specs.Cellular5GNRAnalysis(**{f: BLOCKS[f] for f in fields})
     captures = narrow_captures(
-        {'ssb_case': 'b'}, {'ssb_case': 'c', 'ssb_frequency_offset': -48 * SCS}
+        {'ssb_case': 'b'},
+        {'ssb_case': 'c', 'ssb_frequency_offset': -48 * SCS},
+        {'ssb_case': 'a', **NARROW_15K},
     )
     spec = make_cellular_sweep(captures=captures, analysis=analysis, source=source)
 
@@ -495,11 +490,59 @@ def test_trigger_receives_the_cellular_context_of_each_capture(trigger_calls, ca
     assert [call[:2] for call in trigger_calls] == [(name, c) for c in captures]
     radios = [radio for _, _, radio in trigger_calls]
     assert radios == [spec.source.radio_context(c) for c in captures]
-    assert [type(radio) for radio in radios] == [sa.specs.CellularContext] * 2
-    assert [(r.ssb_case, r.ssb_frequency_offset) for r in radios] == [
-        ('b', 0.0),
-        ('c', -48 * SCS),
+    assert [type(radio) for radio in radios] == [sa.specs.CellularContext] * 3
+    contexts = [
+        (r.ssb_case, r.ssb_frequency_offset, r.subcarrier_spacing) for r in radios
     ]
+    assert contexts == [('b', 0.0, 30e3), ('c', -48 * SCS, 30e3), ('a', 0.0, 15e3)]
+
+
+@pytest.fixture
+def read_counts(monkeypatch):
+    """return a 1-item list with the count of `Controller.read_iq` calls."""
+    counts = [0]
+    read_iq = ss.lib.controller.Controller.read_iq
+
+    def spy(self, *args, **kws):
+        counts[0] += 1
+        return read_iq(self, *args, **kws)
+
+    monkeypatch.setattr(ss.lib.controller.Controller, 'read_iq', spy)
+    return counts
+
+
+@pytest.mark.parametrize('case', [None, *TRIGGER_SWEEPS], ids=str)
+def test_reuse_iq_reads_again_for_the_longer_trigger_lag_of_another_spacing(
+    read_counts, case
+):
+    # the PSS lags of the trigger span OFDM symbols, so the tail overlap of the 15 kHz
+    # capture exceeds the tail overlap of the 30 kHz capture
+    source, fields, _ = TRIGGER_SWEEPS.get(case, (SOURCE, ('iq_waveform',), None))
+    analysis = sa.specs.Cellular5GNRAnalysis(**{f: BLOCKS[f] for f in fields})
+    captures = narrow_captures({'ssb_case': 'b'}, {'ssb_case': 'a', **NARROW_15K})
+    spec = make_cellular_sweep(
+        captures=captures,
+        analysis=analysis,
+        source=source,
+        options=ss.specs.SweepOptions(reuse_iq=True),
+    )
+    sweep = cellular.build_cellular_sweep(spec)
+    overlaps = [
+        compute.get_correction_overlaps(c, sweep.source, sweep.analysis)
+        for c in captures
+    ]
+
+    results = run_in_memory(spec)
+
+    size = round(FRAME * NARROW['sample_rate'])
+    assert [ds.sizes['iq_index'] for ds in results] == [size, size]
+    if case is None:
+        assert overlaps[0] == overlaps[1]
+        assert read_counts == [1]
+    else:
+        assert overlaps[0][0] == overlaps[1][0]
+        assert overlaps[0][1] < overlaps[1][1]
+        assert read_counts == [2]
 
 
 # %% the delay of a planted SSB, through a sweep
@@ -545,7 +588,7 @@ def planted_ssb(monkeypatch):
         record = ssb_record(self._capture)
         return record[np.arange(start_index, start_index + count) % record.size]
 
-    source_cls = restricted_cellular_binding().implementation.source_cls
+    source_cls = cellular_sweep_cls().implementation.source_cls
     monkeypatch.setattr(source_cls, 'get_waveform', get_waveform)
 
 
@@ -571,3 +614,196 @@ def test_trigger_shifts_the_planted_ssb_to_the_frame_start(planted_ssb, case):
     assert abs(correlation.argmax() - start) <= half_lag
     energy = np.vdot(pss, pss).real
     assert abs(level_error_dB(correlation.max(), energy)) < COLA_LEVEL_DB
+
+
+# %% captures with different subcarrier spacings, through a sweep
+
+SPACINGS = (15e3, 30e3, 60e3)
+KAISER = ('kaiser', 11.884)
+# the OFDM symbol count of a 10 ms radio frame at each subcarrier spacing in Hz, with
+# a normal cyclic prefix (3GPP TS 38.211 Table 4.3.2-1)
+FRAME_SYMBOLS = {15e3: 140, 30e3: 280, 60e3: 560}
+FRAME_SLOTS = {15e3: 'dddsudddsu', 30e3: TDD, 60e3: 2 * TDD}
+MIXED_ANALYSIS = sa.specs.Cellular5GNRAnalysis(
+    spectrogram=sa.specs.CellularSpectrogram(window=KAISER),
+    power_spectral_density=sa.specs.CellularPowerSpectralDensity(window=KAISER),
+    cellular_5g_ssb_spectrogram=sa.specs.Cellular5GNRSSBSpectrogram(),
+    cyclic_channel_power=sa.specs.CellularCyclicChannelPower(),
+    channel_power_time_series=sa.specs.CellularChannelPowerTimeSeries(),
+    cellular_cyclic_autocorrelation=sa.specs.CellularCyclicAutocorrelator(),
+)
+# the dimensions with a coordinate set by the subcarrier spacing, by measurement
+MIXED_DIMS = {
+    'spectrogram': ('spectrogram_time', 'spectrogram_baseband_frequency'),
+    'power_spectral_density': ('baseband_frequency',),
+    'cellular_5g_ssb_spectrogram': (
+        'cellular_ssb_symbol_index',
+        'cellular_ssb_baseband_frequency',
+    ),
+    'cyclic_channel_power': ('cyclic_lag',),
+    'channel_power_time_series': ('time_elapsed',),
+    'cellular_cyclic_autocorrelation': (
+        'candidate_subcarrier_spacing',
+        'cyclic_sample_lag',
+    ),
+}
+
+
+def mixed_captures(**kws) -> tuple:
+    """return one capture of a 20 MHz channel over 10 ms at each of `SPACINGS`.
+
+    Each capture has the `frame_slots` of a whole radio frame at its spacing.
+    """
+    kws = {**NARROW, 'sample_rate': 107.52e6, 'duration': FRAME, **kws}
+    return tuple(
+        make_cellular_capture(
+            subcarrier_spacing=spacing,
+            frame_slots=FRAME_SLOTS[spacing],
+            ssb_case='auto',
+            **kws,
+        )
+        for spacing in SPACINGS
+    )
+
+
+def run_to_store(spec) -> tuple[list, xr.Dataset]:
+    """return the dataset of each capture and the dataset loaded from the store"""
+    with ss.open_resources(spec, None) as resources:
+        delayed = [dd for dd in ss.iterate_sweep(resources) if dd is not None]
+    return [compute.from_delayed(dd) for dd in delayed], sa.load(spec.sink.path)
+
+
+@pytest.fixture(scope='module')
+def mixed_run(tmp_path_factory) -> tuple[list, xr.Dataset]:
+    path = tmp_path_factory.mktemp('mixed') / 'mixed.zarr'
+    spec = make_cellular_sweep(
+        captures=mixed_captures(),
+        analysis=MIXED_ANALYSIS,
+        sink=ss.specs.ZarrSink(path=str(path)),
+    )
+    return run_to_store(spec)
+
+
+def test_output_sizes_follow_the_spacing_of_each_capture(mixed_run):
+    # an STFT window spans 2 hops of one OFDM symbol period, so the spectrogram has 1
+    # time step fewer than the OFDM symbol count
+    results, _ = mixed_run
+    sizes = {
+        dim: [ds.sizes[dim] for ds in results]
+        for dim in ('time_elapsed', 'cyclic_lag', 'spectrogram_time')
+    }
+    symbols = list(FRAME_SYMBOLS.values())
+    assert sizes == {
+        'time_elapsed': symbols,
+        'cyclic_lag': symbols,
+        'spectrogram_time': [n - 1 for n in symbols],
+    }
+
+
+def test_frequency_steps_follow_the_spacing_of_each_capture(mixed_run):
+    # a spectrogram bin spans the 12 subcarriers of a resource block, and a power
+    # spectral density bin spans 1 subcarrier
+    results, _ = mixed_run
+    for spacing, ds in zip(SPACINGS, results):
+        assert np.diff(ds.spectrogram_baseband_frequency).tolist() == pytest.approx(
+            [12 * spacing] * (ds.sizes['spectrogram_baseband_frequency'] - 1)
+        )
+        assert np.diff(ds.baseband_frequency).tolist() == pytest.approx(
+            [spacing] * (ds.sizes['baseband_frequency'] - 1)
+        )
+
+
+def test_candidate_spacing_dimension_is_stored_with_the_capture_coordinate(mixed_run):
+    results, stored = mixed_run
+    for spacing, ds in zip(SPACINGS, results):
+        assert ds.subcarrier_spacing.dims == ('capture',)
+        assert ds.subcarrier_spacing.values.tolist() == [spacing]
+        assert ds.candidate_subcarrier_spacing.values.tolist() == [spacing]
+    assert stored.subcarrier_spacing.dims == ('capture',)
+    assert stored.subcarrier_spacing.values.tolist() == list(SPACINGS)
+    assert stored.candidate_subcarrier_spacing.values.tolist() == list(SPACINGS)
+    assert 'candidate_subcarrier_spacing' in stored.cellular_cyclic_autocorrelation.dims
+
+
+def test_stored_coordinates_are_the_union_over_the_captures(mixed_run):
+    results, stored = mixed_run
+    for dims in MIXED_DIMS.values():
+        for dim in dims:
+            union = np.unique(np.concatenate([ds[dim].values for ds in results]))
+            assert stored[dim].values.tolist() == union.tolist(), dim
+            assert stored[dim].dtype == results[0][dim].dtype, dim
+    nested = {
+        dim: stored.sizes[dim] == max(ds.sizes[dim] for ds in results)
+        for dims in MIXED_DIMS.values()
+        for dim in dims
+    }
+    assert nested == {dim: dim != 'candidate_subcarrier_spacing' for dim in nested}
+
+
+def test_stored_values_are_nan_where_a_capture_has_no_value(mixed_run):
+    results, stored = mixed_run
+    expected = outer_join(results)
+    for name, dims in MIXED_DIMS.items():
+        assert stored[name].dtype == results[0][name].dtype, name
+        xr.testing.assert_equal(stored[name], expected[name])
+        for index, ds in enumerate(results):
+            row = stored[name].isel(capture=index)
+            own = row.sel({dim: ds[dim].values for dim in dims})
+            assert not np.isnan(own.values).any(), name
+            missing = row.size - own.size
+            assert int(np.isnan(row.values).sum()) == missing, name
+
+
+VALUE_BLOCKS = ('power_spectral_density', 'channel_power_time_series', 'iq_waveform')
+
+
+@pytest.mark.parametrize('spacing', SPACINGS)
+def test_measurement_values_equal_the_general_measurement_at_the_spacing(spacing):
+    fields = {**NARROW_60K, 'subcarrier_spacing': spacing, 'frequency_offset': 1e6}
+    (capture,) = narrow_captures(fields)
+    analysis = sa.specs.Cellular5GNRAnalysis(
+        power_spectral_density=sa.specs.CellularPowerSpectralDensity(window=KAISER),
+        channel_power_time_series=sa.specs.CellularChannelPowerTimeSeries(),
+        iq_waveform=sa.specs.IQWaveform(),
+    )
+    (ds,) = run_in_memory(make_cellular_sweep(captures=(capture,), analysis=analysis))
+
+    iq = ds.iq_waveform.values
+    psd = sa.power_spectral_density(
+        iq,
+        capture,
+        window=KAISER,
+        frequency_resolution=spacing / 2,
+        fractional_overlap=Fraction(13, 28),
+        window_fill=Fraction(15, 28),
+        integration_bandwidth=spacing,
+    )
+    power = sa.channel_power_time_series(
+        iq, capture, detector_period=Fraction(1, 100 * FRAME_SYMBOLS[spacing])
+    )
+
+    assert np.array_equal(ds.power_spectral_density.values, psd.values)
+    assert np.array_equal(ds.baseband_frequency.values, psd.baseband_frequency.values)
+    assert np.array_equal(ds.channel_power_time_series.values, power.values)
+    assert np.array_equal(ds.time_elapsed.values, power.time_elapsed.values)
+
+
+def test_looped_spacing_is_stored_at_each_capture(tmp_path):
+    loop = ss.specs.List(field='subcarrier_spacing', values=SPACINGS)
+    spec = make_cellular_sweep(
+        captures=narrow_captures({**NARROW_60K, 'subcarrier_spacing': 30e3}),
+        loops=(loop,),
+        analysis=sa.specs.Cellular5GNRAnalysis(
+            channel_power_time_series=sa.specs.CellularChannelPowerTimeSeries()
+        ),
+        sink=ss.specs.ZarrSink(path=str(tmp_path / 'looped.zarr')),
+    )
+
+    results, stored = run_to_store(spec)
+
+    symbols = list(FRAME_SYMBOLS.values())
+    assert [ds.sizes['time_elapsed'] for ds in results] == symbols
+    assert stored.subcarrier_spacing.values.tolist() == list(SPACINGS)
+    assert stored.sizes['time_elapsed'] == symbols[-1]
+    filled = (~np.isnan(stored.channel_power_time_series)).sum('time_elapsed')
+    assert filled.values.tolist() == [[n] * 2 for n in symbols]

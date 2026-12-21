@@ -98,7 +98,7 @@ class TestSignalTrigger:
 
     def test_trigger_bundle_accepted(self):
         bundle = sa.specs.BuiltinTriggers(
-            cellular_5g_pss_sync=sa.specs.Cellular5GNPSSSync(subcarrier_spacing=30e3)
+            cellular_5g_pss_sync=sa.specs.Cellular5GNPSSSync()
         )
         source = SoapySource(signal_trigger=bundle, **MCR)
         assert source.signal_trigger == bundle

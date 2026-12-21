@@ -137,9 +137,8 @@ same thing is invisible until the two drift. Look here before writing setup:
   `RecordingIQ` doubles that record the preferences of each preprocess call.
 - `tests/sensor/sweep_strategies.py`: sensor spec factories and constants (`SOURCE`, the
   function-generator source spec nine modules share; `make_capture`/`make_sweep`/
-  `make_sweep_kws` generic builders; `SPG`; the `RecordingPrompt` double; the `QuickAnalyses` and
-  `CellularAnalyses` groups with the unregistered `quick_binding` and
-  `restricted_cellular_binding`; `air_sweep`, `make_delayed`, and `spectrogram_result`
+  `make_sweep_kws` generic builders; `SPG`; the `RecordingPrompt` double; the `QuickAnalyses` group
+  with the unregistered `quick_binding`; `air_sweep`, `make_delayed`, and `spectrogram_result`
   for the `air7101b` summary and logging tests).
 - `tests/sensor/synthetic_sources.py`: the sensor harness — the four capture presets,
   `preset_capture`, `preset_sweep`, `tone_capture`, `tone_captures`, `tone_sweep`, `fs_sdr`,

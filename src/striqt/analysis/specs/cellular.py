@@ -3,11 +3,11 @@
 from __future__ import annotations as __
 
 from fractions import Fraction
-from typing import Any, Literal, TypeVar
+from typing import Any, Literal
+
+from striqt.waveform.lib import util
 
 from . import structs
-
-_TA = TypeVar('_TA', bound=structs.Analysis)
 
 # the OFDM symbol grid of a normal cyclic prefix slot has 14 symbols per slot. At SCS/2
 # resolution the STFT windows overlap by 13/28 and the weighting fills 15/28 of each
@@ -29,19 +29,6 @@ def symbol_period(subcarrier_spacing: float) -> Fraction:
     """
     slots_per_frame = round(10 * subcarrier_spacing / 15e3)
     return Fraction(1, 100 * slots_per_frame * SYMBOLS_PER_SLOT)
-
-
-def _build(
-    spec_type: type[_TA], settings: structs.SpecBase | None, **derived: Any
-) -> _TA | None:
-    """return a `spec_type` with the field values of `settings` and `derived`.
-
-    The return value is None when `settings` is None. A field in both `settings` and
-    `derived` is set to the value in `derived`.
-    """
-    if settings is None:
-        return None
-    return spec_type.from_spec(settings, **derived)
 
 
 def symbol_stft_fields(
@@ -76,88 +63,119 @@ def symbol_stft_fields(
     }
 
 
-def _detector_period(
-    settings: structs.CellularChannelPowerTimeSeriesSettings
-    | structs.CellularChannelPowerHistogramSettings
-    | None,
-    subcarrier_spacing: float,
-) -> float | Fraction:
-    if settings is None or settings.detector_period is None:
-        return symbol_period(subcarrier_spacing)
-    return settings.detector_period
+@util.lru_cache()
+def _spectrogram(
+    spec: structs.CellularSpectrogram, subcarrier_spacing: float
+) -> structs.Spectrogram:
+    # a resource block is 12 subcarriers (3GPP TS 38.211 §4.4.4.1)
+    fields = symbol_stft_fields(subcarrier_spacing, 12 * subcarrier_spacing)
+    return structs.Spectrogram.from_spec(spec, **fields)
 
 
-def cellular_analyses(
-    settings: structs.Cellular5GNRAnalysis,
-    subcarrier_spacing: float,
-) -> structs.BuiltinAnalyses:
-    """return the measurement specs built from `settings` for one 5G NR channel.
-
-    The STFT of `spectrogram` and `power_spectral_density` has a frequency resolution of half the
-    subcarrier spacing and a hop of one OFDM symbol. The cyclic period of
-    `cyclic_channel_power` is one 10 ms radio frame.
-
-    Args:
-        settings: the settings part of each measurement spec to build; an entry of
-            None disables the measurement
-        subcarrier_spacing: the subcarrier spacing (Hz) of the channel
+def convert_spectrogram(
+    spec: structs.CellularSpectrogram, radio: structs.CellularContext
+) -> structs.Spectrogram:
+    """return the `Spectrogram` spec built from `spec` at `radio.subcarrier_spacing`.
 
     Returns:
-        a `BuiltinAnalyses` with one spec for each enabled entry of `settings`
+        a `Spectrogram` with the field values in `spec` and the `STFTBase` field
+        values that `symbol_stft_fields` returns for frequency bins 12 subcarriers
+        wide
     """
-    scs = subcarrier_spacing
-    return structs.BuiltinAnalyses(
-        # a resource block is 12 subcarriers (3GPP TS 38.211 §4.4.4.1)
-        spectrogram=_build(
-            structs.Spectrogram,
-            settings.spectrogram,
-            **symbol_stft_fields(scs, 12 * scs),
-        ),
-        power_spectral_density=_build(
-            structs.PowerSpectralDensity,
-            settings.power_spectral_density,
-            **symbol_stft_fields(scs, scs),
-        ),
-        cellular_resource_power_histogram=_build(
-            structs.CellularResourcePowerHistogram,
-            settings.cellular_resource_power_histogram,
-            subcarrier_spacing=scs,
-        ),
-        cellular_5g_pss_correlation=_build(
-            structs.Cellular5GNRPSSCorrelator,
-            settings.cellular_5g_pss_correlation,
-            subcarrier_spacing=scs,
-        ),
-        cellular_5g_pss_sync=_build(
-            structs.Cellular5GNPSSSync,
-            settings.cellular_5g_pss_sync,
-            subcarrier_spacing=scs,
-        ),
-        cellular_5g_ssb_spectrogram=_build(
-            structs.Cellular5GNRSSBSpectrogram,
-            settings.cellular_5g_ssb_spectrogram,
-            subcarrier_spacing=scs,
-        ),
-        cyclic_channel_power=_build(
-            structs.CyclicChannelPower,
-            settings.cyclic_channel_power,
-            cyclic_period=FRAME_PERIOD,
-            detector_period=symbol_period(scs),
-        ),
-        channel_power_time_series=_build(
-            structs.ChannelPowerTimeSeries,
-            settings.channel_power_time_series,
-            detector_period=_detector_period(settings.channel_power_time_series, scs),
-        ),
-        channel_power_histogram=_build(
-            structs.ChannelPowerHistogram,
-            settings.channel_power_histogram,
-            detector_period=_detector_period(settings.channel_power_histogram, scs),
-        ),
-        cellular_cyclic_autocorrelation=_build(
-            structs.CellularCyclicAutocorrelator,
-            settings.cellular_cyclic_autocorrelation,
-            subcarrier_spacings=(scs,),
-        ),
-        iq_waveform=settings.iq_waveform,
+    return _spectrogram(spec, radio.subcarrier_spacing)
+
+
+@util.lru_cache()
+def _power_spectral_density(
+    spec: structs.CellularPowerSpectralDensity, subcarrier_spacing: float
+) -> structs.PowerSpectralDensity:
+    fields = symbol_stft_fields(subcarrier_spacing, subcarrier_spacing)
+    return structs.PowerSpectralDensity.from_spec(spec, **fields)
+
+
+def convert_power_spectral_density(
+    spec: structs.CellularPowerSpectralDensity, radio: structs.CellularContext
+) -> structs.PowerSpectralDensity:
+    """return the `PowerSpectralDensity` spec built from `spec` at `radio.subcarrier_spacing`.
+
+    Returns:
+        a `PowerSpectralDensity` with the field values in `spec` and the `STFTBase`
+        field values that `symbol_stft_fields` returns for frequency bins one
+        subcarrier wide
+    """
+    return _power_spectral_density(spec, radio.subcarrier_spacing)
+
+
+@util.lru_cache()
+def _cyclic_channel_power(
+    spec: structs.CellularCyclicChannelPower, subcarrier_spacing: float
+) -> structs.CyclicChannelPower:
+    return structs.CyclicChannelPower.from_spec(
+        spec,
+        cyclic_period=FRAME_PERIOD,
+        detector_period=symbol_period(subcarrier_spacing),
     )
+
+
+def convert_cyclic_channel_power(
+    spec: structs.CellularCyclicChannelPower, radio: structs.CellularContext
+) -> structs.CyclicChannelPower:
+    """return the `CyclicChannelPower` spec built from `spec` at `radio.subcarrier_spacing`.
+
+    Returns:
+        a `CyclicChannelPower` with the field values in `spec`, a `detector_period`
+        of one OFDM symbol period, and a `cyclic_period` of one 10 ms radio frame
+    """
+    return _cyclic_channel_power(spec, radio.subcarrier_spacing)
+
+
+def _detector_period(
+    spec: structs.CellularChannelPowerTimeSeries
+    | structs.CellularChannelPowerHistogram,
+    subcarrier_spacing: float,
+) -> float | Fraction:
+    if spec.detector_period is None:
+        return symbol_period(subcarrier_spacing)
+    return spec.detector_period
+
+
+@util.lru_cache()
+def _channel_power_time_series(
+    spec: structs.CellularChannelPowerTimeSeries, subcarrier_spacing: float
+) -> structs.ChannelPowerTimeSeries:
+    return structs.ChannelPowerTimeSeries.from_spec(
+        spec, detector_period=_detector_period(spec, subcarrier_spacing)
+    )
+
+
+def convert_channel_power_time_series(
+    spec: structs.CellularChannelPowerTimeSeries, radio: structs.CellularContext
+) -> structs.ChannelPowerTimeSeries:
+    """return the `ChannelPowerTimeSeries` spec built from `spec` at `radio.subcarrier_spacing`.
+
+    Returns:
+        a `ChannelPowerTimeSeries` with the field values in `spec`; a
+        `detector_period` of None in `spec` selects one OFDM symbol period
+    """
+    return _channel_power_time_series(spec, radio.subcarrier_spacing)
+
+
+@util.lru_cache()
+def _channel_power_histogram(
+    spec: structs.CellularChannelPowerHistogram, subcarrier_spacing: float
+) -> structs.ChannelPowerHistogram:
+    return structs.ChannelPowerHistogram.from_spec(
+        spec, detector_period=_detector_period(spec, subcarrier_spacing)
+    )
+
+
+def convert_channel_power_histogram(
+    spec: structs.CellularChannelPowerHistogram, radio: structs.CellularContext
+) -> structs.ChannelPowerHistogram:
+    """return the `ChannelPowerHistogram` spec built from `spec` at `radio.subcarrier_spacing`.
+
+    Returns:
+        a `ChannelPowerHistogram` with the field values in `spec`; a
+        `detector_period` of None in `spec` selects one OFDM symbol period
+    """
+    return _channel_power_histogram(spec, radio.subcarrier_spacing)

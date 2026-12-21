@@ -18,54 +18,6 @@ from . import core
 from .registry import registry
 from .sweep import SweepRunner
 
-
-@sa.util.lru_cache()
-def sweep_subcarrier_spacing(
-    spec: specs.Cellular5GNRSweep[Any, Any, Any, Any],
-) -> float:
-    """return the subcarrier spacing (in Hz) of the expanded captures of `spec`.
-
-    Returns:
-        the `subcarrier_spacing` of the expanded capture at index 0, or the default
-        of the capture type of `spec` for a `spec` without captures; memoized by
-        `spec`
-
-    Raises:
-        SpecValidationError: if an expanded capture has a `subcarrier_spacing`
-            other than that of the expanded capture at index 0
-    """
-    spacing = None
-    for capture, locate in specs.sequencing.located_captures(spec):
-        if spacing is None:
-            spacing = capture.subcarrier_spacing
-        elif capture.subcarrier_spacing != spacing:
-            raise SpecValidationError(
-                f'Expected {spacing!r} Hz, as in the first capture, since the '
-                'measurement specs of a sweep have one subcarrier spacing',
-                ('.subcarrier_spacing',),
-                locate(),
-            )
-    if spacing is None:
-        fields = specs.captures.get_capture_type(spec).model_fields
-        return fields['subcarrier_spacing'].default
-    return spacing
-
-
-def cellular_analysis(
-    spec: specs.Cellular5GNRSweep[Any, Any, Any, Any],
-) -> specs.AnalysisGroup:
-    """return the analysis group of `spec` at the subcarrier spacing of its captures.
-
-    Raises:
-        SpecValidationError: if the expanded captures of `spec` have different
-            `subcarrier_spacing` values
-    """
-    builtin = sa.specs.cellular.cellular_analyses(
-        spec.analysis, sweep_subcarrier_spacing(spec)
-    )
-    return specs.action.analysis_group_type(spec).from_spec(builtin)
-
-
 SSB_CASE_MEASUREMENTS = (
     'cellular_5g_pss_correlation',
     'cellular_5g_pss_sync',
@@ -79,10 +31,10 @@ def ssb_case_specs(
 
     Returns:
         a list with the spec of each measurement named in `SSB_CASE_MEASUREMENTS`
-        that is not None in the analysis group of `spec` or in a struct
+        that is not None in `spec.analysis` or in a struct
         `spec.source.signal_trigger`
     """
-    blocks = [cellular_analysis(spec)]
+    blocks: list[Any] = [spec.analysis]
     trigger = spec.source.signal_trigger
     if trigger is not None and not isinstance(trigger, str):
         blocks.append(trigger)
@@ -103,8 +55,8 @@ def check_ssb_cases(spec: specs.Cellular5GNRSweep[Any, Any, Any, Any]) -> None:
 
     Raises:
         SpecValidationError: if `striqt.waveform.comms_5gnr.select_ssb_case` rejects
-            the `ssb_case` of a capture with the `subcarrier_spacing` and
-            `shared_spectrum` of a measurement spec, at the `center_frequency` that
+            the `ssb_case` of a capture with the `shared_spectrum` of a measurement
+            spec, at the `subcarrier_spacing` and the `center_frequency` that
             `spec.source.radio_context` returns for the capture
     """
     measurements = ssb_case_specs(spec)
@@ -116,7 +68,7 @@ def check_ssb_cases(spec: specs.Cellular5GNRSweep[Any, Any, Any, Any]) -> None:
         for measurement in measurements:
             try:
                 sw.comms_5gnr.select_ssb_case(
-                    measurement.subcarrier_spacing,
+                    radio.subcarrier_spacing,
                     radio.center_frequency,
                     measurement.shared_spectrum,
                     capture.ssb_case,
@@ -180,7 +132,7 @@ def check_signal_trigger(spec: specs.Cellular5GNRSweep[Any, Any, Any, Any]) -> N
             ('.source', '.signal_trigger'),
         )
     name = sa_register.get_signal_trigger_measurement_name(trigger)
-    if name not in sa.specs.helpers.field_names(sa.specs.Cellular5GNRAnalysis):
+    if name not in sa.specs.helpers.field_names(spec.analysis):
         raise SpecValidationError(
             f'The cellular analysis has no `{name}` block for the trigger '
             f'{trigger!r}; use the struct form of signal_trigger',
@@ -199,25 +151,22 @@ def build_cellular_sweep(
 ) -> specs.Sweep[SS, SP, SC, SA]:
     """return the `Sweep` derived from a `Cellular5GNRSweep`.
 
-    The `analysis` field of the `Sweep` is the return value of `cellular_analysis`.
-
     Returns:
         a `Sweep` of the type ``type(spec).sweep_cls``, memoized by `spec`
 
     Raises:
         TypeError: if the class of `spec` is not bound by `bind_action`
         SpecValidationError: for a string `signal_trigger` rejected by
-            `check_signal_trigger`, or a capture rejected by
-            `sweep_subcarrier_spacing`, `check_sample_rates`, or `check_ssb_cases`
+            `check_signal_trigger`, or a capture rejected by `check_sample_rates`
+            or `check_ssb_cases`
     """
     if type(spec).sweep_cls is None:
         raise TypeError(f'{type(spec).__name__} is not bound by bind_action')
 
     check_signal_trigger(spec)
-    sweep_subcarrier_spacing(spec)
     check_sample_rates(spec)
     check_ssb_cases(spec)
-    return core.derive_sweep(spec, analysis=cellular_analysis(spec))
+    return core.derive_sweep(spec)
 
 
 @registry.runner(spec_type=specs.Cellular5GNRSweep)

@@ -77,7 +77,6 @@ _SYMBOL_PERIOD = Fraction(1, 28000)
 ANALYSIS = {
     'spectrogram': _SPECTROGRAM,
     'cellular_resource_power_histogram': {
-        'subcarrier_spacing': _SCS,
         'window': _SPECTROGRAM['window'],
         'power_low': -150,
         'power_high': 0,
@@ -88,19 +87,16 @@ ANALYSIS = {
         'lo_bandstop': _SPECTROGRAM['lo_bandstop'],
     },
     'cellular_5g_pss_correlation': {
-        'subcarrier_spacing': _SCS,
         'delay': 0,
         'discovery_periodicity': 20e-3,
     },
     'cellular_5g_pss_sync': {
-        'subcarrier_spacing': _SCS,
         'delay': 0,
         'discovery_periodicity': 20e-3,
         'per_port': True,
         'max_beams': 4,
     },
     'cellular_5g_ssb_spectrogram': {
-        'subcarrier_spacing': _SCS,
         'lo_bandstop': _SPECTROGRAM['lo_bandstop'],
         'window': _SPECTROGRAM['window'],
     },
@@ -347,7 +343,7 @@ def build_setup(duration: float, backend: str, trigger: bool) -> Setup:
             strobe on the source
     """
     binding = ss.bindings.air7201b
-    capture = binding.schema.capture(**dict(CAPTURE, duration=duration))
+    capture = ss.specs.CellCapture(**dict(CAPTURE, duration=duration))
     source = binding.schema.source(
         signal_trigger='cellular_5g_pss_sync' if trigger else None,
         trigger_strobe=20e-3,

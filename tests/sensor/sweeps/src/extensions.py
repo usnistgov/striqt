@@ -108,7 +108,11 @@ site_single_tone_calibration = bindings.bind_action(
 site_cellular = bindings.bind_action(
     'site_cellular',
     _site_sensor,
-    dataclasses.replace(_schema(SiteCellCapture), action=specs.Cellular5GNRSweep),
+    dataclasses.replace(
+        _schema(SiteCellCapture),
+        action=specs.Cellular5GNRSweep,
+        analysis=specs.Cellular5GNRAnalysis,
+    ),
 )
 
 

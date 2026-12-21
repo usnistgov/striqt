@@ -406,10 +406,12 @@ def test_check_sweep_of_a_spec_with_source_entries_writes_no_store(
 # %% cellular sweeps: the Sweep that the runner derives from a Cellular5GNRSweep
 
 
-def test_check_sweep_budgets_the_generated_cellular_analysis(
+def test_check_sweep_budgets_a_cellular_sweep_with_2_subcarrier_spacings(
     fake_soapy, sweeps_copy, capsys
 ) -> None:
     path = sweeps_copy / SITE_CELLULAR_SPEC.relative_to(SWEEP_DIR)
+    spec = ss.read_yaml_spec(path)
+    assert {c.subcarrier_spacing for c in spec.captures} == {15e3, 30e3}
 
     check_sweep.run(str(path))
 

@@ -328,12 +328,23 @@ class TestCheckSchema:
                 register=False,
             )
 
-    def test_cellular_action_needs_every_measurement_it_generates(self):
-        """`Cellular5GNRAnalysis` generates `power_spectral_density`, and
-        `QuickAnalyses` lacks that field"""
-        schema = dataclasses.replace(CELLULAR.schema, analysis=QuickAnalyses)
-        with pytest.raises(TypeError, match='power_spectral_density'):
+    @pytest.mark.parametrize('group', [QuickAnalyses, sa.specs.BuiltinAnalyses])
+    def test_cellular_action_needs_a_cellular_analysis_group(self, group):
+        schema = dataclasses.replace(CELLULAR.schema, analysis=group)
+        with pytest.raises(TypeError, match=group.__name__):
             ss.specs.Cellular5GNRSweep.check_schema(schema)
+
+    def test_cellular_action_accepts_a_subclass_of_the_cellular_group(self):
+        class MoreCellular(sa.specs.Cellular5GNRAnalysis):
+            pass
+
+        schema = dataclasses.replace(CELLULAR.schema, analysis=MoreCellular)
+        ctrl = ss.bindings.bind_action(
+            'probe', CELLULAR.implementation, schema, register=False
+        )
+        action_cls = ctrl.implementation.action_cls
+        assert action_cls.model_fields['analysis'].annotation is MoreCellular
+        assert action_cls.sweep_cls.model_fields['analysis'].annotation is MoreCellular
 
 
 # %% Schema.analysis and the bound analysis field

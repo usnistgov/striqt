@@ -58,7 +58,11 @@ CellularSubcarrierSpacing = Annotated[
 ]
 CellularSubcarrierSpacingTuple = Annotated[
     Union[float, tuple[float, ...]],
-    Meta('One or more subcarrier spacings (15e3, 30e3, 60e3, etc)', units='Hz'),
+    Meta(
+        'One or more candidate subcarrier spacings (15e3, 30e3, 60e3, etc), or None '
+        'for the subcarrier spacing of the capture',
+        units='Hz',
+    ),
 ]
 CellularCyclicPrefix = Annotated[
     Literal['normal', 'extended'],

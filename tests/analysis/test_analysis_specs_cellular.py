@@ -53,89 +53,116 @@ def test_symbol_stft_fields_hop_one_symbol_per_window(
     assert fields['fractional_overlap'] == 1 - fields['window_fill']
 
 
-# %% cellular_analyses
+# %% the convert functions of the remapped measurement specs
 
 S = sa.specs
-# A DFT window at a frequency resolution of 15 kHz spans 2 subcarrier periods at a
-# subcarrier spacing of 30 kHz. A hop of 15/28 of that DFT window is one OFDM symbol
-# period with a normal cyclic prefix.
-GRID_30K = {
-    'frequency_resolution': 15e3,
+SYMBOL_15K = Fraction(1, 14000)
+# A DFT window at a frequency resolution of half the subcarrier spacing spans 2
+# subcarrier periods. A hop of 15/28 of that DFT window is one OFDM symbol period with
+# a normal cyclic prefix.
+SYMBOL_GRID = {
     'fractional_overlap': Fraction(13, 28),
     'window_fill': Fraction(15, 28),
 }
-EVERY_SETTING = S.Cellular5GNRAnalysis(
-    spectrogram=S.SpectrogramSettings(window='hann', time_aperture=1e-3),
-    power_spectral_density=S.PowerSpectralDensitySettings(window='hann'),
-    cellular_resource_power_histogram=S.CellularResourcePowerHistogramSettings(
-        window='hann', power_low=-100, power_high=0, power_resolution=1
+BINS = {'power_low': -100, 'power_high': 0, 'power_resolution': 1}
+# a row is (convert function, cellular spec, the type of the return value, the fields
+# set from the subcarrier spacing at 15 kHz and at 30 kHz). A resource block is 12
+# subcarriers (TS 38.211 §4.4.4.1). A radio frame is 10 ms (TS 38.211 §4.3.1).
+CONVERTED = {
+    'spectrogram': (
+        cellular.convert_spectrogram,
+        S.CellularSpectrogram(window='hann', time_aperture=1e-3),
+        S.Spectrogram,
+        {
+            15e3: {
+                **SYMBOL_GRID,
+                'frequency_resolution': 7.5e3,
+                'integration_bandwidth': 180e3,
+            },
+            30e3: {
+                **SYMBOL_GRID,
+                'frequency_resolution': 15e3,
+                'integration_bandwidth': 360e3,
+            },
+        },
     ),
-    cellular_5g_pss_correlation=S.Cellular5GNRSSBCorrelatorSettings(),
-    cellular_5g_pss_sync=S.Cellular5GNRSSBSyncSettings(max_beams=4),
-    cellular_5g_ssb_spectrogram=S.Cellular5GNRSSBSpectrogramSettings(),
-    cyclic_channel_power=S.CyclicChannelPowerSettings(),
-    channel_power_time_series=S.CellularChannelPowerTimeSeriesSettings(),
-    channel_power_histogram=S.CellularChannelPowerHistogramSettings(
-        power_low=-100, power_high=0, power_resolution=1, detector_period=1e-3
+    'power_spectral_density': (
+        cellular.convert_power_spectral_density,
+        S.CellularPowerSpectralDensity(window='hann', time_statistic=('max',)),
+        S.PowerSpectralDensity,
+        {
+            15e3: {
+                **SYMBOL_GRID,
+                'frequency_resolution': 7.5e3,
+                'integration_bandwidth': 15e3,
+            },
+            30e3: {
+                **SYMBOL_GRID,
+                'frequency_resolution': 15e3,
+                'integration_bandwidth': 30e3,
+            },
+        },
     ),
-    cellular_cyclic_autocorrelation=S.CellularCyclicAutocorrelatorSettings(),
-    iq_waveform=S.IQWaveform(stop_time_sec=1e-3),
-)
-SSB = {'subcarrier_spacing': 30e3}
-# A resource block is 12 subcarriers (TS 38.211 §4.4.4.1). A radio frame is 10 ms
-# (TS 38.211 §4.3.1).
-FILLED = {
-    'spectrogram': {**GRID_30K, 'integration_bandwidth': 360e3},
-    'power_spectral_density': {**GRID_30K, 'integration_bandwidth': 30e3},
-    'cellular_resource_power_histogram': {'subcarrier_spacing': 30e3},
-    'cellular_5g_pss_correlation': SSB,
-    'cellular_5g_pss_sync': SSB,
-    'cellular_5g_ssb_spectrogram': SSB,
-    'cyclic_channel_power': {'cyclic_period': 10e-3, 'detector_period': SYMBOL_30K},
-    'channel_power_time_series': {'detector_period': SYMBOL_30K},
-    'channel_power_histogram': {'detector_period': Fraction(1, 1000)},
-    'cellular_cyclic_autocorrelation': {'subcarrier_spacings': (30e3,)},
-    'iq_waveform': {},
+    'cyclic_channel_power': (
+        cellular.convert_cyclic_channel_power,
+        S.CellularCyclicChannelPower(cyclic_statistics=('mean',)),
+        S.CyclicChannelPower,
+        {
+            15e3: {'cyclic_period': 10e-3, 'detector_period': SYMBOL_15K},
+            30e3: {'cyclic_period': 10e-3, 'detector_period': SYMBOL_30K},
+        },
+    ),
+    'channel_power_time_series': (
+        cellular.convert_channel_power_time_series,
+        S.CellularChannelPowerTimeSeries(power_detectors=('rms',)),
+        S.ChannelPowerTimeSeries,
+        {15e3: {'detector_period': SYMBOL_15K}, 30e3: {'detector_period': SYMBOL_30K}},
+    ),
+    'channel_power_time_series_with_a_detector_period': (
+        cellular.convert_channel_power_time_series,
+        S.CellularChannelPowerTimeSeries(detector_period=1e-3),
+        S.ChannelPowerTimeSeries,
+        {
+            15e3: {'detector_period': Fraction(1, 1000)},
+            30e3: {'detector_period': Fraction(1, 1000)},
+        },
+    ),
+    'channel_power_histogram': (
+        cellular.convert_channel_power_histogram,
+        S.CellularChannelPowerHistogram(**BINS),
+        S.ChannelPowerHistogram,
+        {15e3: {'detector_period': SYMBOL_15K}, 30e3: {'detector_period': SYMBOL_30K}},
+    ),
+    'channel_power_histogram_with_a_detector_period': (
+        cellular.convert_channel_power_histogram,
+        S.CellularChannelPowerHistogram(detector_period=1e-3, **BINS),
+        S.ChannelPowerHistogram,
+        {
+            15e3: {'detector_period': Fraction(1, 1000)},
+            30e3: {'detector_period': Fraction(1, 1000)},
+        },
+    ),
 }
 
 
-@pytest.mark.parametrize('name', list(FILLED))
-def test_cellular_analyses_fills_the_spacing_fields_of_the_settings(name):
-    analyses = cellular.cellular_analyses(EVERY_SETTING, 30e3)
-    spec = getattr(analyses, name)
-    settings = getattr(EVERY_SETTING, name)
+@pytest.mark.parametrize('scs', [15e3, 30e3], ids=['15kHz', '30kHz'])
+@pytest.mark.parametrize('case', list(CONVERTED))
+def test_convert_sets_the_fields_that_follow_from_the_spacing_of_the_context(
+    case: str, scs: float
+) -> None:
+    convert, spec, converted_type, derived = CONVERTED[case]
 
-    assert {k: getattr(spec, k) for k in FILLED[name]} == FILLED[name]
-    kept = set(sa.specs.helpers.field_names(settings)) - set(FILLED[name])
-    assert {k: getattr(spec, k) for k in kept} == {
-        k: getattr(settings, k) for k in kept
+    converted = convert(spec, S.CellularContext(subcarrier_spacing=scs))
+
+    assert type(converted) is converted_type
+    assert {k: getattr(converted, k) for k in derived[scs]} == derived[scs]
+    kept = set(sa.specs.helpers.field_names(spec)) - set(derived[scs])
+    assert {k: getattr(converted, k) for k in kept} == {
+        k: getattr(spec, k) for k in kept
     }
 
 
-def test_cellular_analyses_enables_only_the_measurements_with_settings():
-    settings = S.Cellular5GNRAnalysis(iq_waveform=S.IQWaveform())
-    analyses = cellular.cellular_analyses(settings, 30e3)
-    assert analyses == S.BuiltinAnalyses(iq_waveform=S.IQWaveform())
-
-
-def test_cellular_analyses_is_a_valid_group():
-    analyses = cellular.cellular_analyses(EVERY_SETTING, 30e3)
-    assert S.BuiltinAnalyses.from_dict(analyses.to_dict()) == analyses
-
-
-def test_cellular_analyses_leaves_the_channel_parameters_to_the_context() -> None:
-    analyses = cellular.cellular_analyses(EVERY_SETTING, 30e3)
-    channel = set(sa.specs.helpers.field_names(S.CellularContext)) - set(
-        sa.specs.helpers.field_names(S.RadioContext)
-    )
-    channel.remove('subcarrier_spacing')
-
-    for name in FILLED:
-        fields = set(sa.specs.helpers.field_names(getattr(analyses, name)))
-        assert not channel & fields, name
-
-
-# %% the settings parts
+# %% Cellular5GNRAnalysis
 
 
 def _optional_inner(field: sa.specs.helpers.SpecField) -> type:
@@ -147,29 +174,58 @@ MEASUREMENT_TYPES = {
     f.name: _optional_inner(f)
     for f in sa.specs.helpers.spec_fields(sa.specs.BuiltinAnalyses)
 }
-SETTINGS_TYPES = {
+CELLULAR_TYPES = {
     f.name: _optional_inner(f)
     for f in sa.specs.helpers.spec_fields(sa.specs.Cellular5GNRAnalysis)
 }
-# the settings fields that are Optional where the measurement field is required
+# the cellular spec fields that are Optional where the measurement field is required
 WIDENED = {
     'channel_power_time_series': {'detector_period'},
     'channel_power_histogram': {'detector_period'},
 }
 
 
-@pytest.mark.parametrize('name', list(SETTINGS_TYPES))
-def test_cellular_settings_fields_are_those_of_the_measurement(name):
+@pytest.mark.parametrize('name', list(CELLULAR_TYPES))
+def test_cellular_spec_fields_are_those_of_the_measurement(name: str) -> None:
     spec_fields = {
         f.name: f for f in sa.specs.helpers.spec_fields(MEASUREMENT_TYPES[name])
     }
-    settings = {f.name: f for f in sa.specs.helpers.spec_fields(SETTINGS_TYPES[name])}
+    cellular_fields = {
+        f.name: f for f in sa.specs.helpers.spec_fields(CELLULAR_TYPES[name])
+    }
 
-    assert set(settings) <= set(spec_fields)
-    for key, field in settings.items():
+    assert set(cellular_fields) <= set(spec_fields)
+    for key, field in cellular_fields.items():
         ref = spec_fields[key]
         if key in WIDENED.get(name, ()):
             assert field.default is None
             assert set(typing.get_args(field.type)) == {ref.type, type(None)}
         else:
             assert (field.type, field.default) == (ref.type, ref.default)
+
+
+@pytest.mark.parametrize('name', list(CELLULAR_TYPES))
+def test_cellular_specs_leave_the_channel_parameters_to_the_context(name: str) -> None:
+    channel = set(sa.specs.helpers.field_names(S.CellularContext)) - set(
+        sa.specs.helpers.field_names(S.RadioContext)
+    )
+
+    fields = set(sa.specs.helpers.field_names(CELLULAR_TYPES[name]))
+    assert not channel & fields
+
+
+def test_cellular_analysis_round_trips_the_enabled_measurements() -> None:
+    group = S.Cellular5GNRAnalysis(
+        spectrogram=S.CellularSpectrogram(window='hann'),
+        cellular_5g_pss_sync=S.Cellular5GNPSSSync(max_beams=4),
+        channel_power_histogram=S.CellularChannelPowerHistogram(**BINS),
+    )
+
+    as_dict = group.to_dict()
+
+    assert set(as_dict) == {
+        'spectrogram',
+        'cellular_5g_pss_sync',
+        'channel_power_histogram',
+    }
+    assert S.Cellular5GNRAnalysis.from_dict(as_dict) == group

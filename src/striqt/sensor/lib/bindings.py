@@ -378,9 +378,8 @@ def _bind_spec_class(
             Annotated[schema.sensor, specs.structs.SENSOR_META],
             Field(default_factory=schema.sensor),
         )
-    # only `Sweep.analysis` is the analysis group. The calibration and cellular specs
-    # each declare `analysis` with a different block type
-    if issubclass(base, specs.Sweep):
+    # `ManualYFactorCalibration` has no `analysis` field
+    if issubclass(base, (specs.Sweep, specs.Cellular5GNRSweep)):
         fields['analysis'] = (schema.analysis, Field(default_factory=schema.analysis))
     if tag:
         fields[specs.BINDING_TAG_FIELD] = (Literal[name], name)

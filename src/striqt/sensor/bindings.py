@@ -77,6 +77,7 @@ zarr_iq_cellular = bind_action(
         capture=specs.CellFileCapture,
         arm_like=specs.CellFileCapture,
         action=specs.Cellular5GNRSweep,
+        analysis=specs.Cellular5GNRAnalysis,
     ),
 )
 
@@ -158,6 +159,7 @@ air7101b_cellular = bind_action(
         capture=specs.CellCapture,
         arm_like=specs.CellCapture,
         action=specs.Cellular5GNRSweep,
+        analysis=specs.Cellular5GNRAnalysis,
     ),
 )
 
@@ -187,6 +189,7 @@ air7201b_cellular = bind_action(
         capture=specs.CellCapture,
         arm_like=specs.CellCapture,
         action=specs.Cellular5GNRSweep,
+        analysis=specs.Cellular5GNRAnalysis,
     ),
 )
 
@@ -216,5 +219,6 @@ air8201b_cellular = bind_action(
         capture=specs.CellCapture,
         arm_like=specs.CellCapture,
         action=specs.Cellular5GNRSweep,
+        analysis=specs.Cellular5GNRAnalysis,
     ),
 )

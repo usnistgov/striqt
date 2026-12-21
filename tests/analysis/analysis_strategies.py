@@ -155,12 +155,9 @@ def _split_radio(params: dict) -> tuple[sa.specs.CellularContext, dict]:
     """split a drawn parameter set into a `CellularContext` and the remaining fields."""
     params = dict(params)
     fields = set(sa.specs.helpers.field_names(sa.specs.CellularContext))
-    # a measurement spec and the context each have a `subcarrier_spacing` field
-    radio_fields = {
-        k: params.pop(k) for k in fields - {'subcarrier_spacing'} if k in params
-    }
-    if 'subcarrier_spacing' in params:
-        radio_fields['subcarrier_spacing'] = params['subcarrier_spacing']
+    radio_fields = {k: params.pop(k) for k in fields if k in params}
+    if 'subcarrier_spacing' in radio_fields:
+        pass
     elif len(radio_fields.get('frame_slots') or '') > 1:
         # a 10 ms radio frame has 10 slots per 15 kHz of subcarrier spacing
         radio_fields['subcarrier_spacing'] = 1.5e3 * len(radio_fields['frame_slots'])

@@ -317,9 +317,7 @@ def test_zarr_source_rejects_a_master_clock_rate_other_than_the_store(zarr_iq_fi
 
 
 def test_zarr_sweep_rejects_a_cellular_measurement(zarr_iq_file):
-    analysis = ss.specs.BuiltinAnalyses.from_dict({
-        'cellular_5g_pss_sync': {'subcarrier_spacing': 30e3}
-    })
+    analysis = ss.specs.BuiltinAnalyses.from_dict({'cellular_5g_pss_sync': {}})
     capture = file_capture(sample_rate=30.72e6, duration=10e-3)
     with pytest.raises(sa.specs.ValidationError) as info:
         ss.bindings.zarr_iq.implementation.action_cls(
@@ -368,7 +366,7 @@ def test_zarr_cellular_sweep_counts_the_candidate_ssbs_at_the_store_frequency(
         ssb_case='c',
     )
     analysis = sa.specs.Cellular5GNRAnalysis(
-        cellular_5g_pss_correlation=sa.specs.Cellular5GNRSSBCorrelatorSettings()
+        cellular_5g_pss_correlation=sa.specs.Cellular5GNRPSSCorrelator()
     )
     spec = ss.bindings.zarr_iq_cellular.implementation.action_cls(
         source=source,

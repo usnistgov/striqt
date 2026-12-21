@@ -83,9 +83,7 @@ def test_fir_band_errors_name_the_analysis_bandwidth():
 
 
 def test_a_cellular_measurement_is_rejected_for_a_capture_that_is_no_cell_capture():
-    analysis = ss.specs.BundledAnalysis.from_dict({
-        'cellular_5g_pss_sync': {'subcarrier_spacing': 30e3}
-    })
+    analysis = ss.specs.BundledAnalysis.from_dict({'cellular_5g_pss_sync': {}})
     capture = make_capture(sample_rate=30.72e6, duration=20e-3)
     assert not isinstance(capture, ss.specs.CellCapture)
     with pytest.raises(SpecValidationError) as info:
@@ -612,6 +610,14 @@ class _ConflictingCapture(ss.specs.SingleToneCapture):
     spectrogram: int = 0
 
 
+class _TimeElapsedCapture(ss.specs.SingleToneCapture):
+    time_elapsed: float = 0.0
+
+
+class _PowerDetectorCapture(ss.specs.SingleToneCapture):
+    power_detector: str = 'rms'
+
+
 SNR_LOOP = List(field='snr', values=(0.0, 1.0))
 OFFSET_LOOP = List(field='frequency_offset', values=(0.0, 1e3))
 DURATION_LOOP = List(field='duration', values=(1e-3,))
@@ -701,6 +707,20 @@ class TestSweepCaptures:
         with pytest.raises(SpecValidationError) as info:
             make_sweep(captures=(capture,))
         assert info.value.path == ('.analysis',)
+
+    @pytest.mark.parametrize('cls', [_TimeElapsedCapture, _PowerDetectorCapture])
+    def test_capture_field_conflicting_with_a_dimension_of_a_measurement(self, cls):
+        # each capture field is a coordinate along `capture`, in the dataset that has
+        # the dimensions and the coordinates of each enabled measurement
+        capture = cls(port=0, sample_rate=1e6, duration=1e-3)
+        analysis = ss.specs.BuiltinAnalyses.from_dict({
+            'channel_power_time_series': {'detector_period': 1e-4}
+        })
+        with pytest.raises(SpecValidationError) as info:
+            make_sweep(captures=(capture,), analysis=analysis)
+        assert info.value.path == ('.analysis', '.channel_power_time_series')
+        other = ss.specs.BuiltinAnalyses.from_dict({'iq_waveform': {}})
+        assert make_sweep(captures=(capture,), analysis=other).captures == (capture,)
 
 
 # %% _validate_sweep_analysis

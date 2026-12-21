@@ -1,5 +1,6 @@
 # Site-style 5G NR channel sweep: each capture is one channel, with the channel
-# bandwidth in analysis_bandwidth
+# bandwidth in analysis_bandwidth. The 3750 MHz channel has the default subcarrier
+# spacing of 30 kHz.
 
 binding: site_cellular
 
@@ -37,23 +38,26 @@ captures:
     host_resample: true
     backend_sample_rate: null
     antenna_polarization: [V, H]
+    antenna_index: 0
   - port: [0, 1]
     center_frequency: 3900e6 # Hz
     gain: -10 # dB
     duration: 10e-3 # s
     sample_rate: 53.76e6 # S/s
     analysis_bandwidth: 40e6 # Hz
+    subcarrier_spacing: 15e3 # Hz
     ssb_frequency_offset: -10.08e6 # Hz
-    ssb_case: c
-    guard_bandwidth_lower: 505e3 # Hz
-    guard_bandwidth_upper: 505e3 # Hz
-    frame_slots: dddsuudddddddsuudddd
+    ssb_case: a
+    guard_bandwidth_lower: 552.5e3 # Hz
+    guard_bandwidth_upper: 552.5e3 # Hz
+    frame_slots: dddsudddsu
     special_symbols: ddddddfffffffu
     frequency_offset: -3e6 # Hz
     snr: 80 # dB
     host_resample: true
     backend_sample_rate: null
     antenna_polarization: [V, H]
+    antenna_index: 0
 
 loops:
   - kind: list

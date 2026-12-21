@@ -41,7 +41,8 @@ class Schema(Generic[SS, SP, SC, SA, PS, PC]):
     analysis: type[SA] = dataclasses.field(
         default=cast('type[SA]', sa.specs.BuiltinAnalyses)
     )
-    """the `AnalysisGroup` subclass of the ``analysis:`` block of a bound `Sweep`"""
+    """the `AnalysisGroup` subclass of the ``analysis:`` block of a bound `Sweep` or
+    `Cellular5GNRSweep`; a `Cellular5GNRAnalysis` subclass for a `Cellular5GNRSweep`"""
     sensor: type[structs.SensorInfo] = structs.SensorInfo
     """the `SensorInfo` subclass of the ``sensor:`` block of a bound `CapturePlan`"""
 
