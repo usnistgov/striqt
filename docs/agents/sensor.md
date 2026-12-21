@@ -429,15 +429,22 @@ A `by_source` entry of a deployed spec sets the `sensor` of one source (see "Sou
 `Cellular5GNRSweep` (`specs/structs.py`) and `Cellular5GNRSweepRunner`
 (`actions/cellular.py`) are the third action.
 
-The `captures` of a `Cellular5GNRSweep` have the 6 channel fields of
-`CellChannelFields` (`striqt/analysis/specs/structs.py`): `ssb_frequency_offset`, `ssb_case`,
+The `captures` of a `Cellular5GNRSweep` have the 7 channel fields of
+`CellChannelFields` (`striqt/analysis/specs/structs.py`): `subcarrier_spacing`,
+`ssb_frequency_offset`, `ssb_case`,
 `guard_bandwidth_lower`, `guard_bandwidth_upper`, `frame_slots`, and
 `special_symbols`. 2 capture types subclass `CellChannelFields`: `CellCapture`, a
 `SoapyCapture`, and `CellFileCapture`, a `FileCapture` with no `center_frequency` or
 `gain`. `check_schema` requires a subclass of `CellChannelFields`. The channel bandwidth is the
 `analysis_bandwidth` of the capture, and `sample_rate` is written in the spec. Each
 channel field is stored as a capture coordinate.
-The action spec has `subcarrier_spacing`; the cellular sweep is verified on hardware only at 30 kHz. The `analysis` is a
+`subcarrier_spacing` is a field of `CellChannelFields` with a default of 30 kHz, and
+the cellular sweep is verified on hardware only at 30 kHz. The validator of
+`CellChannelFields` (`analysis/specs/structs.py:check_cell_channel`) rejects a
+`subcarrier_spacing` other than 15 kHz times a power of 2, a `frame_slots` with a
+length other than 1 or the slot count of the 10 ms radio frame at
+`subcarrier_spacing`, and an `s` slot in `frame_slots` without `special_symbols`.
+The `analysis` is a
 `Cellular5GNRAnalysis` (`analysis/specs/structs.py`) with one optional field per
 measurement. The value of a field is the settings class of the measurement spec with
 the same name (see "Composed measurement specs" in `architecture.md`).
@@ -445,7 +452,7 @@ the same name (see "Composed measurement specs" in `architecture.md`).
 The action does 2 things:
 
 1. **Settings to analysis group.** `cellular_analysis` (`actions/cellular.py`) calls
-   `sa.specs.cellular.cellular_analyses(spec.analysis, spec.subcarrier_spacing)`
+   `sa.specs.cellular.cellular_analyses(spec.analysis, sweep_subcarrier_spacing(spec))`
    (`analysis/specs/cellular.py`), which merges the settings of each enabled
    measurement with the fields computed from the subcarrier spacing: SCS/2
    resolution with the 13/28 and 15/28 OFDM grid, 1 resource block and 1 subcarrier
@@ -456,12 +463,13 @@ The action does 2 things:
    capture is located at the capture field:
    - `check_signal_trigger` requires the analysis to enable the measurement of a
      string `signal_trigger`.
+   - `sweep_subcarrier_spacing` requires the expanded captures to have the same
+     `subcarrier_spacing`, because the analysis group of a sweep is built for one
+     subcarrier spacing.
    - `check_sample_rates` requires the `sample_rate` of each expanded capture to be
      at least `striqt.waveform.comms_5gnr.nr_sample_rate` for the
-     `analysis_bandwidth` of that capture, and the error names that rate.
-   - `check_frame_slots` requires a `frame_slots` of 1 character or of one character
-     per slot of the 10 ms radio frame at `subcarrier_spacing`, and `special_symbols`
-     where `frame_slots` has an `s` slot.
+     `analysis_bandwidth` and the `subcarrier_spacing` of that capture, and the error
+     names that rate.
    - `check_ssb_cases` passes the `ssb_case` of each expanded capture and the
      `center_frequency` of the radio context of that capture to
      `striqt.waveform.comms_5gnr.select_ssb_case`, with the `subcarrier_spacing` and
