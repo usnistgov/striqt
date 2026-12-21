@@ -11,7 +11,7 @@ import {
 } from './spec_yaml.js';
 import {
     READ_ONLY_GLYPH, fieldTip, errorsAt, markProvenance, markErrors, sectionShell,
-    renderGrid, entryHeader,
+    renderGrid, entryHeader, fieldRows,
 } from './spec_grid.js';
 
 // %% the tab
@@ -419,12 +419,26 @@ function renderTaggedList(section, ctx) {
     return wrap;
 }
 
+// the width (in ch) of the longest field label over the rows of `fields`: the name,
+// the units, the required mark, and 2 ch per nesting level
+function fieldLabelWidth(fields) {
+    let width = 0;
+    for (const row of fieldRows(fields)) {
+        const units = row.field.units ? row.field.units.length + 1 : 0;
+        const required = row.field.required ? 2 : 0;
+        width = Math.max(width, row.field.name.length + units + required + 2 * row.depth);
+    }
+    return width;
+}
+
 function renderOptionalStructDict(section, ctx) {
     const base = pointer([section.name]);
     const mapping = valueAt(ctx.tree, base);
     const table = isObject(mapping) ? mapping : {};
     const wrap = sectionShell(section, ctx);
     const known = new Set();
+    // one field-name column width for every measurement table of the section
+    let labelWidth = 0;
     for (const field of section.schema.fields) {
         known.add(field.name);
         const ptr = child(base, field.name);
@@ -450,10 +464,12 @@ function renderOptionalStructDict(section, ctx) {
         }
         item.append(toggle);
         if (enabled && field.fields.length) {
-            item.append(renderGrid(field.fields, [{ pointer: ptr }], ctx));
+            labelWidth = Math.max(labelWidth, fieldLabelWidth(field.fields));
+            item.append(renderGrid(field.fields, [{ pointer: ptr }], ctx, { single: true }));
         }
         wrap.append(item);
     }
+    wrap.style.setProperty('--field-col', `${labelWidth + 3}ch`);
     for (const key of Object.keys(table)) {
         if (known.has(key)) {
             continue;

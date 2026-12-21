@@ -419,6 +419,11 @@
     font-weight: 600;
 }
 
+/* the measurement tables of a section share the width of the field-name column */
+.measurement .spec-grid th.field-name {
+    width: var(--field-col);
+    min-width: var(--field-col);
+}
 .entry, .measurement {
     margin-bottom: 1rem;
 }
