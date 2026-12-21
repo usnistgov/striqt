@@ -165,6 +165,7 @@ export function renderGrid(fields, columns, ctx, options = {}) {
     rows.forEach((row, index) => {
         const tr = el('tr');
         if (index === 0 || rows[index - 1].owner !== row.owner) {
+            tr.classList.add('group-start');
             let span = 1;
             while (index + span < rows.length && rows[index + span].owner === row.owner) {
                 span += 1;

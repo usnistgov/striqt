@@ -221,6 +221,20 @@
     vertical-align: top;
     text-align: left;
 }
+/* a row line is drawn only above the first row of each owner group and below the
+   last row of the table; the column lines are drawn on every row. In a collapsed
+   table a `none` border loses to the `solid` border of the adjacent cell. */
+.spec-grid tbody th, .spec-grid tbody td {
+    border-top-style: none;
+    border-bottom-style: none;
+}
+.spec-grid tbody tr.group-start > th, .spec-grid tbody tr.group-start > td {
+    border-top-style: solid;
+}
+.spec-grid tbody tr:last-child > th, .spec-grid tbody tr:last-child > td,
+.spec-grid tbody th.group-label {
+    border-bottom-style: solid;
+}
 .spec-grid thead th {
     position: sticky;
     top: 0;
