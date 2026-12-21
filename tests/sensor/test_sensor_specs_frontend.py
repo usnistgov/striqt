@@ -250,30 +250,17 @@ def test_an_unbound_deployed_class_has_the_sections_of_the_plan_class():
     ]
 
 
-def test_a_top_level_scalar_is_an_editable_field_section():
-    spec_cls = ss.bindings.air7101b_cellular.implementation.action_cls
-    secs = sections(spec_cls)
-    spacing = secs['subcarrier_spacing']
-    assert (spacing.kind, spacing.read_only) == ('field', False)
-    assert spacing.schema == spacing.field
-    assert spacing.field.kind == 'number'
-    assert not spacing.field.read_only
-    assert (secs['mock_source'].kind, secs['mock_source'].read_only) == (
-        'opaque',
-        True,
-    )
-
-
-class _ScalarList(ss.specs.Sweep):
+class _ScalarFields(ss.specs.Sweep):
+    label: str = ''
     labels: tuple[str, ...] = ()
-    table: tuple[tuple[int, str], ...] = ()
 
 
-def test_a_top_level_list_of_scalars_is_a_field_section():
-    secs = sections(_ScalarList)
-    assert (secs['labels'].kind, secs['labels'].read_only) == ('field', False)
-    assert secs['labels'].field.item.kind == 'string'
-    assert (secs['table'].kind, secs['table'].read_only) == ('opaque', True)
+def test_a_top_level_scalar_is_a_read_only_section():
+    secs = sections(_ScalarFields)
+    for name in ('label', 'labels', 'mock_source'):
+        if name in secs:
+            assert (secs[name].kind, secs[name].read_only) == ('opaque', True)
+    assert {'label', 'labels'} <= set(secs)
 
 
 def test_unbound_sweep_has_no_binding():
@@ -306,7 +293,8 @@ def test_bound_cellular_sections():
     owner = ss.specs.CellCapture.__mro__[1]
     assert owner.__name__.endswith('CellChannelFields')
     assert capture['ssb_frequency_offset'].owner == qualname(owner)
-    assert 'subcarrier_spacing' in secs
+    assert capture['subcarrier_spacing'].units == 'Hz'
+    assert 'subcarrier_spacing' not in secs
     assert secs['analysis'].kind == 'optional_struct_dict'
     assert secs['analysis'].schema.cls == qualname(sa.specs.Cellular5GNRAnalysis)
 

@@ -36,23 +36,11 @@ SectionKind = Literal[
     'struct_list',
     'tagged_list',
     'optional_struct_dict',
-    'field',
     'opaque',
 ]
 
 # top-level fields that an editor shows but does not edit, whatever the hint
 _OPAQUE_SECTIONS = frozenset({'mock_source'})
-
-# `_section` classifies a field with one of these kinds, or a list with elements of
-# one of these kinds, as a ``'field'`` section
-_ROW_KINDS = frozenset({
-    'number',
-    'integer',
-    'string',
-    'boolean',
-    'literal',
-    'fraction',
-})
 
 # fields of a ``'struct'`` section that an editor shows but does not edit, by section
 _READ_ONLY_FIELDS: dict[str, tuple[str, ...]] = {'plot_hint': ('data',)}
@@ -403,8 +391,6 @@ def _section(spec_cls: type, name: str, hint: Any, field: FieldSchema) -> Sectio
     - a list of a tagged union: ``'tagged_list'``
     - a list of one struct: ``'struct_list'``, with the capture type of `spec_cls`
       for ``captures``
-    - a number, an integer, a string, a boolean, a literal, or a fraction, or a
-      list of one of those kinds: ``'field'``
     - any other field: ``'opaque'``
     """
     opaque = SectionSchema(name, 'opaque', field, field, True)
@@ -437,12 +423,6 @@ def _section(spec_cls: type, name: str, hint: Any, field: FieldSchema) -> Sectio
         if cls is None:
             return opaque
         return SectionSchema(name, 'struct_list', field, struct_schema(cls), False)
-
-    item = field.item
-    if field.kind in _ROW_KINDS:
-        return SectionSchema(name, 'field', field, field, False)
-    if field.kind == 'list' and item is not None and item.kind in _ROW_KINDS:
-        return SectionSchema(name, 'field', field, field, False)
 
     return opaque
 
