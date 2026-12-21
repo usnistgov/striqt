@@ -184,6 +184,20 @@ for (const button of document.querySelectorAll('.tab')) {
     button.addEventListener('click', () => selectTab(button.dataset.tab));
 }
 
+// the color scheme toggle: the choice is stored for the next load, and a
+// `themechange` event lets a drawn plot take the colors of the scheme
+document.getElementById('theme-toggle').addEventListener('click', () => {
+    const root = document.documentElement;
+    const theme = root.dataset.theme === 'dark' ? 'light' : 'dark';
+    root.dataset.theme = theme;
+    try {
+        localStorage.setItem('striqt-studio.theme', theme);
+    } catch (e) {
+        // the choice lasts until the page is reloaded
+    }
+    window.dispatchEvent(new CustomEvent('themechange', { detail: { theme } }));
+});
+
 const app = { send, on, onTab, selectTab, currentTab, latest, connected };
 initPreview(app);
 initSpec(app);

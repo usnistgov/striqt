@@ -1,0 +1,260 @@
+/* the page shell: the header band, the tab bar, the error bar, the tab panels, the
+   side panel, and the components shared by the tabs */
+
+/* %% header */
+
+.header {
+    flex: 0 0 var(--header-height);
+    background: var(--header-bg);
+    color: var(--header-fg);
+    padding: 0 var(--s4);
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: var(--s4);
+}
+.header h1 {
+    font-size: 1.1rem;
+    font-weight: 600;
+    white-space: nowrap;
+    overflow: hidden;
+    text-overflow: ellipsis;
+    min-width: 0;
+}
+.controls {
+    display: flex;
+    gap: var(--s3);
+    align-items: center;
+    flex-shrink: 0;
+}
+.tabs {
+    display: flex;
+    align-self: stretch;
+    gap: var(--s1);
+    flex-shrink: 0;
+}
+.tab {
+    background: transparent;
+    color: var(--header-fg-2);
+    border: none;
+    border-bottom: 2px solid transparent;
+    padding: 0 1.2rem;
+    font-size: 1rem;
+    font-weight: 500;
+    cursor: pointer;
+}
+.tab:hover {
+    color: var(--header-fg);
+    background: var(--header-raised);
+}
+.tab.active {
+    color: var(--header-fg);
+    border-bottom-color: var(--header-fg);
+}
+/* a dot after the name of the tab that sent a refused command, until the tab is shown */
+.tab.has-error::after {
+    content: ' \25CF';
+    color: var(--error);
+    font-size: 0.6rem;
+    vertical-align: middle;
+}
+.header .button {
+    background: var(--header-raised);
+    color: var(--header-fg);
+    border-color: transparent;
+}
+.header .button:hover:not(:disabled) {
+    border-color: var(--header-fg-2);
+}
+.mode-badge {
+    font-family: var(--mono);
+    font-size: 0.85rem;
+    color: var(--header-fg-2);
+    background: var(--header-raised);
+    border-radius: var(--radius);
+    padding: 0.25rem 0.6rem;
+}
+.mode-badge[data-mode="preview"] { color: #7ee2a8; }
+.mode-badge[data-mode="running"] { color: #ffc46b; }
+.mode-badge[data-mode="prompting"], .mode-badge[data-mode="error"] { color: #ff9a8f; }
+.status {
+    font-size: 0.9rem;
+    padding: 0.25rem 0.6rem;
+}
+.status-dot {
+    width: 8px;
+    height: 8px;
+    border-radius: 50%;
+    background: #ff6b5e;
+}
+.status-dot.connecting {
+    background: #ffc46b;
+    animation: pulse 1s ease-in-out infinite;
+}
+.status-dot.connected {
+    background: #4fd08a;
+}
+@keyframes pulse {
+    50% { opacity: 0.3; }
+}
+.theme-toggle {
+    width: 2rem;
+    height: 2rem;
+    font-size: 1rem;
+    padding: 0;
+}
+
+/* %% shared components */
+
+/* the raised button; `.outline` draws a 1px border in the text color instead */
+.button {
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    gap: var(--s3);
+    background: var(--bg-raised);
+    color: var(--fg);
+    border: 1px solid var(--hairline);
+    border-radius: var(--radius);
+    font-family: inherit;
+    font-size: 0.95rem;
+    cursor: pointer;
+}
+.button:hover:not(:disabled) {
+    border-color: var(--accent);
+}
+.button:disabled {
+    color: var(--fg-disabled);
+    cursor: default;
+}
+.button.outline {
+    background: transparent;
+    border-color: currentColor;
+}
+.text-input {
+    background: var(--input-bg);
+    color: var(--fg);
+    border: 1px solid var(--input-border);
+    border-radius: 3px;
+    padding: 0.2rem 0.4rem;
+    font-family: var(--mono);
+    font-size: 0.9rem;
+}
+.text-input:focus {
+    outline: none;
+    border-color: var(--accent);
+}
+.text-input:disabled {
+    color: var(--fg-muted);
+    cursor: default;
+}
+select {
+    background: var(--input-bg);
+    color: var(--fg);
+    border: 1px solid var(--input-border);
+    padding: 0.3rem 0.6rem;
+    border-radius: var(--radius);
+    font-family: inherit;
+    font-size: 0.95rem;
+    cursor: pointer;
+}
+select:hover {
+    border-color: var(--accent);
+}
+.panel-heading {
+    font-size: 1rem;
+    font-weight: 700;
+    color: var(--fg);
+}
+.note {
+    color: var(--fg-muted);
+    font-size: 0.9rem;
+}
+.note.warn {
+    color: var(--warn);
+}
+.placeholder {
+    color: var(--fg-placeholder);
+    font-size: 0.9rem;
+}
+.loading {
+    display: flex;
+    flex-direction: column;
+    align-items: center;
+    justify-content: center;
+    gap: var(--s4);
+    height: 100%;
+    color: var(--fg-placeholder);
+}
+.loading-error {
+    color: var(--error);
+    font-size: 1.2rem;
+}
+.loading-hint {
+    color: var(--fg-placeholder);
+    font-size: 0.95rem;
+}
+.control-group {
+    display: flex;
+    align-items: center;
+    gap: var(--s3);
+}
+.control-group label {
+    font-size: 0.95rem;
+    color: var(--fg-2);
+}
+
+/* the one error surface: the last `error` message, dismissed by its button */
+#error-bar {
+    display: flex;
+    align-items: flex-start;
+    gap: var(--s3);
+    margin: var(--s3) var(--s3) 0;
+    padding: var(--s2) var(--s3);
+    background: var(--error-tint);
+    border: 1px solid var(--error);
+    border-radius: var(--radius);
+    color: var(--fg);
+    font-size: 0.95rem;
+}
+#error-bar .error-text {
+    flex: 1;
+    word-break: break-word;
+    white-space: pre-wrap;
+}
+#error-bar .error-close {
+    background: transparent;
+    border: none;
+    color: var(--error);
+    font-size: 1.1rem;
+    line-height: 1;
+    cursor: pointer;
+}
+
+/* %% tab panels and the side panel */
+
+.main {
+    flex: 1;
+    min-height: 0;
+    padding: var(--s3);
+    display: flex;
+    gap: var(--s3);
+}
+.tab-panel {
+    flex: 1;
+    min-width: 0;
+    display: flex;
+    gap: var(--s3);
+    height: 100%;
+    min-height: 0;
+}
+.sidebar {
+    width: var(--sidebar-width);
+    height: 100%;
+    background: var(--bg-panel);
+    border: 1px solid var(--hairline);
+    border-radius: var(--radius);
+    padding: var(--s4);
+    overflow-y: auto;
+    flex-shrink: 0;
+}

@@ -10,7 +10,7 @@
     flex-direction: column;
     gap: 0.2rem;
     padding-bottom: 0.75rem;
-    border-bottom: 1px solid var(--bg-raised);
+    border-bottom: 1px solid var(--hairline);
 }
 .run-action-class {
     font-size: 1.05rem;
@@ -24,7 +24,7 @@
 }
 .run-block h2 {
     margin-bottom: 0.5rem;
-    border-bottom: 1px solid var(--bg-raised);
+    border-bottom: 1px solid var(--hairline);
     padding-bottom: 0.4rem;
 }
 .run-output-row {
@@ -58,7 +58,7 @@
 }
 .run-badge.none, .run-badge.none:hover {
     color: var(--fg-muted);
-    border-color: var(--bg-raised);
+    border-color: var(--hairline);
 }
 .run-checkbox {
     display: flex;
@@ -101,7 +101,7 @@
 .run-bar {
     height: 10px;
     background: var(--bg);
-    border: 1px solid var(--bg-raised);
+    border: 1px solid var(--hairline);
     border-radius: 5px;
     overflow: hidden;
 }
@@ -153,7 +153,7 @@
     margin-top: 0.4rem;
     padding: 0.5rem;
     font-size: 0.7rem;
-    color: #ccc;
+    color: var(--fg-2);
     background: var(--bg);
     border-radius: 4px;
     white-space: pre-wrap;
@@ -196,7 +196,7 @@
     align-items: center;
     gap: 0.75rem;
     padding: 0.4rem 0.75rem;
-    border-bottom: 1px solid var(--bg-raised);
+    border-bottom: 1px solid var(--hairline);
 }
 .run-console-title {
     font-size: 0.85rem;
@@ -232,16 +232,16 @@
 .run-log-row.level-WARNING { color: var(--warn); }
 .run-log-row.level-ERROR { color: var(--accent); }
 .run-log-row .log-time { color: var(--ok); }
-.run-log-row.level-DEBUG .log-time { color: #5a8a6a; }
+.run-log-row.level-DEBUG .log-time { color: var(--fg-muted); }
 .run-log-row .log-level { margin: 0 0.5rem; }
 .run-log-row .log-logger { color: var(--fg-2); }
-.run-log-row .log-progress { color: #6ea8fe; }
+.run-log-row .log-progress { color: var(--info); }
 .run-log-row .log-exception {
     margin: 0.2rem 0 0.4rem 2rem;
     padding: 0.4rem;
     background: var(--bg);
     border-left: 2px solid var(--accent);
-    color: #ccc;
+    color: var(--fg-2);
     font-size: 0.7rem;
     white-space: pre-wrap;
 }
@@ -263,7 +263,7 @@
     display: flex;
     align-items: center;
     justify-content: center;
-    background: rgba(26, 26, 46, 0.75);
+    background: var(--overlay);
 }
 .run-prompt-dialog {
     width: min(36rem, 90vw);
@@ -274,7 +274,7 @@
     display: flex;
     flex-direction: column;
     gap: 0.9rem;
-    box-shadow: 0 8px 32px rgba(0, 0, 0, 0.5);
+    box-shadow: var(--shadow);
 }
 .run-prompt-dialog h2 {
     font-size: 0.9rem;
@@ -289,7 +289,7 @@
     word-break: break-word;
 }
 .run-prompt-input {
-    border-color: var(--bg-raised);
+    border-color: var(--hairline);
     border-radius: 4px;
     padding: 0.5rem 0.75rem;
     font-size: 0.95rem;

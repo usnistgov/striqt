@@ -1,18 +1,18 @@
 /* the Spec tab: the section list, the toolbar, and the grid editor */
 
 /* one color per spec file, keyed by the index in the `files` list of the spec message */
-.spec-editor [data-file] { --file-color: #888; }
-.spec-editor [data-file="0"] { --file-color: #60a5fa; }
-.spec-editor [data-file="1"] { --file-color: #f472b6; }
-.spec-editor [data-file="2"] { --file-color: #facc15; }
-.spec-editor [data-file="3"] { --file-color: #34d399; }
-.spec-editor [data-file="4"] { --file-color: #fb923c; }
-.spec-editor [data-file="5"] { --file-color: #a78bfa; }
-.spec-editor [data-file="6"] { --file-color: #22d3ee; }
-.spec-editor [data-file="7"] { --file-color: #f87171; }
+.spec-editor [data-file] { --file-color: var(--file-none); }
+.spec-editor [data-file="0"] { --file-color: var(--file-0); }
+.spec-editor [data-file="1"] { --file-color: var(--file-1); }
+.spec-editor [data-file="2"] { --file-color: var(--file-2); }
+.spec-editor [data-file="3"] { --file-color: var(--file-3); }
+.spec-editor [data-file="4"] { --file-color: var(--file-4); }
+.spec-editor [data-file="5"] { --file-color: var(--file-5); }
+.spec-editor [data-file="6"] { --file-color: var(--file-6); }
+.spec-editor [data-file="7"] { --file-color: var(--file-7); }
 
 .spec-nav {
-    width: 200px;
+    width: var(--nav-width);
     flex-shrink: 0;
     height: 100%;
     background: var(--bg-panel);
@@ -25,7 +25,7 @@
 .spec-nav-title {
     padding: 0.25rem 1rem 0.75rem;
     margin-bottom: 0.5rem;
-    border-bottom: 1px solid var(--bg-raised);
+    border-bottom: 1px solid var(--hairline);
     overflow: hidden;
     text-overflow: ellipsis;
     white-space: nowrap;
@@ -132,7 +132,7 @@
 }
 
 .spec-messages {
-    background: rgba(233, 69, 96, 0.12);
+    background: var(--error-tint);
     border: 1px solid var(--accent);
     border-radius: 8px;
     padding: 0.5rem 1rem;
@@ -149,7 +149,7 @@
 .spec-messages .message + .message {
     margin-top: 0.3rem;
     padding-top: 0.3rem;
-    border-top: 1px solid rgba(233, 69, 96, 0.4);
+    border-top: 1px solid var(--error);
 }
 
 /* a fieldset so that `disabled` reaches every control of a read-only spec */
@@ -216,7 +216,7 @@
     width: 100%;
 }
 .spec-grid th, .spec-grid td {
-    border: 1px solid var(--bg-raised);
+    border: 1px solid var(--hairline);
     padding: 0.25rem 0.4rem;
     vertical-align: top;
     text-align: left;
@@ -295,7 +295,7 @@
 }
 /* the provenance bar: every cell in the first sub-column of a capture, head to foot */
 .spec-grid td.value, .spec-grid td.container, .spec-grid th.column-head {
-    border-left: 3px solid var(--bg-raised);
+    border-left: 3px solid var(--hairline);
 }
 .spec-grid td.value[data-file], .spec-grid td.container[data-file],
 .spec-grid th.column-head[data-file] {
@@ -318,7 +318,7 @@
     min-width: 5rem;
 }
 .spec-grid td.value.sub.inner {
-    border-left: 1px dashed #2b4a7a;
+    border-left: 1px dashed var(--hairline);
 }
 .spec-grid td.read-only {
     color: var(--fg-2);
@@ -331,7 +331,7 @@
     cursor: pointer;
 }
 .spec-grid input[type=text]:hover, .spec-grid select:hover {
-    border-color: var(--bg-raised);
+    border-color: var(--hairline);
 }
 .spec-grid pre.opaque, .spec-section > pre.opaque {
     margin: 0;
@@ -464,5 +464,5 @@
     margin-top: 0.5rem;
 }
 .add-row input[type=text] {
-    border-color: var(--bg-raised);
+    border-color: var(--hairline);
 }

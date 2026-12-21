@@ -1,24 +1,28 @@
-// the plotly wrapper shared by the Preview and Run tabs: the dark layout, the WebGL
+// the plotly wrapper shared by the Preview and Run tabs: the layout in the colors of the scheme, the WebGL
 // fallback, and one draw function per container
 
 import { el, isObject } from './util.js';
 
-// the theme colors are the custom properties of `:root` in studio.css, read once
-// when the module loads (the stylesheets are applied before a module script runs)
-const theme = getComputedStyle(document.documentElement);
-const color = (name) => theme.getPropertyValue(name).trim();
+// the theme colors are the custom properties of `:root` in theme.css, read at each
+// draw so that a plot follows the color scheme
+const color = (name) => getComputedStyle(document.documentElement).getPropertyValue(name).trim();
 
-// Plotly layout defaults for the dark theme. Axis styling is in axisDefaults and is
-// applied to every axis key (xaxis, yaxis, xaxis2, ...) by buildLayout().
-const darkLayout = {
-    paper_bgcolor: color('--bg-panel'),
-    plot_bgcolor: color('--bg'),
-    font: { color: color('--fg') },
-    // the top margin holds the mode bar row with the variable dropdown
-    margin: { t: 64, r: 50, b: 60, l: 70 }
-};
+// Plotly layout defaults in the colors of the current scheme. Axis styling is in
+// axisDefaults() and is applied to every axis key (xaxis, yaxis, xaxis2, ...) by
+// buildLayout().
+function themeLayout() {
+    return {
+        paper_bgcolor: color('--bg-panel'),
+        plot_bgcolor: color('--plot-bg'),
+        font: { color: color('--fg'), family: color('--sans') },
+        // the top margin holds the mode bar row with the variable dropdown
+        margin: { t: 64, r: 50, b: 60, l: 70 }
+    };
+}
 
-const axisDefaults = { gridcolor: color('--plot-grid'), zerolinecolor: color('--plot-zeroline') };
+function axisDefaults() {
+    return { gridcolor: color('--plot-grid'), zerolinecolor: color('--plot-zeroline') };
+}
 
 // Line traces arrive as 'scattergl' (WebGL), which fails on a client without a WebGL
 // context; those are downgraded to SVG 'scatter' in draw(). Heatmaps are SVG.
@@ -45,14 +49,15 @@ export function deepMerge(target, source) {
     return out;
 }
 
-// Merge the dark theme with the incoming layout, then apply the grid styling to every
+// Merge the scheme colors with the incoming layout, then apply the grid styling to every
 // axis key present. A backend-provided title/domain/range/type replaces the
 // axisDefaults entry because it spreads last.
 export function buildLayout(incoming) {
-    const merged = deepMerge(darkLayout, incoming);
+    const merged = deepMerge(themeLayout(), incoming);
+    const axis = axisDefaults();
     for (const key of Object.keys(merged)) {
         if (/^[xy]axis\d*$/.test(key) && isObject(merged[key])) {
-            merged[key] = { ...axisDefaults, ...merged[key] };
+            merged[key] = { ...axis, ...merged[key] };
         }
     }
     return merged;
@@ -69,6 +74,13 @@ export class Plot {
         this.container = container;
         this.onResetAxes = onResetAxes;
         this.initialized = false;
+        this.lastPlotData = null;
+        // a drawn plot is redrawn in the colors of the scheme selected by the toggle
+        window.addEventListener('themechange', () => {
+            if (this.initialized && this.lastPlotData) {
+                this.draw(this.lastPlotData);
+            }
+        });
     }
 
     // the mode bar button that replaces the built-in `resetScale2d`
@@ -100,6 +112,7 @@ export class Plot {
         if (!plotData || plotData.length === 0) {
             return;
         }
+        this.lastPlotData = plotData;
         const figure = plotData[0];
         // fig.to_json() nests traces under 'data', not 'traces'.
         const traces = figure.data;

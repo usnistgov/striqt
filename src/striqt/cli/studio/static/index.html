@@ -3,8 +3,27 @@
 <head>
     <title>striqt studio</title>
     <meta charset="utf-8">
+    <link rel="icon" href="data:,">
+    <script>
+        // set the color scheme before the first paint: the stored choice, else the
+        // preference of the browser
+        (() => {
+            let theme = null;
+            try {
+                theme = localStorage.getItem('striqt-studio.theme');
+            } catch (e) {
+                theme = null;
+            }
+            if (theme !== 'light' && theme !== 'dark') {
+                theme = window.matchMedia('(prefers-color-scheme: dark)').matches ? 'dark' : 'light';
+            }
+            document.documentElement.dataset.theme = theme;
+        })();
+    </script>
     <script src="/vendor/plotly.min.js"></script>
-    <link rel="stylesheet" href="/static/studio.css">
+    <link rel="stylesheet" href="/static/theme.css">
+    <link rel="stylesheet" href="/static/layout.css">
+    <link rel="stylesheet" href="/static/preview.css">
     <link rel="stylesheet" href="/static/spec.css">
     <link rel="stylesheet" href="/static/run.css">
 </head>
@@ -17,6 +36,7 @@
             <button type="button" class="tab" data-tab="run" role="tab">Run</button>
         </nav>
         <div class="controls">
+            <button type="button" id="theme-toggle" class="theme-toggle button" title="switch between the light and dark color schemes">&#x25D1;</button>
             <span id="mode-badge" class="mode-badge" title="acquisition mode">closed</span>
             <button type="button" id="status-button" class="status button" title="disconnect">
                 <div class="status-dot connecting" id="status-dot"></div>
