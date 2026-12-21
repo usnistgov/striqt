@@ -127,25 +127,30 @@ export function buildLayout(incoming, traces = [], options = {}) {
 // a label is written "port <n>".
 export function renderFlags(container, flags, portLabels) {
     const chips = [];
-    const chip = (kind, text) => chips.push(el('span', `flag-chip ${kind}`, text));
+    // the chip text is short so that several chips fit the header row at 1280 px;
+    // the tooltip has the port label
+    const chip = (kind, text, title) => {
+        const node = el('span', `flag-chip ${kind}`, text);
+        node.title = title || text;
+        chips.push(node);
+    };
     if (isObject(flags)) {
+        const dropped = Number(flags.dropped_segments) || 0;
+        if (dropped > 0) {
+            chip('warn', `dropped ${dropped}`, `${dropped} burst segment${dropped === 1 ? '' : 's'} dropped: the acquisition queue was full`);
+        }
         for (const entry of (Array.isArray(flags.overload) ? flags.overload : [])) {
             const label = (Array.isArray(portLabels) && portLabels[entry.port])
                 || `port ${entry.port}`;
-            if (entry.adc) {
-                chip('error', `ADC overload \u00B7 ${label}`);
+            const kinds = [entry.adc ? 'ADC' : null, entry.if ? 'IF' : null].filter(Boolean);
+            if (kinds.length) {
+                chip('error', `${kinds.join('+')} overload \u00B7 port ${entry.port}`,
+                    `${kinds.join(' and ')} overload on ${label}`);
             }
-            if (entry.if) {
-                chip('error', `IF overload \u00B7 ${label}`);
-            }
-        }
-        const dropped = Number(flags.dropped_segments) || 0;
-        if (dropped > 0) {
-            chip('warn', `dropped ${dropped} segment${dropped === 1 ? '' : 's'}`);
         }
     }
     container.replaceChildren(...chips);
-    container.title = chips.map(c => c.textContent).join('\n');
+    container.title = chips.map(c => c.title).join('\n');
 }
 
 // A plot bound to one container element. `draw(plotData)` takes the `data` list of a

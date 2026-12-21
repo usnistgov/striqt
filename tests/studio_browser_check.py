@@ -24,6 +24,11 @@ REPO = Path(__file__).resolve().parent.parent
 sys.path.insert(0, str(REPO / 'tests' / 'sensor'))
 sys.path.insert(0, str(REPO / 'tests'))
 
+STATUS = """() => ({
+    link: document.getElementById('status-button').dataset.state,
+    radio: document.getElementById('radio-indicator').dataset.status,
+    theme: document.documentElement.dataset.theme,
+})"""
 PLOT_DRAWN = """() => {
     const gd = document.getElementById('plot-container');
     return !!(gd && gd.data && gd.data.length && gd._fullLayout);
@@ -262,6 +267,26 @@ def main() -> int:
                     (line['type'], line['sentY'], line['x'], line['y']),
                 )
                 page.screenshot(path=str(work / 'lines.png'))
+
+            status = page.evaluate(STATUS)
+            checks.check(
+                status['link'] == 'connected',
+                'the link indicator shows the websocket',
+                status,
+            )
+            checks.check(
+                status['radio'] == 'open',
+                'the radio indicator shows the open source',
+                status,
+            )
+            page.click('#theme-toggle')
+            page.wait_for_function(PLOT_DRAWN, timeout=30_000)
+            toggled = page.evaluate('() => document.documentElement.dataset.theme')
+            checks.check(
+                toggled != status['theme'],
+                'the toggle switches the color scheme',
+                toggled,
+            )
 
             checks.check(not console_errors, 'no page error', console_errors[:3])
             checks.check(not failed_requests, 'every request succeeds', failed_requests)

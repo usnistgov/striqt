@@ -301,8 +301,10 @@ A front end reads one of 2 specs. `check-sweep`, `sensor-sweep`, and the preview
 run of `striqt-studio` read the resolved spec from the open resources. `check-sweep`
 prints the `sensor` and `peripherals` blocks of the resolved spec. `convert-spec`
 and the spec editor of `striqt-studio` read the spec decoded from the files, so both
-keep every entry. The editor shows `by_source` as a read-only section
-(`_OPAQUE_SECTIONS` in `specs/frontend.py`). In the `plot_hint` section, the editor
+keep every entry. The editor shows `by_source` as a `struct_dict` section
+(`specs/frontend.py:_section`): one entry at a time, with the `captures`, `ports`,
+`peripherals`, and `sensor` of the entry edited by the renderers of the top-level
+sections at the pointer `/by_source/<key>`. In the `plot_hint` section, the editor
 shows `data` as a read-only field (`_READ_ONLY_FIELDS`) and edits the fields of
 `plotter`.
 `tests/sensor/sweeps/site/site-captures.yaml` includes one file per key from
@@ -615,7 +617,21 @@ SNR hooks as `sensor-sweep` plus a `prompt` hook answered from the page; `logs.p
 forwards the ``striqt`` log records over the websocket for the duration of the run. An
 apply exits the `open_resources` context and reopens the resources for the spec decoded
 from the edited files; an applied spec that fails to open is kept as `apply_error` and
-the previous spec is reopened. The resources open with `sink.path` None
+the previous spec is reopened.
+
+A failed open does not stop the server. `StudioSession.mode` is `'opening'` while
+`open_resources` runs. A failed first open, a failed reopen of the previous spec, and
+an exception raised by a preview set the mode to `'error'`, set `radio_error` to the
+text of the exception, and set `open` to None. The worker then waits for an `apply`
+or a `reopen` message, and a `reopen` retries the spec of the failed open.
+`SessionEvents.closed` stops the server only for a `Close` command or a shutdown.
+The `state` message has a `radio` block from `server.py:radio_message`: `status`
+(`opening`, `open`, `error`, or `closed`), `source_id` and `source_name` of the open
+controller, and `error`. The page shows the block in the radio indicator of the
+header, beside the indicator of the websocket link, and shows the error in a banner
+with a Retry button.
+
+The resources open with `sink.path` None
 (`specs/action.py:null_sink`), so a store is written only by a run, at the path
 `actions/core.py:output_path` names. `specs.sequencing.plan_choices(sweep)`
 lists the selector choices and `select_plan` filters the expanded plan by them;
@@ -651,7 +667,15 @@ messages are JSON text frames. A plot is one binary frame, built by
 `server.py:_serialize_plot_message`: the byte length of the header as a little-endian
 uint32, the header as UTF-8 JSON, zero bytes up to a multiple of 8 bytes, and the bytes
 of the arrays, each at a multiple of 8 bytes. The header is the `plot_data` message with
-the figures in the form of `Figure.to_json`. Each array stays a plotly typed array spec
+the figures in the form of `Figure.to_json`. The header also has `flags` from
+`server.py:flags_message`: `overload` has one entry per plotted port with the booleans
+`adc` and `if` from `compute/summary.py:overloads`, and `dropped_segments` is the
+number of burst segments dropped since the previous frame, counted by
+`session.py:DroppedSegmentCounter` from the records on the `source` logger.
+`static/plot.js:renderFlags` draws one chip per flag above the plot of the Preview and
+Run tabs. The colors of the page are the tokens in `static/theme.css` for a light and a
+dark scheme, selected by `data-theme` on the root element; the page follows
+`prefers-color-scheme` until the header toggle stores a choice. Each array stays a plotly typed array spec
 (`dtype`, `shape`, `bdata`), with an index into the `buffers` list of the header as
 `bdata`, and `static/frames.js` replaces each index with an `ArrayBuffer` before plotly.js
 reads the figure. `_typed_array` applies the rule of plotly for the arrays that become a
@@ -701,7 +725,8 @@ the `sweep` logger and `check-sweep` prints it.
 with `burst` 1 is not a burst: the acquisition thread waits for a free queue slot, so a
 sweep without bursts keeps the one-ahead pacing of acquisition and analysis. Under
 `'skip'`, a segment that finds the queue full is dropped: the time grid of the burst is
-kept, `burst_index` skips that segment, and a WARNING is logged on the `source` logger. A
+kept, `burst_index` skips that segment, and the burst logs one WARNING record on the
+`source` logger with the number of dropped segments in the `dropped_segments` field. A
 stream overflow with `receive_retries` left re-triggers and resumes at the failed segment.
 The earlier segments stand and `start_time` has one gap before that segment. Under `'except'`, a full queue
 raises `AcquisitionOverrunError` and ends the run, and a stream overflow re-triggers and
