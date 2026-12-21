@@ -160,7 +160,11 @@ def capture_tolerances(
         capture, source, analysis, array_backend=array_backend
     )
     return sa_register.group_tolerances(
-        capture, analysis, array_backend=array_backend, input_error=input_error
+        capture,
+        analysis,
+        array_backend=array_backend,
+        input_error=input_error,
+        radio=source.radio_context(capture),
     )
 
 

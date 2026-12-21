@@ -624,8 +624,15 @@ class AnalysisInfo:
     validate: AnalysisValidator | None = None
     tolerance: AnalysisTolerance | None = None
     radio_context: type[specs.RadioContext] | None = None
-    """the type of the third positional argument of the measurement function and of
-    `validate`; None when neither takes a radio context"""
+    """the type of the radio context that the measurement function, `validate`, and
+    `tolerance` take as the third positional argument; None when none of the 3
+    takes a radio context"""
+    base: AnalysisInfo | None = None
+    """the registration of the measurement evaluated for a spec type registered
+    with `remap`; None for a registration made by `measurement`"""
+    convert: Callable[[Any, Any], specs.Analysis] | None = None
+    """the `convert` argument of `remap`; None for a registration made by
+    `measurement`"""
 
 
 @dataclasses.dataclass
@@ -656,8 +663,10 @@ class Registry:
 
     @property
     def names(self) -> set[str]:
-        """the function name of each registered measurement"""
-        return {info.name for info in tuple(self.measurements.values())}
+        """the function name of each measurement registered by `measurement`"""
+        return {
+            info.name for info in tuple(self.measurements.values()) if info.base is None
+        }
 
 
 registry = Registry(
@@ -753,9 +762,10 @@ def measurement(
             input_error)`` that returns the `specs.Tolerance` of the output
             without reading IQ
         radio_context: the `specs.RadioContext` type of `radio` for a function
-            called as ``func(x, capture, radio, **kwargs)`` and a `validate` called
-            as ``validate(capture, spec, radio)``; None selects the call forms
-            without `radio`
+            called as ``func(x, capture, radio, **kwargs)``, a `validate` called
+            as ``validate(capture, spec, radio)``, and a `tolerance` called as
+            ``tolerance(capture, spec, radio, *, array_backend, input_error)``;
+            None selects the call forms without `radio`
 
     Returns:
         a decorator that registers the decorated function and returns the wrapper
@@ -912,6 +922,103 @@ def measurement(
     return wrapper
 
 
+def remap(
+    base: Callable[..., Any],
+    spec_type: type[TM],
+    *,
+    radio_context: type[TR],
+    convert: Callable[[TM, TR], specs.Analysis],
+) -> None:
+    """register `spec_type` as another parameterization of the measurement `base`.
+
+    A spec of `spec_type` is evaluated as the measurement `base` with the spec
+    returned by ``convert(spec, radio)``, so the output has the name, the dtype, the
+    dimensions, the coordinates, and the attrs of `base` for that spec. The field
+    for `spec_type` in an analysis group has the function name of `base`.
+
+    Args:
+        base: a wrapper returned by the `measurement` decorator
+        spec_type: the `specs.Analysis` subclass that `convert` takes as the first
+            argument, registered once
+        radio_context: the `specs.RadioContext` type that `convert` takes as the
+            second argument; a subclass of `base`'s `radio_context`, when `base`
+            has one
+        convert: returns the spec of `base` for one capture from a spec of
+            `spec_type` and the radio context of the capture
+
+    Raises:
+        ValueError: when `spec_type` is already registered
+        TypeError: when `base` is not a registered measurement wrapper, or when
+            `radio_context` is not a subclass of the `radio_context` of `base`
+    """
+    base_type = spec_type_of(base)
+    if base_type is None:
+        raise TypeError('base must be a wrapper returned by the measurement decorator')
+    if spec_type in registry.measurements:
+        name = spec_type.__qualname__
+        raise ValueError(f'another measurement registered the spec {name!r}')
+    base_info = registry.measurements[base_type]
+    base_context = base_info.radio_context
+    if base_context is not None and not issubclass(radio_context, base_context):
+        raise TypeError(
+            f'radio_context must be a subclass of {base_context.__name__}, the '
+            f'radio context of {base_info.name!r}'
+        )
+
+    def evaluate(
+        iq: Array | AcquiredIQ,
+        capture: specs.Capture,
+        spec: specs.Analysis,
+        as_xarray: bool | Literal['delayed'] = True,
+        radio: specs.RadioContext | None = None,
+        *args: Any,
+    ) -> Any:
+        context = as_radio_context(radio, radio_context)
+        base_spec = convert(cast('TM', spec), context)
+        return base_info.evaluate(iq, capture, base_spec, as_xarray, context, *args)
+
+    def validate(
+        capture: specs.Capture, spec: specs.Analysis, radio: specs.RadioContext
+    ) -> None:
+        context = as_radio_context(radio, radio_context)
+        _call_validator(base_info, capture, convert(cast('TM', spec), context), context)
+
+    registry.measurements[spec_type] = dataclasses.replace(
+        base_info,
+        evaluate=evaluate,
+        validate=validate,
+        radio_context=radio_context,
+        base=base_info,
+        convert=convert,
+    )
+
+
+def resolve(
+    info: AnalysisInfo,
+    spec: specs.Analysis,
+    radio: specs.RadioContext | None = None,
+) -> tuple[AnalysisInfo, specs.Analysis]:
+    """return the registration and the spec of the measurement that `evaluate` runs
+    for `spec` and one capture.
+
+    Args:
+        info: the registration of the type of `spec`
+        radio: the radio context that selects the converted spec of a registration
+            made by `remap`; None selects the radio context type of that
+            registration with each field at the default
+
+    Returns:
+        `info` and `spec` for a registration made by `measurement`; the
+        registration of the base measurement and the converted spec for a
+        registration made by `remap`
+    """
+    while info.base is not None and info.convert is not None:
+        context = as_radio_context(radio, info.radio_context or specs.RadioContext)
+        spec = info.convert(spec, context)
+        info = info.base
+    return info, spec
+
+
 def validate_group(
     capture: specs.Capture,
     analysis: specs.AnalysisGroup,
@@ -939,14 +1046,18 @@ def group_tolerances(
     *,
     array_backend: ArrayBackend = 'numpy',
     input_error: float = 0.0,
+    radio: specs.RadioContext | None = None,
 ) -> dict[str, specs.Tolerance]:
     """return the roundoff error budget of each measurement in `analysis`.
 
-    Results are cached on the `specs.Capture` projection of `capture`.
+    The return value is cached in the process, keyed by the `specs.Capture`
+    projection of `capture` and the other arguments.
 
     Args:
-        array_backend: the array namespace of the measurement evaluation, which
-            selects the roundoff model
+        radio: the radio context of the capture, for a measurement registered with a
+            `radio_context` or by `remap`; None selects that context type with each
+            field at the default
+        array_backend: the array namespace in which the measurements are evaluated
         input_error: relative rms amplitude error already present in the IQ
             handed to the measurements, as a ratio
 
@@ -956,7 +1067,7 @@ def group_tolerances(
         no fields, and those registered without a `tolerance=` function
     """
     return dict(
-        _analysis_group_tolerances(capture, analysis, array_backend, input_error)
+        _analysis_group_tolerances(capture, analysis, array_backend, input_error, radio)
     )
 
 
@@ -996,7 +1107,9 @@ def measurements_by_name() -> dict[str, AnalysisInfo]:
     Returns:
         a dict built from the registry at each call, in registration order
     """
-    return {info.name: info for info in registry.measurements.values()}
+    return {
+        info.name: info for info in registry.measurements.values() if info.base is None
+    }
 
 
 def spec_type_of(func: Any) -> type[specs.Analysis] | None:
@@ -1034,12 +1147,20 @@ def _analysis_group_tolerances(
     analysis: specs.AnalysisGroup,
     array_backend: ArrayBackend,
     input_error: float,
+    radio: specs.RadioContext | None,
 ) -> dict[str, specs.Tolerance]:
     result: dict[str, specs.Tolerance] = {}
     for _, spec, info in enabled_measurements(analysis):
+        info, spec = resolve(info, spec, radio)
         if info.tolerance is None:
             continue
-        result[info.name] = info.tolerance(
+        context = radio
+        if info.radio_context is not None:
+            context = as_radio_context(radio, info.radio_context)
+        result[info.name] = _call_with_context(
+            info.tolerance,
+            info.radio_context,
+            context,
             capture,
             spec,
             array_backend=array_backend,

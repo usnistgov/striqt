@@ -639,6 +639,7 @@ def _discovery_symbol_count(spec: specs.Cellular5GNRSSBSpectrogram) -> int:
 def ssb_spectrogram_tolerance(
     capture: specs.Capture,
     spec: specs.Cellular5GNRSSBSpectrogram,
+    radio: specs.CellularContext,
     **kwargs: Unpack[ToleranceKws],
 ) -> specs.Tolerance:
     return spectrum.spectrogram_level_tolerance(
