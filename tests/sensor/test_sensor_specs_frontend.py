@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import dataclasses
 import json
 from typing import Optional
 
@@ -206,43 +207,47 @@ def test_sweep_sections():
         assert secs[name].kind == 'struct'
 
 
-def test_by_source_is_a_struct_dict_section_with_one_section_per_entry_field():
-    secs = sections(ss.specs.Sweep)
-    by_source = secs['by_source']
-    assert by_source.kind == 'struct_dict'
-    assert not by_source.read_only
-    assert by_source.field.kind == 'dict'
-    assert by_source.field.default == {}
-    assert by_source.schema.cls == qualname(ss.specs.structs.SourceEntry)
+ENTRY_FIELDS = ('captures', 'ports', 'peripherals', 'sensor')
 
-    entries = by_name(by_source.entries)
-    assert list(entries) == ['captures', 'ports', 'peripherals', 'sensor']
-    kinds = {name: (e.kind, e.read_only) for name, e in entries.items()}
+
+def test_a_plain_class_has_no_per_source_section():
+    secs = sections(ss.specs.Sweep)
+    assert 'by_source' not in secs
+    assert not any(s.per_source for s in secs.values())
+    kinds = {name: (secs[name].kind, secs[name].read_only) for name in ENTRY_FIELDS}
     assert kinds == {
         'captures': ('struct_list', False),
         'ports': ('tagged_list', False),
         'peripherals': ('struct', False),
         'sensor': ('struct', False),
     }
-    for name in ('captures', 'sensor'):
-        assert entries[name].schema == secs[name].schema
-    assert entries['ports'].schema.variants == secs['ports'].schema.variants
-
-    assert all(not s.entries for s in secs.values() if s.kind != 'struct_dict')
 
 
-def test_by_source_of_a_bound_class_has_the_types_of_the_binding():
-    spec_cls = ss.bindings.air7101b_cellular.implementation.action_cls
-    secs = sections(spec_cls)
-    by_source = secs['by_source']
-    assert by_source.kind == 'struct_dict'
-    entry_cls = by_source.schema.cls
-    assert entry_cls.endswith('air7101b_cellular.SourceEntry')
+def test_a_deployed_class_has_the_plain_sections_of_the_entry_fields_per_source():
+    plan_cls = ss.bindings.air7101b_cellular.implementation.action_cls
+    deployed = schema.spec_schema(ss.specs.deployed(plan_cls))
+    plain = schema.spec_schema(plan_cls)
+    assert deployed.action_cls == qualname(ss.specs.deployed(plan_cls))
+    assert deployed.binding == plain.binding == 'air7101b_cellular'
 
-    entries = by_name(by_source.entries)
-    assert entries['captures'].schema.cls == qualname(ss.specs.CellCapture)
-    assert entries['peripherals'].schema == secs['peripherals'].schema
-    assert entries['sensor'].schema == secs['sensor'].schema
+    secs = {s.name: s for s in deployed.sections}
+    assert 'by_source' not in secs
+    assert list(secs) == [s.name for s in plain.sections]
+    assert {name for name, s in secs.items() if s.per_source} == set(ENTRY_FIELDS)
+    for section in plain.sections:
+        per_source = section.name in ENTRY_FIELDS
+        expected = dataclasses.replace(section, per_source=per_source)
+        assert secs[section.name] == expected
+    assert secs['captures'].schema.cls == qualname(ss.specs.CellCapture)
+
+
+def test_an_unbound_deployed_class_has_the_sections_of_the_plan_class():
+    secs = sections(ss.specs.deployed(ss.specs.Sweep))
+    plain = sections(ss.specs.Sweep)
+    assert list(secs) == list(plain)
+    assert [name for name, s in secs.items() if s.per_source] == [
+        name for name in plain if name in ENTRY_FIELDS
+    ]
 
 
 def test_a_top_level_scalar_is_an_editable_field_section():
@@ -312,17 +317,18 @@ def test_bound_cellular_sections():
 def test_schema_json_round_trips():
     j = schema.schema_json(ss.specs.Sweep)
     assert json.loads(json.dumps(j)) == j
-    by_source = next(s for s in j['sections'] if s['name'] == 'by_source')
-    assert [e['name'] for e in by_source['entries']] == [
-        'captures',
-        'ports',
-        'peripherals',
-        'sensor',
-    ]
+    assert not any(s['per_source'] for s in j['sections'])
     assert j['action_cls'] == qualname(ss.specs.Sweep)
     assert [s['name'] for s in j['sections']] == list(
         sa.specs.helpers.field_names(ss.specs.Sweep)
     )
+
+
+def test_schema_json_of_a_deployed_class_marks_the_per_source_sections():
+    j = schema.schema_json(ss.specs.deployed(ss.specs.Sweep))
+    assert json.loads(json.dumps(j)) == j
+    per_source = [s['name'] for s in j['sections'] if s['per_source']]
+    assert sorted(per_source) == sorted(ENTRY_FIELDS)
 
 
 def test_ports_is_a_tagged_list():
