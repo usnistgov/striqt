@@ -1,0 +1,138 @@
+/* the theme: the color, type, and spacing tokens of the light and dark schemes.
+
+   `data-theme` on <html> selects the scheme. The light scheme follows the striqt
+   documentation site: system fonts, a black header band, a white surface, hairline
+   borders, and an indigo accent. Every other stylesheet takes its colors from
+   these tokens. */
+
+:root {
+    color-scheme: light;
+
+    /* surfaces: the page behind the panels, a panel, and a control or hover fill */
+    --bg: #f3f4f6;
+    --bg-panel: #ffffff;
+    --bg-raised: #e9ebef;
+    --hairline: rgba(0, 0, 0, 0.14);
+    --input-bg: #ffffff;
+    --input-border: rgba(0, 0, 0, 0.22);
+
+    /* text, from primary to placeholder */
+    --fg: #1c1f24;
+    --fg-2: #4a515c;
+    --fg-muted: #68707c;
+    --fg-disabled: #979ea9;
+    --fg-placeholder: #a2a8b2;
+
+    /* `--accent` marks selection, focus, and links; `--error`, `--warn`, and `--ok`
+       mark state */
+    --accent: #4051b5;
+    --accent-tint: rgba(64, 81, 181, 0.10);
+    --error: #c62828;
+    --error-tint: rgba(198, 40, 40, 0.10);
+    --warn: #a35f00;
+    --warn-tint: rgba(255, 145, 0, 0.16);
+    --ok: #1c7d4d;
+    --ok-tint: rgba(28, 125, 77, 0.12);
+    --info: #1f6fb5;
+
+    /* the header band is black in both schemes, as on the documentation site */
+    --header-bg: #000000;
+    --header-fg: #ffffff;
+    --header-fg-2: rgba(255, 255, 255, 0.72);
+    --header-raised: rgba(255, 255, 255, 0.14);
+
+    --plot-bg: #ffffff;
+    --plot-grid: #e2e4e9;
+    --plot-zeroline: #c5c9d1;
+    --overlay: rgba(243, 244, 246, 0.8);
+    --shadow: 0 8px 28px rgba(0, 0, 0, 0.18);
+
+    /* one color per source file of a spec, by file index */
+    --file-none: #8a909a;
+    --file-0: #2563eb;
+    --file-1: #c2257a;
+    --file-2: #a16207;
+    --file-3: #0f8a5f;
+    --file-4: #d2570f;
+    --file-5: #7c3aed;
+    --file-6: #0e7f99;
+    --file-7: #c53030;
+
+    --sans: -apple-system, BlinkMacSystemFont, 'Segoe UI', Helvetica, Arial, sans-serif;
+    --mono: SFMono-Regular, 'SF Mono', Consolas, Menlo, monospace;
+
+    /* spacing steps and the fixed widths of the shell */
+    --s1: 2px;
+    --s2: 4px;
+    --s3: 8px;
+    --s4: 12px;
+    --radius: 4px;
+    --header-height: 40px;
+    --sidebar-width: 300px;
+    --nav-width: 168px;
+    --label-col: 7rem;
+}
+
+:root[data-theme=dark] {
+    color-scheme: dark;
+
+    --bg: #0e1014;
+    --bg-panel: #171a21;
+    --bg-raised: #262b37;
+    --hairline: rgba(255, 255, 255, 0.13);
+    --input-bg: #0e1014;
+    --input-border: rgba(255, 255, 255, 0.20);
+
+    --fg: #e4e7ee;
+    --fg-2: #adb3c0;
+    --fg-muted: #878e9d;
+    --fg-disabled: #6a7180;
+    --fg-placeholder: #5b6270;
+
+    --accent: #6b9bf0;
+    --accent-tint: rgba(107, 155, 240, 0.16);
+    --error: #ef6f61;
+    --error-tint: rgba(239, 111, 97, 0.16);
+    --warn: #f0a63a;
+    --warn-tint: rgba(240, 166, 58, 0.16);
+    --ok: #3fbf7f;
+    --ok-tint: rgba(63, 191, 127, 0.14);
+    --info: #6ea8fe;
+
+    --plot-bg: #111318;
+    --plot-grid: #272b36;
+    --plot-zeroline: #3a3f4d;
+    --overlay: rgba(14, 16, 20, 0.78);
+    --shadow: 0 8px 32px rgba(0, 0, 0, 0.55);
+
+    --file-none: #878e9d;
+    --file-0: #60a5fa;
+    --file-1: #f472b6;
+    --file-2: #facc15;
+    --file-3: #34d399;
+    --file-4: #fb923c;
+    --file-5: #a78bfa;
+    --file-6: #22d3ee;
+    --file-7: #f87171;
+}
+
+* {
+    margin: 0;
+    padding: 0;
+    box-sizing: border-box;
+}
+/* 1rem is 13px, so the rem sizes of every stylesheet follow the compact scale */
+html {
+    font-size: 13px;
+}
+body {
+    font-family: var(--sans);
+    background: var(--bg);
+    color: var(--fg);
+    height: 100vh;
+    display: flex;
+    flex-direction: column;
+}
+[hidden] {
+    display: none !important;
+}

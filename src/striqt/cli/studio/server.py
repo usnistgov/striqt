@@ -93,15 +93,16 @@ def capture_selection(session: StudioSession) -> dict[str, Any]:
 def coordinates_message(
     dd: ss.lib.compute.DelayedDataset, varying: frozenset[str] | None = None
 ) -> dict[str, Any]:
-    """return the capture fields of `dd` as the ``coordinates`` field.
+    """return the ``coordinates`` message field for `dd`.
 
     Args:
         dd: the analyzed acquisition
         varying: the field names to keep, or None to keep every field
 
     Returns:
-        a dict with ``num_ports`` and ``fields`` (the kept capture fields in
-        declaration order, one value per port)
+        a dict with ``num_ports``, ``port_labels`` (the return value of
+        `port_labels`), and ``fields`` (the kept capture fields in declaration
+        order, one value per port)
     """
     import striqt.sensor as ss
     from striqt.sensor.lib.compute import summary
@@ -114,7 +115,93 @@ def coordinates_message(
     ]
     return {
         'num_ports': ss.specs.captures.port_count(dd.capture),
+        'port_labels': port_labels(dd),
         'fields': fields,
+    }
+
+
+def port_labels(dd: ss.lib.compute.DelayedDataset) -> list[str]:
+    """return the display label of each receiver port of `dd.capture`.
+
+    The label of receiver port ``i`` is ``'<name> (port <i>)'`` when entry ``i`` in
+    the `ports` of ``dd.config.sweep_spec`` has a non-empty `name`, and
+    ``'Port <i>'`` otherwise.
+
+    Returns:
+        one label per receiver port, in `split_capture_ports` order
+    """
+    import striqt.sensor as ss
+
+    sweep = dd.config.sweep_spec
+    entries = () if sweep is None else getattr(sweep, 'ports', ())
+    labels = []
+    for capture in ss.specs.captures.split_capture_ports(dd.capture):
+        port = capture.port
+        assert isinstance(port, int)
+        entry = entries[port] if port < len(entries) else None
+        name = getattr(entry, 'name', '')
+        labels.append(f'{name} (port {port})' if name else f'Port {port}')
+    return labels
+
+
+def flags_message(
+    dd: ss.lib.compute.DelayedDataset, dropped_segments: int = 0
+) -> dict[str, Any]:
+    """return the ``flags`` field of the ``plot_data`` message for `dd`.
+
+    Args:
+        dd: the analyzed acquisition
+        dropped_segments: the number of burst segments dropped since the previous
+            ``plot_data`` message
+
+    Returns:
+        a dict with ``overload`` (one ``{'port', 'adc', 'if'}`` dict per receiver
+        port in `split_capture_ports` order: the receiver port index, True for an
+        ADC overload, and True for an IF overload onto 1 or more sweep captures;
+        both False when `summary.overloads` does not return an entry for the
+        receiver port) and ``dropped_segments``
+    """
+    import striqt.sensor as ss
+    from striqt.sensor.lib.compute import summary
+
+    ports = ss.specs.captures.split_capture_ports(dd.capture)
+    states = summary.overloads(dd)
+    overload = []
+    for i, capture in enumerate(ports):
+        state = states[i] if i < len(states) else None
+        overload.append({
+            'port': capture.port,
+            'adc': state is not None and state.adc,
+            'if': state is not None and len(state.im3_victims) > 0,
+        })
+    return {'overload': overload, 'dropped_segments': int(dropped_segments)}
+
+
+def radio_message(session: StudioSession) -> dict[str, Any]:
+    """return the ``radio`` field of the state message: the state of the source.
+
+    Returns:
+        a dict with ``status`` (``'opening'`` or ``'error'`` in the mode of the
+        same name, ``'closed'`` in mode ``'closed'`` or when ``session.open`` is
+        None, and ``'open'`` otherwise), ``source_id`` and
+        ``source_name`` (from the open source; None unless ``status`` is
+        ``'open'``), and ``error`` (``session.radio_error``; None unless ``status``
+        is ``'error'``)
+    """
+    opened = session.open
+    if session.mode in ('opening', 'error', 'closed') or opened is None:
+        status = session.mode if session.mode in ('opening', 'error') else 'closed'
+        return {
+            'status': status,
+            'source_id': None,
+            'source_name': None,
+            'error': session.radio_error if status == 'error' else None,
+        }
+    return {
+        'status': 'open',
+        'source_id': opened.source_id,
+        'source_name': opened.source_name,
+        'error': None,
     }
 
 
@@ -142,9 +229,10 @@ def run_message(session: StudioSession) -> dict[str, Any]:
 
 
 def state_message(session: StudioSession) -> dict[str, Any]:
-    """return the ``state`` message: the mode, variables, selections, and progress.
+    """return the ``state`` message for `session`.
 
-    ``coordinates`` is None until the first acquisition is analyzed.
+    ``coordinates`` is None until the first acquisition is analyzed, and while the
+    source is not open.
     """
     opened = session.open
     coordinates: dict[str, Any] | None = None
@@ -155,6 +243,7 @@ def state_message(session: StudioSession) -> dict[str, Any]:
     return {
         'type': 'state',
         'mode': session.mode,
+        'radio': radio_message(session),
         'spec_filename': Path(session.spec_path).name,
         'action_class': None if spec is None else type(spec).__name__,
         'available_variables': []
@@ -441,6 +530,11 @@ async def _dispatch(websocket: WebSocket, msg: dict[str, Any]) -> None:
             if SESSION.provenance is not None:
                 tree = copy.deepcopy(SESSION.provenance.tree)
             SESSION.commands.put(session_.Apply(SESSION.edited_spec, tree))
+    elif kind == 'reopen':
+        if SESSION.mode in ('running', 'prompting'):
+            await _error(websocket, 'stop the run before reopening the source', kind)
+        else:
+            SESSION.commands.put(session_.Reopen())
     elif kind == 'run_start':
         if SESSION.mode != 'preview':
             await _error(
@@ -766,6 +860,7 @@ def _serialize_plot_message(
     plot_data: list[go.Figure],
     coordinates: dict[str, Any],
     session: StudioSession,
+    flags: Optional[dict[str, Any]] = None,
 ) -> bytes:
     """return the ``plot_data`` message as the payload of one binary frame.
 
@@ -781,7 +876,8 @@ def _serialize_plot_message(
     ``bdata`` of each typed array spec is an index into ``buffers`` of the header.
     Each entry of ``buffers`` is the offset from the first array byte and the byte
     length of one array. A nan or inf float outside an array is encoded as null.
-    ``selected_variable`` names the variable shown by the figures.
+    ``selected_variable`` names the variable shown by the figures. ``flags`` is
+    `flags`, or ``{'overload': [], 'dropped_segments': 0}`` when `flags` is None or empty.
     """
     from plotly.utils import PlotlyJSONEncoder
 
@@ -793,6 +889,7 @@ def _serialize_plot_message(
             sa.specs.helpers.to_builtins(coordinates)
         ),
         'selected_variable': session.selected_variable,
+        'flags': flags or {'overload': [], 'dropped_segments': 0},
         'buffers': [],
     }
 
@@ -844,8 +941,9 @@ async def _do_broadcast() -> None:
         coordinates = await asyncio.to_thread(
             coordinates_message, result, opened.varying_fields
         )
+        flags = flags_message(result, SESSION.dropped.take())
         message = await asyncio.to_thread(
-            _serialize_plot_message, plot_data, coordinates, SESSION
+            _serialize_plot_message, plot_data, coordinates, SESSION, flags
         )
         await _send_all(message)
 
@@ -895,7 +993,7 @@ def session_events(
 ) -> session_.SessionEvents:
     """return the `SessionEvents` that schedule the broadcasts on `loop`.
 
-    `server` is the uvicorn server, which exits when the worker thread ends.
+    The `closed` event sets `should_exit` on `server`.
     """
 
     def schedule(coro: Any) -> None:
@@ -938,14 +1036,15 @@ def _server_config(host: str, port: int) -> Any:
 def run_server(path: str, host: str = '0.0.0.0', port: int = 8000) -> None:
     """run the web server and the worker thread for the spec at `path`.
 
-    The server exits when the worker thread ends. The worker thread ends after the
-    capture in progress when the server exits. The URLs returned by `serving_urls`
+    The server keeps running after the source fails to open or the preview raises.
+    The worker thread ends after the capture in progress when the server exits. The URLs returned by `serving_urls`
     for `host` and `port` are logged at INFO on the ``sweep`` logger once the server
     starts. The level of the ``uvicorn.error`` logger is set to WARNING.
 
     Raises:
-        click.ClickException: if `path` has a suffix other than ``.yaml``, ``.yml``,
-            or ``.json``
+        click.ClickException: if `read_spec` raises a `ValueError`, an `OSError`,
+            an `ImportError`, or a `TypeError` for `path`, e.g., for a file that
+            does not exist or does not validate
     """
     import uvicorn
 

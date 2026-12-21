@@ -32,13 +32,27 @@ Kind = Literal[
     'opaque',
 ]
 SectionKind = Literal[
-    'struct', 'struct_list', 'tagged_list', 'optional_struct_dict', 'opaque'
+    'struct',
+    'struct_list',
+    'tagged_list',
+    'optional_struct_dict',
+    'struct_dict',
+    'field',
+    'opaque',
 ]
 
 # top-level fields that an editor shows but does not edit, whatever the hint
-_OPAQUE_SECTIONS = frozenset({
-    'by_source',
-    'mock_source',
+_OPAQUE_SECTIONS = frozenset({'mock_source'})
+
+# `_section` classifies a field with one of these kinds, or a list with elements of
+# one of these kinds, as a ``'field'`` section
+_ROW_KINDS = frozenset({
+    'number',
+    'integer',
+    'string',
+    'boolean',
+    'literal',
+    'fraction',
 })
 
 # fields of a ``'struct'`` section that an editor shows but does not edit, by section
@@ -120,6 +134,9 @@ class SectionSchema:
     """the element or struct schema selected by `kind`"""
     read_only: bool
     """True for kind ``'opaque'``"""
+    entries: tuple[SectionSchema, ...] = ()
+    """one section per field of the struct of a mapping value, for kind
+    ``'struct_dict'``; empty for any other kind"""
 
 
 @dataclasses.dataclass(frozen=True)
@@ -387,6 +404,11 @@ def _section(spec_cls: type, name: str, hint: Any, field: FieldSchema) -> Sectio
     - a list of a tagged union: ``'tagged_list'``
     - a list of one struct: ``'struct_list'``, with the capture type of `spec_cls`
       for ``captures``
+    - a mapping from a string key to one struct (``by_source``): ``'struct_dict'``,
+      with one section in `entries` for each field of the struct, classified by
+      these rules
+    - a number, an integer, a string, a boolean, a literal, or a fraction, or a
+      list of one of those kinds: ``'field'``
     - any other field: ``'opaque'``
     """
     opaque = SectionSchema(name, 'opaque', field, field, True)
@@ -420,7 +442,45 @@ def _section(spec_cls: type, name: str, hint: Any, field: FieldSchema) -> Sectio
             return opaque
         return SectionSchema(name, 'struct_list', field, struct_schema(cls), False)
 
+    item = field.item
+    if field.kind == 'dict' and item is not None and item.kind == 'struct':
+        cls = None if item.variants else _struct_of(_mapping_value(hint))
+        if cls is None:
+            return opaque
+        entries = _struct_sections(spec_cls, cls)
+        return SectionSchema(
+            name, 'struct_dict', field, struct_schema(cls), False, entries
+        )
+
+    if field.kind in _ROW_KINDS:
+        return SectionSchema(name, 'field', field, field, False)
+    if field.kind == 'list' and item is not None and item.kind in _ROW_KINDS:
+        return SectionSchema(name, 'field', field, field, False)
+
     return opaque
+
+
+def _mapping_value(hint: Any) -> Any:
+    """return the value hint of a field annotated as one mapping type."""
+    return get_args(resolve_hint(hint).members[0])[1]
+
+
+def _struct_sections(
+    spec_cls: type, cls: type[pydantic.BaseModel]
+) -> tuple[SectionSchema, ...]:
+    """return one section for each field of the struct class `cls`, in declaration order"""
+    owners = field_owners(cls)
+    sections = []
+    for info in helpers.spec_fields(cls):
+        field = _field_schema(
+            info.name,
+            info.type,
+            owner=owners[info.name],
+            default=_raw_default(info),
+            required=info.required,
+        )
+        sections.append(_section(spec_cls, info.name, info.type, field))
+    return tuple(sections)
 
 
 def spec_schema(spec_cls: type[structs.ActionSpec]) -> SpecSchema:

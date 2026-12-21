@@ -1,7 +1,7 @@
 // the Preview tab: the live plot of the selected variable, the loop and capture
 // selectors, and the table of the capture fields that differ between the entries
 
-import { Plot } from './plot.js';
+import { Plot, renderFlags } from './plot.js';
 import { el, busy } from './util.js';
 
 export function init(app) {
@@ -11,9 +11,26 @@ export function init(app) {
     const coordsSidebar = document.getElementById('coords-sidebar');
     const captureControls = document.getElementById('capture-controls');
 
-    const plot = new Plot(plotContainer, () => app.send({ type: 'reset_limits' }));
+    // the header row above the plot: Pause, the variable select, the flag chips,
+    // and the room at the right end where preview.css docks the plotly mode bar
+    const plotHeader = el('div', 'plot-header');
+    const plotFlags = el('div', 'plot-flags');
+    plotFlags.id = 'plot-flags';
+    plotHeader.append(pauseButton, variableSelect, plotFlags);
+    plotContainer.before(plotHeader);
+
+    const plot = new Plot(
+        plotContainer, () => app.send({ type: 'reset_limits' }), { dockedModeBar: true });
     let running = true;
     let currentVariable = '';
+    let portLabels = null;
+
+    function reserveModeBar() {
+        const width = plot.modeBarWidth();
+        if (width) {
+            plotHeader.style.setProperty('--modebar-width', `${width + 8}px`);
+        }
+    }
 
     app.on('connection', (state) => {
         pauseButton.disabled = state !== 'connected';
@@ -28,9 +45,11 @@ export function init(app) {
 
     app.on('plot_data', (msg) => {
         plot.draw(msg.data);
+        reserveModeBar();
         if (msg.coordinates) {
             updateCoordsTable(msg.coordinates);
         }
+        renderFlags(plotFlags, msg.flags, portLabels);
     });
 
     // an error that answers no command is a plot failure; a refused command is shown
@@ -41,8 +60,12 @@ export function init(app) {
         }
     });
 
-    app.onTab('preview', () => plot.resize());
-    window.addEventListener('resize', () => plot.resize());
+    const resize = () => {
+        plot.resize();
+        reserveModeBar();
+    };
+    app.onTab('preview', resize);
+    window.addEventListener('resize', resize);
 
     function updateRunButton(isRunning, mode) {
         running = isRunning;
@@ -58,36 +81,44 @@ export function init(app) {
     // The capture fields that differ between the captures: entries, one column per
     // port. `coordinatesData` is null until the first acquisition is analyzed.
     function updateCoordsTable(coordinatesData) {
+        if (coordinatesData && Array.isArray(coordinatesData.port_labels)) {
+            portLabels = coordinatesData.port_labels;
+        }
+        const section = el('div', 'coords-section');
+        coordsSidebar.replaceChildren(section);
         if (!coordinatesData || !coordinatesData.fields || coordinatesData.fields.length === 0) {
-            const text = coordinatesData
+            section.append(el('p', 'placeholder', coordinatesData
                 ? 'No capture field differs between the entries'
-                : 'No capture data yet';
-            coordsSidebar.innerHTML = `<div class="coords-section"><p class="placeholder">${text}</p></div>`;
+                : 'No capture data yet'));
             return;
         }
-        const fields = coordinatesData.fields;
-
         const numPorts = coordinatesData.num_ports || 1;
-        let html = `
-            <div class="coords-section">
-                <table class="coords-table">
-                    <thead>
-                        <tr>
-                            <th class="coord-name"></th>
-        `;
+        const labels = coordinatesData.port_labels || [];
+
+        const table = el('table', 'coords-table');
+        const head = el('tr');
+        head.append(el('th', 'coord-name'));
         for (let i = 0; i < numPorts; i++) {
-            html += `<th class="coord-value">Port ${i}</th>`;
+            head.append(el('th', 'coord-value', labels[i] || `Port ${i}`));
         }
-        html += `<th class="coord-unit"></th></tr></thead><tbody>`;
-        for (const coord of fields) {
-            html += `<tr><td class="coord-name">${coord.name}</td>`;
-            for (let i = 0; i < numPorts; i++) {
-                html += `<td class="coord-value">${coord.values[i]}</td>`;
+        const thead = el('thead');
+        thead.append(head);
+        const tbody = el('tbody');
+        for (const coord of coordinatesData.fields) {
+            const row = el('tr');
+            const name = el('td', 'coord-name', coord.name);
+            if (coord.unit) {
+                name.append(el('span', 'coord-unit', coord.unit));
             }
-            html += `<td class="coord-unit">${coord.unit || ''}</td></tr>`;
+            row.append(name);
+            for (let i = 0; i < numPorts; i++) {
+                const value = (coord.values || [])[i];
+                row.append(el('td', 'coord-value', value === undefined || value === null ? '' : String(value)));
+            }
+            tbody.append(row);
         }
-        html += `</tbody></table></div>`;
-        coordsSidebar.innerHTML = html;
+        table.append(thead, tbody);
+        section.append(table);
     }
 
     // One <select> per loop field and a slider for the captures: entry (when the

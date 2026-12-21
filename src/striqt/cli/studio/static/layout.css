@@ -1,0 +1,362 @@
+/* the page shell: the header band, the tab bar, the error bar, the tab panels, the
+   side panel, and the components shared by the tabs */
+
+/* %% header */
+
+.header {
+    flex: 0 0 var(--header-height);
+    background: var(--header-bg);
+    color: var(--header-fg);
+    padding: 0 var(--s4);
+    display: flex;
+    align-items: center;
+    gap: var(--s4);
+    /* the state colors on the black band, which is the same in both schemes */
+    --header-ok: #4fd08a;
+    --header-warn: #ffc46b;
+    --header-error: #ff8a7e;
+    --header-unknown: rgba(255, 255, 255, 0.38);
+}
+/* the title and the controls take equal shares, so the tabs stay centered */
+.header h1 {
+    flex: 1 1 0;
+    display: flex;
+    align-items: center;
+    gap: var(--s3);
+    font-size: 1.1rem;
+    font-weight: 600;
+    min-width: 0;
+}
+#header-filename {
+    white-space: nowrap;
+    overflow: hidden;
+    text-overflow: ellipsis;
+    min-width: 0;
+}
+.brand-mark {
+    flex: 0 0 auto;
+    width: 16px;
+    height: 16px;
+    color: var(--header-fg-2);
+}
+.controls {
+    flex: 1 1 0;
+    min-width: 0;
+    display: flex;
+    gap: var(--s3);
+    align-items: center;
+    justify-content: flex-end;
+}
+.tabs {
+    display: flex;
+    align-self: stretch;
+    gap: var(--s1);
+    flex-shrink: 0;
+}
+.tab {
+    background: transparent;
+    color: var(--header-fg-2);
+    border: none;
+    border-bottom: 2px solid transparent;
+    padding: 0 1.2rem;
+    font-size: 1rem;
+    font-weight: 500;
+    cursor: pointer;
+}
+.tab:hover {
+    color: var(--header-fg);
+    background: var(--header-raised);
+}
+.tab.active {
+    color: var(--header-fg);
+    border-bottom-color: var(--header-fg);
+}
+/* a dot after the name of the tab that sent a refused command, until the tab is shown */
+.tab.has-error::after {
+    content: ' \25CF';
+    color: var(--header-error);
+    font-size: 0.6rem;
+    vertical-align: middle;
+}
+.header .button {
+    background: var(--header-raised);
+    color: var(--header-fg);
+    border-color: transparent;
+}
+.header .button:hover:not(:disabled) {
+    border-color: var(--header-fg-2);
+}
+
+/* the status cluster: the link indicator (browser to server), the radio indicator
+   (server to radio), and the mode badge */
+.status-cluster {
+    display: flex;
+    align-items: center;
+    gap: var(--s2);
+    min-width: 0;
+}
+.indicator {
+    display: inline-flex;
+    align-items: center;
+    gap: 0.4rem;
+    height: 1.9rem;
+    padding: 0 0.6rem;
+    min-width: 0;
+    font-family: inherit;
+    font-size: 0.9rem;
+    color: var(--header-fg);
+    background: var(--header-raised);
+    border: 1px solid transparent;
+    border-radius: var(--radius);
+    white-space: nowrap;
+}
+.indicator-label {
+    color: var(--header-fg-2);
+    font-size: 0.8rem;
+}
+.indicator-text {
+    overflow: hidden;
+    text-overflow: ellipsis;
+    max-width: 11rem;
+}
+.status-dot {
+    flex: 0 0 auto;
+    width: 8px;
+    height: 8px;
+    border-radius: 50%;
+    background: var(--header-error);
+}
+.status-dot.connecting,
+.indicator[data-status="opening"] .status-dot {
+    background: var(--header-warn);
+    animation: pulse 1s ease-in-out infinite;
+}
+.status-dot.connected,
+.indicator[data-status="open"] .status-dot {
+    background: var(--header-ok);
+}
+.indicator[data-status="unknown"] .status-dot,
+.indicator[data-status="closed"] .status-dot {
+    background: var(--header-unknown);
+}
+.indicator[data-status="unknown"] .indicator-text,
+.indicator[data-status="closed"] .indicator-text {
+    color: var(--header-fg-2);
+}
+.indicator[data-status="error"] {
+    border-color: var(--header-error);
+}
+.indicator[data-status="error"] .indicator-text {
+    color: var(--header-error);
+}
+@keyframes pulse {
+    50% { opacity: 0.3; }
+}
+.mode-badge {
+    display: inline-flex;
+    align-items: center;
+    height: 1.9rem;
+    font-family: var(--mono);
+    font-size: 0.85rem;
+    color: var(--header-fg-2);
+    background: var(--header-raised);
+    border-radius: var(--radius);
+    padding: 0 0.6rem;
+}
+.mode-badge[data-mode="preview"] { color: var(--header-ok); }
+.mode-badge[data-mode="running"], .mode-badge[data-mode="opening"] { color: var(--header-warn); }
+.mode-badge[data-mode="prompting"], .mode-badge[data-mode="error"] { color: var(--header-error); }
+/* the mode is the state of the server, so the badge is dimmed while the link is down */
+body:not([data-connection="connected"]) .mode-badge {
+    opacity: 0.45;
+}
+.theme-toggle {
+    flex: 0 0 auto;
+    width: 1.9rem;
+    height: 1.9rem;
+    font-size: 1rem;
+    padding: 0;
+}
+/* below 1100px the labels go, and the tooltips still name each indicator */
+@media (max-width: 1100px) {
+    .indicator-label {
+        display: none;
+    }
+    .indicator-text {
+        max-width: 7rem;
+    }
+}
+
+/* %% shared components */
+
+/* the raised button; `.outline` draws a 1px border in the text color instead */
+.button {
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    gap: var(--s3);
+    background: var(--bg-raised);
+    color: var(--fg);
+    border: 1px solid var(--hairline);
+    border-radius: var(--radius);
+    font-family: inherit;
+    font-size: 0.95rem;
+    cursor: pointer;
+}
+.button:hover:not(:disabled) {
+    border-color: var(--accent);
+}
+.button:disabled {
+    color: var(--fg-disabled);
+    cursor: default;
+}
+.button.outline {
+    background: transparent;
+    border-color: currentColor;
+}
+.text-input {
+    background: var(--input-bg);
+    color: var(--fg);
+    border: 1px solid var(--input-border);
+    border-radius: 3px;
+    padding: 0.2rem 0.4rem;
+    font-family: var(--mono);
+    font-size: 0.9rem;
+}
+.text-input:focus {
+    outline: none;
+    border-color: var(--accent);
+}
+.text-input:disabled {
+    color: var(--fg-muted);
+    cursor: default;
+}
+select {
+    background: var(--input-bg);
+    color: var(--fg);
+    border: 1px solid var(--input-border);
+    padding: 0.3rem 0.6rem;
+    border-radius: var(--radius);
+    font-family: inherit;
+    font-size: 0.95rem;
+    cursor: pointer;
+}
+select:hover {
+    border-color: var(--accent);
+}
+.panel-heading {
+    font-size: 1rem;
+    font-weight: 700;
+    color: var(--fg);
+}
+.note {
+    color: var(--fg-muted);
+    font-size: 0.9rem;
+}
+.note.warn {
+    color: var(--warn);
+}
+.placeholder {
+    color: var(--fg-placeholder);
+    font-size: 0.9rem;
+}
+.loading {
+    display: flex;
+    flex-direction: column;
+    align-items: center;
+    justify-content: center;
+    gap: var(--s4);
+    height: 100%;
+    color: var(--fg-placeholder);
+}
+.loading-error {
+    color: var(--error);
+    font-size: 1.2rem;
+}
+.loading-hint {
+    color: var(--fg-placeholder);
+    font-size: 0.95rem;
+}
+.control-group {
+    display: flex;
+    align-items: center;
+    gap: var(--s3);
+}
+.control-group label {
+    font-size: 0.95rem;
+    color: var(--fg-2);
+}
+
+/* the banners under the header: the radio banner (a failed open, with Retry) and
+   the error bar (the last `error` message, dismissed by its button) */
+.banner {
+    flex: 0 0 auto;
+    display: flex;
+    align-items: flex-start;
+    gap: var(--s3);
+    margin: var(--s3) var(--s3) 0;
+    padding: var(--s2) var(--s3);
+    background: var(--error-tint);
+    border: 1px solid var(--error);
+    border-radius: var(--radius);
+    color: var(--fg);
+    font-size: 0.95rem;
+}
+.banner-text {
+    flex: 1;
+    min-width: 0;
+    word-break: break-word;
+    white-space: pre-wrap;
+    /* a traceback scrolls inside the banner and leaves the tab its height */
+    max-height: 6.5em;
+    overflow-y: auto;
+}
+.banner-label {
+    flex: 0 0 auto;
+    font-weight: 700;
+    color: var(--error);
+}
+#radio-banner {
+    align-items: center;
+}
+#radio-banner .button {
+    flex: 0 0 auto;
+    padding: 0.2rem 0.9rem;
+    border-color: var(--error);
+}
+#error-bar .error-close {
+    background: transparent;
+    border: none;
+    color: var(--error);
+    font-size: 1.1rem;
+    line-height: 1;
+    cursor: pointer;
+}
+
+/* %% tab panels and the side panel */
+
+.main {
+    flex: 1;
+    min-height: 0;
+    padding: var(--s3);
+    display: flex;
+    gap: var(--s3);
+}
+.tab-panel {
+    flex: 1;
+    min-width: 0;
+    display: flex;
+    gap: var(--s3);
+    height: 100%;
+    min-height: 0;
+}
+.sidebar {
+    width: var(--sidebar-width);
+    height: 100%;
+    background: var(--bg-panel);
+    border: 1px solid var(--hairline);
+    border-radius: var(--radius);
+    padding: var(--s4);
+    overflow-y: auto;
+    flex-shrink: 0;
+}

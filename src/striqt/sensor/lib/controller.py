@@ -1024,9 +1024,10 @@ class Controller(Generic[SS, SP, SC, SA, PS, PC]):
 
         Each segment passes through `finalize` before it is queued or returned. When
         `queue` is full, the put of a segment of a capture with `burst` above 1 is
-        skipped with a WARNING on the ``source`` logger under ``'skip'`` and raises
-        under ``'except'``. The put of a capture with `burst` 1 waits for a free
-        slot.
+        skipped under ``'skip'`` and raises under ``'except'``. The put of a capture
+        with `burst` 1 waits for a free slot. The method logs on the ``source`` logger
+        at WARNING when the burst ends with 1 or more skipped puts, in one record with
+        the number of skipped puts in the `dropped_segments` field.
 
         Args:
             overlaps: the ``(lead, tail)`` overlap in source samples, or None for
@@ -1070,6 +1071,7 @@ class Controller(Generic[SS, SP, SC, SA, PS, PC]):
         attempts = 0
         resume = False
         queued_index: int | None = None
+        dropped = 0
 
         while k < capture.burst:
             try:
@@ -1104,10 +1106,7 @@ class Controller(Generic[SS, SP, SC, SA, PS, PC]):
                     queue.put_nowait(iq)
                 except Full:
                     if bursts.on_gap == 'skip':
-                        sa.util.get_logger('source').warning(
-                            f'dropped burst segment {k} of capture '
-                            f'{iq.info.capture_index}: the acquisition queue is full'
-                        )
+                        dropped += 1
                     else:
                         raise base.AcquisitionOverrunError(
                             f'no free acquisition queue slot for burst segment {k} '
@@ -1119,6 +1118,15 @@ class Controller(Generic[SS, SP, SC, SA, PS, PC]):
                 util.propagate_thread_interrupts()
                 if should_stop is not None and should_stop():
                     break
+
+        if dropped:
+            util.log_record(
+                'source',
+                logging.WARNING,
+                f'dropped {dropped} of {capture.burst} burst segments of capture '
+                f'{queued_index}: the acquisition queue is full',
+                dropped_segments=dropped,
+            )
 
         return results
 

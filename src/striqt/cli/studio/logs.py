@@ -24,6 +24,7 @@ RECORD_FIELDS = (
     'capture_count',
     'stage_name',
     'stage_time',
+    'dropped_segments',
 )
 """the `extra` fields copied from a record into the message when the record has them"""
 

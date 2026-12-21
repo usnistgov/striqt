@@ -4,6 +4,7 @@ operator prompts, and the validation of the spec files
 
 from __future__ import annotations
 
+import logging
 import threading
 
 import pytest
@@ -246,18 +247,24 @@ def test_worker_previews_a_burst_under_on_gap_except_with_a_slow_consumer():
     )
     state = session.StudioSession(applied_spec=spec)
     events, _modes, datasets, closed = recording_events(state, lambda: time.sleep(0.05))
+    source_logger = logging.getLogger(session.SOURCE_LOGGER)
 
     thread = session.start(state, events)
     try:
         wait_for(lambda: len(datasets) >= 6, what='6 preview datasets')
         assert state.mode == 'preview'
         assert thread.is_alive()
+        # `derive_preview_sweep` sets ``on_gap='skip'``, so `acquire_burst` skips the
+        # put of a segment while the acquisition queue is full
+        wait_for(lambda: state.dropped.count > 0, what='a dropped segment')
+        assert state.dropped in source_logger.handlers
         state.commands.put(session.Close())
         wait_for(closed.is_set, what='the close')
     finally:
         state.stop.set()
         thread.join(60)
     assert not thread.is_alive()
+    assert state.dropped not in source_logger.handlers
 
 
 def wait_for(condition, timeout=60.0, what='the condition'):
@@ -344,7 +351,7 @@ def test_worker_previews_runs_and_applies_in_turn(tmp_path):
         thread.join(60)
     assert not thread.is_alive()
     assert state.mode == 'closed'
-    assert modes[:2] == ['idle', 'preview']
+    assert modes[:3] == ['opening', 'idle', 'preview']
     assert 'running' in modes
 
 
@@ -447,6 +454,175 @@ def test_failed_apply_keeps_the_previous_spec(monkeypatch):
     finally:
         state.stop.set()
         thread.join(60)
+
+
+def failing_opens(monkeypatch, failures):
+    """replace `open_resources` in `session` by a function that fails on chosen calls.
+
+    Args:
+        failures: the indexes of the calls that raise `OSError`
+
+    Returns:
+        the list that receives the spec of each call
+    """
+    import striqt.sensor as ss
+
+    opened = []
+    real_open = ss.open_resources
+
+    def open_resources(target, *args, **kwargs):
+        opened.append(target)
+        if len(opened) - 1 in failures:
+            raise OSError('the radio is unplugged')
+        return real_open(target, *args, **kwargs)
+
+    monkeypatch.setattr(session.ss, 'open_resources', open_resources)
+    return opened
+
+
+@pytest.mark.parametrize('recovery', ['reopen', 'apply'])
+def test_a_failed_first_open_waits_in_the_error_mode_for_a_command(
+    recovery, monkeypatch
+):
+    from striqt.cli.studio import server
+
+    spec = looped_sweep()
+    one_capture = spec.replace(captures=spec.captures[:1])
+    state = session.StudioSession(applied_spec=spec)
+    opened = failing_opens(monkeypatch, failures={0})
+    events, modes, datasets, closed = recording_events(state)
+
+    thread = session.start(state, events)
+    try:
+        wait_for(lambda: state.mode == 'error', what='the error mode')
+        assert modes == ['opening', 'error']
+        assert thread.is_alive()
+        assert not closed.is_set()
+        assert state.open is None
+        assert isinstance(state.radio_error, str)
+        assert state.apply_error is None
+        radio = server.state_message(state)['radio']
+        assert radio['status'] == 'error'
+        assert radio['error'] == state.radio_error
+        assert (radio['source_id'], radio['source_name']) == (None, None)
+
+        # a run does not start while the source is closed
+        state.commands.put(session.StartRun())
+        if recovery == 'reopen':
+            state.commands.put(session.Reopen())
+            expected = spec
+        else:
+            state.commands.put(session.Apply(one_capture))
+            expected = one_capture
+        wait_for(lambda: len(datasets) >= 1, what='a preview dataset')
+        assert state.mode == 'preview'
+        assert state.run is None
+        assert state.applied_spec is expected
+        assert state.radio_error is None
+        assert len(opened) == 2
+        radio = server.state_message(state)['radio']
+        assert (radio['status'], radio['error']) == ('open', None)
+        assert radio['source_id'] == state.open.source_id
+        assert isinstance(radio['source_id'], str)
+        assert not closed.is_set()
+    finally:
+        state.stop.set()
+        thread.join(60)
+    assert closed.is_set()
+
+
+def test_a_failed_reopen_of_the_previous_spec_waits_in_the_error_mode(monkeypatch):
+    # calls 1 and 2 of `open_resources` are the open of `other` and the reopen of
+    # `spec`
+    spec = looped_sweep()
+    other = spec.replace(captures=spec.captures[:1])
+    state = session.StudioSession(applied_spec=spec)
+    opened = failing_opens(monkeypatch, failures={1, 2})
+    events, _, _, closed = recording_events(state)
+
+    thread = session.start(state, events)
+    try:
+        wait_for(lambda: state.mode == 'preview', what='the first preview')
+        state.commands.put(session.Apply(other))
+        wait_for(lambda: state.mode == 'error', what='the error mode')
+        assert state.apply_error is not None
+        assert state.radio_error is not None
+        assert state.open is None
+        assert thread.is_alive()
+        assert not closed.is_set()
+
+        state.commands.put(session.Reopen())
+        wait_for(lambda: state.mode == 'preview', what='the preview after the reopen')
+        assert state.applied_spec is spec
+        assert [target.captures for target in opened] == [
+            spec.captures,
+            other.captures,
+            spec.captures,
+            spec.captures,
+        ]
+    finally:
+        state.stop.set()
+        thread.join(60)
+
+
+def test_an_exception_in_the_preview_closes_the_source_and_waits(monkeypatch):
+    spec = looped_sweep()
+    state = session.StudioSession(applied_spec=spec)
+    opened = failing_opens(monkeypatch, failures=set())
+    run_preview = session.run_preview
+    previews = []
+    closes = []
+
+    def failing_preview(state, resources, events):
+        previews.append(resources)
+        if len(previews) == 1:
+            close = resources['source'].close
+            monkeypatch.setattr(
+                resources['source'], 'close', lambda: (closes.append(1), close())[1]
+            )
+            raise OSError('the stream stopped')
+        run_preview(state, resources, events)
+
+    monkeypatch.setattr(session, 'run_preview', failing_preview)
+    events, _, datasets, closed = recording_events(state)
+
+    thread = session.start(state, events)
+    try:
+        wait_for(lambda: state.mode == 'error', what='the error mode')
+        assert thread.is_alive()
+        assert not closed.is_set()
+        assert closes == [1]
+        assert isinstance(state.radio_error, str)
+        assert state.dropped not in logging.getLogger(session.SOURCE_LOGGER).handlers
+
+        state.commands.put(session.Reopen())
+        wait_for(lambda: len(datasets) >= 1, what='a preview dataset')
+        assert state.mode == 'preview'
+        assert len(opened) == 2
+    finally:
+        state.stop.set()
+        thread.join(60)
+
+
+# %% DroppedSegmentCounter
+
+
+def test_dropped_segment_counter_sums_the_field_until_it_is_taken():
+    from striqt.sensor.lib import util
+
+    counter = session.DroppedSegmentCounter()
+    logger = logging.getLogger(session.SOURCE_LOGGER)
+    logger.addHandler(counter)
+    try:
+        util.log_record('source', logging.WARNING, 'burst', dropped_segments=2)
+        util.log_record('source', logging.WARNING, 'burst', dropped_segments=3)
+        util.log_record('source', logging.WARNING, 'retry', retry_count=4)
+        logger.warning('no field')
+    finally:
+        logger.removeHandler(counter)
+
+    assert counter.take() == 5
+    assert counter.take() == 0
 
 
 # %% reverting a section

@@ -42,6 +42,8 @@ def open_spec(sweep, **overrides) -> session.OpenSpec:
         'variable_labels': {},
         'plotter': PlotlyBackend(session._default_plot_options().plotter),
         'data_select': {},
+        'source_id': 'studio-test',
+        'source_name': None,
     }
     fields.update(overrides)
     return session.OpenSpec(**fields)

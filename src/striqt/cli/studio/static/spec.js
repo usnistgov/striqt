@@ -4,15 +4,72 @@
 // A `schema`, `spec`, or `state` message re-renders the grid only while the tab is
 // shown; otherwise the tab is marked dirty and renders when it is next shown.
 
-import { el, isObject, addTitle, iconButton, preOf, busy } from './util.js';
+import {
+    el, isObject, addTitle, iconButton, preOf, busy, shortPath, lockIcon,
+} from './util.js';
 import {
     pointer, child, parentPointer, valueAt, shortName, presentKeys, scalarText, entryText,
     portCount, setEdit, insertEdit,
 } from './spec_yaml.js';
 import {
-    READ_ONLY_GLYPH, fieldTip, errorsAt, markProvenance, markErrors, sectionShell,
-    renderGrid, entryHeader, fieldRows,
+    fieldTip, errorsAt, markProvenance, markErrors, sectionShell, renderGrid, entryHeader,
+    fieldRows,
 } from './spec_grid.js';
+
+// the groups of the section list, in order; a section named in no group is listed
+// under `other`
+const NAV_GROUPS = [
+    ['hardware', ['source', 'peripherals', 'sensor', 'ports']],
+    ['sweep', ['captures', 'loops', 'by_source', 'analysis', 'options']],
+    ['output', ['sink', 'plot_hint']],
+];
+// the name of the list item that shows every section of kind `field` in one grid
+const FIELDS_ITEM = 'fields';
+// the fields of the spec that a `by_source` entry replaces
+const ENTRY_FIELDS = ['captures', 'ports', 'peripherals', 'sensor'];
+
+// The items of the section list as [{label, items: [{name, sections}]}]: the groups
+// of NAV_GROUPS, then `other` with the remaining sections in schema order and one
+// item for the sections of kind `field`.
+function navGroups(schema) {
+    const byName = new Map(schema.sections.map((s) => [s.name, s]));
+    const grouped = new Set();
+    const groups = [];
+    for (const [label, names] of NAV_GROUPS) {
+        const items = names.filter((n) => byName.has(n) && byName.get(n).kind !== 'field')
+            .map((n) => ({ name: n, sections: [byName.get(n)] }));
+        items.forEach((item) => grouped.add(item.name));
+        groups.push({ label, items });
+    }
+    const rest = schema.sections.filter((s) => !grouped.has(s.name));
+    const other = rest.filter((s) => s.kind !== 'field')
+        .map((s) => ({ name: s.name, sections: [s] }));
+    const fields = rest.filter((s) => s.kind === 'field');
+    if (fields.length) {
+        other.push({ name: FIELDS_ITEM, sections: fields });
+    }
+    groups.push({ label: 'other', items: other });
+    return groups.filter((g) => g.items.length);
+}
+
+function sourceKeys(ctx) {
+    const mapping = ctx.tree.by_source;
+    return isObject(mapping) ? Object.keys(mapping) : [];
+}
+
+function isEmpty(value) {
+    return value === undefined || value === null
+        || (Array.isArray(value) && value.length === 0)
+        || (isObject(value) && Object.keys(value).length === 0);
+}
+
+// whether the top-level `section` has no value in a spec with `by_source` entries,
+// which set that field for each source
+function setBySource(section, ctx) {
+    return ENTRY_FIELDS.includes(section.name)
+        && sourceKeys(ctx).length > 0
+        && isEmpty(ctx.tree[section.name]);
+}
 
 // %% the tab
 
@@ -31,6 +88,11 @@ export function init(app) {
     panel.append(nav, editor);
 
     let selected = null;
+    // false until a click names a section; the default section is chosen again on
+    // each render until then, since the spec arrives after the schema
+    let chosen = false;
+    // the `by_source` key shown in the Spec tab; null selects the first key
+    const view = { sourceKey: null };
     let dirty = true;
     let lastValidation = null;
     // pointers of per-port fields resized to a new port count, until edited
@@ -42,7 +104,7 @@ export function init(app) {
         renderActions();
         const key = JSON.stringify([
             msg.validation, msg.editable, msg.changed_sections || [], msg.mode,
-            msg.apply_error,
+            msg.apply_error, msg.radio ? [msg.radio.source_id, msg.radio.source_name] : null,
         ]);
         if (key !== lastValidation) {
             lastValidation = key;
@@ -95,6 +157,15 @@ export function init(app) {
             applyError: state ? state.apply_error || null : null,
             review,
             schema: app.latest.schema ? app.latest.schema.schema : null,
+            // the id and name of the open source, when the state message has them
+            radio: state && isObject(state.radio) ? state.radio : null,
+            view,
+            show: (name) => {
+                chosen = true;
+                selected = name;
+                render();
+            },
+            render,
             send: sendEdits,
             revert: (section) => app.send({ type: 'revert', section }),
         };
@@ -124,9 +195,11 @@ export function init(app) {
         if (!ctx.hasTree) {
             body.append(el('p', 'note warn', 'JSON specs are read-only in the page'));
         }
-        const section = schema.sections.find((s) => s.name === selected);
-        if (section) {
-            body.append(renderSection(section, ctx));
+        const item = navGroups(schema).flatMap((g) => g.items).find((i) => i.name === selected);
+        if (item && item.name === FIELDS_ITEM) {
+            body.append(renderFields(item.sections, ctx));
+        } else if (item) {
+            body.append(renderSection(item.sections[0], ctx));
         }
         [body.scrollTop, body.scrollLeft] = scroll;
         restoreFocus(focus);
@@ -171,48 +244,65 @@ export function init(app) {
         if (!schema) {
             return;
         }
-        if (!schema.sections.some((s) => s.name === selected)) {
-            const first = schema.sections.find((s) => s.name === 'captures')
-                || schema.sections.find((s) => !s.read_only)
-                || schema.sections[0];
+        const groups = navGroups(schema);
+        const items = groups.flatMap((g) => g.items);
+        if (!chosen || !items.some((i) => i.name === selected)) {
+            const first = (sourceKeys(ctx).length ? items.find((i) => i.name === 'by_source') : null)
+                || items.find((i) => i.name === 'captures')
+                || items.find((i) => !i.sections[0].read_only)
+                || items[0];
             selected = first ? first.name : null;
         }
         const title = el('div', 'spec-nav-title panel-heading', shortName(schema.action_cls));
         title.title = schema.action_cls;
         nav.append(title);
-        for (const section of schema.sections) {
-            const button = el('button', 'spec-nav-item');
-            button.type = 'button';
-            button.append(el('span', '', section.name));
-            if (section.read_only) {
-                button.classList.add('read-only');
-                button.append(el('span', 'lock-glyph', READ_ONLY_GLYPH));
+        for (const group of groups) {
+            nav.append(el('div', 'spec-nav-group', group.label));
+            for (const item of group.items) {
+                nav.append(navButton(item, ctx));
             }
-            if (section.name === selected) {
-                button.classList.add('active');
-            }
-            if (ctx.changed.has(section.name)) {
-                button.classList.add('changed');
-                button.title = 'edited since the last apply';
-            }
-            if (errorsAt(pointer([section.name]), ctx).length) {
-                button.classList.add('invalid');
-            }
-            button.addEventListener('click', () => {
-                selected = section.name;
-                render();
-            });
-            nav.append(button);
         }
     }
 
+    function navButton(item, ctx) {
+        const button = el('button', 'spec-nav-item');
+        button.type = 'button';
+        button.append(el('span', 'spec-nav-name', item.name));
+        if (item.sections.every((s) => s.read_only)) {
+            button.classList.add('read-only');
+            button.append(lockIcon());
+        }
+        if (item.sections.some((s) => setBySource(s, ctx))) {
+            button.classList.add('unset');
+            button.title = 'set for each source in by_source';
+        }
+        if (item.name === selected) {
+            button.classList.add('active');
+        }
+        if (item.sections.some((s) => ctx.changed.has(s.name))) {
+            button.classList.add('changed');
+            addTitle(button, 'edited since the last apply');
+        }
+        if (item.sections.some((s) => errorsAt(pointer([s.name]), ctx).length)) {
+            button.classList.add('invalid');
+        }
+        button.addEventListener('click', () => {
+            chosen = true;
+            selected = item.name;
+            render();
+        });
+        return button;
+    }
+
+    // the file name with its parent directory; the tooltip has the path as written
+    // in the spec message
     function renderLegend(ctx) {
         legend.innerHTML = '';
         ctx.files.forEach((name, i) => {
             const item = el('span', 'legend-item');
             const swatch = el('span', 'swatch');
             swatch.dataset.file = String(i);
-            item.append(swatch, el('span', 'legend-name', name));
+            item.append(swatch, el('span', 'legend-name', shortPath(name)));
             item.title = name;
             legend.append(item);
         });
@@ -224,19 +314,41 @@ export function init(app) {
         if (!state) {
             return;
         }
+        const changed = state.changed_sections || [];
+        const blocked = busy(state.mode);
         if (!state.editable) {
             actions.append(el('span', 'note warn', 'JSON specs are read-only in the page'));
         }
         if (state.applied_differs) {
-            actions.append(el('span', 'note warn', 'edited spec differs from the applied one'));
+            const note = el('span', 'note warn', 'not applied');
+            note.title = 'the edited spec differs from the applied one';
+            actions.append(note);
+        }
+        if (changed.length && state.editable) {
+            const revert = el('button', 'revert-button button outline', 'Revert');
+            revert.type = 'button';
+            revert.disabled = blocked || !app.connected();
+            revert.title = `discard the edits since the last apply to: ${changed.join(', ')}`;
+            revert.addEventListener('click', () => {
+                for (const section of changed) {
+                    app.send({ type: 'revert', section });
+                }
+            });
+            actions.append(revert);
         }
         const apply = el('button', 'apply-button button', 'Apply');
         apply.type = 'button';
-        const blocked = busy(state.mode);
+        if (changed.length) {
+            apply.classList.add('pending');
+            apply.append(el('span', 'change-count', String(changed.length)));
+        }
         apply.disabled = !(state.validation.ok && state.editable && app.connected() && !blocked);
         apply.title = blocked ? 'stop the run before applying the spec'
             : !state.validation.ok ? 'the spec files do not validate'
                 : 'apply the edited spec to the acquisition';
+        if (changed.length) {
+            addTitle(apply, `edited since the last apply: ${changed.join(', ')}`);
+        }
         apply.addEventListener('click', () => app.send({ type: 'apply' }));
         actions.append(apply);
     }
@@ -256,27 +368,136 @@ export function init(app) {
 
 // %% the sections
 
-function renderSection(section, ctx) {
+// `at` is the pointer of the section value when the section is a field of a
+// `by_source` entry; null for a top-level field of the spec
+function renderSection(section, ctx, at = null) {
+    if (at === null && setBySource(section, ctx)) {
+        return renderSetBySource(section, ctx);
+    }
     switch (section.kind) {
         case 'struct_list':
-            return renderStructList(section, ctx);
+            return renderStructList(section, ctx, at);
         case 'tagged_list':
-            return renderTaggedList(section, ctx);
+            return renderTaggedList(section, ctx, at);
         case 'struct':
-            return renderStruct(section, ctx);
+            return renderStruct(section, ctx, at);
         case 'optional_struct_dict':
             return renderOptionalStructDict(section, ctx);
+        case 'struct_dict':
+            return renderStructDict(section, ctx);
         default:
-            return renderOpaque(section, ctx);
+            return renderOpaque(section, ctx, at);
     }
 }
 
-function renderStructList(section, ctx) {
+function basePointer(section, at) {
+    return at === null ? pointer([section.name]) : at;
+}
+
+// one line in place of an empty grid, with a button that shows `by_source`
+function renderSetBySource(section, ctx) {
+    const wrap = sectionShell(section, ctx);
+    const line = el('p', 'note by-source-note');
+    const link = el('button', 'link-button', 'by_source');
+    link.type = 'button';
+    link.addEventListener('click', () => ctx.show('by_source'));
+    line.append(`${section.name} is set for each source in `, link);
+    wrap.append(line);
+    return wrap;
+}
+
+// the sections of kind `field` as the rows of one grid at the root of the spec
+function renderFields(sections, ctx) {
+    const wrap = el('section', 'spec-section');
+    const header = el('header', 'section-header');
+    header.append(el('h2', '', FIELDS_ITEM));
+    const changed = sections.map((s) => s.name).filter((name) => ctx.changed.has(name));
+    if (changed.length && ctx.editable) {
+        const revert = el('button', 'revert-button button outline', 'Revert');
+        revert.type = 'button';
+        revert.title = `discard the edits since the last apply to: ${changed.join(', ')}`;
+        revert.disabled = ctx.busy;
+        revert.addEventListener('click', () => changed.forEach((name) => ctx.revert(name)));
+        header.append(revert);
+    }
+    wrap.append(header);
+    const fields = sections.map((s) => s.field);
+    wrap.append(renderGrid(fields, [{ pointer: '' }], ctx, { single: true }));
+    return wrap;
+}
+
+// the key of the entry for the open source: the source id, else the source name
+function openSourceKey(keys, radio) {
+    if (!radio) {
+        return null;
+    }
+    for (const key of [radio.source_id, radio.source_name]) {
+        if (key !== null && key !== undefined && keys.includes(String(key))) {
+            return String(key);
+        }
+    }
+    return null;
+}
+
+// A mapping from a key to a struct (`by_source`): one tab per key, the key of the
+// open source first, and the fields of the selected entry as nested sections.
+function renderStructDict(section, ctx) {
     const base = pointer([section.name]);
+    const wrap = sectionShell(section, ctx);
+    const mapping = valueAt(ctx.tree, base);
+    const keys = isObject(mapping) ? Object.keys(mapping) : [];
+    if (keys.length === 0) {
+        const names = section.entries.map((s) => s.name).join(', ');
+        wrap.append(el('p', 'placeholder', `no entries: every source runs the top-level ${names}`));
+        return wrap;
+    }
+    const open = openSourceKey(keys, ctx.radio);
+    const ordered = open === null ? keys : [open, ...keys.filter((k) => k !== open)];
+    const current = keys.includes(ctx.view.sourceKey) ? ctx.view.sourceKey : ordered[0];
+    const tabs = el('div', 'source-tabs');
+    tabs.setAttribute('role', 'tablist');
+    for (const key of ordered) {
+        const ptr = child(base, key);
+        const tab = el('button', 'source-tab');
+        tab.type = 'button';
+        tab.dataset.key = key;
+        tab.setAttribute('role', 'tab');
+        tab.setAttribute('aria-selected', String(key === current));
+        tab.append(el('span', 'source-key', key));
+        if (key === open) {
+            tab.classList.add('open');
+            tab.append(el('span', 'source-open', 'open'));
+            tab.title = 'the entry for the open source';
+        }
+        if (key === current) {
+            tab.classList.add('active');
+        }
+        markProvenance(tab, ptr, ctx);
+        markErrors(tab, ptr, ctx);
+        tab.addEventListener('click', () => {
+            ctx.view.sourceKey = key;
+            ctx.render();
+        });
+        tabs.append(tab);
+    }
+    wrap.append(tabs);
+    if (open === null && ctx.radio && ctx.radio.source_id) {
+        const names = [ctx.radio.source_id, ctx.radio.source_name].filter(Boolean).join(' / ');
+        wrap.append(el('p', 'note warn', `no entry for the open source (${names})`));
+    }
+    const entry = child(base, current);
+    for (const sub of section.entries) {
+        wrap.append(renderSection(sub, ctx, child(entry, sub.name)));
+    }
+    return wrap;
+}
+
+function renderStructList(section, ctx, at = null) {
+    const base = basePointer(section, at);
     const items = valueAt(ctx.tree, base);
     const list = Array.isArray(items) ? items : [];
     const fields = section.schema.fields;
-    const wrap = sectionShell(section, ctx);
+    const wrap = sectionShell(section, ctx, at);
     const columns = list.map((item, i) => ({
         pointer: child(base, i),
         label: `#${i}`,
@@ -297,12 +518,12 @@ function renderStructList(section, ctx) {
     return wrap;
 }
 
-function renderStruct(section, ctx) {
-    const wrap = sectionShell(section, ctx);
+function renderStruct(section, ctx, at = null) {
+    const wrap = sectionShell(section, ctx, at);
     if (section.schema.fields.length === 0) {
         wrap.append(el('p', 'placeholder', 'no fields'));
     } else {
-        const columns = [{ pointer: pointer([section.name]) }];
+        const columns = [{ pointer: basePointer(section, at) }];
         wrap.append(renderGrid(section.schema.fields, columns, ctx, { single: true }));
     }
     return wrap;
@@ -357,13 +578,13 @@ function loopFieldControl() {
     };
 }
 
-function renderTaggedList(section, ctx) {
-    const base = pointer([section.name]);
+function renderTaggedList(section, ctx, at = null) {
+    const base = basePointer(section, at);
     const items = valueAt(ctx.tree, base);
     const list = Array.isArray(items) ? items : [];
     const schema = section.schema;
     const tag = schema.tag;
-    const wrap = sectionShell(section, ctx);
+    const wrap = sectionShell(section, ctx, at);
     list.forEach((item, i) => {
         const ptr = child(base, i);
         const card = el('div', 'entry');
@@ -412,7 +633,11 @@ function renderTaggedList(section, ctx) {
     });
     const addRow = el('div', 'add-row');
     addRow.append(iconButton('+', 'add an entry', () => {
-        const text = JSON.stringify({ [tag]: 'list', field: '', values: [] });
+        // a loop entry starts as a `list` loop; an entry of another list starts as
+        // null where None is accepted, else as the first variant
+        const text = section.name === 'loops'
+            ? JSON.stringify({ [tag]: 'list', field: '', values: [] })
+            : schema.optional ? 'null' : JSON.stringify({ [tag]: schema.variants[0].tag_value });
         ctx.send([insertEdit(base, text, ctx)]);
     }, 'add'));
     wrap.append(addRow);
@@ -420,10 +645,13 @@ function renderTaggedList(section, ctx) {
 }
 
 // the width (in ch) of the longest field label over the rows of `fields`: the name,
-// the units, the required mark, and 2 ch per nesting level
+// the units, the required mark, and 2 ch per nesting level; the class name of a
+// group heading is in the same column
 function fieldLabelWidth(fields) {
     let width = 0;
     for (const row of fieldRows(fields)) {
+        // a heading is in a font 0.9 times as wide as the font of a field name
+        width = Math.max(width, Math.ceil(0.9 * shortName(row.owner).length) - 2);
         const units = row.field.units ? row.field.units.length + 1 : 0;
         const required = row.field.required ? 2 : 0;
         width = Math.max(width, row.field.name.length + units + required + 2 * row.depth);
@@ -485,9 +713,9 @@ function renderOptionalStructDict(section, ctx) {
     return wrap;
 }
 
-function renderOpaque(section, ctx) {
-    const wrap = sectionShell(section, ctx);
-    const value = valueAt(ctx.tree, pointer([section.name]));
+function renderOpaque(section, ctx, at = null) {
+    const wrap = sectionShell(section, ctx, at);
+    const value = valueAt(ctx.tree, basePointer(section, at));
     wrap.append(preOf(value === undefined ? section.field.default : value));
     wrap.append(el('p', 'placeholder', 'this section is edited in the file'));
     return wrap;

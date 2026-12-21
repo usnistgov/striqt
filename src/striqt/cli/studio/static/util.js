@@ -30,6 +30,19 @@ export function iconButton(glyph, title, onClick, className = '') {
     return button;
 }
 
+// the last 2 components of a file path: the file name with its parent directory
+export function shortPath(path) {
+    const parts = String(path).split('/').filter((p) => p !== '' && p !== '.');
+    return parts.slice(-2).join('/') || String(path);
+}
+
+// the lock mark of a read-only value, drawn by CSS in the text color
+export function lockIcon() {
+    const icon = el('span', 'lock-icon');
+    icon.setAttribute('aria-label', 'read-only');
+    return icon;
+}
+
 // a read-only JSON rendering of `value`
 export function preOf(value) {
     return el('pre', 'opaque', value === undefined ? '' : JSON.stringify(value, null, 1));

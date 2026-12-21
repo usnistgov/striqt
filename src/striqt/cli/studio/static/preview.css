@@ -1,0 +1,207 @@
+/* the Preview tab: the plot stage with its controls, the capture selectors, and the
+   capture field table */
+
+.plot-area {
+    flex: 1;
+    min-width: 0;
+    height: 100%;
+}
+/* the stage is one panel: the header row, then the plot */
+.plot-stage {
+    --plot-header-height: 32px;
+    display: flex;
+    flex-direction: column;
+    width: 100%;
+    height: 100%;
+    background: var(--bg-panel);
+    border: 1px solid var(--hairline);
+    border-radius: var(--radius);
+    overflow: hidden;
+}
+/* the header row: Pause, the variable select, and the flag chips. The right padding
+   is the room for the plotly mode bar; preview.js sets `--modebar-width` from the
+   drawn mode bar */
+.plot-header {
+    flex: 0 0 var(--plot-header-height);
+    display: flex;
+    align-items: center;
+    gap: var(--s3);
+    min-width: 0;
+    padding: 0 var(--modebar-width, 230px) 0 var(--s2);
+    border-bottom: 1px solid var(--hairline);
+}
+#plot-container {
+    flex: 1;
+    min-height: 0;
+    width: 100%;
+}
+/* plotly draws the mode bar at the top right of the plot; in the stage the mode bar
+   is moved up by the height of the header row, so it is the last item of that row.
+   `!important` replaces the inline position that plotly writes */
+.plot-stage .modebar-container {
+    top: calc(-1 * var(--plot-header-height)) !important;
+}
+.plot-stage .modebar {
+    top: 3px !important;
+    right: var(--s2) !important;
+}
+.plot-title-select {
+    flex: 0 1 auto;
+    min-width: 6rem;
+    max-width: 24rem;
+    height: 24px;
+    background: transparent;
+    border-color: transparent;
+    color: var(--fg);
+    font-size: 1rem;
+    font-weight: 600;
+    padding: 0 var(--s3);
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+}
+.plot-title-select:hover, .plot-title-select:focus {
+    background: var(--bg-raised);
+    border-color: var(--accent);
+}
+.plot-header .pause-button {
+    flex: 0 0 auto;
+    height: 24px;
+    padding: 0 0.8rem;
+}
+.pause-button.running {
+    border-color: var(--ok);
+}
+.plot-flags {
+    flex: 1 1 0;
+    min-width: 0;
+    display: flex;
+    align-items: center;
+    gap: var(--s2);
+    overflow: hidden;
+}
+/* a flag raised by a plot frame, filled by renderFlags() in plot.js on the Preview
+   and Run tabs: `.error` for an overload, `.warn` for dropped segments */
+.flag-chip {
+    flex: 0 0 auto;
+    display: inline-flex;
+    align-items: center;
+    height: 20px;
+    padding: 0 var(--s3);
+    border: 1px solid currentColor;
+    border-radius: 10px;
+    font-size: 0.85rem;
+    font-weight: 600;
+    white-space: nowrap;
+}
+.flag-chip.error {
+    color: var(--error);
+    background: var(--error-tint);
+}
+.flag-chip.warn {
+    color: var(--warn);
+    background: var(--warn-tint);
+}
+/* the capture and loop selectors stack above the field tables */
+.selectors {
+    display: flex;
+    flex-direction: column;
+    gap: var(--s3);
+}
+.selectors:not(:empty) {
+    margin-bottom: var(--s4);
+    padding-bottom: var(--s4);
+    border-bottom: 1px solid var(--hairline);
+}
+.selectors .control-group {
+    display: grid;
+    grid-template-columns: var(--label-col) 1fr;
+    align-items: center;
+    gap: var(--s3);
+}
+.selectors .control-group label {
+    font-family: var(--mono);
+    font-size: 0.9rem;
+    color: var(--fg-2);
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+}
+.selectors .control-group select {
+    width: 100%;
+    min-width: 0;
+}
+.selectors .slider {
+    display: flex;
+    align-items: center;
+    gap: var(--s3);
+    min-width: 0;
+}
+.selectors .slider input[type=range] {
+    flex: 1;
+    min-width: 0;
+    accent-color: var(--accent);
+    cursor: pointer;
+}
+.selectors .slider-value {
+    font-family: var(--mono);
+    font-size: 0.9rem;
+    color: var(--fg);
+    min-width: 3.5rem;
+    text-align: right;
+}
+/* a table wider than the side panel (many ports, long port labels) scrolls here */
+.coords-section {
+    margin-bottom: var(--s4);
+    overflow-x: auto;
+}
+.coords-section:last-child {
+    margin-bottom: 0;
+}
+.coords-table {
+    width: 100%;
+    border-collapse: collapse;
+    font-size: 0.9rem;
+}
+.coords-table th, .coords-table td {
+    padding: var(--s2) 0 var(--s2) var(--s3);
+    border-bottom: 1px solid var(--hairline);
+    vertical-align: baseline;
+}
+.coords-table th:first-child, .coords-table td:first-child {
+    padding-left: 0;
+}
+.coords-table th {
+    color: var(--fg-muted);
+    font-weight: 600;
+    vertical-align: bottom;
+}
+.coords-table tbody tr:hover {
+    background: var(--bg-raised);
+}
+/* the name column is as wide as the longest name with its units, on one line */
+.coords-table .coord-name {
+    width: 1%;
+    text-align: left;
+    white-space: nowrap;
+    color: var(--fg-2);
+    font-family: var(--mono);
+    font-size: 0.85rem;
+}
+/* a value or a port label breaks between words only */
+.coords-table .coord-value {
+    text-align: right;
+    color: var(--fg);
+    font-variant-numeric: tabular-nums;
+}
+.coords-table th.coord-value {
+    color: var(--fg-muted);
+    font-size: 0.8rem;
+}
+.coords-table .coord-unit {
+    margin-left: 0.4rem;
+    color: var(--fg-muted);
+    font-family: var(--sans);
+    font-style: italic;
+    font-size: 0.75rem;
+}

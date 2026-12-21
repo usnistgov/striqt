@@ -1,7 +1,7 @@
-// the Run tab: the output path, Start/Stop, progress, the
-// live plot, the log console, and the operator prompt dialog
+// the Run tab: the output path, Start/Stop, progress, the summary shown before a
+// run, the live plot with its flags, the log console, and the operator prompt dialog
 
-import { Plot } from './plot.js';
+import * as plotModule from './plot.js';
 import { el, busy } from './util.js';
 
 const LEVELS = ['DEBUG', 'INFO', 'WARNING', 'ERROR'];
@@ -28,6 +28,31 @@ function duration(seconds) {
     return h > 0 ? `${h}:${pad(m, 2)}:${pad(s, 2)}` : `${m}:${pad(s, 2)}`;
 }
 
+// Fill `node` with `path` as a head and a tail, where the tail is the last component.
+// The stylesheet shortens the head first, so the ellipsis falls in the middle of the
+// path; the tooltip is the whole path.
+function setPath(node, path) {
+    const cut = path.lastIndexOf('/', path.length - 2) + 1;
+    node.replaceChildren(
+        el('span', 'run-path-head', path.slice(0, cut)),
+        el('span', 'run-path-tail', path.slice(cut)),
+    );
+    node.title = path;
+}
+
+const BADGES = {
+    none: ['no output', 'sink.path is null, so a run writes no file'],
+    exists: ['file exists', 'a run replaces the file when overwrite is checked'],
+    new: ['new file', 'a run creates the file'],
+};
+
+function setBadge(node, run) {
+    const kind = run.sink_path === null || run.sink_path === undefined
+        ? 'none' : (run.exists ? 'exists' : 'new');
+    node.className = `run-badge ${kind}`;
+    [node.textContent, node.title] = BADGES[kind];
+}
+
 export function init(app) {
     const panel = document.getElementById('tab-run');
     panel.innerHTML = `
@@ -39,8 +64,8 @@ export function init(app) {
             <div class="run-block run-output">
                 <h2 class="panel-heading">output</h2>
                 <div class="run-output-row">
-                    <code class="run-sink-path"></code>
-                    <span class="run-badge button outline"></span>
+                    <code class="run-path run-sink-path"></code>
+                    <span class="run-badge"></span>
                 </div>
                 <label class="run-checkbox" hidden>
                     <input type="checkbox" class="run-overwrite"> overwrite the existing output
@@ -68,8 +93,27 @@ export function init(app) {
             </div>
         </div>
         <div class="run-main">
-            <div class="run-plot-stage">
-                <div class="run-plot"><div class="loading">Waiting for a run...</div></div>
+            <div class="run-stage">
+                <div class="run-summary">
+                    <h2 class="panel-heading">run summary</h2>
+                    <dl class="run-summary-list">
+                        <dt>action</dt><dd class="run-summary-action"></dd>
+                        <dt>spec file</dt><dd class="run-summary-spec"></dd>
+                        <dt>radio</dt><dd class="run-summary-radio"></dd>
+                        <dt>output</dt>
+                        <dd class="run-summary-output">
+                            <code class="run-path run-summary-path"></code>
+                            <span class="run-badge"></span>
+                        </dd>
+                        <dt class="run-summary-count-label">acquisitions</dt>
+                        <dd class="run-summary-count"></dd>
+                    </dl>
+                    <p class="run-summary-status"></p>
+                </div>
+                <div class="run-plot-box" hidden>
+                    <div class="run-flags"></div>
+                    <div class="run-plot"><div class="loading">Waiting for the first acquisition...</div></div>
+                </div>
             </div>
             <div class="run-console min-INFO">
                 <div class="run-console-toolbar">
@@ -86,7 +130,7 @@ export function init(app) {
     const actionClass = q('.run-action-class');
     const specFilename = q('.run-spec-filename');
     const sinkPath = q('.run-sink-path');
-    const badge = q('.run-badge');
+    const badge = q('.run-output .run-badge');
     const overwriteLabel = q('.run-checkbox');
     const overwriteBox = q('.run-overwrite');
     const levelSelect = q('#run-log-level');
@@ -104,29 +148,85 @@ export function init(app) {
     const consoleBox = q('.run-console');
     const consoleRows = q('.run-console-rows');
     const hiddenNote = q('.run-console-hidden-note');
-
-    const plot = new Plot(q('.run-plot'));
-    // the plot draws on every message so it is current when the tab opens;
-    // plotly sizes a hidden container to 0, so a resize follows each tab show
-    app.on('plot_data', (msg) => plot.draw(msg.data));
-    app.onTab('run', () => plot.resize());
-    window.addEventListener('resize', () => plot.resize());
-
-    // %% the state
+    const summary = q('.run-summary');
+    const summaryStatus = q('.run-summary-status');
+    const plotBox = q('.run-plot-box');
+    const flagsRow = q('.run-flags');
 
     let state = null;
     let ticker = null;
 
+    // %% the plot and its flags
+
+    const plot = new plotModule.Plot(q('.run-plot'));
+    // the frame kept while the summary is shown, and drawn when a run starts
+    let lastFrame = null;
+    // set by the first state message of a run, so the plot stays after the run ends
+    let plotShown = false;
+
+    function renderFlags(flags) {
+        const labels = (state && state.coordinates && state.coordinates.port_labels) || [];
+        // `renderFlags` of plot.js fills the row with one chip per flag
+        if (typeof plotModule.renderFlags === 'function') {
+            plotModule.renderFlags(flagsRow, flags || { overload: [], dropped_segments: 0 }, labels);
+        }
+    }
+
+    function drawFrame(msg) {
+        // plotly keeps the children of its container, and the placeholder would
+        // extend the container below the plot
+        const waiting = q('.run-plot > .loading');
+        if (waiting && msg.data && msg.data.length > 0) {
+            waiting.remove();
+        }
+        plot.draw(msg.data);
+        renderFlags(msg.flags);
+    }
+
+    // plotly sizes a hidden container to 0, so a frame that arrives while the summary
+    // is shown is kept, and a resize follows each tab show
+    app.on('plot_data', (msg) => {
+        lastFrame = msg;
+        if (plotShown) {
+            drawFrame(msg);
+        }
+    });
+    app.onTab('run', () => plot.resize());
+    window.addEventListener('resize', () => plot.resize());
+
+    function showPlot() {
+        if (plotShown) {
+            return;
+        }
+        plotShown = true;
+        summary.hidden = true;
+        plotBox.hidden = false;
+        if (lastFrame) {
+            drawFrame(lastFrame);
+            plot.resize();
+        }
+    }
+
+    // %% the state
+
     app.on('state', (msg) => {
-        state = msg;
-        renderHeading(msg);
-        renderOutput(msg.run);
-        renderProgress(msg);
+        // a server that sends no `run` field has no output and no run
+        state = { ...msg, run: msg.run || { sink_path: null, exists: false } };
+        renderHeading(state);
+        renderOutput(state.run);
+        renderProgress(state);
+        if (state.run.count !== undefined || isRunning()) {
+            showPlot();
+        }
         updateButton();
-        renderPrompt(msg.prompt);
+        renderSummary();
+        renderPrompt(state.prompt);
     });
 
-    app.on('connection', () => updateButton());
+    app.on('connection', () => {
+        updateButton();
+        renderSummary();
+    });
 
     function renderHeading(msg) {
         actionClass.textContent = msg.action_class || '—';
@@ -134,22 +234,79 @@ export function init(app) {
     }
 
     function renderOutput(run) {
-        badge.className = 'run-badge button outline';
-        if (run.sink_path === null) {
-            sinkPath.textContent = '';
-            sinkPath.hidden = true;
-            badge.classList.add('none');
-            badge.textContent = 'no output (sink.path is null)';
+        const none = run.sink_path === null || run.sink_path === undefined;
+        sinkPath.hidden = none;
+        if (none) {
+            sinkPath.replaceChildren();
         } else {
-            sinkPath.hidden = false;
-            sinkPath.textContent = run.sink_path;
-            badge.classList.add(run.exists ? 'exists' : 'new');
-            badge.textContent = run.exists ? 'exists' : 'new';
+            setPath(sinkPath, run.sink_path);
         }
+        setBadge(badge, run);
         overwriteLabel.hidden = !run.exists;
         if (!run.exists) {
             overwriteBox.checked = false;
         }
+    }
+
+    // the radio fields of the shell; a shell without them gives the status implied
+    // by the mode
+    function radio() {
+        if (typeof app.radio === 'function') {
+            return app.radio();
+        }
+        if (!state || !app.connected()) {
+            return { status: 'unknown' };
+        }
+        const implied = ['closed', 'opening', 'error'].includes(state.mode);
+        return { status: implied ? state.mode : 'open' };
+    }
+
+    // the summary shown in place of the plot until the first run starts
+    function renderSummary() {
+        if (plotShown) {
+            return;
+        }
+        const run = state ? state.run : { sink_path: null, exists: false };
+        q('.run-summary-action').textContent = (state && state.action_class) || '\u2014';
+        q('.run-summary-spec').textContent = (state && state.spec_filename) || '\u2014';
+
+        const r = radio();
+        const name = r.source_name || r.source_id;
+        const radioCell = q('.run-summary-radio');
+        radioCell.textContent = r.status === 'open' && name ? `open (${name})` : r.status;
+        radioCell.dataset.status = r.status;
+
+        const path = q('.run-summary-path');
+        const none = run.sink_path === null || run.sink_path === undefined;
+        path.hidden = none;
+        if (none) {
+            path.replaceChildren();
+        } else {
+            setPath(path, run.sink_path);
+        }
+        setBadge(q('.run-summary-output .run-badge'), run);
+
+        // the counts are in the state message only when the server sends them
+        const parts = [];
+        if (run.count !== undefined && run.count !== null) {
+            parts.push(String(run.count));
+        }
+        if (run.captures_per_sweep) {
+            parts.push(`${run.captures_per_sweep} per sweep`);
+        }
+        if (run.sweep_count !== undefined && run.sweep_count !== null) {
+            parts.push(`${run.sweep_count} sweeps`);
+        }
+        const countHidden = parts.length === 0;
+        q('.run-summary-count-label').hidden = countHidden;
+        q('.run-summary-count').hidden = countHidden;
+        q('.run-summary-count').textContent = parts.join(', ');
+
+        const ready = !startButton.disabled;
+        summaryStatus.classList.toggle('ready', ready);
+        summaryStatus.textContent = ready
+            ? 'Ready: Start begins the run, and the plot of each acquisition is shown here.'
+            : `Start is disabled: ${hint.textContent || 'waiting for the server'}.`;
     }
 
     function isRunning() {
@@ -166,6 +323,8 @@ export function init(app) {
         if (!state) {
             startButton.textContent = 'Start';
             startButton.disabled = true;
+            hint.textContent = app.connected()
+                ? 'waiting for the server' : 'disconnected from the server';
             return;
         }
         if (isRunning()) {
@@ -183,9 +342,16 @@ export function init(app) {
             hint.textContent = 'disconnected from the server';
         } else if (state.mode !== 'preview') {
             startButton.disabled = true;
-            hint.textContent = state.mode === 'closed'
-                ? 'the acquisition session is closed'
-                : `a run starts from the preview (the session is ${state.mode})`;
+            const status = radio().status;
+            if (state.mode === 'opening' || status === 'opening') {
+                hint.textContent = 'the radio is opening';
+            } else if (state.mode === 'error' || status === 'error') {
+                hint.textContent = 'the radio did not open (Retry is in the banner)';
+            } else if (state.mode === 'closed') {
+                hint.textContent = 'the acquisition session is closed';
+            } else {
+                hint.textContent = `a run starts from the preview (the session is ${state.mode})`;
+            }
         } else if (outputBlocked()) {
             startButton.disabled = true;
             hint.textContent = 'the output exists: check overwrite to replace it';
@@ -194,7 +360,10 @@ export function init(app) {
         }
     }
 
-    overwriteBox.addEventListener('change', updateButton);
+    overwriteBox.addEventListener('change', () => {
+        updateButton();
+        renderSummary();
+    });
 
     startButton.addEventListener('click', () => {
         if (isRunning()) {
@@ -401,4 +570,6 @@ export function init(app) {
     });
 
     applyLevelFilter();
+    updateButton();
+    renderSummary();
 }

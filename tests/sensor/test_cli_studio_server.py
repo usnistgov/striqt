@@ -10,6 +10,7 @@ import subprocess
 import threading
 
 import pytest
+from soapy_factories import soapy_capture
 from studio_helpers import (
     SNR_LOOP,
     decode_frame,
@@ -17,6 +18,7 @@ from studio_helpers import (
     looped_sweep,
     preview_session,
 )
+from sweep_strategies import air_sweep, make_delayed
 from synthetic_sources import (
     ONE_PORT,
     SPECTROGRAM,
@@ -85,8 +87,115 @@ def test_state_message_encodes_to_json_text(analyzed):
     status = json.loads(server._encode(server.state_message(state)))
     assert status['type'] == 'state'
     assert status['coordinates']['num_ports'] == 1
+    assert status['coordinates']['port_labels'] == ['Port 0']
+    assert status['radio'] == server.radio_message(state)
     assert status['run']['sink_path'] is None
     assert status['validation'] == {'ok': True, 'errors': []}
+
+
+TWO_PORTS = soapy_capture(port=(0, 1), center_frequency=(1e9, 2e9), gain=0.0)
+
+
+@pytest.mark.parametrize(
+    ('ports', 'labels'),
+    [
+        ((), ['Port 0', 'Port 1']),
+        (
+            (ss.specs.AntennaInfo(name='Reference'), None),
+            ['Reference (port 0)', 'Port 1'],
+        ),
+        (
+            (ss.specs.AntennaInfo(), ss.specs.MeasurementInfo(name='DUT')),
+            ['Port 0', 'DUT (port 1)'],
+        ),
+    ],
+    ids=['no_entries', 'null_entry', 'empty_name'],
+)
+def test_port_labels_name_each_port_with_a_named_entry(ports, labels):
+    sweep = air_sweep(TWO_PORTS).replace(ports=ports)
+    dd = make_delayed({}, sweep=sweep, capture=TWO_PORTS)
+    assert server.port_labels(dd) == labels
+    assert server.coordinates_message(dd)['port_labels'] == labels
+
+
+def test_port_labels_follow_the_port_order_of_the_capture():
+    capture = soapy_capture(port=(1, 0), center_frequency=(1e9, 2e9), gain=0.0)
+    ports = (ss.specs.AntennaInfo(name='Reference'), None)
+    dd = make_delayed(
+        {}, sweep=air_sweep(capture).replace(ports=ports), capture=capture
+    )
+    assert server.port_labels(dd) == ['Port 1', 'Reference (port 0)']
+
+
+# %% radio_message
+
+
+@pytest.mark.parametrize(
+    ('mode', 'status'),
+    [
+        ('opening', 'opening'),
+        ('idle', 'open'),
+        ('preview', 'open'),
+        ('running', 'open'),
+        ('prompting', 'open'),
+        ('closed', 'closed'),
+    ],
+)
+def test_radio_message_names_the_open_source_only_while_it_is_open(mode, status):
+    state = preview_session(looped_sweep(), source_id='a1b2', source_name='bench')
+    state.mode = mode
+    is_open = status == 'open'
+    assert server.radio_message(state) == {
+        'status': status,
+        'source_id': 'a1b2' if is_open else None,
+        'source_name': 'bench' if is_open else None,
+        'error': None,
+    }
+
+
+def test_radio_message_in_the_error_mode_has_the_error_text():
+    state = session.StudioSession(mode='error', radio_error='OSError: unplugged')
+    assert server.radio_message(state) == {
+        'status': 'error',
+        'source_id': None,
+        'source_name': None,
+        'error': state.radio_error,
+    }
+
+
+# %% flags_message
+
+
+def test_flags_message_marks_the_adc_and_if_overload_of_each_port():
+    extra = {'adc_headroom': (-1.0, 3.0), 'if_headroom': (5.0, -1.0)}
+    dd = make_delayed(extra, sweep=air_sweep(TWO_PORTS), capture=TWO_PORTS)
+    assert server.flags_message(dd, dropped_segments=2) == {
+        'overload': [
+            {'port': 0, 'adc': True, 'if': False},
+            {'port': 1, 'adc': False, 'if': True},
+        ],
+        'dropped_segments': 2,
+    }
+
+
+def test_flags_message_of_a_capture_within_the_headroom_has_no_overload():
+    extra = {'adc_headroom': (4.0, 3.0), 'if_headroom': (5.0, 6.0)}
+    dd = make_delayed(extra, sweep=air_sweep(TWO_PORTS), capture=TWO_PORTS)
+    assert server.flags_message(dd) == {
+        'overload': [
+            {'port': 0, 'adc': False, 'if': False},
+            {'port': 1, 'adc': False, 'if': False},
+        ],
+        'dropped_segments': 0,
+    }
+
+
+def test_flags_message_of_a_source_without_overload_data_has_one_entry_per_port(
+    analyzed,
+):
+    assert server.flags_message(analyzed)['overload'] == [
+        {'port': 0, 'adc': False, 'if': False}
+    ]
 
 
 def test_plot_message_holds_the_figures_in_drawing_order():
@@ -108,6 +217,7 @@ def test_plot_message_holds_the_figures_in_drawing_order():
         'data': [figure_with_array_bytes(fig) for fig in figures],
         'coordinates': coordinates,
         'selected_variable': 'spectrogram',
+        'flags': {'overload': [], 'dropped_segments': 0},
     }
     empty = server._serialize_plot_message([], coordinates, state)
     assert decode_frame(empty)['data'] == []
@@ -699,7 +809,7 @@ def test_spec_and_schema_messages_of_a_sweep_with_source_entries():
     kinds = {
         s['name']: (s['kind'], s['read_only']) for s in schema['schema']['sections']
     }
-    assert kinds['by_source'] == ('opaque', True)
+    assert kinds['by_source'] == ('struct_dict', False)
     assert kinds['captures'] == ('struct_list', False)
     assert kinds['plot_hint'] == ('struct', False)
 
@@ -852,6 +962,68 @@ def test_data_ready_returns_during_a_draw_and_the_latest_dataset_is_drawn_next(
     assert len(draws) == 2
     assert draws[0] is datasets[0]
     assert draws[1] is datasets[-1]
+
+
+# %% the flags of a plot broadcast
+
+
+def test_a_plot_broadcast_reports_the_dropped_segments_since_the_last_frame(
+    analyzed, monkeypatch
+):
+    import asyncio
+
+    state = server.SESSION
+    configured = preview_session(looped_sweep(), available_variables=('spectrogram',))
+    socket = RecordingSocket()
+    counter = session.DroppedSegmentCounter()
+    counter.count = 3
+    monkeypatch.setattr(state, 'open', configured.open)
+    monkeypatch.setattr(state, 'selected_variable', 'spectrogram')
+    monkeypatch.setattr(state, 'dataset', analyzed)
+    monkeypatch.setattr(state, 'dropped', counter)
+    monkeypatch.setattr(server.CLIENTS, 'websockets', {socket})
+
+    async def two_frames():
+        await server._do_broadcast()
+        counter.count = 1
+        await server._do_broadcast()
+        await server._do_broadcast()
+
+    asyncio.run(two_frames())
+
+    flags = [decode_frame(payload)['flags'] for payload in socket.messages]
+    assert [f['dropped_segments'] for f in flags] == [3, 1, 0]
+    assert [f['overload'] for f in flags] == [
+        server.flags_message(analyzed)['overload']
+    ] * 3
+
+
+# %% reopen
+
+
+@pytest.mark.parametrize(
+    ('mode', 'accepted'),
+    [('error', True), ('preview', True), ('running', False), ('prompting', False)],
+)
+def test_reopen_queues_the_command_outside_a_run(mode, accepted, monkeypatch):
+    import asyncio
+    import queue
+
+    state = server.SESSION
+    socket = RecordingSocket()
+    monkeypatch.setattr(state, 'mode', mode)
+    monkeypatch.setattr(state, 'commands', queue.Queue())
+
+    asyncio.run(server.handle_message(socket, {'type': 'reopen'}))
+
+    replies = [json.loads(m) for m in socket.messages]
+    if accepted:
+        assert state.commands.get_nowait() == session.Reopen()
+        assert replies == []
+    else:
+        assert state.commands.empty()
+        assert [m['type'] for m in replies] == ['error', 'state']
+        assert replies[0]['command'] == 'reopen'
 
 
 # %% handle_message
