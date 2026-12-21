@@ -652,9 +652,11 @@ class TestBurst:
 
     @pytest.mark.parametrize('on_gap', ['skip', 'except'])
     def test_full_queue_delivers_member_0_only(self, on_gap, fake_controller, caplog):
-        """with one buffer and no consumer, segment 0 fills the queue. Under ``'skip'``
-        the other 2 segments are dropped with one warning each. Under ``'except'``
-        the second segment raises."""
+        """with one buffer and no consumer, segment 0 fills the queue. Under ``'skip'``,
+        `acquire_burst` skips the put of the other 2 segments and logs one WARNING
+        record on ``striqt.source`` with `dropped_segments` equal to 2. Under
+        ``'except'``, `acquire_burst` raises `AcquisitionOverrunError` at the put of
+        segment 1."""
         bursts = ss.specs.BurstOptions(on_gap=on_gap, buffers=1)
         queue = AcquisitionQueue(bursts.buffers)
         with (
@@ -669,7 +671,8 @@ class TestBurst:
                     ctrl.acquire_burst(queue=queue)
 
         warnings = [r for r in caplog.records if r.levelno == logging.WARNING]
-        assert len(warnings) == (2 if on_gap == 'skip' else 0)
+        assert [r.name for r in warnings] == ['striqt.source'] * (on_gap == 'skip')
+        assert [r.dropped_segments for r in warnings] == [2] * (on_gap == 'skip')
         assert queue.qsize() == 1
         assert queue.get_nowait().info.burst_index == 0
 

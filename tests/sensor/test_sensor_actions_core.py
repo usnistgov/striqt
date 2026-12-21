@@ -590,9 +590,13 @@ def source_warnings(caplog) -> list:
 def test_a_blocked_hook_drops_the_segments_beyond_the_free_slots(
     buffers, delivered, caplog, monkeypatch, isolated_lookup
 ):
-    """the hook holds segment 0 of a 4-segment burst until the burst has ended. Under
-    ``'skip'``, the queue keeps the next `buffers` segments, but each later segment
-    is dropped with one WARNING record."""
+    """check the segments dropped while a hook holds segment 0 of a 4-segment burst.
+
+    Under ``'skip'``, the queue keeps the next `buffers` segments, so each later
+    segment is dropped. `Controller.acquire_burst` logs one WARNING record on
+    ``striqt.source`` for a burst with dropped segments, with the number of dropped
+    segments in the `dropped_segments` field.
+    """
     burst = 4
     hook = blocked_hook(monkeypatch, returns=1)
     sweep = burst_sweep(TONE_OFFSETS[:1], burst=burst, buffers=buffers, on_gap='skip')
@@ -605,7 +609,9 @@ def test_a_blocked_hook_drops_the_segments_beyond_the_free_slots(
 
     assert [r.extra_coords.burst_index for r in results] == delivered
     assert hook.seen == [(0, k) for k in delivered]
-    assert len(source_warnings(caplog)) == burst - len(delivered)
+    dropped = burst - len(delivered)
+    counts = [rec.dropped_segments for rec in source_warnings(caplog)]
+    assert counts == ([dropped] if dropped else [])
 
 
 def test_a_blocked_hook_raises_under_on_gap_except(monkeypatch, isolated_lookup):
