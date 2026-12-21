@@ -25,7 +25,7 @@ sys.path.insert(0, str(REPO / 'tests' / 'sensor'))
 sys.path.insert(0, str(REPO / 'tests'))
 
 STATUS = """() => ({
-    link: document.getElementById('status-button').dataset.state,
+    server: document.getElementById('status-button').dataset.state,
     radio: document.getElementById('radio-indicator').dataset.status,
     theme: document.documentElement.dataset.theme,
 })"""
@@ -270,8 +270,8 @@ def main() -> int:
 
             status = page.evaluate(STATUS)
             checks.check(
-                status['link'] == 'connected',
-                'the link indicator shows the websocket',
+                status['server'] == 'connected',
+                'the server indicator shows the websocket',
                 status,
             )
             checks.check(

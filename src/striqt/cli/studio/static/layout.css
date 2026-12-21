@@ -87,7 +87,7 @@
     border-color: var(--header-fg-2);
 }
 
-/* the status cluster: the link indicator (browser to server), the radio indicator
+/* the status cluster: the server indicator (browser to server), the radio indicator
    (server to radio), and the mode badge */
 .status-cluster {
     display: flex;
@@ -166,7 +166,7 @@
 .mode-badge[data-mode="preview"] { color: var(--header-ok); }
 .mode-badge[data-mode="running"], .mode-badge[data-mode="opening"] { color: var(--header-warn); }
 .mode-badge[data-mode="prompting"], .mode-badge[data-mode="error"] { color: var(--header-error); }
-/* the mode is the state of the server, so the badge is dimmed while the link is down */
+/* the mode is the state of the server, so the badge is dimmed while the websocket is closed */
 body:not([data-connection="connected"]) .mode-badge {
     opacity: 0.45;
 }
