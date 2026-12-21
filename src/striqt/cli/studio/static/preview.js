@@ -11,7 +11,7 @@ export function init(app) {
     const coordsSidebar = document.getElementById('coords-sidebar');
     const captureControls = document.getElementById('capture-controls');
 
-    const plot = new Plot(plotContainer);
+    const plot = new Plot(plotContainer, () => app.send({ type: 'reset_limits' }));
     let running = true;
     let currentVariable = '';
 

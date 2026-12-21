@@ -704,6 +704,31 @@ def test_spec_and_schema_messages_of_a_sweep_with_source_entries():
     assert kinds['plot_hint'] == ('struct', False)
 
 
+@pytest.mark.parametrize('loaded', [False, True], ids=['no_dataset', 'dataset'])
+def test_reset_limits_clears_the_plotter_limits_and_redraws_a_loaded_dataset(
+    loaded, monkeypatch
+):
+    import asyncio
+
+    state = server.SESSION
+    configured = preview_session(looped_sweep(), available_variables=('spectrogram',))
+    plotter = configured.open.plotter
+    plotter._widen_y(-120.0, -30.0)
+    redraws = []
+
+    async def record_redraw():
+        redraws.append(plotter._y_range(None))
+
+    monkeypatch.setattr(state, 'open', configured.open)
+    monkeypatch.setattr(state, 'dataset', object() if loaded else None)
+    monkeypatch.setattr(server, 'broadcast_plot_update', record_redraw)
+
+    asyncio.run(server.handle_message(RecordingSocket(), {'type': 'reset_limits'}))
+
+    assert plotter._y_range(None) == [None, None]
+    assert redraws == ([[None, None]] if loaded else [])
+
+
 # %% revert over the websocket
 
 
