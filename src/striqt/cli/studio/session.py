@@ -316,10 +316,7 @@ def _default_plot_options() -> sf.specs.PlotOptions:
     import striqt.figures as sf
 
     return sf.specs.PlotOptions(
-        data=sf.specs.DataOptions(
-            sweep_index=-1,
-            select={'spectrogram_time': slice(0, 5e-3)},
-        ),
+        data=sf.specs.DataOptions(sweep_index=-1),
         plotter=sf.specs.SharedPlotOptions(
             col='port',
             col_label_format='Port {port}',

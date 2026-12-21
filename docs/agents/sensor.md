@@ -302,7 +302,9 @@ run of `striqt-studio` read the resolved spec from the open resources. `check-sw
 prints the `sensor` and `peripherals` blocks of the resolved spec. `convert-spec`
 and the spec editor of `striqt-studio` read the spec decoded from the files, so both
 keep every entry. The editor shows `by_source` as a read-only section
-(`_OPAQUE_SECTIONS` in `specs/frontend.py`).
+(`_OPAQUE_SECTIONS` in `specs/frontend.py`). In the `plot_hint` section, the editor
+shows `data` as a read-only field (`_READ_ONLY_FIELDS`) and edits the fields of
+`plotter`.
 `tests/sensor/sweeps/site/site-captures.yaml` includes one file per key from
 `tests/sensor/sweeps/site_entries/`.
 
