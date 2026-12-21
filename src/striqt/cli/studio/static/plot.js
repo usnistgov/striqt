@@ -62,10 +62,34 @@ export function buildLayout(incoming) {
 // `plot_data` message (figures in the form of `Figure.to_json`, with an ArrayBuffer as
 // the `bdata` of each array) and draws the first figure;
 // `reset()` makes the next draw a fresh plot; `resize()` follows the window.
+// `onResetAxes` is called after the "Reset axes" button restores the zoom, e.g., to
+// ask the server for a frame without the accumulated y and color limits.
 export class Plot {
-    constructor(container) {
+    constructor(container, onResetAxes = null) {
         this.container = container;
+        this.onResetAxes = onResetAxes;
         this.initialized = false;
+    }
+
+    // the mode bar button that replaces the built-in `resetScale2d`
+    resetAxesButton() {
+        return {
+            name: 'resetAxesAndLimits',
+            title: 'Reset axes',
+            icon: Plotly.Icons.home,
+            click: (gd) => {
+                const update = {};
+                for (const key of Object.keys(gd.layout || {})) {
+                    if (/^[xy]axis\d*$/.test(key)) {
+                        update[`${key}.autorange`] = true;
+                    }
+                }
+                Plotly.relayout(gd, update);
+                if (this.onResetAxes) {
+                    this.onResetAxes();
+                }
+            },
+        };
     }
 
     reset() {
@@ -95,7 +119,8 @@ export class Plot {
             Plotly.newPlot(this.container, traces, layout, {
                 responsive: true,
                 displayModeBar: true,
-                modeBarButtonsToRemove: ['lasso2d', 'select2d']
+                modeBarButtonsToRemove: ['lasso2d', 'select2d', 'resetScale2d'],
+                modeBarButtonsToAdd: [this.resetAxesButton()]
             });
             this.initialized = true;
         } else {

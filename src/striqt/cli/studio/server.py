@@ -417,6 +417,10 @@ async def _dispatch(websocket: WebSocket, msg: dict[str, Any]) -> None:
         SESSION.selected_variable = msg['variable']
         await asyncio.to_thread(_reset_plotter)
         await broadcast_plot_update()
+    elif kind == 'reset_limits':
+        await asyncio.to_thread(_reset_plotter)
+        if SESSION.dataset is not None:
+            await broadcast_plot_update()
     elif kind == 'select_captures':
         session_.apply_capture_selection(SESSION, msg)
         await broadcast_state()
