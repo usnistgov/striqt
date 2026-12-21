@@ -334,6 +334,21 @@ def test_line_along_a_dimension_without_a_coordinate_is_drawn_against_position()
         assert np.array_equal(trace.y, data.values[port])
 
 
+def test_line_places_a_vertical_legend_to_the_right_of_the_subplots() -> None:
+    # a legend box that starts at the right edge (paper x = 1) and at the top of
+    # the plot area does not overlap a facet
+    _, mean, _ = cyclic_statistics()
+
+    fig = capture_backend(PlotlyBackend).line(mean, x=X, hue=HUE)
+
+    legend = fig.layout.legend
+    assert fig.layout.showlegend is True
+    assert legend.orientation == 'v'
+    assert (legend.xanchor, legend.yanchor) == ('left', 'top')
+    assert legend.x >= 1
+    assert legend.y == 1
+
+
 # %% validation
 
 

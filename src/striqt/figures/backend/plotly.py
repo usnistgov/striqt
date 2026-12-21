@@ -199,8 +199,8 @@ def _figure_template(
         titles: the title of each facet
         x_title: the title of every x axis
         y_title: the title of the y axes in column 1
-        yscale: the type of every y axis, with a horizontal legend below the
-            subplots; None keeps the default type of plotly and omits the legend
+        yscale: the type of every y axis, with a vertical legend to the right of
+            the subplots; None keeps the default type of plotly and omits the legend
         colorbar: the colormap name, the number of color bands (None for a
             continuous colorscale), and the colorbar title of the color axis; None
             omits the color axis
@@ -213,7 +213,10 @@ def _figure_template(
     fig.update_xaxes(title_text=x_title)
     if yscale is not None:
         fig.update_yaxes(type=yscale)
-        fig.update_layout(legend=go.layout.Legend(orientation='h', y=-0.15))
+        legend = go.layout.Legend(
+            orientation='v', x=1.01, xanchor='left', y=1, yanchor='top'
+        )
+        fig.update_layout(showlegend=True, legend=legend)
     fig.update_yaxes(title_text=y_title, col=1)
     if colorbar is not None:
         cmap, n_bands, title = colorbar
