@@ -19,53 +19,51 @@ from .registry import registry
 from .sweep import SweepRunner
 
 
+@sa.util.lru_cache()
+def sweep_subcarrier_spacing(
+    spec: specs.Cellular5GNRSweep[Any, Any, Any, Any],
+) -> float:
+    """return the subcarrier spacing (in Hz) of the expanded captures of `spec`.
+
+    Returns:
+        the `subcarrier_spacing` of the expanded capture at index 0, or the default
+        of the capture type of `spec` for a `spec` without captures; memoized by
+        `spec`
+
+    Raises:
+        SpecValidationError: if an expanded capture has a `subcarrier_spacing`
+            other than that of the expanded capture at index 0
+    """
+    spacing = None
+    for capture, locate in specs.sequencing.located_captures(spec):
+        if spacing is None:
+            spacing = capture.subcarrier_spacing
+        elif capture.subcarrier_spacing != spacing:
+            raise SpecValidationError(
+                f'Expected {spacing!r} Hz, as in the first capture, since the '
+                'measurement specs of a sweep have one subcarrier spacing',
+                ('.subcarrier_spacing',),
+                locate(),
+            )
+    if spacing is None:
+        fields = specs.captures.get_capture_type(spec).model_fields
+        return fields['subcarrier_spacing'].default
+    return spacing
+
+
 def cellular_analysis(
     spec: specs.Cellular5GNRSweep[Any, Any, Any, Any],
 ) -> specs.AnalysisGroup:
-    """return the analysis group of `spec` at `spec.subcarrier_spacing`."""
-    builtin = sa.specs.cellular.cellular_analyses(
-        spec.analysis, spec.subcarrier_spacing
-    )
-    return specs.action.analysis_group_type(spec).from_spec(builtin)
-
-
-def check_frame_slots(spec: specs.Cellular5GNRSweep[Any, Any, Any, Any]) -> None:
-    """raise if the `frame_slots` of an expanded capture is not a valid radio frame.
+    """return the analysis group of `spec` at the subcarrier spacing of its captures.
 
     Raises:
-        SpecValidationError: if the `frame_slots` of a capture has a length other
-            than 1 or the count of slots in a 10 ms radio frame at
-            `spec.subcarrier_spacing`, has a character other than ``'d'``, ``'u'``,
-            or ``'s'`` in either case, or has an ``'s'`` slot when the
-            `special_symbols` of the capture is None
+        SpecValidationError: if the expanded captures of `spec` have different
+            `subcarrier_spacing` values
     """
-    slots = round(10 * spec.subcarrier_spacing / 15e3)
-    for capture, locate in specs.sequencing.located_captures(spec):
-        frame_slots = capture.frame_slots
-        if frame_slots is None:
-            continue
-        if len(frame_slots) not in (1, slots):
-            raise SpecValidationError(
-                f'Expected 1 or {slots} slot characters for a 10 ms radio frame at '
-                f'a `subcarrier_spacing` of {spec.subcarrier_spacing!r} Hz, got '
-                f'{len(frame_slots)}',
-                ('.frame_slots',),
-                locate(),
-            )
-        unknown = sorted(set(frame_slots.lower()) - set('dus'))
-        if unknown:
-            raise SpecValidationError(
-                "Expected only 'd', 'u', or 's' slot characters in either case, got "
-                f'{"".join(unknown)!r}',
-                ('.frame_slots',),
-                locate(),
-            )
-        if 's' in frame_slots.lower() and capture.special_symbols is None:
-            raise SpecValidationError(
-                "Expected `special_symbols`, since `frame_slots` has an 's' slot",
-                ('.special_symbols',),
-                locate(),
-            )
+    builtin = sa.specs.cellular.cellular_analyses(
+        spec.analysis, sweep_subcarrier_spacing(spec)
+    )
+    return specs.action.analysis_group_type(spec).from_spec(builtin)
 
 
 SSB_CASE_MEASUREMENTS = (
@@ -131,18 +129,18 @@ def check_sample_rates(spec: specs.Cellular5GNRSweep[Any, Any, Any, Any]) -> Non
     """raise unless the `sample_rate` of each expanded capture fits its channel.
 
     The minimum `sample_rate` of a capture is the return value of
-    `striqt.waveform.comms_5gnr.nr_sample_rate` for the `analysis_bandwidth` of the
-    capture and `spec.subcarrier_spacing`.
+    `striqt.waveform.comms_5gnr.nr_sample_rate` for the `analysis_bandwidth` and the
+    `subcarrier_spacing` of the capture.
 
     Raises:
         SpecValidationError: if the `analysis_bandwidth` of a capture is not a 3GPP
-            TS 38.104 FR1 channel bandwidth at `spec.subcarrier_spacing`, or if the
-            `sample_rate` of a capture is below the minimum
+            TS 38.104 FR1 channel bandwidth at the `subcarrier_spacing` of the
+            capture, or if the `sample_rate` of a capture is below the minimum
     """
     for capture, locate in specs.sequencing.located_captures(spec):
         try:
             minimum = sw.comms_5gnr.nr_sample_rate(
-                capture.analysis_bandwidth, spec.subcarrier_spacing
+                capture.analysis_bandwidth, capture.subcarrier_spacing
             )
         except ValueError as ex:
             raise SpecValidationError(
@@ -209,15 +207,15 @@ def build_cellular_sweep(
     Raises:
         TypeError: if the class of `spec` is not bound by `bind_action`
         SpecValidationError: for a string `signal_trigger` rejected by
-            `check_signal_trigger`, or a capture rejected by `check_sample_rates`,
-            `check_frame_slots`, or `check_ssb_cases`
+            `check_signal_trigger`, or a capture rejected by
+            `sweep_subcarrier_spacing`, `check_sample_rates`, or `check_ssb_cases`
     """
     if type(spec).sweep_cls is None:
         raise TypeError(f'{type(spec).__name__} is not bound by bind_action')
 
     check_signal_trigger(spec)
+    sweep_subcarrier_spacing(spec)
     check_sample_rates(spec)
-    check_frame_slots(spec)
     check_ssb_cases(spec)
     return core.derive_sweep(spec, analysis=cellular_analysis(spec))
 

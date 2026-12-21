@@ -583,23 +583,28 @@ def test_cellular_sweep_accepts_a_15_khz_spacing_with_a_channel_of_that_spacing(
         sample_rate=26.88e6,
         guard_bandwidth_lower=452.5e3,
         guard_bandwidth_upper=452.5e3,
+        subcarrier_spacing=15e3,
         frame_slots='dddsuuddds',
     )
-    sweep = ss.bindings.air7101b_cellular.implementation.action_cls(
-        source=ss.bindings.air7101b.schema.source(),
-        subcarrier_spacing=15e3,
-        captures=(capture,),
-    )
-    assert sweep.subcarrier_spacing == 15e3
+    sweep_cls = ss.bindings.air7101b_cellular.implementation.action_cls
+    sweep = sweep_cls(source=ss.bindings.air7101b.schema.source(), captures=(capture,))
+    assert sweep.captures == (capture,)
 
-    # a `frame_slots` string of 20 slots is rejected at a subcarrier spacing of 15 kHz
+    # a radio frame has 20 slots at a subcarrier spacing of 30 kHz
     with pytest.raises(sa.specs.ValidationError) as info:
-        ss.bindings.air7101b_cellular.implementation.action_cls(
-            source=ss.bindings.air7101b.schema.source(),
-            subcarrier_spacing=15e3,
-            captures=(capture.replace(frame_slots='dddsuudddddddsuudddd'),),
-        )
+        capture.replace(subcarrier_spacing=30e3)
     assert info.value.path == ('.frame_slots',)
+
+
+def test_cellular_sweep_rejects_a_root_subcarrier_spacing():
+    kws = {
+        'source': ss.bindings.air7101b.schema.source(),
+        'captures': (make_cellular_capture(ss.specs.CellCapture, port=(0, 1)),),
+    }
+    sweep_cls = ss.bindings.air7101b_cellular.implementation.action_cls
+    sweep_cls(**kws)
+    with pytest.raises(sa.specs.ValidationError):
+        sweep_cls(subcarrier_spacing=30e3, **kws)
 
 
 # %% CapturePlan.ports

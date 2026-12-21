@@ -17,7 +17,6 @@ source:
   calibration: null
   signal_trigger: null
 
-subcarrier_spacing: 30e3
 
 captures:
   - port: [0, 1]

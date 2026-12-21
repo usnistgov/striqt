@@ -297,26 +297,70 @@ def test_ssb_case_is_not_checked_without_a_sync_measurement():
     assert cellular.build_cellular_sweep(spec).captures == (capture,)
 
 
-# %% check_frame_slots
+# %% sweep_subcarrier_spacing
 
 TDD = CELL_FIELDS['frame_slots']
-# a row is (capture fields, path of the rejected field)
-FRAME_SLOTS_REJECTED = {
-    'wrong_length': ({'frame_slots': 'dddsuuddd'}, ('.frame_slots',)),
-    'unknown_character': ({'frame_slots': TDD[:-1] + 'x'}, ('.frame_slots',)),
-    'unknown_single_character': (
-        {'frame_slots': 'X', 'special_symbols': None},
-        ('.frame_slots',),
-    ),
-    'special_slot_without_symbols': (
-        {'special_symbols': None},
-        ('.special_symbols',),
-    ),
-    'uppercase_special_slot_without_symbols': (
-        {'frame_slots': TDD.upper(), 'special_symbols': None},
-        ('.special_symbols',),
-    ),
+# a 20 MHz channel at a subcarrier spacing of 15 kHz. The minimum sample rate is
+# 26.88 MS/s (2 x 896 x 15 kHz).
+FIELDS_15K = {
+    'subcarrier_spacing': 15e3,
+    'analysis_bandwidth': 20e6,
+    'sample_rate': 26.88e6,
+    'ssb_frequency_offset': 0.0,
+    'ssb_case': 'a',
+    'guard_bandwidth_lower': 452.5e3,
+    'guard_bandwidth_upper': 452.5e3,
+    'frame_slots': 'd',
+    'special_symbols': None,
 }
+
+
+def test_sweep_subcarrier_spacing_is_the_spacing_of_the_captures():
+    captures = (make_cellular_capture(**FIELDS_15K),) * 2
+    assert cellular.sweep_subcarrier_spacing(make_cellular_sweep()) == 30e3
+    assert (
+        cellular.sweep_subcarrier_spacing(make_cellular_sweep(captures=captures))
+        == 15e3
+    )
+
+
+def test_captures_with_different_spacings_are_rejected_at_the_second_capture():
+    captures = (make_cellular_capture(), make_cellular_capture(**FIELDS_15K))
+    with pytest.raises(sa.specs.ValidationError) as info:
+        make_cellular_sweep(captures=captures)
+    assert info.value.path == ('.subcarrier_spacing',)
+    assert info.value.locations == ('.captures[1]',)
+
+
+def test_looped_spacing_is_rejected_at_the_loop_point():
+    loop = ss.specs.List(field='subcarrier_spacing', values=(30e3, 15e3))
+    capture = make_cellular_capture(frame_slots='d')
+    with pytest.raises(sa.specs.ValidationError) as info:
+        make_cellular_sweep(captures=(capture,), loops=(loop,))
+    assert info.value.path == ('.subcarrier_spacing',)
+    assert info.value.locations == (
+        ".loops: {'subcarrier_spacing': 15000.0}",
+        '.captures[0]',
+    )
+
+
+def test_cellular_analysis_follows_the_spacing_of_the_captures():
+    analysis = sa.specs.Cellular5GNRAnalysis(
+        spectrogram=BLOCKS['spectrogram'],
+        cellular_5g_pss_sync=BLOCKS['cellular_5g_pss_sync'],
+    )
+    resolutions = {}
+    for spacing, fields in ((30e3, {}), (15e3, FIELDS_15K)):
+        captures = (make_cellular_capture(duration=FRAME, **fields),)
+        spec = make_cellular_sweep(captures=captures, analysis=analysis)
+        generated = cellular.cellular_analysis(spec)
+        assert generated.cellular_5g_pss_sync.subcarrier_spacing == spacing
+        resolutions[spacing] = generated.spectrogram.frequency_resolution
+    assert resolutions == {30e3: 15e3, 15e3: 7.5e3}
+
+
+# %% the frame rules of the capture, through a sweep
+
 FRAME_SLOTS_ACCEPTED = {
     'unset': {'frame_slots': None, 'special_symbols': None},
     'one_character': {'frame_slots': 'd', 'special_symbols': None},
@@ -326,16 +370,15 @@ FRAME_SLOTS_ACCEPTED = {
 }
 
 
-@pytest.mark.parametrize(
-    'case', list(FRAME_SLOTS_REJECTED), ids=list(FRAME_SLOTS_REJECTED)
-)
-def test_frame_slots_are_rejected_at_the_capture(case):
-    fields, path = FRAME_SLOTS_REJECTED[case]
-    captures = (make_cellular_capture(), make_cellular_capture(**fields))
+def test_looped_frame_slots_are_rejected_at_the_loop_point():
+    loop = ss.specs.List(field='frame_slots', values=(TDD, TDD[:-1]))
     with pytest.raises(sa.specs.ValidationError) as info:
-        make_cellular_sweep(captures=captures)
-    assert info.value.path == path
-    assert info.value.locations == ('.captures[1]',)
+        make_cellular_sweep(loops=(loop,))
+    assert info.value.path == ('.frame_slots',)
+    assert info.value.locations == (
+        f".loops: {{'frame_slots': {TDD[:-1]!r}}}",
+        '.captures[0]',
+    )
 
 
 @pytest.mark.parametrize(

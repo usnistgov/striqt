@@ -437,8 +437,9 @@ def test_cli_run_cellular(fake_soapy, tmp_path):
     assert ds.sample_rate.values.tolist() == [107.52e6] * 2 + [53.76e6] * 2
     assert ds.analysis_bandwidth.values.tolist() == [100e6, 100e6, 40e6, 40e6]
     assert ds.port.values.tolist() == [0, 1, 0, 1]
-    assert ds.attrs['subcarrier_spacing'] == 30e3
+    assert 'subcarrier_spacing' not in ds.attrs
     cell_coords = {
+        'subcarrier_spacing': [30e3] * 4,
         'ssb_frequency_offset': [-40.08e6, -40.08e6, -10.08e6, -10.08e6],
         'ssb_case': ['c'] * 4,
         'guard_bandwidth_lower': [875e3, 875e3, 505e3, 505e3],
@@ -450,6 +451,7 @@ def test_cli_run_cellular(fake_soapy, tmp_path):
         assert ds[name].dims == ('capture',), name
         assert ds[name].values.tolist() == values, name
     assert ds.ssb_frequency_offset.attrs['units'] == 'Hz'
+    assert ds.subcarrier_spacing.attrs['units'] == 'Hz'
 
     enabled = {k for k, v in spec.analysis.to_dict().items() if v is not None}
     assert enabled == {

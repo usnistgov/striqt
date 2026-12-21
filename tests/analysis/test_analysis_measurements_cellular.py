@@ -11,6 +11,7 @@ from __future__ import annotations
 
 import math
 from fractions import Fraction
+from typing import Any
 
 import numpy as np
 import pytest
@@ -530,6 +531,10 @@ RESOURCE_GRID_KWS = {
 }
 
 
+def resource_grid_context(**fields: Any) -> sa.specs.CellularContext:
+    return Context(subcarrier_spacing=RESOURCE_GRID_SCS, **fields)
+
+
 def resource_histogram(*, frame_slots, guard_bandwidths=(0, 0), **kwargs):
     x = sa.testing.tone(RESOURCE_GRID_DURATION, RESOURCE_GRID_FS)
     iq = sa.AcquiredIQ(
@@ -538,7 +543,7 @@ def resource_histogram(*, frame_slots, guard_bandwidths=(0, 0), **kwargs):
     return sa.measurements.cellular_resource_power_histogram(
         iq,
         RESOURCE_GRID_CAPTURE,
-        radio=Context(
+        radio=resource_grid_context(
             frame_slots=frame_slots,
             guard_bandwidth_lower=guard_bandwidths[0],
             guard_bandwidth_upper=guard_bandwidths[1],
@@ -554,7 +559,7 @@ def test_cellular_resource_power_histogram_leaves_the_cached_spectrogram_intact(
     same cache entry after the histogram, so that entry stays free of guard-band NaN."""
     x = sa.testing.tone(RESOURCE_GRID_DURATION, RESOURCE_GRID_FS)
     spec = sa.specs.CellularResourcePowerHistogram(**RESOURCE_GRID_KWS)
-    radio = Context(
+    radio = resource_grid_context(
         frame_slots='dddddddddd',
         guard_bandwidth_lower=RESOURCE_GRID_SCS,
         guard_bandwidth_upper=RESOURCE_GRID_SCS,
@@ -635,7 +640,7 @@ def test_cellular_resource_power_histogram_extended_prefix_slot_has_12_symbols()
     da = sa.measurements.cellular_resource_power_histogram(
         sa.testing.tone(RESOURCE_GRID_DURATION, fs),
         cap,
-        radio=Context(frame_slots='d' + 'u' * (RESOURCE_GRID_SLOTS - 1)),
+        radio=resource_grid_context(frame_slots='d' + 'u' * (RESOURCE_GRID_SLOTS - 1)),
         **(RESOURCE_GRID_KWS | {'cyclic_prefix': 'extended'}),
     )
 
@@ -714,7 +719,7 @@ def test_cellular_resource_power_histogram_rejects_undersized_grids(
         sa.measurements.cellular_resource_power_histogram(
             iq,
             capture,
-            radio=Context(frame_slots='d' * RESOURCE_GRID_SLOTS),
+            radio=resource_grid_context(frame_slots='d' * RESOURCE_GRID_SLOTS),
             **RESOURCE_GRID_KWS,
             **kwargs,
         )

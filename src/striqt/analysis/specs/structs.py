@@ -2,6 +2,7 @@
 
 from __future__ import annotations as __
 
+import math
 import typing
 from math import inf
 from typing import Optional, Union
@@ -187,15 +188,70 @@ class RadioContext(SpecBase):
     trigger_strobe: Union[types.TriggerStrobe, None] = None
 
 
+def check_cell_channel(channel: CellChannelFields) -> None:
+    """check the `subcarrier_spacing`, `frame_slots`, and `special_symbols` of `channel`.
+
+    Raises:
+        SpecValidationError: at ``$.subcarrier_spacing``, if the spacing is not
+            15 kHz times a power of 2 (3GPP TS 38.211 §4.2); at ``$.frame_slots``,
+            if the value has a length other than 1 or the count of slots in a
+            10 ms radio frame at `subcarrier_spacing`, or has a character other
+            than ``'d'``, ``'u'``, or ``'s'`` in either case; at
+            ``$.special_symbols``, if `frame_slots` has an ``'s'`` slot and
+            `special_symbols` is None
+
+    References:
+        3GPP TS 38.211, "NR; Physical channels and modulation", §4.2
+        (Numerologies), https://www.3gpp.org/dynareport/38211.htm
+    """
+    spacing = channel.subcarrier_spacing
+    numerology = math.log2(spacing / 15e3) if spacing > 0 else -1.0
+    if numerology < 0 or numerology != round(numerology):
+        raise helpers.SpecValidationError(
+            f'Expected 15e3 Hz times a power of 2 (15e3, 30e3, 60e3, ...), got '
+            f'{spacing!r}',
+            ('.subcarrier_spacing',),
+        )
+
+    frame_slots = channel.frame_slots
+    if frame_slots is None:
+        return
+    slots = round(10 * spacing / 15e3)
+    if len(frame_slots) not in (1, slots):
+        raise helpers.SpecValidationError(
+            f'Expected 1 or {slots} slot characters for a 10 ms radio frame at '
+            f'a `subcarrier_spacing` of {spacing!r} Hz, got {len(frame_slots)}',
+            ('.frame_slots',),
+        )
+    unknown = sorted(set(frame_slots.lower()) - set('dus'))
+    if unknown:
+        raise helpers.SpecValidationError(
+            "Expected only 'd', 'u', or 's' slot characters in either case, got "
+            f'{"".join(unknown)!r}',
+            ('.frame_slots',),
+        )
+    if 's' in frame_slots.lower() and channel.special_symbols is None:
+        raise helpers.SpecValidationError(
+            "Expected `special_symbols`, since `frame_slots` has an 's' slot",
+            ('.special_symbols',),
+        )
+
+
 class CellChannelFields(SpecBase):
     """the fields that describe one 5G NR channel."""
 
+    subcarrier_spacing: types.CellularSubcarrierSpacing = 30e3
     ssb_frequency_offset: types.CellSSBFrequencyOffset = 0
     ssb_case: types.CellSSBCase = 'auto'
     guard_bandwidth_lower: types.CellGuardBandwidthLower = 0
     guard_bandwidth_upper: types.CellGuardBandwidthUpper = 0
     frame_slots: types.CellularFrame = None
     special_symbols: types.CellularSpecialSymbols = None
+
+    @model_validator(mode='after')
+    def _validate_cell_channel_fields(self) -> Self:
+        check_cell_channel(self)
+        return self
 
 
 class CellularContext(CellChannelFields, RadioContext):

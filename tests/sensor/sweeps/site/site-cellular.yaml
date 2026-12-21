@@ -60,7 +60,6 @@ loops:
     field: gain
     values: [0, -10]
 
-subcarrier_spacing: 30e3
 
 analysis:
   power_spectral_density:

@@ -1087,16 +1087,17 @@ class ManualYFactorCalibration(CapturePlan[SS, SP, SC, SA]):
 
 
 class Cellular5GNRSweep(CapturePlan[SS, SP, SC, SA]):
-    """the spec of a sweep over 5G NR channels, with one `CellCapture` per channel.
+    """the spec of a sweep over 5G NR channels, with one capture per channel.
 
-    The measurements enabled in `analysis` are evaluated on every capture with the
-    time and frequency resolution that follow from `subcarrier_spacing`.
+    The measurements enabled in `analysis` are evaluated on each entry of `captures`
+    with the time and frequency resolution that follow from the subcarrier spacing
+    of the captures. Construction of a bound spec rejects captures with different
+    subcarrier spacings.
     """
 
     sink: _SweepSink = ZarrSink()
     plot_hint: Union[PlotOptions, None] = None
     options: SweepOptions = SweepOptions()
-    subcarrier_spacing: types.CellularSubcarrierSpacing = 30e3
     analysis: Cellular5GNRAnalysis = Cellular5GNRAnalysis()
 
     @model_validator(mode='after')

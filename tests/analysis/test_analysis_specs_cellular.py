@@ -128,6 +128,7 @@ def test_cellular_analyses_leaves_the_channel_parameters_to_the_context() -> Non
     channel = set(sa.specs.helpers.field_names(S.CellularContext)) - set(
         sa.specs.helpers.field_names(S.RadioContext)
     )
+    channel.remove('subcarrier_spacing')
 
     for name in FILLED:
         fields = set(sa.specs.helpers.field_names(getattr(analyses, name)))
