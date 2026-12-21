@@ -120,37 +120,78 @@ export function buildLayout(incoming, traces = [], options = {}) {
     return merged;
 }
 
-// Fill `container` with one chip per raised flag of a `plot_data` message.
-// `flags` is `{overload: [{port, adc, if}], dropped_segments}`; an absent `flags`
-// or one with nothing raised leaves the container empty. `portLabels` is the
-// `port_labels` list of the capture coordinates, indexed by port; a port without
-// a label is written "port <n>".
+// a raised flag stays on the page for this long after the last frame that raised it,
+// so that a flag raised by one frame in several is readable
+export const FLAG_HOLD_MS = 5000;
+
+// the flags held for each container: chip key -> {kind, text, title, until}, and the
+// dropped-segment counts of the frames in the hold window
+const heldFlags = new WeakMap();
+
+// Fill `container` with one chip per flag raised by a `plot_data` message within the
+// last `FLAG_HOLD_MS`. `flags` is `{overload: [{port, adc, if}], dropped_segments}`;
+// `undefined` or a `flags` with nothing raised adds no chip, and `null` removes every
+// chip at once. `portLabels` is the `port_labels` list of the capture coordinates,
+// indexed by port; a port without a label is written "port <n>".
 export function renderFlags(container, flags, portLabels) {
-    const chips = [];
-    // the chip text is short so that several chips fit the header row at 1280 px;
-    // the tooltip has the port label
-    const chip = (kind, text, title) => {
-        const node = el('span', `flag-chip ${kind}`, text);
-        node.title = title || text;
-        chips.push(node);
-    };
+    const now = Date.now();
+    if (flags === null) {
+        heldFlags.delete(container);
+    }
+    let held = heldFlags.get(container);
+    if (!held) {
+        held = { chips: new Map(), dropped: [], timer: null };
+        heldFlags.set(container, held);
+    }
     if (isObject(flags)) {
         const dropped = Number(flags.dropped_segments) || 0;
         if (dropped > 0) {
-            chip('warn', `dropped ${dropped}`, `${dropped} burst segment${dropped === 1 ? '' : 's'} dropped: the acquisition queue was full`);
+            held.dropped.push({ time: now, count: dropped });
         }
         for (const entry of (Array.isArray(flags.overload) ? flags.overload : [])) {
             const label = (Array.isArray(portLabels) && portLabels[entry.port])
                 || `port ${entry.port}`;
             const kinds = [entry.adc ? 'ADC' : null, entry.if ? 'IF' : null].filter(Boolean);
             if (kinds.length) {
-                chip('error', `${kinds.join('+')} overload \u00B7 port ${entry.port}`,
-                    `${kinds.join(' and ')} overload on ${label}`);
+                // the chip text is short so that several chips fit the header row at
+                // 1280 px; the tooltip has the port label
+                held.chips.set(`overload-${entry.port}-${kinds.join('+')}`, {
+                    kind: 'error',
+                    text: `${kinds.join('+')} overload \u00B7 port ${entry.port}`,
+                    title: `${kinds.join(' and ')} overload on ${label}`,
+                    until: now + FLAG_HOLD_MS,
+                });
             }
         }
     }
+    held.dropped = held.dropped.filter((d) => now - d.time < FLAG_HOLD_MS);
+    for (const [key, chip] of held.chips) {
+        if (chip.until <= now) {
+            held.chips.delete(key);
+        }
+    }
+
+    const chips = [];
+    const total = held.dropped.reduce((sum, d) => sum + d.count, 0);
+    if (total > 0) {
+        const node = el('span', 'flag-chip warn', `dropped ${total}`);
+        node.title = `${total} burst segment${total === 1 ? '' : 's'} dropped in the last `
+            + `${FLAG_HOLD_MS / 1000} s: the acquisition queue was full`;
+        chips.push(node);
+    }
+    for (const chip of held.chips.values()) {
+        const node = el('span', `flag-chip ${chip.kind}`, chip.text);
+        node.title = chip.title;
+        chips.push(node);
+    }
     container.replaceChildren(...chips);
     container.title = chips.map(c => c.title).join('\n');
+
+    // without a later frame (a paused preview), the chips are removed when the hold ends
+    clearTimeout(held.timer);
+    held.timer = chips.length
+        ? setTimeout(() => renderFlags(container, undefined, portLabels), FLAG_HOLD_MS + 50)
+        : null;
 }
 
 // A plot bound to one container element. `draw(plotData)` takes the `data` list of a
