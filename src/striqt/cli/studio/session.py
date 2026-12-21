@@ -60,11 +60,16 @@ class StartRun:
 
 
 @dataclasses.dataclass(frozen=True)
+class Reopen:
+    """open the resources again for the spec passed to the latest `serve_spec` call"""
+
+
+@dataclasses.dataclass(frozen=True)
 class Close:
     """end the worker thread"""
 
 
-Command = Union[Apply, StartRun, Close]
+Command = Union[Apply, StartRun, Reopen, Close]
 
 
 @dataclasses.dataclass
@@ -103,6 +108,35 @@ class PendingPrompt:
 
 _prompt_ids = itertools.count(1)
 
+SOURCE_LOGGER = 'striqt.source'
+
+
+class DroppedSegmentCounter(logging.Handler):
+    """a logging handler that sums the `dropped_segments` field of each record.
+
+    Construction does not attach the handler to a logger. A record without an int
+    `dropped_segments` field is not counted.
+    """
+
+    def __init__(self) -> None:
+        super().__init__(logging.WARNING)
+        self.count = 0
+
+    def emit(self, record: logging.LogRecord) -> None:
+        dropped = getattr(record, 'dropped_segments', None)
+        if isinstance(dropped, int):
+            # `Handler.handle` holds the handler lock during `emit`
+            self.count += dropped
+
+    def take(self) -> int:
+        """return the sum counted since the last call, and reset the sum to 0."""
+        self.acquire()
+        try:
+            count, self.count = self.count, 0
+        finally:
+            self.release()
+        return count
+
 
 @dataclasses.dataclass(frozen=True)
 class OpenSpec:
@@ -132,6 +166,10 @@ class OpenSpec:
     """the backend that draws the selected variable"""
     data_select: dict[str, Any]
     """the ``plot_opts.data.select`` indexers"""
+    source_id: str
+    """the id of the open source"""
+    source_name: Optional[str]
+    """the name of the open source, or None for a source with no name"""
     prepared: dict[Any, Any] = dataclasses.field(default_factory=dict)
     """the `RefillableDataset` of each plotted variable, capture, and selection, or
     None for a selection that `refill` cannot repeat; at most 8 entries"""
@@ -139,17 +177,16 @@ class OpenSpec:
 
 @dataclasses.dataclass
 class StudioSession:
-    """the state shared by the worker thread and the websocket server.
-
-    The worker thread writes `open`, the applied spec, the mode, the run, and the
-    prompt; the websocket handlers write the selections and the edited files. A
-    selection is replaced as a whole, never mutated in place.
-    """
+    """the state shared by the worker thread and the websocket server"""
 
     spec_path: str = ''
     """the absolute path of the spec file"""
     mode: str = 'closed'
-    """``'closed'``, ``'idle'``, ``'preview'``, ``'running'``, or ``'prompting'``"""
+    """``'closed'``, ``'opening'``, ``'idle'``, ``'preview'``, ``'running'``,
+    ``'prompting'``, or ``'error'``"""
+    radio_error: Optional[str] = None
+    """the type and text of the exception after which `worker` set mode ``'error'``;
+    None before the first such exception and from the start of the next open"""
     applied_spec: Optional[ss.specs.ActionSpec] = None
     """the spec the resources are open for, with the sink path as written"""
     applied_tree: Any = None
@@ -166,7 +203,8 @@ class StudioSession:
     """the merged tree of the YAML files with the file of each value, or None for a
     JSON spec"""
     open: Optional[OpenSpec] = None
-    """the facts derived from the open resources, or None while closed"""
+    """the facts derived from the open resources, or None before the first open and
+    in mode ``'error'``"""
     selected_variable: str = 'spectrogram'
     """the variable on display"""
     selected_capture: Optional[int] = None
@@ -178,6 +216,12 @@ class StudioSession:
     """True while the preview acquires; False pauses before the next capture"""
     dataset: Optional[ss.lib.compute.DelayedDataset] = None
     """the latest analyzed acquisition"""
+    dropped: DroppedSegmentCounter = dataclasses.field(
+        default_factory=DroppedSegmentCounter
+    )
+    """the handler that sums the burst segments dropped since the previous `take`
+    call, from the records on the ``striqt.source`` logger while the resources are
+    open"""
     run: Optional[RunState] = None
     """the latest run, or None before the first"""
     prompt: Optional[PendingPrompt] = None
@@ -377,6 +421,8 @@ def configure(
         variable_labels={name: labels[name] for name in available},
         plotter=PlotlyBackend(plot_opts.plotter),
         data_select=dict(plot_opts.data.select),
+        source_id=resources['source'].source_id,
+        source_name=resources['source'].source_name,
     )
     select_first(session)
 
@@ -533,24 +579,37 @@ def serve_spec(
     tree: Any,
     events: SessionEvents,
 ) -> Command:
-    """open the resources for `spec` and execute the queued commands until an `Apply` or `Close`.
+    """open the resources for `spec` and execute the queued commands until an `Apply`, a `Reopen`, or a `Close`.
 
-    The resources are opened with a None sink path, so nothing is written until a
-    `StartRun`. A preview runs whenever no command is queued.
+    The resources are opened for ``null_sink(spec)``, so a store is not written
+    until a `StartRun`. The mode of `session` is ``'opening'`` until the resources
+    open. A preview runs before each command is read from ``session.commands``.
+    `session.dropped` is attached to
+    the ``striqt.source`` logger while the resources are open. The resources are
+    closed before an exception leaves the function.
 
     Returns:
-        the `Apply` or `Close` command that ended the block
+        the `Apply`, `Reopen`, or `Close` command read from ``session.commands``,
+        or a `Close` once ``session.stop`` is set
 
     Raises:
-        OpenFailed: if the resources do not open, from the exception raised
+        OpenFailed: if the resources do not open or `configure` raises, from the
+            exception raised
     """
+    session.mode = 'opening'
+    session.radio_error = None
+    events.state_changed()
     with contextlib.ExitStack() as stack:
         try:
             ctx = ss.open_resources(ss.specs.action.null_sink(spec), session.spec_path)
             resources = stack.enter_context(ctx)
+            configure(session, spec, tree, resources)
         except Exception as ex:
-            raise OpenFailed(str(ex)) from ex
-        configure(session, spec, tree, resources)
+            raise OpenFailed(f'{type(ex).__name__}: {ex}') from ex
+        source_logger = logging.getLogger(SOURCE_LOGGER)
+        source_logger.addHandler(session.dropped)
+        stack.callback(source_logger.removeHandler, session.dropped)
+        session.dropped.take()
         session.mode = 'idle'
         events.state_changed()
         while not session.stop.is_set():
@@ -565,14 +624,36 @@ def serve_spec(
     return Close()
 
 
+def _await_open_command(session: StudioSession) -> Command:
+    """return the next `Apply`, `Reopen`, or `Close` command, or a `Close` once
+    ``session.stop`` is set; a `StartRun` is discarded."""
+    while not session.stop.is_set():
+        try:
+            command: Command = session.commands.get(timeout=0.1)
+        except queue.Empty:
+            continue
+        if not isinstance(command, StartRun):
+            return command
+    return Close()
+
+
 def worker(session: StudioSession, events: SessionEvents) -> None:
     """serve each applied spec in turn.
 
-    When a spec applied by an `Apply` command fails to open, the function keeps the
-    traceback as ``session.apply_error`` and logs on the ``sweep`` logger at ERROR,
-    then reopens the previous spec. The function returns on a `Close` command, when
-    ``session.stop`` is set, or on an exception outside a run. The function logs on
-    the ``sweep`` logger at ERROR when that exception is raised.
+    The response to an exception raised by `serve_spec` is selected by 2 rules:
+
+    - `OpenFailed` for a spec applied while the resources of another spec were
+      open: the function keeps the traceback as ``session.apply_error``, then opens
+      the other spec again.
+    - any other exception, including `OpenFailed` for the first spec and for the
+      reopened spec: the function sets the mode ``'error'``, keeps the exception
+      type and text as ``session.radio_error``, sets ``session.open`` to None, and
+      waits for a command. The function then opens the spec of an `Apply`
+      command, or the same spec again for a `Reopen` command.
+
+    The function logs on the ``sweep`` logger at ERROR under both rules. The
+    function returns on a `Close` command or when ``session.stop`` is set, and
+    calls ``events.closed`` before the return.
     """
     spec = session.applied_spec
     tree = session.applied_tree
@@ -580,22 +661,33 @@ def worker(session: StudioSession, events: SessionEvents) -> None:
     fallback: Optional[tuple[ss.specs.ActionSpec, Any]] = None
     try:
         while not session.stop.is_set():
+            was_open = True
             try:
                 command = serve_spec(session, spec, tree, events)
-            except OpenFailed:
-                if fallback is None:
-                    raise
-                session.apply_error = traceback.format_exc()
-                _logger().exception(
-                    'the applied spec did not open; reopening the previous spec'
-                )
-                spec, tree = fallback
-                fallback = None
-                continue
+            except Exception as ex:
+                if isinstance(ex, OpenFailed) and fallback is not None:
+                    session.apply_error = traceback.format_exc()
+                    _logger().exception(
+                        'the applied spec did not open; reopening the previous spec'
+                    )
+                    spec, tree = fallback
+                    fallback = None
+                    continue
+                _logger().exception('the source is closed after a failure')
+                is_open_failure = isinstance(ex, OpenFailed)
+                text = str(ex) if is_open_failure else f'{type(ex).__name__}: {ex}'
+                session.radio_error = text
+                session.open = None
+                session.mode = 'error'
+                events.state_changed()
+                was_open = False
+                command = _await_open_command(session)
             if isinstance(command, Apply):
-                fallback = (spec, tree)
+                fallback = (spec, tree) if was_open else None
                 spec, tree = command.spec, command.tree
                 session.apply_error = None
+            elif isinstance(command, Reopen):
+                fallback = None
             else:
                 break
     except Exception:
