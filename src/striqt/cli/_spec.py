@@ -12,7 +12,7 @@ if TYPE_CHECKING:
 
 def read_spec_or_exit(
     path: str | Path, *, output_path: str | None = None
-) -> ss.specs.ActionSpec:
+) -> ss.specs.ActionBase:
     """decode the action spec in the yaml or json file at `path` through `read_spec`.
 
     Args:
@@ -33,3 +33,14 @@ def read_spec_or_exit(
         return ss.read_spec(path, output_path=output_path)
     except (ValueError, OSError, ImportError, TypeError) as ex:
         raise click.ClickException(str(ex)) from ex
+
+
+def binding_name(spec: ss.specs.ActionBase) -> str:
+    """return the name of the action binding of `spec`.
+
+    Returns:
+        the name of the `CapturePlan` class for a `DeployedCapturePlan`, and the
+        name of the class of `spec` otherwise
+    """
+    spec_cls = type(spec)
+    return (getattr(spec_cls, 'plan_cls', None) or spec_cls).__name__

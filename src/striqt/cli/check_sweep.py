@@ -32,12 +32,12 @@ def run(path: str) -> None:
     import pandas as pd
 
     import striqt.sensor as ss
-    from striqt.cli._spec import read_spec_or_exit
+    from striqt.cli._spec import binding_name, read_spec_or_exit
     from striqt.sensor.lib.actions.core import output_path
     from striqt.sensor.lib.resources import resident_bytes_bound
 
     spec = read_spec_or_exit(path)
-    print(f'Opened a bound specification for {type(spec).__name__!r} bindings')
+    print(f'Opened a bound specification for {binding_name(spec)!r} bindings')
 
     print('Opening sensor resources...')
 

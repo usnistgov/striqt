@@ -20,7 +20,7 @@ from sweep_strategies import (
 
 import striqt.sensor as ss
 from striqt.cli import sensor_sweep
-from striqt.cli._spec import read_spec_or_exit
+from striqt.cli._spec import binding_name, read_spec_or_exit
 from striqt.cli.sensor_sweep import log_overloads, log_spectrogram_snr
 
 AIR = ss.bindings.air7101b
@@ -118,6 +118,23 @@ def test_read_spec_or_exit_raises_a_click_exception_for_a_failed_extension(
 
     with pytest.raises(click.ClickException):
         read_spec_or_exit(path)
+
+
+# %% _spec.binding_name
+
+
+def test_binding_name_of_a_deployed_spec_is_the_name_of_its_plan_class():
+    from conftest import SITE_DIR
+
+    deployed = read_spec_or_exit(SITE_DIR / 'site-captures.yaml')
+    assert isinstance(deployed, ss.specs.DeployedCapturePlan)
+    plan = ss.specs.action.resolve_source_entry(deployed, None, 'bench-jetson')
+
+    # the `binding` key of both files is `site_single_tone`
+    assert binding_name(deployed) == binding_name(plan) == 'site_single_tone'
+    assert binding_name(read_spec_or_exit(SITE_DIR / 'site-cpu.yaml')) == (
+        'site_single_tone'
+    )
 
 
 # %% run

@@ -656,3 +656,96 @@ def test_changed_sections_and_revert_edits(sweeps_copy):
     assert session.changed_sections(state) == ['loops']
     with pytest.raises(KeyError):
         session.revert_edits(state, 'nonexistent')
+    with pytest.raises(KeyError):
+        # a tree without `by_source` has no `sensor` of a source to restore
+        session.revert_edits(state, 'sensor')
+
+
+RADIO_ID = '48b02d17a587'
+
+
+def site_session(sweeps_copy):
+    """return a session with the deployed site sweep applied from `sweeps_copy`."""
+    from striqt.analysis.lib import yaml as spec_yaml
+
+    path = sweeps_copy / 'site' / 'site-captures.yaml'
+    state = session.StudioSession(spec_path=str(path))
+    session.revalidate(state)
+    assert state.validation_errors == []
+    state.applied_spec = state.edited_spec
+    state.applied_tree = spec_yaml.load_yaml_provenance(path).tree
+    return state
+
+
+def test_revalidate_decodes_the_deployed_class_of_a_file_with_source_entries(
+    sweeps_copy,
+):
+    import striqt.sensor as ss
+
+    state = site_session(sweeps_copy)
+    spec = session.current_spec(state)
+
+    assert isinstance(spec, ss.specs.DeployedCapturePlan)
+    assert type(spec) is ss.specs.deployed(type(spec).plan_cls)
+    names = [s['name'] for s in session.spec_schema_json(state)['sections']]
+    assert 'by_source' not in names
+    assert set(session.ENTRY_SECTIONS) <= set(names)
+
+
+def test_changed_sections_names_the_entry_fields_edited_under_by_source(sweeps_copy):
+    from striqt.analysis.lib import yaml as spec_yaml
+
+    state = site_session(sweeps_copy)
+    assert session.changed_sections(state) == []
+
+    spec_yaml.apply_yaml_edits(
+        state.provenance,
+        [
+            spec_yaml.YAMLEdit(f'/by_source/{RADIO_ID}/captures/1/gain', 'set', '-5'),
+            spec_yaml.YAMLEdit('/by_source/bench-jetson/captures/0/gain', 'set', '-5'),
+            spec_yaml.YAMLEdit('/by_source/bench-jetson/sensor', 'set', '{}'),
+            spec_yaml.YAMLEdit(f'/by_source/{RADIO_ID}/ports/0', 'delete', None),
+            spec_yaml.YAMLEdit('/loops/0/count', 'set', '3'),
+        ],
+    )
+    session.revalidate(state)
+    # the names from `by_source` are at the position of that key, before `loops`
+    assert session.changed_sections(state) == ['captures', 'ports', 'sensor', 'loops']
+
+    edits = session.revert_edits(state, 'captures')
+    assert sorted((e.pointer, e.op, e.value_text) for e in edits) == [
+        (f'/by_source/{RADIO_ID}/captures/1/gain', 'set', '0'),
+        ('/by_source/bench-jetson/captures/0/gain', 'set', '-10'),
+    ]
+    spec_yaml.apply_yaml_edits(state.provenance, edits)
+    session.revalidate(state)
+    assert session.changed_sections(state) == ['ports', 'sensor', 'loops']
+
+    for section in ('ports', 'sensor', 'loops'):
+        spec_yaml.apply_yaml_edits(
+            state.provenance, session.revert_edits(state, section)
+        )
+        session.revalidate(state)
+    assert session.changed_sections(state) == []
+    assert state.provenance.tree == state.applied_tree
+    assert state.edited_spec == state.applied_spec
+
+
+def test_changed_sections_names_by_source_for_a_key_in_one_tree(sweeps_copy):
+    from striqt.analysis.lib import yaml as spec_yaml
+
+    state = site_session(sweeps_copy)
+    spec_yaml.apply_yaml_edits(
+        state.provenance,
+        [spec_yaml.YAMLEdit('/by_source/bench-jetson', 'delete', None)],
+    )
+    session.revalidate(state)
+
+    assert session.changed_sections(state) == ['by_source']
+    assert session.revert_edits(state, 'captures') == []
+    spec_yaml.apply_yaml_edits(
+        state.provenance, session.revert_edits(state, 'by_source')
+    )
+    session.revalidate(state)
+    assert session.changed_sections(state) == []
+    assert state.edited_spec == state.applied_spec

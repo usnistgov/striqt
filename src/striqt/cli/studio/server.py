@@ -27,6 +27,7 @@ from fastapi.staticfiles import StaticFiles
 
 import striqt.analysis as sa
 
+from .._spec import binding_name
 from . import logs, session as session_
 from .session import StudioSession
 
@@ -232,7 +233,8 @@ def state_message(session: StudioSession) -> dict[str, Any]:
     """return the ``state`` message for `session`.
 
     ``coordinates`` is None until the first acquisition is analyzed, and while the
-    source is not open.
+    source is not open. ``action_class`` is the name of the action binding for the
+    spec returned by `current_spec`, and None when `current_spec` returns None.
     """
     opened = session.open
     coordinates: dict[str, Any] | None = None
@@ -245,7 +247,7 @@ def state_message(session: StudioSession) -> dict[str, Any]:
         'mode': session.mode,
         'radio': radio_message(session),
         'spec_filename': Path(session.spec_path).name,
-        'action_class': None if spec is None else type(spec).__name__,
+        'action_class': None if spec is None else binding_name(spec),
         'available_variables': []
         if opened is None
         else list(opened.available_variables),
@@ -455,11 +457,11 @@ async def handle_edit(websocket: WebSocket, msg: dict[str, Any]) -> None:
 
 
 async def handle_revert(websocket: WebSocket, msg: dict[str, Any]) -> None:
-    """restore one top-level section of the files to the applied values.
+    """restore one section of the files to the applied values.
 
     Args:
         websocket: the client that sent the message
-        msg: ``{'section': <top-level key>}``
+        msg: ``{'section': <name>}``, with a name from `changed_sections`
     """
     from striqt.analysis.lib import yaml as spec_yaml
 
