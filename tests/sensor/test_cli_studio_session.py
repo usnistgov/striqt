@@ -399,6 +399,21 @@ def test_configure_reads_the_plot_hint_of_the_sweep(sweeps_copy):
     assert {name: plotter[name] for name in hint['plotter']} == hint['plotter']
 
 
+def test_configure_of_a_sweep_without_a_plot_hint_selects_the_whole_capture(
+    sweeps_copy,
+):
+    import striqt.sensor as ss
+
+    path = sweeps_copy / 'synthetic.yaml'
+    spec = ss.read_yaml_spec(path).replace(plot_hint=None)
+    state = session.StudioSession(spec_path=str(path))
+
+    with ss.open_resources(ss.specs.action.null_sink(spec), path) as resources:
+        session.configure(state, spec, None, resources)
+
+    assert state.open.data_select == {}
+
+
 def test_failed_apply_keeps_the_previous_spec(monkeypatch):
     """an applied spec that does not open is recorded as `apply_error` and the worker
     reopens the previous spec"""
