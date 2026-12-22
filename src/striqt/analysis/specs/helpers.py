@@ -401,7 +401,7 @@ class SpecField:
         return self.default is NODEFAULT and self.default_factory is NODEFAULT
 
 
-def _declared_hints(cls: Any) -> dict[str, Any]:
+def _declared_hints(cls: type) -> dict[str, Any]:
     """return the type hints of `cls` as written, or an empty dict when a name in
     the hints does not resolve in the module of the class that declares the hint."""
     try:
@@ -417,7 +417,7 @@ def _has_typevar(hint: Any) -> bool:
 
 
 @util.lru_cache()
-def spec_fields(cls: Any) -> tuple[SpecField, ...]:
+def spec_fields(cls: type[structs.SpecBase]) -> tuple[SpecField, ...]:
     """return the fields of the spec class `cls`, in declaration order."""
     declared = _declared_hints(cls)
     fields = []
@@ -435,13 +435,15 @@ def spec_fields(cls: Any) -> tuple[SpecField, ...]:
     return tuple(fields)
 
 
-def field_names(spec: Any) -> tuple[str, ...]:
+def field_names(
+    spec: structs.SpecBase | type[structs.SpecBase],
+) -> tuple[str, ...]:
     """return the field names of a spec class or instance, in declaration order."""
     cls = spec if isinstance(spec, type) else type(spec)
     return tuple(cls.model_fields)
 
 
-def tag_of(cls: Any) -> tuple[str, str] | None:
+def tag_of(cls: type[structs.SpecBase]) -> tuple[str, str] | None:
     """return the name and the value of the tag field of `cls`, or None without a tag."""
     name = getattr(cls, '__tag_field__', None)
     if name is None or name not in cls.model_fields:
@@ -752,7 +754,8 @@ def convert_spec_cached(spec_cls: type[_S], spec: structs.SpecBase) -> _S:
 def lru_cache_on_converted(
     spec_type: type[structs.SpecBase], /, *, maxsize: int | None = 128
 ) -> Callable[
-    [Callable[Concatenate[Any, _P], _R]], LRUWrapped[Concatenate[Any, _P], _R]
+    [Callable[Concatenate[Any, _P], _R]],
+    LRUWrapped[Concatenate[structs.SpecBase, _P], _R],
 ]:
     pass
 
@@ -766,7 +769,7 @@ def lru_cache_on_converted(
     maxsize: int | None = 128,
 ) -> Callable[
     [Callable[Concatenate[Any, Any, _P], _R]],
-    LRUWrapped[Concatenate[Any, Any, _P], _R],
+    LRUWrapped[Concatenate[structs.SpecBase, structs.SpecBase, _P], _R],
 ]:
     pass
 
@@ -826,7 +829,7 @@ def lru_cache_on_converted(
 
 
 @util.lru_cache()
-def get_capture_type_attrs(capture_cls: type) -> dict[str, Any]:
+def get_capture_type_attrs(capture_cls: type[structs.SpecBase]) -> dict[str, Any]:
     """return the `Meta` attrs (`standard_name`, `units`) of each field in `capture_cls`.
 
     A key set by several `Meta` wrappers of one field takes the value of the
@@ -837,7 +840,7 @@ def get_capture_type_attrs(capture_cls: type) -> dict[str, Any]:
 
 
 @util.lru_cache()
-def field_types(cls: type) -> dict[str, Any]:
+def field_types(cls: type[structs.SpecBase]) -> dict[str, Any]:
     """return the annotated type of each field in the spec class `cls`, keyed by field name.
 
     The returned dict is cached and shared between calls. Callers must not mutate
@@ -872,6 +875,22 @@ def to_jsonable(obj: Any, *, nonfinite: Literal['null', 'str'] = 'null') -> Any:
     if isinstance(obj, (tuple, list)):
         return [to_jsonable(v, nonfinite=nonfinite) for v in obj]
     return obj
+
+
+@overload
+def to_builtins(
+    obj: structs.SpecBase, frozen: Literal[True]
+) -> frozendict[str, Any]: ...
+
+
+@overload
+def to_builtins(
+    obj: structs.SpecBase, frozen: bool | None = None
+) -> dict[str, Any]: ...
+
+
+@overload
+def to_builtins(obj: Any, frozen: bool | None = None) -> Any: ...
 
 
 def to_builtins(obj: Any, frozen: bool | None = None) -> Any:
@@ -934,7 +953,7 @@ else:
     ]
 
 
-def json_schema(cls: Any) -> dict:
+def json_schema(cls: type[structs.SpecBase]) -> dict[str, Any]:
     """return the JSON schema of the spec class `cls`."""
     return cls.model_json_schema()
 

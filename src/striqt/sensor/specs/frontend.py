@@ -11,10 +11,9 @@ import fractions
 import typing
 from typing import Any, Literal, Optional, Union, get_args, get_origin
 
-import pydantic
 from pydantic.fields import FieldInfo
 
-from striqt.analysis.specs import helpers
+from striqt.analysis.specs import SpecBase, helpers
 from striqt.analysis.specs.helpers import field_owners, qualname, resolve_hint
 
 from . import captures, structs
@@ -157,7 +156,7 @@ def _is_class(hint: Any) -> bool:
 
 
 def _is_struct(hint: Any) -> bool:
-    return _is_class(hint) and issubclass(hint, pydantic.BaseModel)
+    return _is_class(hint) and issubclass(hint, SpecBase)
 
 
 def _literal_choices(members: tuple[Any, ...]) -> Optional[tuple[Any, ...]]:
@@ -173,7 +172,7 @@ def _literal_choices(members: tuple[Any, ...]) -> Optional[tuple[Any, ...]]:
 
 def _tagged_union(
     members: tuple[Any, ...],
-) -> Optional[tuple[str, tuple[type[pydantic.BaseModel], ...]]]:
+) -> Optional[tuple[str, tuple[type[SpecBase], ...]]]:
     """return the tag field and the structs of a tagged union, else None."""
     if len(members) < 2 or not all(_is_struct(m) for m in members):
         return None
@@ -181,7 +180,7 @@ def _tagged_union(
     tag_fields = {None if tag is None else tag[0] for tag in tags}
     if len(tag_fields) != 1 or None in tag_fields:
         return None
-    structs_ = typing.cast('tuple[type[pydantic.BaseModel], ...]', tuple(members))
+    structs_ = typing.cast('tuple[type[SpecBase], ...]', tuple(members))
     return typing.cast(str, tag_fields.pop()), structs_
 
 
@@ -337,7 +336,7 @@ def _field_schema(
     )
 
 
-def struct_schema(cls: type[pydantic.BaseModel]) -> StructSchema:
+def struct_schema(cls: type[SpecBase]) -> StructSchema:
     """return the editor schema of the fields of the struct class `cls`.
 
     Returns:
@@ -371,10 +370,10 @@ def _is_optional_struct_dict(struct: StructSchema) -> bool:
     )
 
 
-def _struct_of(hint: Any) -> Optional[type[pydantic.BaseModel]]:
+def _struct_of(hint: Any) -> Optional[type[SpecBase]]:
     members = resolve_hint(hint).members
     if len(members) == 1 and _is_struct(members[0]):
-        return typing.cast('type[pydantic.BaseModel]', members[0])
+        return typing.cast('type[SpecBase]', members[0])
     return None
 
 
@@ -437,7 +436,7 @@ def _sections(spec_cls: type[structs.ActionBase]) -> dict[str, SectionSchema]:
             continue
         default = _raw_default(info)
         hint = info.type
-        if isinstance(hint, typing.TypeVar) and isinstance(default, pydantic.BaseModel):
+        if isinstance(hint, typing.TypeVar) and isinstance(default, SpecBase):
             hint = type(default)
         field = _field_schema(
             info.name,

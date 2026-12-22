@@ -45,9 +45,10 @@ def probe(cap: sa.specs.Capture, spec: sa.specs.ChannelPowerTimeSeries) -> None:
     stacked('x')  # ty: ignore[invalid-argument-type]
 
     assert_type(converted(cap, spec), list[float])
-    # the cache converts the leading argument before the call, so the parameter is
-    # `Any`
-    converted(object(), spec)
+    # the wrapper converts the leading argument to `Capture` before the call, so the
+    # leading parameter of the wrapper is `SpecBase`
+    converted(spec, spec)
+    converted(object(), spec)  # ty: ignore[invalid-argument-type]
     converted(cap, cap)  # ty: ignore[invalid-argument-type]
     converted(cap, spec, n='x')  # ty: ignore[invalid-argument-type]
     converted(cap, spec, bogus=1)  # ty: ignore[unknown-argument]

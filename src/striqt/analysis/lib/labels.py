@@ -54,7 +54,7 @@ def measurand_from_attrs(
     )
 
 
-def measurand_from_field(capture_cls: type, field: str) -> Measurand:
+def measurand_from_field(capture_cls: type[specs.SpecBase], field: str) -> Measurand:
     """return the `Measurand` of the `Meta` metadata of `field` in `capture_cls`.
 
     Raises:
