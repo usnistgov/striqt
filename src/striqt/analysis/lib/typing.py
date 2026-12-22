@@ -158,4 +158,6 @@ if TYPE_CHECKING:
 
     AnyCoordFunc: TypeAlias = Union[CoordFunc[TC, TM, R], RadioCoordFunc[TC, TM, TR, R]]
 
+    SpecConverter: TypeAlias = Callable[[TM, TR], specs.Analysis]
+
     DimFunc: TypeAlias = CoordFunc[TC, TM, int]

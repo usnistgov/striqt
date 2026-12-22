@@ -1672,12 +1672,8 @@ def build_remap_registry(calls, validate=None, tolerance=None):
     """register a `ToySpec` measurement, and `SymbolToySpec` as a remap of that
     measurement, and return the wrapped measurement."""
     _, toy = build_registry(validate, calls=calls, tolerance=tolerance)
-    register.remap(
-        toy,
-        SymbolToySpec,
-        radio_context=sa.specs.RadioContext,
-        convert=toy_from_strobes,
-    )
+    remap = register.remap(SymbolToySpec, base=toy, radio_context=sa.specs.RadioContext)
+    assert remap(toy_from_strobes) is toy_from_strobes
     return toy
 
 
@@ -1741,18 +1737,10 @@ def test_remap_rejects_a_registered_spec_type_and_an_unregistered_base():
     toy = build_remap_registry([])
 
     with pytest.raises(ValueError):
-        register.remap(
-            toy,
-            SymbolToySpec,
-            radio_context=sa.specs.RadioContext,
-            convert=toy_from_strobes,
-        )
+        register.remap(SymbolToySpec, base=toy, radio_context=sa.specs.RadioContext)
     with pytest.raises(TypeError):
         register.remap(
-            toy_from_strobes,
-            OtherToySpec,
-            radio_context=sa.specs.RadioContext,
-            convert=toy_from_strobes,
+            OtherToySpec, base=toy_from_strobes, radio_context=sa.specs.RadioContext
         )
 
 

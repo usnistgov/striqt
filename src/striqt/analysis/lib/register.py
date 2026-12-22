@@ -41,6 +41,7 @@ if TYPE_CHECKING:
         R,
         RadioCoordFuncWrapper,
         Self,
+        SpecConverter,
         WrappedAnalysis,
     )
 else:
@@ -631,7 +632,7 @@ class AnalysisInfo:
     """the registration of the measurement evaluated for a spec type registered
     with `remap`; None for a registration made by `measurement`"""
     convert: Callable[[Any, Any], specs.Analysis] | None = None
-    """the `convert` argument of `remap`; None for a registration made by
+    """the function decorated by `remap`; None for a registration made by
     `measurement`"""
 
 
@@ -923,28 +924,29 @@ def measurement(
 
 
 def remap(
-    base: Callable[..., Any],
     spec_type: type[TM],
     *,
+    base: Callable[..., Any],
     radio_context: type[TR],
-    convert: Callable[[TM, TR], specs.Analysis],
-) -> None:
+) -> Callable[[SpecConverter[TM, TR]], SpecConverter[TM, TR]]:
     """register `spec_type` as another parameterization of the measurement `base`.
 
-    A spec of `spec_type` is evaluated as the measurement `base` with the spec
-    returned by ``convert(spec, radio)``, so the output has the name, the dtype, the
+    The decorated function is called as ``convert(spec, radio)`` and returns the spec
+    of `base` for one capture. A spec of `spec_type` is evaluated as the measurement
+    `base` with that return value, so the output has the name, the dtype, the
     dimensions, the coordinates, and the attrs of `base` for that spec. The field
     for `spec_type` in an analysis group has the function name of `base`.
 
     Args:
+        spec_type: the `specs.Analysis` subclass that the decorated function takes
+            as the first argument, registered once
         base: a wrapper returned by the `measurement` decorator
-        spec_type: the `specs.Analysis` subclass that `convert` takes as the first
-            argument, registered once
-        radio_context: the `specs.RadioContext` type that `convert` takes as the
-            second argument; a subclass of `base`'s `radio_context`, when `base`
-            has one
-        convert: returns the spec of `base` for one capture from a spec of
-            `spec_type` and the radio context of the capture
+        radio_context: the `specs.RadioContext` type that the decorated function
+            takes as the second argument; a subclass of `base`'s `radio_context`,
+            when `base` has one
+
+    Returns:
+        a decorator that registers the decorated function and returns that function
 
     Raises:
         ValueError: when `spec_type` is already registered
@@ -965,32 +967,37 @@ def remap(
             f'radio context of {base_info.name!r}'
         )
 
-    def evaluate(
-        iq: Array | AcquiredIQ,
-        capture: specs.Capture,
-        spec: specs.Analysis,
-        as_xarray: bool | Literal['delayed'] = True,
-        radio: specs.RadioContext | None = None,
-        *args: Any,
-    ) -> Any:
-        context = as_radio_context(radio, radio_context)
-        base_spec = convert(cast('TM', spec), context)
-        return base_info.evaluate(iq, capture, base_spec, as_xarray, context, *args)
+    def wrapper(convert: SpecConverter[TM, TR]) -> SpecConverter[TM, TR]:
+        def evaluate(
+            iq: Array | AcquiredIQ,
+            capture: specs.Capture,
+            spec: specs.Analysis,
+            as_xarray: bool | Literal['delayed'] = True,
+            radio: specs.RadioContext | None = None,
+            *args: Any,
+        ) -> Any:
+            context = as_radio_context(radio, radio_context)
+            base_spec = convert(cast('TM', spec), context)
+            return base_info.evaluate(iq, capture, base_spec, as_xarray, context, *args)
 
-    def validate(
-        capture: specs.Capture, spec: specs.Analysis, radio: specs.RadioContext
-    ) -> None:
-        context = as_radio_context(radio, radio_context)
-        _call_validator(base_info, capture, convert(cast('TM', spec), context), context)
+        def validate(
+            capture: specs.Capture, spec: specs.Analysis, radio: specs.RadioContext
+        ) -> None:
+            context = as_radio_context(radio, radio_context)
+            base_spec = convert(cast('TM', spec), context)
+            _call_validator(base_info, capture, base_spec, context)
 
-    registry.measurements[spec_type] = dataclasses.replace(
-        base_info,
-        evaluate=evaluate,
-        validate=validate,
-        radio_context=radio_context,
-        base=base_info,
-        convert=convert,
-    )
+        registry.measurements[spec_type] = dataclasses.replace(
+            base_info,
+            evaluate=evaluate,
+            validate=validate,
+            radio_context=radio_context,
+            base=base_info,
+            convert=convert,
+        )
+        return convert
+
+    return wrapper
 
 
 def resolve(

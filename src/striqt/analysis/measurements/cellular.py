@@ -1519,32 +1519,27 @@ def cellular_resource_power_histogram(
 
 # %% the general measurements at the subcarrier spacing of a cellular capture
 register.remap(
-    spectrum.spectrogram,
     specs.CellularSpectrogram,
+    base=spectrum.spectrogram,
     radio_context=specs.CellularContext,
-    convert=specs.cellular.convert_spectrogram,
-)
+)(specs.cellular.convert_spectrogram)
 register.remap(
-    spectrum.power_spectral_density,
     specs.CellularPowerSpectralDensity,
+    base=spectrum.power_spectral_density,
     radio_context=specs.CellularContext,
-    convert=specs.cellular.convert_power_spectral_density,
-)
+)(specs.cellular.convert_power_spectral_density)
 register.remap(
-    power.cyclic_channel_power,
     specs.CellularCyclicChannelPower,
+    base=power.cyclic_channel_power,
     radio_context=specs.CellularContext,
-    convert=specs.cellular.convert_cyclic_channel_power,
-)
+)(specs.cellular.convert_cyclic_channel_power)
 register.remap(
-    power.channel_power_time_series,
     specs.CellularChannelPowerTimeSeries,
+    base=power.channel_power_time_series,
     radio_context=specs.CellularContext,
-    convert=specs.cellular.convert_channel_power_time_series,
-)
+)(specs.cellular.convert_channel_power_time_series)
 register.remap(
-    power.channel_power_histogram,
     specs.CellularChannelPowerHistogram,
+    base=power.channel_power_histogram,
     radio_context=specs.CellularContext,
-    convert=specs.cellular.convert_channel_power_histogram,
-)
+)(specs.cellular.convert_channel_power_histogram)
