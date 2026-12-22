@@ -4,13 +4,11 @@ The spec classes are `pydantic.BaseModel` subclasses."""
 
 from __future__ import annotations as __
 
-import ast
 import contextlib
 import dataclasses
 import fractions
 import functools
 import math
-import re
 import types
 from collections.abc import (
     Generator,
@@ -37,11 +35,15 @@ from typing import (
     overload,
 )
 
-import jsonpointer
 import numpy as np
 import pydantic
 from pydantic.fields import FieldInfo
-from pydantic_core import PydanticUndefined, core_schema
+from pydantic_core import (
+    InitErrorDetails,
+    PydanticCustomError,
+    PydanticUndefined,
+    core_schema,
+)
 
 from striqt.waveform.lib import util
 
@@ -50,6 +52,9 @@ _G = TypeVar('_G', bound='structs.AnalysisGroup')
 _S = TypeVar('_S', bound='structs.SpecBase')
 _K = TypeVar('_K')
 _V = TypeVar('_V')
+
+# the `loc` of a line error of a `pydantic.ValidationError`
+Loc = tuple[Union[str, int], ...]
 
 
 if TYPE_CHECKING:
@@ -568,257 +573,89 @@ def field_types(cls: type[structs.SpecBase]) -> dict[str, Any]:
 
 
 # %% validation errors
-class SpecValidationError(ValueError):
-    """a failed validation of a spec, located by a field path."""
+ValidationError = pydantic.ValidationError
+SpecValidationError = pydantic.ValidationError
 
-    def __init__(
-        self,
-        message: str,
-        path: tuple[str, ...] = (),
-        locations: tuple[str, ...] = (),
-        others: tuple[SpecValidationError, ...] = (),
-    ) -> None:
-        """store the message and the paths of one failure.
-
-        Args:
-            message: the text of the failure, without a path
-            path: the tokens of the field path from the root of the validated
-                object, rendered as ``$.analysis.spectrogram`` before `message`
-            locations: further paths at which the same failure is located,
-                rendered after `message` as ``at ... on ...`` in the order given
-            others: the further failures of the same validation
-        """
-        self.message = message
-        self.path = tuple(path)
-        self.locations = tuple(locations)
-        self.others = tuple(others)
-        super().__init__(str(self))
-
-    def __str__(self) -> str:
-        text = self.message
-        if self.path:
-            text = f'${"".join(self.path)}: {text}'
-        if self.locations:
-            text += ' - at ' + ' on '.join(f'${loc}' for loc in self.locations)
-        return text
-
-    def prepend(self, *parts: str) -> SpecValidationError:
-        others = tuple(other.prepend(*parts) for other in self.others)
-        return type(self)(
-            self.message, tuple(parts) + self.path, self.locations, others
-        )
-
-    def at(self, *locations: str) -> SpecValidationError:
-        """return a copy with `locations` prepended to the ``at ... on ...`` trailer"""
-        return type(self)(
-            self.message, self.path, tuple(locations) + self.locations, self.others
-        )
-
-    @property
-    def errors(self) -> tuple[SpecValidationError, ...]:
-        """this failure followed by `others`"""
-        return (self, *self.others)
+_BUILTIN_ERROR_TYPES = frozenset(get_args(core_schema.ErrorType))
 
 
-ValidationError = SpecValidationError
+def error_at(message: str, *locs: Loc) -> pydantic.ValidationError:
+    """return a validation error with `message` at each location in `locs`.
 
-# the name of a mapping key or a field that a path writes as ``.name``
-_PATH_NAME = re.compile(r'[^\W\d]\w*')
-_PATH_TOKEN = re.compile(
-    rf"""\.({_PATH_NAME.pattern})|\[(\d+)\]|\[('(?:[^'\\]|\\.)*'|"(?:[^"\\]|\\.)*")\]"""
-)
-
-
-def _key_token(key: str) -> str:
-    """return the path token of the mapping key `key`.
-
-    The token is ``.key`` for a key with the form of a Python identifier, and
-    ``['key']`` with the repr of `key` otherwise.
-    """
-    if _PATH_NAME.fullmatch(key):
-        return f'.{key}'
-    return f'[{key!r}]'
-
-
-def _token_key(token: str) -> str:
-    """return the mapping key, field name, or index text written by the path `token`."""
-    match = _PATH_TOKEN.fullmatch(token)
-    if match is None:
-        return token[1:]
-    name, index, quoted = match.groups()
-    if quoted is not None:
-        return ast.literal_eval(quoted)
-    return name or index
-
-
-def json_pointer_of_path(path: str) -> str:
-    """convert the path tokens that start `path` to a JSON pointer (RFC 6901).
-
-    A ``.name`` token and an ``[index]`` token each give one reference token. A
-    ``['key']`` token gives the mapping key, with ``~`` written as ``~0`` and ``/``
-    as ``~1``.
+    Raised in a pydantic validator, the error is merged into the error of the
+    validation, with the location of the validator before each location in `locs`.
 
     Args:
-        path: a joined `SpecValidationError.path` or one entry of
-            `SpecValidationError.locations`, e.g.,
-            ``".by_source['radio-03'].captures[0].gain"``; the text after the
-            leading run of tokens is not read
-
-    References:
-        P. Bryan, K. Zyp, and M. Nottingham, "JavaScript Object Notation (JSON)
-        Pointer," RFC 6901, IETF, 2013. https://www.rfc-editor.org/rfc/rfc6901
-    """
-    keys = []
-    position = 0
-    while True:
-        match = _PATH_TOKEN.match(path, position)
-        if match is None:
-            return jsonpointer.JsonPointer.from_parts(keys).path
-        keys.append(_token_key(match.group()))
-        position = match.end()
-
-
-def pointers_of(error: SpecValidationError) -> tuple[str, list[str]]:
-    """return the JSON pointer of the field `error` names and of its further locations."""
-    return (
-        json_pointer_of_path(''.join(error.path)),
-        [json_pointer_of_path(location) for location in error.locations],
-    )
-
-
-def _child(node: Any, part: Any) -> tuple[Literal['key', 'field', 'index'] | None, Any]:
-    """return the kind of address that `part` is in `node`, and the child at `part`.
-
-    The kind is ``'key'`` for a key of a mapping, ``'field'`` for a field of a
-    spec, ``'index'`` for an index in a list or tuple, and None otherwise.
-    """
-    from .structs import SpecBase
-
-    if isinstance(node, Mapping) and part in node:
-        return 'key', node[part]
-    if isinstance(node, SpecBase) and part in type(node).model_fields:
-        return 'field', getattr(node, part)
-    if isinstance(node, (list, tuple)) and isinstance(part, int) and part < len(node):
-        return 'index', node[part]
-    return None, None
-
-
-def _path_of_loc(loc: tuple[Any, ...], data: Any) -> tuple[str, ...]:
-    """return the path tokens of the pydantic error location `loc` in the input `data`.
-
-    A part of `loc` is kept when the part is a key, a field, or an index in `data`
-    at the position of the part. The last part of `loc` is also kept when the part
-    names a missing field. A string key of a mapping is written as ``.key`` when
-    the key has the form of a Python identifier, and as ``['key']`` otherwise.
-    """
-    from .structs import SpecBase
-
-    # pydantic writes the name of a union member and the tag of a discriminated union
-    # as parts of `loc`
-    path: list[str] = []
-    node = data
-    for position, part in enumerate(loc):
-        kind, child = _child(node, part)
-        if kind == 'key':
-            path.append(_key_token(part) if isinstance(part, str) else f'[{part!r}]')
-        elif kind == 'field':
-            path.append(f'.{part}')
-        elif kind == 'index':
-            path.append(f'[{part}]')
-        if kind is not None:
-            node = child
-        elif (
-            position == len(loc) - 1
-            and isinstance(part, str)
-            and isinstance(node, (Mapping, SpecBase))
-        ):
-            path.append(f'.{part}')
-    return tuple(path)
-
-
-def _ends_with_tag(loc: tuple[Any, ...], data: Any) -> bool:
-    """return whether the last part of `loc` is the tag of a discriminated union member.
-
-    A part is a tag when 2 conditions hold for the object in `data` at the earlier
-    parts of `loc`. The part is a string equal to a value in the object. Further,
-    the part is not a key or a field of the object.
-    """
-    from .structs import SpecBase
-
-    node = data
-    for part in loc[:-1]:
-        kind, child = _child(node, part)
-        if kind is not None:
-            node = child
-    last = loc[-1] if loc else None
-    if not isinstance(last, str):
-        return False
-    if isinstance(node, SpecBase):
-        node = {name: getattr(node, name) for name in type(node).model_fields}
-    if not isinstance(node, Mapping) or last in node:
-        return False
-    return any(isinstance(v, str) and v == last for v in node.values())
-
-
-def from_pydantic(ex: pydantic.ValidationError, data: Any) -> SpecValidationError:
-    """convert the failures in `ex` to a `SpecValidationError`.
-
-    A `SpecValidationError` raised by a validator keeps its message and locations.
-
-    Args:
-        ex: the failures of one validation of `data`
-        data: the input of the validation; a part of a failure location is kept in
-            the path when the part is a key, a field, or an index in `data`
+        message: the text of the failure
+        locs: the `loc` of each line error, as field names, mapping keys, and
+            sequence indexes from the validated object; without a location, the
+            error has 1 line error at the validated object
 
     Returns:
-        the first failure in `ex`, with the remaining failures in `others`
+        an error with one line error of type ``spec_check`` per location
     """
-    converted: list[SpecValidationError] = []
-    for error in ex.errors(include_url=False):
-        path = _path_of_loc(error['loc'], data)
-        original = error.get('ctx', {}).get('error')
-        if isinstance(original, SpecValidationError):
-            if _ends_with_tag(error['loc'], data):
-                path = path[:-1]
-            converted.extend(e.prepend(*path) for e in original.errors)
-            continue
-        kind = error['type']
-        if kind == 'missing' and path:
-            message = f'Object missing required field `{_token_key(path[-1])}`'
-            path = path[:-1]
-        elif kind == 'extra_forbidden' and path:
-            message = f'Object contains unknown field `{_token_key(path[-1])}`'
-            path = path[:-1]
-        elif original is not None:
-            message = str(original)
+    error = PydanticCustomError('spec_check', '{message}', {'message': message})
+    lines = [
+        InitErrorDetails(type=error, loc=tuple(loc), input=None)
+        for loc in locs or ((),)
+    ]
+    return pydantic.ValidationError.from_exception_data('spec', lines)
+
+
+def relocated(
+    error: pydantic.ValidationError, move: Callable[[Loc], Loc]
+) -> pydantic.ValidationError:
+    """return a copy of `error` with the `loc` of each line error replaced.
+
+    Args:
+        error: the error with the line errors to copy
+        move: returns the `loc` of the copy of a line error from the `loc` of the
+            line error
+
+    Returns:
+        an error with the title of `error` and a copy of each line error; the copy
+        of a line error with a type that pydantic does not define has the context
+        of the line error only when the context has a ``message`` key
+    """
+    lines = []
+    for entry in error.errors(include_url=False):
+        loc = move(tuple(entry['loc']))
+        context = entry.get('ctx')
+        if entry['type'] in _BUILTIN_ERROR_TYPES:
+            line = InitErrorDetails(type=entry['type'], loc=loc, input=entry['input'])
+            if context:
+                line['ctx'] = context
         else:
-            message = error['msg']
-        converted.append(SpecValidationError(message, path))
-    first = converted[0]
-    return SpecValidationError(
-        first.message, first.path, first.locations, tuple(converted[1:])
-    )
+            # `ValidationError.errors` does not return the message template of a
+            # custom error
+            build = cast('Callable[..., PydanticCustomError]', PydanticCustomError)
+            if context and 'message' in context:
+                custom = build(entry['type'], '{message}', context)
+            else:
+                custom = build(entry['type'], entry['msg'])
+            line = InitErrorDetails(type=custom, loc=loc, input=entry['input'])
+        lines.append(line)
+    return pydantic.ValidationError.from_exception_data(error.title, lines)
 
 
 @contextlib.contextmanager
-def validation_path(*parts: str) -> Generator[None, None, None]:
-    """prepend `parts` to the field path of a validation failure raised in the block.
+def error_prefix(*loc: str | int) -> Generator[None, None, None]:
+    """write `loc` before the location of a validation failure raised in the block.
 
     Yields:
         None, once, for the body of the ``with`` block
 
     Raises:
-        SpecValidationError: in place of a `SpecValidationError`, `ValueError`, or
-            `TypeError` raised in the block, with `parts` joined ahead of the field
-            path of the original exception
+        ValidationError: in place of a `ValidationError` raised in the block, with
+            `loc` before the `loc` of each line error; in place of another
+            `ValueError` or a `TypeError`, with one line error at `loc`
     """
-
     try:
         yield
-    except SpecValidationError as ex:
-        raise ex.prepend(*parts) from ex.__cause__
+    except pydantic.ValidationError as ex:
+        raise relocated(ex, lambda inner: (*loc, *inner)) from ex.__cause__
     except (ValueError, TypeError) as ex:
-        raise SpecValidationError(str(ex), parts) from ex
+        raise error_at(str(ex), loc) from ex
 
 
 # %% conversion
@@ -930,10 +767,7 @@ def convert(obj: Any, type_: Any) -> Any:
     Raises:
         SpecValidationError: when `obj` does not convert to `type_`
     """
-    try:
-        return _adapter(type_).validate_python(obj)
-    except pydantic.ValidationError as ex:
-        raise from_pydantic(ex, obj) from None
+    return _adapter(type_).validate_python(obj)
 
 
 def convert_spec(other: structs.SpecBase, type: type[_S], **overrides: Any) -> _S:

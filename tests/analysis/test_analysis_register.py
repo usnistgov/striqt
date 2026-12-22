@@ -22,12 +22,13 @@ from analysis_strategies import (
     capture_of,
     registered_tolerance,
 )
+from conftest import error_locs
 from hypothesis import given, settings, strategies as st
 
 import striqt.analysis as sa
 import striqt.waveform as sw
 from striqt.analysis.lib import dataarrays, register
-from striqt.analysis.specs.helpers import SpecValidationError
+from striqt.analysis.specs.helpers import SpecValidationError, error_at
 
 CAPTURE = sa.specs.Capture(duration=1e-4, sample_rate=1e6)
 
@@ -219,7 +220,7 @@ def test_a_validator_failure_is_annotated_with_the_measurement_name() -> None:
     with pytest.raises(SpecValidationError) as excinfo:
         toy(np.zeros((1, 100), dtype='complex64'), CAPTURE, as_xarray=False)
 
-    assert excinfo.value.path == ('.toy',)
+    assert error_locs(excinfo) == [('toy',)]
 
 
 # %% radio_context= on registration
@@ -375,7 +376,7 @@ def test_validate_group_locates_a_context_of_another_type_at_the_measurement():
     with pytest.raises(SpecValidationError) as excinfo:
         register.validate_group(CAPTURE, ToyGroup(toy=ToySpec()), RADIO)
 
-    assert excinfo.value.path == ('.analysis', '.toy')
+    assert error_locs(excinfo) == [('analysis', 'toy')]
     assert seen == []
 
 
@@ -475,7 +476,7 @@ def test_evaluate_rejects_what_the_wrapper_rejects():
     with pytest.raises(TypeError):
         info.evaluate(x, CAPTURE, ToySpec(), False, ToySpec())
 
-    assert from_evaluate.value.path == from_wrapper.value.path == ('.toy',)
+    assert error_locs(from_evaluate) == error_locs(from_wrapper) == [('toy',)]
     # `SpecValidationError` is a subclass of `ValueError`
     assert type(from_as_xarray.value) is ValueError
     assert body_kwargs == []
@@ -548,19 +549,16 @@ def test_validate_group_runs_the_validators_of_the_group_on_the_projected_captur
 
 
 @pytest.mark.parametrize(
-    ('raised', 'path'),
+    ('raised', 'loc'),
     [
-        (ValueError('nfft must be even'), ('.analysis', '.toy')),
-        (
-            SpecValidationError('nfft must be even', ('.nfft',)),
-            ('.analysis', '.toy', '.nfft'),
-        ),
+        (ValueError('nfft must be even'), ('analysis', 'toy')),
+        (error_at('nfft must be even', ('nfft',)), ('analysis', 'toy', 'nfft')),
     ],
     ids=['value_error', 'located_error'],
 )
 @pytest.mark.usefixtures('isolated_analysis_registry')
-def test_validate_group_annotates_the_analysis_field_path(
-    raised: ValueError, path: tuple[str, ...]
+def test_validate_group_annotates_the_analysis_field_loc(
+    raised: ValueError, loc: tuple[str, ...]
 ) -> None:
     def validate(capture: sa.specs.Capture, spec: ToySpec) -> None:
         raise raised
@@ -571,7 +569,7 @@ def test_validate_group_annotates_the_analysis_field_path(
     with pytest.raises(sa.specs.ValidationError) as excinfo:
         register.validate_group(CAPTURE, group)
 
-    assert excinfo.value.path == path
+    assert error_locs(excinfo) == [loc]
 
 
 # %% tolerance= on measurement registration

@@ -13,6 +13,7 @@ import warnings
 from collections import UserDict
 from pathlib import Path
 from threading import Lock
+from typing import Any
 
 import platformdirs
 
@@ -376,6 +377,17 @@ def iq_waveforms(
         return (scale * gaussian_iq(shape, dt, seed)).astype(dt, copy=False)
 
     return _iq()
+
+
+# %% Validation errors
+def error_locs(error: Any) -> list[tuple[Any, ...]]:
+    """return the `loc` of each line error of a `pydantic.ValidationError`.
+
+    Args:
+        error: the error, or the `pytest.ExceptionInfo` of a `pytest.raises` block
+    """
+    error = getattr(error, 'value', error)
+    return [tuple(line['loc']) for line in error.errors(include_url=False)]
 
 
 # %% Sweep test fixtures

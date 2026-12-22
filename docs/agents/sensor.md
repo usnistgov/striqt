@@ -73,9 +73,11 @@ through 3 public functions and the private `_expand_plan`:
 - `loop_capture_origins(sweep)` maps each distinct expanded capture to its
   `CaptureOrigin`, which has one field, `spec_index`: the index of the `captures`
   entry, or None for a plan without captures.
-- `located_captures(plan)` yields each expanded capture with a `locate()`
-  function that returns the locations of the capture in the spec
-  (`describe_capture_origin`), for the error of a per-capture check.
+- `located_captures(plan)` yields each expanded capture with its
+  `CaptureLocation` (`locate_capture`): the `spec_index` and the loop point of the
+  capture. A per-capture check raises `capture_error(message, where, field)`, which
+  reports `('captures', spec_index, field)`, or `('loops',)` for a plan without
+  captures, and writes the loop point in the message.
 
 `_expand_plan` resolves the capture type with `captures.get_capture_type(plan)` (the
 class of `captures[0]`, otherwise `schema.capture` of the binding) and applies
@@ -278,8 +280,9 @@ that is not a `DeployedCapturePlan` unchanged. The entry is selected by 2 rules,
 2. the entry with the key `source_name`, when `source_name` is not None.
 
 The id is tried first because Jetsons cloned from the same image share a hostname.
-The function raises `SpecValidationError` at `.by_source` when neither key is
-present. An entry sets no field of another entry. The layout of the stored dataset
+The function raises `ValidationError` at `('by_source',)` when neither key is
+present. A failure in the `captures`, `ports`, `peripherals`, or `sensor` of an
+entry is reported under `('by_source', key)`. An entry sets no field of another entry. The layout of the stored dataset
 follows the plan for the open source, so 2 entries with different port patterns give one dataset
 with a `port` dimension and one without (see "The `port` dimension" under "Sweep
 execution").
@@ -417,7 +420,7 @@ field of another type, and for an optional int or bool field.
   with the fill value for a None field. The return value is an empty dict for a
   `SensorInfo` with every field at the default, so that block sets no coordinate.
 
-`validate_sweep` raises `SpecValidationError` at `.sensor` for a `sensor` block with a
+`validate_sweep` raises `ValidationError` at `('sensor',)` for a `sensor` block with a
 coordinate named like a field of the capture type or like a coordinate returned by
 `port_info_coords`. `compute/datasets.py:from_delayed` and `sweep_template` store
 each `sensor_<field>` coordinate without a dimension, so the zarr sink writes each
@@ -607,7 +610,7 @@ function of the 2 specs, because sweep validation and the sink allocation run be
 the source is open. A measurement registered with `CellularContext` rejects the
 `RadioContext` of a capture that is not a `CellChannelFields`, so the
 construction of a `Sweep` that enables such a measurement on another capture type
-raises `SpecValidationError` at `$.analysis.<name>`.
+raises `ValidationError` at `('analysis', name)`.
 
 The context is carried on the acquisition and computed from the specs elsewhere:
 

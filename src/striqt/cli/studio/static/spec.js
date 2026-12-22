@@ -12,8 +12,8 @@ import {
     portCount, setEdit, insertEdit,
 } from './spec_yaml.js';
 import {
-    fieldTip, errorsAt, markProvenance, markErrors, sectionShell, renderGrid, entryHeader,
-    fieldRows, sectionPointer, sectionPointers,
+    fieldTip, errorsAt, errorText, markProvenance, markErrors, sectionShell, renderGrid,
+    entryHeader, fieldRows, sectionPointer, sectionPointers,
 } from './spec_grid.js';
 
 // the groups of the section list, in order; a section named in no group is listed
@@ -318,7 +318,7 @@ export function init(app) {
 
     function renderMessages(ctx) {
         messages.innerHTML = '';
-        const texts = ctx.errors.map((e) => (e.path ? `${e.path}: ` : '') + e.message);
+        const texts = ctx.errors.map((e) => errorText(e, ctx));
         if (ctx.applyError) {
             texts.unshift(`apply failed: ${ctx.applyError.split('\n').filter(Boolean).pop()}`);
         }

@@ -79,12 +79,20 @@ export function markProvenance(node, ptr, ctx) {
 export function errorsAt(ptr, ctx, exact = false) {
     const found = [];
     for (const error of ctx.errors) {
-        const where = [error.path, ...(error.locations || [])];
-        if (where.some((w) => w && (w === ptr || (!exact && w.startsWith(`${ptr}/`))))) {
+        const where = error.path;
+        if (where && (where === ptr || (!exact && where.startsWith(`${ptr}/`)))) {
             found.push(error.message);
         }
     }
     return found;
+}
+
+// the line of the message list for `error`: the pointer, the message, and the file
+// that holds the pointer in a spec with included files
+export function errorText(error, ctx) {
+    const index = error.path ? fileOf(error.path, ctx) : null;
+    const file = index !== null && ctx.files.length > 1 ? ` (${ctx.files[index]})` : '';
+    return (error.path ? `${error.path}: ` : '') + error.message + file;
 }
 
 export function markErrors(node, ptr, ctx, exact = false) {

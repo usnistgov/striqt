@@ -45,12 +45,6 @@ class SpecBase(pydantic.BaseModel):
         None
     )
 
-    def __init__(self, **data: typing.Any) -> None:
-        try:
-            super().__init__(**data)
-        except pydantic.ValidationError as ex:
-            raise helpers.from_pydantic(ex, data) from None
-
     @classmethod
     def model_rebuild(
         cls,
@@ -213,12 +207,12 @@ def check_cell_channel(channel: CellChannelFields) -> None:
     """check the `subcarrier_spacing`, `frame_slots`, and `special_symbols` of `channel`.
 
     Raises:
-        SpecValidationError: at ``$.subcarrier_spacing``, if the spacing is not
-            15 kHz times a power of 2 (3GPP TS 38.211 §4.2); at ``$.frame_slots``,
+        SpecValidationError: at ``('subcarrier_spacing',)``, if the spacing is not
+            15 kHz times a power of 2 (3GPP TS 38.211 §4.2); at ``('frame_slots',)``,
             if the value has a length other than 1 or the count of slots in a
             10 ms radio frame at `subcarrier_spacing`, or has a character other
-            than ``'d'``, ``'u'``, or ``'s'`` in either case; at
-            ``$.special_symbols``, if `frame_slots` has an ``'s'`` slot and
+            than ``'d'``, ``'u'``, or ``'s'``, in upper or lower case; at
+            ``('special_symbols',)``, if `frame_slots` has an ``'s'`` slot and
             `special_symbols` is None
 
     References:
@@ -228,10 +222,10 @@ def check_cell_channel(channel: CellChannelFields) -> None:
     spacing = channel.subcarrier_spacing
     numerology = math.log2(spacing / 15e3) if spacing > 0 else -1.0
     if numerology < 0 or numerology != round(numerology):
-        raise helpers.SpecValidationError(
+        raise helpers.error_at(
             f'Expected 15e3 Hz times a power of 2 (15e3, 30e3, 60e3, ...), got '
             f'{spacing!r}',
-            ('.subcarrier_spacing',),
+            ('subcarrier_spacing',),
         )
 
     frame_slots = channel.frame_slots
@@ -239,22 +233,22 @@ def check_cell_channel(channel: CellChannelFields) -> None:
         return
     slots = round(10 * spacing / 15e3)
     if len(frame_slots) not in (1, slots):
-        raise helpers.SpecValidationError(
+        raise helpers.error_at(
             f'Expected 1 or {slots} slot characters for a 10 ms radio frame at '
             f'a `subcarrier_spacing` of {spacing!r} Hz, got {len(frame_slots)}',
-            ('.frame_slots',),
+            ('frame_slots',),
         )
     unknown = sorted(set(frame_slots.lower()) - set('dus'))
     if unknown:
-        raise helpers.SpecValidationError(
+        raise helpers.error_at(
             "Expected only 'd', 'u', or 's' slot characters in either case, got "
             f'{"".join(unknown)!r}',
-            ('.frame_slots',),
+            ('frame_slots',),
         )
     if 's' in frame_slots.lower() and channel.special_symbols is None:
-        raise helpers.SpecValidationError(
+        raise helpers.error_at(
             "Expected `special_symbols`, since `frame_slots` has an 's' slot",
-            ('.special_symbols',),
+            ('special_symbols',),
         )
 
 
@@ -469,7 +463,7 @@ class SSBCorrelationSettings(Analysis):
 
 def _check_whole_sample_delay(delay: float, sample_rate: float) -> None:
     if not sw.arrays.isroundmod(delay * sample_rate, 1):
-        raise helpers.ValidationError('delay * sample_rate must be an integer')
+        raise ValueError('delay * sample_rate must be an integer')
 
 
 class _Cellular5GNRSSBBlockCorrelator(SSBCorrelationSettings):
@@ -526,14 +520,14 @@ def _validate_range(
     start, stop = value
     if stop is None:
         if start > 0:
-            raise helpers.SpecValidationError(
+            raise helpers.error_at(
                 'Expected an end value, since `start` is greater than 0',
-                path + (f'.{name}',),
+                (*path, name),
             )
         return
     if stop < start:
-        raise helpers.SpecValidationError(
-            'Expected an end value at or after `start`', path + (f'.{name}',)
+        raise helpers.error_at(
+            'Expected an end value at or after `start`', (*path, name)
         )
 
 

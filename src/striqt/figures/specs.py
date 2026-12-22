@@ -6,7 +6,6 @@ from typing import Any
 from pydantic import field_validator, model_validator
 from typing_extensions import Self
 
-import striqt.analysis as sa
 import striqt.sensor as ss
 
 
@@ -23,9 +22,7 @@ class SharedPlotOptions(ss.specs.SharedPlotOptions):
             assert self.row_label_format is not None
             assert self.col not in get_format_fields(self.row_label_format)
             if self.col_wrap is not None:
-                raise sa.specs.ValidationError(
-                    'col_wrap must be None if row is specified'
-                )
+                raise ValueError('col_wrap must be None if row is specified')
 
         assert self.col not in get_format_fields(self.filename_fmt)
         assert self.col not in get_format_fields(self.suptitle_fmt)
@@ -73,7 +70,7 @@ class PlotOptions(ss.specs.PlotOptions):
 
         for n in self.data.groupby_dims:
             if n in (self.plotter.row, self.plotter.col):
-                raise sa.specs.ValidationError(
+                raise ValueError(
                     'data.groupby_dims overlaps with plotter.row or plotter.col'
                 )
         return self

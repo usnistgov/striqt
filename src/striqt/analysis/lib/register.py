@@ -836,7 +836,7 @@ def measurement(
             info = registry.measurements[spec_type]
             if validate is not None:
                 projected = specs.helpers.convert_spec_cached(capture, specs.Capture)
-                with specs.helpers.validation_path(f'.{info.name}'):
+                with specs.helpers.error_prefix(info.name):
                     _call_validator(info, projected, spec, context)
 
             ret = _call_with_context(
@@ -1047,12 +1047,13 @@ def validate_group(
     fields, and those registered without a `validate=` function are skipped.
 
     Args:
-        radio: the radio context passed through `as_radio_context` to the
-            `validate` of each measurement registered with a `radio_context`
+        radio: the radio context of `capture`, for each measurement registered
+            with a `radio_context`; None selects the context type of the
+            measurement with each field at the default
 
     Raises:
         specs.helpers.SpecValidationError: on the first invalid combination,
-            with a field path rooted at ``$.analysis``
+            with a `loc` that starts with ``'analysis'``
     """
     _validate_analysis_group(capture, analysis, radio)
 
@@ -1151,7 +1152,7 @@ def _validate_analysis_group(
     radio: specs.RadioContext | None,
 ) -> None:
     for name, spec, info in enabled_measurements(analysis):
-        with specs.helpers.validation_path('.analysis', f'.{name}'):
+        with specs.helpers.error_prefix('analysis', name):
             context = radio
             if info.radio_context is not None:
                 context = as_radio_context(radio, info.radio_context)

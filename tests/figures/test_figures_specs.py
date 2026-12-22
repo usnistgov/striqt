@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import pytest
+from conftest import error_locs
 
 import striqt.analysis as sa
 import striqt.figures as sf
@@ -24,4 +25,4 @@ def test_data_options_rejects_a_select_that_is_not_a_mapping():
     with pytest.raises(sa.specs.ValidationError) as excinfo:
         sf.specs.DataOptions(sweep_index=0, select=3)
 
-    assert excinfo.value.path == ('.select',)
+    assert error_locs(excinfo) == [('select',)]

@@ -15,6 +15,7 @@ import queue
 import threading
 import time
 import traceback
+from collections.abc import Mapping
 from pathlib import Path
 from typing import TYPE_CHECKING, Any, Callable, Optional, Union
 
@@ -712,7 +713,48 @@ def start(session: StudioSession, events: SessionEvents) -> threading.Thread:
 
 def _load_failure(ex: Exception) -> dict[str, Any]:
     """return the `validation_errors` entry for a spec file that fails to load."""
-    return {'path': '', 'locations': [], 'message': f'{type(ex).__name__}: {ex}'}
+    return {'path': '', 'message': f'{type(ex).__name__}: {ex}'}
+
+
+def error_pointer(
+    loc: tuple[Union[str, int], ...], tree: Any, *, missing: bool = False
+) -> str:
+    """return the JSON pointer (RFC 6901) to the node of `tree` at the `loc` of a line error.
+
+    A part of `loc` gives one reference token when the part is a key or an index
+    in `tree` at the position of the part. Any other part gives a token only as
+    the last part of `loc` with `missing` set. pydantic writes the name of a union
+    member or of a tag as a part of `loc`.
+
+    Args:
+        loc: the `loc` of a line error of a `pydantic.ValidationError`
+        tree: the validated mappings, sequences, and scalars; None keeps every
+            part of `loc`
+        missing: whether the line error has the type ``missing``, for which the
+            last part of `loc` is a field name that is not a key in `tree`; True
+            keeps that part
+
+    References:
+        P. Bryan, K. Zyp, and M. Nottingham, "JavaScript Object Notation (JSON)
+        Pointer," RFC 6901, IETF, 2013. https://www.rfc-editor.org/rfc/rfc6901
+    """
+    import jsonpointer
+
+    if tree is None:
+        return jsonpointer.JsonPointer.from_parts([str(p) for p in loc]).path
+    tokens = []
+    node = tree
+    for position, part in enumerate(loc):
+        if isinstance(node, Mapping) and part in node:
+            node = node[part]
+        elif isinstance(node, (list, tuple)) and isinstance(part, int):
+            if part >= len(node):
+                break
+            node = node[part]
+        elif not (missing and position == len(loc) - 1):
+            continue
+        tokens.append(str(part))
+    return jsonpointer.JsonPointer.from_parts(tokens).path
 
 
 def _extension_change(spec_path: str) -> Optional[str]:
@@ -735,10 +777,10 @@ def revalidate(session: StudioSession) -> None:
     """reload the file at `spec_path` and set `edited_spec` and `validation_errors`.
 
     `provenance` is set only for a YAML spec. `edited_spec` is None after a
-    failure. `validation_errors` has one entry for a file that fails to load, and one entry for each failure of a
-    file that fails to validate. The entry for a validation failure has the JSON
-    pointer of the failing field in ``'path'`` and the JSON pointers of the further
-    locations named by the failure in ``'locations'``.
+    failure. `validation_errors` has one entry for a file that fails to load, and
+    one entry for each line error of a file that fails to validate. The entry for a
+    line error has the JSON pointer of the `loc` in ``'path'`` and the message of
+    the line error in ``'message'``.
 
     A loaded extension is not reloaded. The file fails to validate, with one entry
     at ``/extensions``, when the `extensions` block names a directory other than the
@@ -758,21 +800,23 @@ def revalidate(session: StudioSession) -> None:
     try:
         change = _extension_change(session.spec_path)
         if change is not None:
-            raise sa.specs.ValidationError(
+            raise sa.specs.helpers.error_at(
                 f'{change}; restart striqt-studio to load the extension',
-                ('.extensions',),
+                ('extensions',),
             )
         session.edited_spec = ss.read_spec(session.spec_path, extensions='keep')
     except sa.specs.ValidationError as ex:
         session.edited_spec = None
-        session.validation_errors = []
-        for error in ex.errors:
-            path, locations = sa.specs.helpers.pointers_of(error)
-            session.validation_errors.append({
-                'path': path,
-                'locations': locations,
-                'message': str(error),
-            })
+        tree = None if session.provenance is None else session.provenance.tree
+        session.validation_errors = [
+            {
+                'path': error_pointer(
+                    line['loc'], tree, missing=line['type'] == 'missing'
+                ),
+                'message': line['msg'],
+            }
+            for line in ex.errors(include_url=False)
+        ]
     except Exception as ex:
         session.edited_spec = None
         session.validation_errors = [_load_failure(ex)]

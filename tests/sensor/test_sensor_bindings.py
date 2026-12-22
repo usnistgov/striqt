@@ -8,7 +8,7 @@ from typing import Optional
 
 import numpy as np
 import pytest
-from conftest import SWEEP_DIR
+from conftest import SWEEP_DIR, error_locs
 from sweep_strategies import (
     SOURCE,
     QuickAnalyses,
@@ -390,16 +390,19 @@ class TestAnalysisSchema:
         assert period == pytest.approx(1e-4)
 
     @pytest.mark.parametrize(
-        'analysis',
-        [ss.specs.BuiltinAnalyses.from_dict(PSD_ANALYSIS), PSD_ANALYSIS],
+        ('analysis', 'loc'),
+        [
+            (ss.specs.BuiltinAnalyses.from_dict(PSD_ANALYSIS), ('analysis',)),
+            (PSD_ANALYSIS, ('analysis', 'power_spectral_density')),
+        ],
         ids=['builtin_analyses_instance', 'dict'],
     )
-    def test_measurement_outside_the_group_is_rejected(self, analysis):
+    def test_measurement_outside_the_group_is_rejected(self, analysis, loc):
         cls = quick_binding().implementation.action_cls
         kws = make_sweep_kws(captures=(make_capture(),), analysis=analysis)
         with pytest.raises(SpecValidationError) as info:
             cls(**kws)
-        assert info.value.path == ('.analysis',)
+        assert error_locs(info) == [loc]
 
     def test_bind_action_rejects_an_unregistered_spec_type(self):
         class Unregistered(sa.specs.AnalysisGroup):

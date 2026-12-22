@@ -8,6 +8,7 @@ from fractions import Fraction
 import numpy as np
 import pytest
 import xarray as xr
+from conftest import error_locs
 from numeric_checks import COLA_LEVEL_DB, level_error_dB
 from sweep_strategies import (
     CELL_FIELDS,
@@ -128,7 +129,7 @@ def test_pss_trigger_requires_the_pss_sync_block():
     source = SOURCE.replace(signal_trigger=PSS_TRIGGER)
     with pytest.raises(sa.specs.ValidationError) as info:
         one_block_sweep('iq_waveform', source=source)
-    assert info.value.path == ('.analysis', '.cellular_5g_pss_sync')
+    assert error_locs(info) == [('analysis', PSS_TRIGGER)]
 
 
 def test_struct_trigger_needs_no_pss_sync_block():
@@ -155,7 +156,7 @@ def test_a_string_trigger_that_is_not_registered_is_rejected(
     source = SOURCE.replace(signal_trigger=trigger)
     with pytest.raises(sa.specs.ValidationError) as info:
         one_block_sweep(field, source=source)
-    assert info.value.path == ('.source', '.signal_trigger')
+    assert error_locs(info) == [('source', 'signal_trigger')]
 
 
 # %% check_sample_rates
@@ -192,19 +193,14 @@ def test_sample_rate_below_the_minimum_is_rejected_at_the_capture(
     )
     with pytest.raises(sa.specs.ValidationError) as info:
         make_cellular_sweep(captures=captures)
-    assert info.value.path == ('.sample_rate',)
-    assert info.value.locations == ('.captures[1]',)
+    assert error_locs(info) == [('captures', 1, 'sample_rate')]
 
 
 def test_looped_sample_rate_below_the_minimum_is_rejected_at_the_loop_point() -> None:
     loop = ss.specs.List(field='sample_rate', values=(107.52e6, 53.76e6))
     with pytest.raises(sa.specs.ValidationError) as info:
         make_cellular_sweep(loops=(loop,))
-    assert info.value.path == ('.sample_rate',)
-    assert info.value.locations == (
-        ".loops: {'sample_rate': 53760000.0}",
-        '.captures[0]',
-    )
+    assert error_locs(info) == [('captures', 0, 'sample_rate')]
 
 
 def test_analysis_bandwidth_that_is_no_channel_bandwidth_is_rejected():
@@ -214,8 +210,7 @@ def test_analysis_bandwidth_that_is_no_channel_bandwidth_is_rejected():
     )
     with pytest.raises(sa.specs.ValidationError) as info:
         make_cellular_sweep(captures=(capture,))
-    assert info.value.path == ('.analysis_bandwidth',)
-    assert info.value.locations == ('.captures[0]',)
+    assert error_locs(info) == [('captures', 0, 'analysis_bandwidth')]
 
 
 # %% check_ssb_cases
@@ -246,8 +241,7 @@ def test_ssb_case_of_another_spacing_is_rejected_at_the_capture(field):
     )
     with pytest.raises(sa.specs.ValidationError) as info:
         one_block_sweep(field, captures=captures)
-    assert info.value.path == ('.ssb_case',)
-    assert info.value.locations == ('.captures[1]',)
+    assert error_locs(info) == [('captures', 1, 'ssb_case')]
 
 
 @pytest.mark.parametrize('trigger', list(PSS_SOURCES))
@@ -263,7 +257,7 @@ def test_ssb_case_is_checked_for_a_pss_trigger(trigger):
         make_cellular_sweep(
             captures=captures, analysis=blocks[trigger], source=PSS_SOURCES[trigger]
         )
-    assert info.value.path == ('.ssb_case',)
+    assert error_locs(info) == [('captures', 0, 'ssb_case')]
 
 
 def test_shared_spectrum_is_rejected_with_ssb_case_b():
@@ -271,7 +265,7 @@ def test_shared_spectrum_is_rejected_with_ssb_case_b():
     captures = (make_cellular_capture(duration=FRAME, ssb_case='b'),)
     with pytest.raises(sa.specs.ValidationError) as info:
         one_block_sweep('cellular_5g_pss_correlation', block, captures=captures)
-    assert info.value.path == ('.ssb_case',)
+    assert error_locs(info) == [('captures', 0, 'ssb_case')]
 
 
 def test_ssb_case_is_checked_at_the_center_frequency_of_the_radio_context(
@@ -322,8 +316,7 @@ def test_ssb_case_without_candidates_at_the_spacing_of_the_capture_is_rejected(
     captures = narrow_captures({}, fields)
     with pytest.raises(sa.specs.ValidationError) as info:
         one_block_sweep(field, captures=captures)
-    assert info.value.path == ('.ssb_case',)
-    assert info.value.locations == ('.captures[1]',)
+    assert error_locs(info) == [('captures', 1, 'ssb_case')]
 
 
 def test_looped_spacing_without_candidates_is_rejected_at_the_loop_point():
@@ -331,11 +324,7 @@ def test_looped_spacing_without_candidates_is_rejected_at_the_loop_point():
     captures = narrow_captures({'ssb_case': 'c', **ONE_SLOT})
     with pytest.raises(sa.specs.ValidationError) as info:
         one_block_sweep('cellular_5g_pss_correlation', captures=captures, loops=(loop,))
-    assert info.value.path == ('.ssb_case',)
-    assert info.value.locations == (
-        ".loops: {'subcarrier_spacing': 15000.0}",
-        '.captures[0]',
-    )
+    assert error_locs(info) == [('captures', 0, 'ssb_case')]
 
 
 def test_ssb_case_is_not_checked_without_a_sync_measurement():
@@ -370,22 +359,14 @@ def test_looped_spacing_is_rejected_for_frame_slots_of_another_spacing():
     loop = ss.specs.List(field='subcarrier_spacing', values=(30e3, 15e3))
     with pytest.raises(sa.specs.ValidationError) as info:
         make_cellular_sweep(loops=(loop,))
-    assert info.value.path == ('.frame_slots',)
-    assert info.value.locations == (
-        ".loops: {'subcarrier_spacing': 15000.0}",
-        '.captures[0]',
-    )
+    assert error_locs(info) == [('captures', 0, 'frame_slots')]
 
 
 def test_looped_frame_slots_are_rejected_at_the_loop_point():
     loop = ss.specs.List(field='frame_slots', values=(TDD, TDD[:-1]))
     with pytest.raises(sa.specs.ValidationError) as info:
         make_cellular_sweep(loops=(loop,))
-    assert info.value.path == ('.frame_slots',)
-    assert info.value.locations == (
-        f".loops: {{'frame_slots': {TDD[:-1]!r}}}",
-        '.captures[0]',
-    )
+    assert error_locs(info) == [('captures', 0, 'frame_slots')]
 
 
 @pytest.mark.parametrize(
