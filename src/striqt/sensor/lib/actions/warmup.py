@@ -74,7 +74,7 @@ def _shape_key(capture: specs.SensorCapture) -> sa.specs.helpers.frozendict[str,
     """
     fields = {
         name: value
-        for name, value in capture.to_dict(frozen=True).items()
+        for name, value in capture.to_dict().items()
         if name not in _NOT_SHAPE_FIELDS
     }
     fields['port'] = specs.captures.port_count(capture)

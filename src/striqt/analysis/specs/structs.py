@@ -133,29 +133,29 @@ class SpecBase(pydantic.BaseModel):
         return self.__class__(**{**self.__dict__, **attrs})
 
     @typing.overload
-    def to_dict(
-        self, *, frozen: typing.Literal[True]
-    ) -> helpers.frozendict[str, typing.Any]: ...
+    def to_dict(self, *, frozen: typing.Literal[False]) -> dict[str, typing.Any]: ...
 
     @typing.overload
-    def to_dict(self, *, frozen: Optional[bool] = None) -> dict[str, typing.Any]: ...
+    def to_dict(
+        self, *, frozen: typing.Literal[True] = True
+    ) -> helpers.frozendict[str, typing.Any]: ...
 
     def to_dict(
-        self, *, frozen: Optional[bool] = None
+        self, *, frozen: bool = True
     ) -> typing.Union[dict[str, typing.Any], helpers.frozendict[str, typing.Any]]:
         """return the field values of `self` as a mapping of builtin values.
 
         The mapping is keyed by field name. A `fractions.Fraction` value is
-        converted to a string. A nested spec is converted to a mapping. The container
-        types are selected by `frozen`:
+        converted to a string. A nested spec is converted to a mapping.
 
-        - None: a dict, with nested dicts and tuples
-        - False: a dict, with nested dicts and lists
-        - True: a `frozendict`, with nested `frozendict` and tuple values, built at
-          the first call and returned by each later call
+        Args:
+            frozen: True selects a `frozendict` with nested `frozendict` and tuple
+                values, built at the first call and returned by each later call;
+                False selects a new dict with nested dicts and lists, for a JSON
+                or YAML encoder
         """
         if not frozen:
-            return helpers.to_builtins(self, frozen)
+            return helpers.to_builtins(self, False)
         private = self.__pydantic_private__
         if private is None:
             return helpers.to_builtins(self, True)

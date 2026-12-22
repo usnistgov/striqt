@@ -1154,7 +1154,9 @@ class AcquisitionInfo(SpecBase):
         object.__setattr__(self, '__dict__', values)
         object.__setattr__(self, '__pydantic_fields_set__', set(data))
         object.__setattr__(self, '__pydantic_extra__', None)
-        object.__setattr__(self, '__pydantic_private__', {'_hash': None})
+        object.__setattr__(
+            self, '__pydantic_private__', {'_hash': None, '_frozen_dict': None}
+        )
 
 
 class SoapyAcquisitionInfo(AcquisitionInfo):

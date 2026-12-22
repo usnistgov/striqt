@@ -574,7 +574,7 @@ def package_analysis(
             assert isinstance(res, DelayedDataArray)
             xarrays[name] = res.compute().to_xarray(expand_dims)
 
-        ret = xr.Dataset(xarrays, attrs=capture.to_dict())
+        ret = xr.Dataset(xarrays, attrs=capture.to_dict(frozen=False))
 
     return ret
 

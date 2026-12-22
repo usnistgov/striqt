@@ -10,6 +10,7 @@ import functools
 import inspect
 import threading
 import typing
+from collections.abc import Mapping
 from fractions import Fraction
 from typing import TYPE_CHECKING, Any, Callable, Literal, cast, overload
 
@@ -1372,7 +1373,7 @@ def normalize_factory_return(ret, name: str) -> tuple[Array, dict[str, Any]]:
             f'tuple returned by {name!r} coordinate factory must have length 2, not {len(ret)}. return a list or array if this was meant as data.'
         )
 
-    if not isinstance(attrs, dict):
+    if not isinstance(attrs, Mapping):
         raise TypeError(
             f'second item of {name!r} coordinate factory return tuple must be dict.return an array or list if this was meant as data.'
         )

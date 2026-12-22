@@ -84,11 +84,6 @@ class _Tagged(S.SpecBase):
 
 TAGGED = _Tagged(lookup={'a': (3,)})
 TO_DICT_CASES = {
-    None: {
-        'kind': 'tagged',
-        'leaf': {'ratio': '1/3', 'points': (1, 2)},
-        'lookup': {'a': (3,)},
-    },
     False: {
         'kind': 'tagged',
         'leaf': {'ratio': '1/3', 'points': [1, 2]},
@@ -125,11 +120,11 @@ def test_a_frozen_to_dict_is_hashable_and_built_once() -> None:
     spec = _Tagged(lookup={'a': (3,)})
     unpickled_size = len(pickle.dumps(spec))
 
-    result = spec.to_dict(frozen=True)
+    result = spec.to_dict()
 
-    assert hash(result) == hash(sa.specs.helpers.freeze(spec.to_dict()))
+    assert hash(result) == hash(sa.specs.helpers.freeze(spec.to_dict(frozen=False)))
     assert spec.to_dict(frozen=True) is result
-    assert spec.to_dict() is not spec.to_dict()
+    assert spec.to_dict(frozen=False) is not spec.to_dict(frozen=False)
     assert len(pickle.dumps(spec)) == unpickled_size
 
 
@@ -138,7 +133,7 @@ def test_to_dict_rejects_a_positional_argument() -> None:
         TAGGED.to_dict(True)  # ty: ignore[too-many-positional-arguments]
 
 
-@pytest.mark.parametrize('frozen', [None, False, True])
+@pytest.mark.parametrize('frozen', [False, True])
 def test_an_analysis_group_to_dict_omits_the_disabled_measurements(frozen) -> None:
     group = S.BuiltinAnalyses(iq_waveform=S.IQWaveform())
 

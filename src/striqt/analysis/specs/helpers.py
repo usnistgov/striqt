@@ -876,7 +876,7 @@ def to_jsonable(obj: Any, *, nonfinite: Literal['null', 'str'] = 'null') -> Any:
             return obj
         # JSON has no literal for inf or nan
         return None if nonfinite == 'null' else str(obj)
-    if isinstance(obj, dict):
+    if isinstance(obj, Mapping):
         return {k: to_jsonable(v, nonfinite=nonfinite) for k, v in obj.items()}
     if isinstance(obj, (tuple, list)):
         return [to_jsonable(v, nonfinite=nonfinite) for v in obj]
@@ -891,31 +891,29 @@ def to_builtins(
 
 @overload
 def to_builtins(
-    obj: structs.SpecBase, frozen: bool | None = None
+    obj: structs.SpecBase, frozen: Literal[False] = False
 ) -> dict[str, Any]: ...
 
 
 @overload
-def to_builtins(obj: Any, frozen: bool | None = None) -> Any: ...
+def to_builtins(obj: Any, frozen: bool = False) -> Any: ...
 
 
-def to_builtins(obj: Any, frozen: bool | None = None) -> Any:
+def to_builtins(obj: Any, frozen: bool = False) -> Any:
     """return `obj` with each spec, mapping, and sequence as a builtin container.
 
     A spec is converted to a mapping of its field values, keyed by field name. The
     field named by the `__tag_field__` of the spec class is the first key. The
     mapping has no key for a field value of None when the `__omit_none__` of the spec
-    class is true. The container types are selected by `frozen`:
-
-    - None: a dict for each spec, dict, and `frozendict`, and a tuple for each tuple
-      and list
-    - False: a dict for each spec, dict, and `frozendict`, and a list for each tuple
-      and list
-    - True: a `frozendict` for each spec, dict, and `frozendict`, and a tuple for
-      each tuple and list
+    class is true.
 
     A `fractions.Fraction` is returned as a string. Any other object that is not an
     int or a bool is returned as a float when the object has a `__float__` method.
+
+    Args:
+        obj: a spec, or a tree of specs, mappings, sequences, and scalars
+        frozen: False selects a dict for each spec and mapping and a list for each
+            tuple and list; True selects a `frozendict` and a tuple
     """
     return _to_builtins(obj, frozen, _spec_base())
 
@@ -930,9 +928,7 @@ def _spec_base() -> type[structs.SpecBase]:
     return SpecBase
 
 
-def _to_builtins(
-    obj: Any, frozen: bool | None, spec_base: type[structs.SpecBase]
-) -> Any:
+def _to_builtins(obj: Any, frozen: bool, spec_base: type[structs.SpecBase]) -> Any:
     if obj is None or isinstance(obj, (str, bool, int, float)):
         return obj
     if isinstance(obj, spec_base):
@@ -950,9 +946,8 @@ def _to_builtins(
         }
         return frozendict(converted) if frozen else converted
     if isinstance(obj, (tuple, list)):
-        if frozen is False:
-            return [_to_builtins(v, frozen, spec_base) for v in obj]
-        return tuple([_to_builtins(v, frozen, spec_base) for v in obj])
+        converted = [_to_builtins(v, frozen, spec_base) for v in obj]
+        return tuple(converted) if frozen else converted
     if isinstance(obj, fractions.Fraction):
         return str(obj)
     if hasattr(obj, '__float__'):

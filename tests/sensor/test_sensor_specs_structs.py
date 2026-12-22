@@ -661,3 +661,13 @@ def test_a_field_failure_in_a_loop_is_located_without_the_kind():
     with pytest.raises(sa.specs.ValidationError) as info:
         SweepCls.from_dict(sa.specs.helpers.to_builtins(kws))
     assert info.value.path == ('.loops', '[0]', '.start')
+
+
+# %% AcquisitionInfo
+def test_an_acquisition_info_to_dict_is_built_once():
+    info = ss.specs.AcquisitionInfo(source_id='beef', capture_index=7)
+
+    result = info.to_dict()
+
+    assert result == {**info.__dict__}
+    assert info.to_dict() is result

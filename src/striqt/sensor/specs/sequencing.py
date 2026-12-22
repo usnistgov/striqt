@@ -333,7 +333,9 @@ def _expand_capture_loops_with_origins(
     defaults = {k: v[0] for k, v in loop_points.items() if len(v) > 0}
     loop_combos = itertools.product(*loop_points.values())
 
-    cdicts = cast(tuple[dict, ...], sa.specs.helpers.to_builtins(captures))
+    cdicts = cast(
+        'tuple[Mapping[str, Any], ...]', sa.specs.helpers.to_builtins(captures, True)
+    )
     spec_indexes: list[int | None] = (
         list(range(len(cdicts))) if len(cdicts) > 0 else [None]
     )
