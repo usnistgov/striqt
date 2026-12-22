@@ -303,9 +303,8 @@ def diode_enrs(
     """return the ENR (dB) of the noise diode at each port index returned by `calibration_ports`.
 
     Raises:
-        SpecValidationError: at ``$.ports``, if `spec.ports` has no
-            `NoiseDiodeInfo` entry at the index of a port returned by
-            `calibration_ports`
+        SpecValidationError: if `spec.ports` has no `NoiseDiodeInfo` entry at the
+            index of a port returned by `calibration_ports`
     """
     enrs: dict[int, float] = {}
     for ports in calibration_ports(spec):

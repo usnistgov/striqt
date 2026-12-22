@@ -405,8 +405,8 @@ def _build_loop_points_dict(
         `loop.field`; `repeat` loops are omitted
 
     Raises:
-        SpecValidationError: at ``$.loops`` for a loop over a field not declared by
-            `capture_cls`, or at ``$.loops[i]`` for a point that does not convert to
+        SpecValidationError: at ``('loops',)`` for a loop over a field not declared by
+            `capture_cls`, or at ``('loops', i)`` for a point that does not convert to
             the type of the field
     """
     loop_points: _LoopPointsDict = {}

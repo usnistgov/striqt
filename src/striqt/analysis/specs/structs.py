@@ -206,12 +206,12 @@ def check_cell_channel(channel: CellChannelFields) -> None:
     """check the `subcarrier_spacing`, `frame_slots`, and `special_symbols` of `channel`.
 
     Raises:
-        SpecValidationError: at ``$.subcarrier_spacing``, if the spacing is not
-            15 kHz times a power of 2 (3GPP TS 38.211 §4.2); at ``$.frame_slots``,
+        SpecValidationError: at ``('subcarrier_spacing',)``, if the spacing is not
+            15 kHz times a power of 2 (3GPP TS 38.211 §4.2); at ``('frame_slots',)``,
             if the value has a length other than 1 or the count of slots in a
             10 ms radio frame at `subcarrier_spacing`, or has a character other
-            than ``'d'``, ``'u'``, or ``'s'`` in either case; at
-            ``$.special_symbols``, if `frame_slots` has an ``'s'`` slot and
+            than ``'d'``, ``'u'``, or ``'s'``, in upper or lower case; at
+            ``('special_symbols',)``, if `frame_slots` has an ``'s'`` slot and
             `special_symbols` is None
 
     References:

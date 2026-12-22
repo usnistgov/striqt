@@ -229,7 +229,7 @@ def validate_ports(capture: structs.SensorCapture) -> None:
     marker is not checked.
 
     Raises:
-        SpecValidationError: at ``$.port`` if `port` is a tuple with a repeated
+        SpecValidationError: at ``('port',)`` if `port` is a tuple with a repeated
             index, or at the `PerPort` field that is a tuple when `port` is a
             scalar or has a length other than the port count
     """

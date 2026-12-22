@@ -1047,12 +1047,13 @@ def validate_group(
     fields, and those registered without a `validate=` function are skipped.
 
     Args:
-        radio: the radio context passed through `as_radio_context` to the
-            `validate` of each measurement registered with a `radio_context`
+        radio: the radio context of `capture`, for each measurement registered
+            with a `radio_context`; None selects the context type of the
+            measurement with each field at the default
 
     Raises:
         specs.helpers.SpecValidationError: on the first invalid combination,
-            with a field path rooted at ``$.analysis``
+            with a `loc` that starts with ``'analysis'``
     """
     _validate_analysis_group(capture, analysis, radio)
 

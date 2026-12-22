@@ -445,15 +445,14 @@ def _validate_bursts(
 ) -> None:
     """check each expanded capture with `burst` above 1 against the sweep.
 
-    The rules, each located at the first capture that violates the rule:
+    A capture with a burst is rejected in 2 cases:
 
-    * `options.reuse_iq` must be false;
-    * with a `source.trigger_strobe`, `duration` must be a whole number of strobe
-      periods.
+    * `options.reuse_iq` is true;
+    * `source.trigger_strobe` is set, and `duration` is not a whole number of
+      strobe periods.
 
     Raises:
-        SpecValidationError: at ``$.options.reuse_iq`` or at the `duration` of the
-            capture
+        SpecValidationError: for the first capture in one of the 2 cases
     """
     strobe = sweep.source.trigger_strobe or 0
     for capture, where in sequencing.located_captures(sweep):
@@ -517,7 +516,7 @@ def _validate_ports(
     """check a non-empty `sweep.ports` against the expanded captures of `sweep`.
 
     Raises:
-        SpecValidationError: at ``$.ports``, if a port coordinate returned by
+        SpecValidationError: at ``('ports',)``, if a port coordinate returned by
             `captures.port_info_coords` has the name of a capture field, or if
             `ports` has no entry at a port index of a capture
     """
@@ -551,7 +550,7 @@ def _validate_sensor(
     A `sensor` with every field at the default is not checked.
 
     Raises:
-        SpecValidationError: at ``$.sensor``, if a coordinate returned by
+        SpecValidationError: at ``('sensor',)``, if a coordinate returned by
             `captures.sensor_info_values` has the name of a capture field or of a
             port coordinate
     """
@@ -636,19 +635,12 @@ def _validate_sweep_analysis(
 def _validate_sweep_corrections(
     sweep: structs.Sweep[Any, Any, SC, Any],
 ) -> None:
-    """reject each unique capture of `sweep` that conditioning cannot process.
-
-    The checks are the trigger lookup, the analysis filter band of each capture
-    with a finite `analysis_bandwidth`, the resampler design, and the LO shift of
-    the overlap-add resampler when `USE_OARESAMPLE` is set. The resampler and LO
-    shift checks are not run on a `FileCapture`.
+    """check the signal conditioning of each unique capture of `sweep`.
 
     Raises:
-        SpecValidationError: at ``$.source.signal_trigger`` when `sweep.analysis`
-            lacks the measurement that the trigger runs, or otherwise at the
-            `analysis_bandwidth`, `sample_rate`, or `lo_shift` field of the first
-            rejected capture, located by the `sweep.captures` entry and the loop
-            point that produced the capture
+        SpecValidationError: if `sweep.analysis` lacks the measurement run by the
+            signal trigger, or if a check rejects the `analysis_bandwidth`, the
+            `sample_rate`, or the `lo_shift` of a capture
     """
     from ..lib import compute
     from ..lib.compute import corrections
