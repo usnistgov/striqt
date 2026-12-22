@@ -577,9 +577,11 @@ def _child(node: Any, part: Any) -> tuple[Literal['key', 'field', 'index'] | Non
     The kind is ``'key'`` for a key of a mapping, ``'field'`` for a field of a
     spec, ``'index'`` for an index in a list or tuple, and None otherwise.
     """
+    from .structs import SpecBase
+
     if isinstance(node, Mapping) and part in node:
         return 'key', node[part]
-    if isinstance(node, pydantic.BaseModel) and part in type(node).model_fields:
+    if isinstance(node, SpecBase) and part in type(node).model_fields:
         return 'field', getattr(node, part)
     if isinstance(node, (list, tuple)) and isinstance(part, int) and part < len(node):
         return 'index', node[part]
@@ -594,6 +596,8 @@ def _path_of_loc(loc: tuple[Any, ...], data: Any) -> tuple[str, ...]:
     names a missing field. A string key of a mapping is written as ``.key`` when
     the key has the form of a Python identifier, and as ``['key']`` otherwise.
     """
+    from .structs import SpecBase
+
     # pydantic writes the name of a union member and the tag of a discriminated union
     # as parts of `loc`
     path: list[str] = []
@@ -611,7 +615,7 @@ def _path_of_loc(loc: tuple[Any, ...], data: Any) -> tuple[str, ...]:
         elif (
             position == len(loc) - 1
             and isinstance(part, str)
-            and isinstance(node, (Mapping, pydantic.BaseModel))
+            and isinstance(node, (Mapping, SpecBase))
         ):
             path.append(f'.{part}')
     return tuple(path)
@@ -624,6 +628,8 @@ def _ends_with_tag(loc: tuple[Any, ...], data: Any) -> bool:
     parts of `loc`. The part is a string equal to a value in the object. Further,
     the part is not a key or a field of the object.
     """
+    from .structs import SpecBase
+
     node = data
     for part in loc[:-1]:
         kind, child = _child(node, part)
@@ -632,7 +638,7 @@ def _ends_with_tag(loc: tuple[Any, ...], data: Any) -> bool:
     last = loc[-1] if loc else None
     if not isinstance(last, str):
         return False
-    if isinstance(node, pydantic.BaseModel):
+    if isinstance(node, SpecBase):
         node = {name: getattr(node, name) for name in type(node).model_fields}
     if not isinstance(node, Mapping) or last in node:
         return False
@@ -911,24 +917,42 @@ def to_builtins(obj: Any, frozen: bool | None = None) -> Any:
     A `fractions.Fraction` is returned as a string. Any other object that is not an
     int or a bool is returned as a float when the object has a `__float__` method.
     """
+    return _to_builtins(obj, frozen, _spec_base())
+
+
+@functools.cache
+def _spec_base() -> type[structs.SpecBase]:
+    # `structs` imports this module, so `SpecBase` is imported at the first call. An
+    # import statement in `to_builtins` adds about 0.7 us to each call on python 3.9,
+    # so the return value is cached.
+    from .structs import SpecBase
+
+    return SpecBase
+
+
+def _to_builtins(
+    obj: Any, frozen: bool | None, spec_base: type[structs.SpecBase]
+) -> Any:
     if obj is None or isinstance(obj, (str, bool, int, float)):
         return obj
-    if isinstance(obj, pydantic.BaseModel):
+    if isinstance(obj, spec_base):
         cls = obj.__class__
         items = obj.__dict__
-        tag = getattr(cls, '__tag_field__', None)
+        tag = cls.__tag_field__
         if tag is not None and tag in items:
             items = {tag: items[tag], **items}
-        if getattr(cls, '__omit_none__', False):
+        if cls.__omit_none__:
             items = {key: value for key, value in items.items() if value is not None}
         obj = items
     if isinstance(obj, (dict, frozendict)):
-        converted = {key: to_builtins(value, frozen) for key, value in obj.items()}
+        converted = {
+            key: _to_builtins(value, frozen, spec_base) for key, value in obj.items()
+        }
         return frozendict(converted) if frozen else converted
     if isinstance(obj, (tuple, list)):
         if frozen is False:
-            return [to_builtins(v, frozen) for v in obj]
-        return tuple([to_builtins(v, frozen) for v in obj])
+            return [_to_builtins(v, frozen, spec_base) for v in obj]
+        return tuple([_to_builtins(v, frozen, spec_base) for v in obj])
     if isinstance(obj, fractions.Fraction):
         return str(obj)
     if hasattr(obj, '__float__'):
