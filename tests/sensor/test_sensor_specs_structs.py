@@ -235,23 +235,33 @@ RADIO_CONTEXT_CASES = {
     'function_source_without_strobe': (
         ss.specs.FunctionSource(num_rx_ports=1, **MCR),
         make_capture(),
-        sa.specs.RadioContext(),
+        sa.specs.RadioContext(timebase='elapsed'),
     ),
     'function_source_with_a_zero_strobe': (
         ss.specs.FunctionSource(num_rx_ports=1, trigger_strobe=0, **MCR),
         make_capture(),
-        sa.specs.RadioContext(trigger_strobe=None),
+        sa.specs.RadioContext(trigger_strobe=None, timebase='elapsed'),
     ),
     'soapy_source': (
         ss.specs.SoapySource(trigger_strobe=20e-3, **MCR),
         ss.specs.SoapyCapture(port=0, center_frequency=3.5e9, **SOAPY_CAPTURE_KWS),
-        sa.specs.RadioContext(center_frequency=3.5e9, trigger_strobe=20e-3),
+        sa.specs.RadioContext(
+            center_frequency=3.5e9, trigger_strobe=20e-3, timebase='host_utc'
+        ),
+    ),
+    'no_source': (
+        ss.specs.NoSource(num_rx_ports=1, **MCR),
+        make_capture(),
+        sa.specs.RadioContext(timebase='host_utc'),
     ),
     'soapy_source_cell_capture': (
-        ss.specs.SoapySource(trigger_strobe=20e-3, **MCR),
+        ss.specs.SoapySource(trigger_strobe=20e-3, time_source='external', **MCR),
         make_cellular_capture(ss.specs.CellCapture, center_frequency=3.5e9),
         sa.specs.CellularContext(
-            center_frequency=3.5e9, trigger_strobe=20e-3, **CELL_CHANNEL_FIELDS
+            center_frequency=3.5e9,
+            trigger_strobe=20e-3,
+            timebase='pps_utc',
+            **CELL_CHANNEL_FIELDS,
         ),
     ),
     'soapy_source_per_port': (
@@ -261,7 +271,7 @@ RADIO_CONTEXT_CASES = {
             center_frequency=(1e9, 3.5e9),
             **{**SOAPY_CAPTURE_KWS, 'gain': (0.0, 0.0)},
         ),
-        sa.specs.RadioContext(center_frequency=(1e9, 3.5e9)),
+        sa.specs.RadioContext(center_frequency=(1e9, 3.5e9), timebase='host_utc'),
     ),
     'zarr_iq_source_with_a_cell_file_capture': (
         ss.specs.ZarrIQSource(path='iq.zarr', center_frequency=2e9, **MCR),
@@ -284,6 +294,130 @@ def test_radio_context_reads_the_source_and_the_capture(case):
     context = source.radio_context(capture)
     assert type(context) is type(expected)
     assert context == expected
+
+
+# %% soapy_timebase and the timing rules of SoapySource
+
+
+@pytest.mark.parametrize(
+    ('time_epoch', 'time_source', 'timebase'),
+    [
+        ('elapsed', 'internal', 'elapsed'),
+        ('elapsed', 'external', 'pps_elapsed'),
+        ('elapsed', 'gps', 'pps_elapsed'),
+        ('host', 'internal', 'host_utc'),
+        ('host', 'external', 'pps_utc'),
+        ('host', 'gps', 'pps_utc'),
+    ],
+)
+def test_soapy_timebase_follows_the_epoch_and_the_time_source(
+    time_epoch, time_source, timebase
+):
+    source = SoapySource(
+        time_epoch=time_epoch, time_source=time_source, time_sync_at='open', **MCR
+    )
+    assert ss.specs.structs.soapy_timebase(source) == timebase
+    assert ss.specs.structs.source_timebase(source) == timebase
+    capture = ss.specs.SoapyCapture(port=0, center_frequency=1e9, **SOAPY_CAPTURE_KWS)
+    assert source.radio_context(capture).timebase == timebase
+
+
+def test_a_soapy_source_defaults_to_the_host_clock_without_a_pps():
+    source = SoapySource(**MCR)
+    assert (source.time_source, source.time_epoch) == ('internal', 'host')
+
+
+def test_a_host_time_source_is_rejected_at_the_field():
+    with pytest.raises(sa.specs.ValidationError) as info:
+        SoapySource(time_source='host', **MCR)
+    assert info.value.path == ('.time_source',)
+
+
+def _host_time_source_fields(time_source: str = 'host') -> dict:
+    capture = {'port': 0, 'center_frequency': 1e9, **SOAPY_CAPTURE_KWS}
+    return {
+        'binding': 'air7101b',
+        'source': {'time_source': time_source},
+        'captures': [capture],
+    }
+
+
+def test_a_host_time_source_in_a_sweep_dict_is_located_under_the_source():
+    sweep_cls = ss.bindings.air7101b.implementation.action_cls
+    with pytest.raises(sa.specs.ValidationError) as info:
+        sweep_cls.from_dict(_host_time_source_fields())
+    assert info.value.path == ('.source', '.time_source')
+
+    sweep = sweep_cls.from_dict(_host_time_source_fields('internal'))
+    assert sweep.source.time_source == 'internal'
+
+
+def test_a_host_time_source_in_a_sweep_file_is_located_under_the_source(tmp_path):
+    import yaml
+
+    path = tmp_path / 'sweep.yaml'
+    path.write_text(yaml.safe_dump(_host_time_source_fields()))
+    with pytest.raises(sa.specs.ValidationError) as info:
+        ss.read_yaml_spec(path)
+    assert info.value.path == ('.source', '.time_source')
+
+
+STROBE_ACCEPTED = {
+    'elapsed_at_open': {'time_epoch': 'elapsed', 'time_sync_at': 'open'},
+    'host_internal': {'time_epoch': 'host', 'time_source': 'internal'},
+    'host_external': {'time_epoch': 'host', 'time_source': 'external'},
+    'elapsed_at_acquire_without_strobe': {
+        'time_epoch': 'elapsed',
+        'time_sync_at': 'acquire',
+        'trigger_strobe': None,
+    },
+    'elapsed_at_acquire_with_a_zero_strobe': {
+        'time_epoch': 'elapsed',
+        'time_sync_at': 'acquire',
+        'trigger_strobe': 0,
+    },
+}
+
+
+@pytest.mark.parametrize('case', list(STROBE_ACCEPTED))
+def test_a_trigger_strobe_is_accepted_with_a_clock_that_runs_across_captures(case):
+    fields = {'trigger_strobe': 20e-3, 'time_sync_at': 'acquire'}
+    fields.update(STROBE_ACCEPTED[case])
+    source = SoapySource(**fields, **MCR)
+    assert source.trigger_strobe == fields['trigger_strobe']
+
+
+@pytest.mark.parametrize('time_source', ['internal', 'external', 'gps'])
+def test_a_trigger_strobe_is_rejected_with_a_clock_reset_before_each_capture(
+    time_source,
+):
+    with pytest.raises(sa.specs.ValidationError) as info:
+        SoapySource(
+            trigger_strobe=20e-3,
+            time_epoch='elapsed',
+            time_sync_at='acquire',
+            time_source=time_source,
+            **MCR,
+        )
+    assert info.value.path == ('.trigger_strobe',)
+
+
+@ss.specs.tweak_soapy(
+    time_sources=('internal', 'external'), clock_sources=('internal', 'external')
+)
+class _TwoReferenceSource(SoapySource):
+    pass
+
+
+@pytest.mark.parametrize('field', ['time_source', 'clock_source'])
+def test_a_reference_outside_the_tweaks_of_the_class_is_rejected(field):
+    assert getattr(SoapySource(**{field: 'gps'}, **MCR), field) == 'gps'
+    assert getattr(_TwoReferenceSource(**{field: 'external'}, **MCR), field) == (
+        'external'
+    )
+    with pytest.raises(sa.specs.ValidationError) as info:
+        _TwoReferenceSource(**{field: 'gps'}, **MCR)
+    assert info.value.path == (f'.{field}',)
 
 
 # %% SourceTweaks, SoapyTweaks, and tweak_soapy

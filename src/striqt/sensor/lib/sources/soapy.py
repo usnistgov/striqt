@@ -654,22 +654,58 @@ class RxStream:
 
 
 class HardwareTimeSync:
-    def __init__(self, time_source: specs.types.TimeSource):
-        self.last_sync_time: int | None = None
-        self.time_source = time_source
+    """set the clock of a SoapySDR device to the epoch of a source spec.
+
+    A call sets the clock by the `time_epoch` and the `time_source` of the spec:
+
+    - ``'host'`` and ``'internal'``: `to_host_os`
+    - ``'host'`` and ``'external'`` or ``'gps'``: `to_external_pps`
+    - ``'elapsed'`` and ``'internal'``: `to_zero`
+    - ``'elapsed'`` and ``'external'`` or ``'gps'``: `to_zero_on_pps`
+    """
+
+    last_sync_time: int | None
+    """the value (in ns) set on the device clock by the last call that set the
+    clock; None when the clock has not been set"""
+
+    def __init__(self, spec: specs.SoapySource) -> None:
+        """store the `time_source`, the `time_epoch`, and the `pps_time_key` tweak
+        of `spec`; nothing is set on a device."""
+        self.last_sync_time = None
+        self.time_source = spec.time_source
+        self.time_epoch = spec.time_epoch
+        self.pps_time_key = spec.tweaks.pps_time_key
 
     def __call__(self, device: SoapySDR.Device) -> int | None:
-        if self.time_source in ('internal', 'host'):
-            self.last_sync_time = self.to_host_os(device)
-        elif self.time_source in ('gps', 'external'):
-            self.last_sync_time = self.to_external_pps(device)
+        """set the clock of `device`.
+
+        Returns:
+            `last_sync_time` after the call
+
+        Raises:
+            OSError: if `device` has no hardware time
+            RuntimeError: if the PPS time of `device` does not change within 1.5 s
+        """
+        on_pps = self.time_source != 'internal'
+        if self.time_epoch == 'elapsed':
+            sync = self.to_zero_on_pps if on_pps else self.to_zero
         else:
-            raise TypeError(f'unsupported time source {self.time_source!r}')
+            sync = self.to_external_pps if on_pps else self.to_host_os
+        self.last_sync_time = sync(device)
         return self.last_sync_time
 
     def to_host_os(self, device: SoapySDR.Device) -> int | None:
-        if not device.hasHardwareTime():
-            raise OSError('device does not expose hardware time')
+        """set the clock of `device` to the host clock when the 2 clocks differ by
+        0.2 s or more.
+
+        Returns:
+            the time (in ns) set on the device, or `last_sync_time` when the clock
+            is not set
+
+        Raises:
+            OSError: if `device` has no hardware time
+        """
+        _require_hardware_time(device)
 
         hardware_time = device.getHardwareTime('now') / 1e9
         if abs(hardware_time - time.time()) >= 0.2:
@@ -679,19 +715,23 @@ class HardwareTimeSync:
         else:
             return self.last_sync_time
 
-    def to_external_pps(self, device: SoapySDR.Device) -> int | None:
-        if not device.hasHardwareTime():
-            raise OSError('this soapy device does not expose hardware time')
+    def to_external_pps(self, device: SoapySDR.Device) -> int:
+        """set the time of `device` at the next PPS edge to the next whole second
+        of the host clock.
 
-        # let a PPS transition pass to avoid race conditions involving
-        # applying the time of the next PPS
-        init_pps_time = device.getHardwareTime('pps')
-        start_time = time.perf_counter()
-        while init_pps_time == device.getHardwareTime('pps'):
-            if time.perf_counter() - start_time > 1.5:
-                raise RuntimeError('no pps input detected for external time source')
-            else:
-                time.sleep(20e-3)
+        `to_external_pps` waits for one PPS edge, then reads the host clock. Logs on
+        the `source` logger at WARNING when the fractional second of that host time
+        exceeds 0.2 s.
+
+        Returns:
+            the time (in ns) set on the device
+
+        Raises:
+            OSError: if `device` has no hardware time
+            RuntimeError: if the PPS time of `device` does not change within 1.5 s
+        """
+        _require_hardware_time(device)
+        _await_pps_edge(device, self.pps_time_key)
 
         # the PPS edge has passed, so the system time is read well before the next one
         sys_time_now = time.time()
@@ -701,7 +741,7 @@ class HardwareTimeSync:
             # System time is lagging behind the PPS transition
             full_secs += 1
         time_to_set_ns = int((full_secs + 1) * 1e9)
-        device.setHardwareTime(time_to_set_ns, 'pps')
+        device.setHardwareTime(time_to_set_ns, self.pps_time_key)
 
         if frac_secs > 0.2:
             sa.util.get_logger('source').warning(
@@ -710,12 +750,85 @@ class HardwareTimeSync:
 
         return time_to_set_ns
 
+    def to_zero(self, device: SoapySDR.Device) -> int:
+        """set the clock of `device` to 0.
 
-def device_time_source(spec: specs.SoapySource):
-    if spec.time_source == 'host':
-        return 'internal'
-    else:
-        return spec.time_source
+        Returns:
+            0, the time (in ns) set on the device
+
+        Raises:
+            OSError: if `device` has no hardware time
+        """
+        _require_hardware_time(device)
+        device.setHardwareTime(0, 'now')
+        return 0
+
+    def to_zero_on_pps(self, device: SoapySDR.Device) -> int:
+        """set the time of `device` at the next PPS edge to 0.
+
+        The call returns after one PPS edge.
+
+        Returns:
+            0, the time (in ns) set on the device
+
+        Raises:
+            OSError: if `device` has no hardware time
+            RuntimeError: if the PPS time of `device` does not change within 1.5 s
+        """
+        _require_hardware_time(device)
+        _await_pps_edge(device, self.pps_time_key)
+        device.setHardwareTime(0, self.pps_time_key)
+        return 0
+
+
+def _require_hardware_time(device: SoapySDR.Device) -> None:
+    """raise OSError if `device` has no hardware time."""
+    if not device.hasHardwareTime():
+        raise OSError('device does not expose hardware time')
+
+
+def _await_pps_edge(device: SoapySDR.Device, pps_time_key: str) -> None:
+    """block until the PPS time of `device` changes.
+
+    Args:
+        pps_time_key: the name of the hardware time that `device` latches on a PPS
+            edge
+
+    Raises:
+        RuntimeError: if the PPS time does not change within 1.5 s
+    """
+    # let a PPS transition pass to avoid race conditions involving
+    # applying the time of the next PPS
+    init_pps_time = device.getHardwareTime(pps_time_key)
+    start_time = time.perf_counter()
+    while init_pps_time == device.getHardwareTime(pps_time_key):
+        if time.perf_counter() - start_time > 1.5:
+            raise RuntimeError('no pps input detected for external time source')
+        time.sleep(20e-3)
+
+
+def time_source_name(spec: specs.SoapySource) -> str:
+    """return the device name of `spec.time_source`."""
+    return spec.tweaks.time_source_names.get(spec.time_source, spec.time_source)
+
+
+def clock_source_name(spec: specs.SoapySource) -> str:
+    """return the device name of `spec.clock_source`."""
+    return spec.tweaks.clock_source_names.get(spec.clock_source, spec.clock_source)
+
+
+def _require_listed(name: str, listed: tuple[str, ...], field: str) -> None:
+    """raise if `listed` is not empty and does not contain `name`.
+
+    Raises:
+        SpecValidationError: at ``$.source.<field>``, if `listed` is not empty and
+            does not contain `name`
+    """
+    if listed and name not in listed:
+        raise specs.SpecValidationError(
+            f'Expected one of {listed!r} for this device, got {name!r}',
+            ('.source', f'.{field}'),
+        )
 
 
 class SoapySource(SourceBackend[SS, specs.SoapyCapture]):
@@ -767,26 +880,36 @@ class SoapySource(SourceBackend[SS, specs.SoapyCapture]):
         'setup radio', log_level=sa.util.PERFORMANCE_INFO, logger_suffix='source'
     )
     def setup(self, *, rx_ports: tuple[int, ...] | None = None) -> None:
+        """configure the device from the spec.
+
+        Raises:
+            SpecValidationError: if the list from ``listTimeSources`` is not empty
+                and does not contain the return value of `time_source_name`, or if
+                the list from ``listClockSources`` is not empty and does not
+                contain the return value of `clock_source_name`
+        """
         for p in range(self.get_info().num_rx_ports):
             self.device.setGainMode(SoapySDR.SOAPY_SDR_RX, p, False)
 
-        self.sync_time = HardwareTimeSync(self.spec.time_source)
+        info = self.get_info()
+        time_source = time_source_name(self.spec)
+        clock_source = clock_source_name(self.spec)
+        _require_listed(time_source, info.timesources, 'time_source')
+        _require_listed(clock_source, info.clocksources, 'clock_source')
 
-        if self.spec.time_source == 'host':
-            self.device.setTimeSource('internal')
-            on_overflow = 'log'
-            trigger_strobe = getattr(self.spec, 'trigger_strobe', None)
-            if trigger_strobe is not None:
-                sa.util.get_logger('source').warning(
-                    'periodic trigger with host time will suffer from inaccuracy on overflow'
-                )
-        else:
-            self.device.setTimeSource(self.spec.time_source)
-            on_overflow = 'except'
+        self.sync_time = HardwareTimeSync(self.spec)
 
-        self.rx_stream = RxStream(self.spec, self.get_info(), on_overflow=on_overflow)
+        trigger_strobe = getattr(self.spec, 'trigger_strobe', None)
+        host_time = specs.structs.soapy_timebase(self.spec) == 'host_utc'
+        if host_time and trigger_strobe is not None:
+            sa.util.get_logger('source').warning(
+                'periodic trigger with host time will suffer from inaccuracy on overflow'
+            )
 
-        self.device.setClockSource(self.spec.clock_source)
+        self.rx_stream = RxStream(self.spec, info)
+
+        self.device.setTimeSource(time_source)
+        self.device.setClockSource(clock_source)
         self.device.setMasterClockRate(self.spec.master_clock_rate)
 
         if self.spec.time_sync_at == 'open':

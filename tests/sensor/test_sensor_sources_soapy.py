@@ -61,6 +61,13 @@ validate = soapy.RxStream.validate_stream_read
             id='timestamp-after-sync',
         ),
         pytest.param(
+            StreamResult(ret=8, timeNs=350_000_000),
+            'except',
+            0,
+            (8, 350_000_000),
+            id='timestamp-after-elapsed-sync',
+        ),
+        pytest.param(
             StreamResult(ret=OVERFLOW, timeNs=9),
             'ignore',
             None,
@@ -391,10 +398,13 @@ class TestRxStreamClose:
 
 # %% HardwareTimeSync (fake device)
 
+_SYNC_SLACK_NS = 200_000_000
+_STALE_CLOCK_NS = 100 * 10**9
+
 
 class TestHardwareTimeSync:
     def test_host_sync_sets_a_clock_that_is_far_off(self, soapy_device):
-        sync = soapy.HardwareTimeSync('host')
+        sync = soapy.HardwareTimeSync(source_spec())
         before = soapy.time.time()
 
         assert sync(soapy_device) == sync.last_sync_time
@@ -408,6 +418,13 @@ class TestHardwareTimeSync:
             soapy.time.time(), abs=0.05
         )
 
+    def test_host_sync_keeps_a_clock_within_200_ms(self, soapy_device):
+        sync = soapy.HardwareTimeSync(source_spec())
+        first = sync(soapy_device)
+
+        assert sync(soapy_device) == first
+        assert len(soapy_device.calls_named('setHardwareTime')) == 1
+
     @pytest.mark.parametrize(
         'host_time, expected_ns',
         [(1000.3, 1001 * 10**9), (1000.9, 1002 * 10**9)],
@@ -416,15 +433,19 @@ class TestHardwareTimeSync:
     def test_pps_sync_applies_the_second_of_the_next_edge_after_a_transition(
         self, soapy_device, monkeypatch, host_time, expected_ns
     ):
-        """set the time at the next PPS edge to the whole second after the last edge"""
         monkeypatch.setattr(soapy.time, 'time', lambda: host_time)
-        sync = soapy.HardwareTimeSync('external')
+        sync = soapy.HardwareTimeSync(source_spec(time_source='external'))
 
         result = sync(soapy_device)
 
         assert result == sync.last_sync_time == expected_ns
-        assert soapy_device.pps_time_set_ns == result
+        assert soapy_device.calls_named('setHardwareTime') == [
+            ('setHardwareTime', expected_ns, 'pps')
+        ]
         assert soapy_device.pps_count == 2  # one transition was awaited
+        assert soapy_device.getHardwareTime('now') < expected_ns
+        soapy_device.pps_edge()
+        assert 0 <= soapy_device.getHardwareTime('now') - expected_ns < _SYNC_SLACK_NS
 
     def test_pps_sync_times_out_without_a_pps_input(
         self, soapy_device, fake_soapy, monkeypatch
@@ -433,9 +454,46 @@ class TestHardwareTimeSync:
         clock = iter(range(10))
         monkeypatch.setattr(soapy.time, 'perf_counter', lambda: float(next(clock)))
         monkeypatch.setattr(soapy.time, 'sleep', lambda s: None)
+        sync = soapy.HardwareTimeSync(source_spec(time_source='gps'))
 
         with pytest.raises(RuntimeError):
-            soapy.HardwareTimeSync('gps').to_external_pps(soapy_device)
+            sync(soapy_device)
+
+    def test_elapsed_sync_sets_the_clock_to_zero_at_every_call(self, soapy_device):
+        soapy_device.setHardwareTime(_STALE_CLOCK_NS, 'now')
+        sync = soapy.HardwareTimeSync(source_spec(time_epoch='elapsed'))
+
+        assert sync(soapy_device) == sync.last_sync_time == 0
+        assert 0 <= soapy_device.getHardwareTime('now') < _SYNC_SLACK_NS
+
+        soapy_device.setHardwareTime(_STALE_CLOCK_NS, 'now')
+        assert sync(soapy_device) == 0
+        assert 0 <= soapy_device.getHardwareTime('now') < _SYNC_SLACK_NS
+        assert soapy_device.calls_named('setHardwareTime')[1::2] == [
+            ('setHardwareTime', 0, 'now'),
+            ('setHardwareTime', 0, 'now'),
+        ]
+
+    @pytest.mark.parametrize('pps_time_key', ['pps', 'latched'])
+    def test_elapsed_pps_sync_sets_zero_at_the_edge_after_a_transition(
+        self, soapy_device, pps_time_key
+    ):
+        soapy_device.pps_time_key = pps_time_key
+        soapy_device.setHardwareTime(_STALE_CLOCK_NS, 'now')
+        spec = source_spec(
+            time_epoch='elapsed', time_source='external', pps_time_key=pps_time_key
+        )
+        sync = soapy.HardwareTimeSync(spec)
+
+        assert sync(soapy_device) == sync.last_sync_time == 0
+
+        assert soapy_device.calls_named('setHardwareTime')[1:] == [
+            ('setHardwareTime', 0, pps_time_key)
+        ]
+        assert soapy_device.pps_count == 2  # one transition was awaited
+        assert soapy_device.getHardwareTime('now') >= _STALE_CLOCK_NS
+        soapy_device.pps_edge()
+        assert 0 <= soapy_device.getHardwareTime('now') < _SYNC_SLACK_NS
 
 
 # %% SoapySource (fake device)
@@ -471,14 +529,8 @@ class TestSoapySourceOpen:
 
 
 class TestSoapySourceSetup:
-    @pytest.mark.parametrize(
-        'time_source, device_time_source',
-        [('host', 'internal'), ('external', 'external')],
-        ids=['host', 'external'],
-    )
-    def test_time_source_configures_the_device(
-        self, fake_soapy, time_source, device_time_source
-    ):
+    @pytest.mark.parametrize('time_source', ['internal', 'external'])
+    def test_time_source_configures_the_device(self, fake_soapy, time_source):
         """automatic gain is off on every port, and the time source, clock source,
         and master clock rate of the spec are set on the device before any stream is
         opened"""
@@ -487,10 +539,54 @@ class TestSoapySourceSetup:
 
         device = fake_soapy.devices[0]
         assert device.gain_modes == {(RX, 0): False, (RX, 1): False}
-        assert device.time_source == device_time_source
+        assert device.time_source == time_source
         assert device.clock_source == 'external'
         assert device.master_clock_rate == MCR
         assert source.rx_stream.stream is None
+
+    def test_source_names_of_the_class_are_set_on_the_device(self, fake_soapy):
+        source = _source(
+            time_source='gps',
+            clock_source='external',
+            time_source_names=ss.specs.frozendict({'gps': 'gpsdo'}),
+            clock_source_names=ss.specs.frozendict({'external': 'ref_in'}),
+        )
+        device = fake_soapy.devices[0]
+        device.time_sources = ['internal', 'gpsdo']
+        device.clock_sources = ['internal', 'ref_in']
+
+        source.setup()
+
+        assert device.calls_named('setTimeSource', 'setClockSource') == [
+            ('setTimeSource', 'gpsdo'),
+            ('setClockSource', 'ref_in'),
+        ]
+
+    @pytest.mark.parametrize(
+        'field, listed',
+        [('time_source', 'time_sources'), ('clock_source', 'clock_sources')],
+    )
+    def test_rejects_a_source_name_that_the_device_does_not_list(
+        self, fake_soapy, field, listed
+    ):
+        source = _source(**{field: 'external'})
+        device = fake_soapy.devices[0]
+        setattr(device, listed, ['internal'])
+
+        with pytest.raises(ss.specs.SpecValidationError) as excinfo:
+            source.setup()
+
+        assert excinfo.value.path == ('.source', f'.{field}')
+        assert device.calls_named('setTimeSource', 'setClockSource') == []
+
+    def test_accepts_any_source_name_when_the_device_lists_none(self, fake_soapy):
+        source = _source(time_source='gps', clock_source='external')
+        device = fake_soapy.devices[0]
+        device.time_sources = device.clock_sources = []
+
+        source.setup()
+
+        assert (device.time_source, device.clock_source) == ('gps', 'external')
 
     def test_sync_at_open(self, fake_soapy):
         source = _source(time_sync_at='open')
@@ -680,6 +776,30 @@ class TestSoapySourceAcquire:
             'activateStream',
         ]
 
+    @pytest.mark.parametrize('time_sync_at, sync_count', [('open', 1), ('acquire', 2)])
+    def test_elapsed_clock_is_zeroed_at_each_sync(
+        self, fake_soapy, time_sync_at, sync_count
+    ):
+        source = _source(time_epoch='elapsed', time_sync_at=time_sync_at)
+        device = fake_soapy.devices[0]
+        device.setHardwareTime(_STALE_CLOCK_NS, 'now')
+        source.setup(rx_ports=(0,))
+        capture = soapy_capture()
+        delay_ns = 350_000_000
+
+        _, _, first = self._acquire(source, capture, 4096)
+        _, _, second = self._acquire(source, capture, 4096)
+
+        assert (
+            device.calls_named('setHardwareTime')[1:]
+            == [('setHardwareTime', 0, 'now')] * sync_count
+        )
+        assert delay_ns <= first < delay_ns + _SYNC_SLACK_NS
+        if time_sync_at == 'acquire':
+            assert delay_ns <= second < delay_ns + _SYNC_SLACK_NS
+        else:
+            assert first < second < 2 * delay_ns + _SYNC_SLACK_NS
+
     @pytest.mark.parametrize(
         'external_lo, keep_timestamp, conjugate',
         [(11.38e9, True, True), (None, False, False)],
@@ -794,9 +914,11 @@ class TestNullDriver:
 
     def test_time_sync_needs_hardware_time(self, null_device):
         with pytest.raises(IOError):
-            soapy.HardwareTimeSync('host').to_host_os(null_device)
+            soapy.HardwareTimeSync(source_spec())(null_device)
         with pytest.raises(IOError):
-            soapy.HardwareTimeSync('external').to_external_pps(null_device)
+            soapy.HardwareTimeSync(source_spec(time_source='external'))(null_device)
+        with pytest.raises(IOError):
+            soapy.HardwareTimeSync(source_spec(time_epoch='elapsed'))(null_device)
 
     def test_soapy_source_opens_and_closes(self, real_soapy):
         source = soapy.SoapySource(source_spec(), driver='null')

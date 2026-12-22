@@ -315,6 +315,28 @@ class TestReadRetries:
         starts = [r for r in caplog.records if hasattr(r, 'strobe_residual_ns')]
         assert [r.retry_count for r in starts] == [0, 1]
 
+    @pytest.mark.parametrize('time_sync_at', ['acquire', 'open'])
+    def test_first_read_after_an_elapsed_sync_is_accepted(
+        self, time_sync_at, fake_soapy, fake_controller
+    ):
+        with fake_controller(
+            receive_retries=0, time_epoch='elapsed', time_sync_at=time_sync_at
+        ) as ctrl:
+            device = fake_soapy.devices[0]
+            ctrl._arm_spec(soapy_capture(port=(0, 1), gain=(0, 0)))
+
+            first = ctrl.acquire()
+            second = ctrl.acquire()
+
+        starts = [int(iq.info.start_time.astype('int64')) for iq in (first, second)]
+        assert 350_000_000 <= starts[0] < 10**9
+        if time_sync_at == 'acquire':
+            assert len(device.calls_named('setHardwareTime')) == 2
+            assert 350_000_000 <= starts[1] < 10**9
+        else:
+            assert len(device.calls_named('setHardwareTime')) == 1
+            assert starts[1] > starts[0]
+
     def test_overflow_before_the_first_samples_is_stamped_by_the_samples(
         self, fake_soapy, fake_controller
     ):

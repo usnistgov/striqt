@@ -147,12 +147,39 @@ SweepStartTime = Annotated[
 ]
 TimeOffset = Annotated[float, Meta('start time offset', 's')]
 TimeSource = Annotated[
-    Literal['host', 'internal', 'external', 'gps'],
-    Meta('Hardware source for timestamps'),
+    Literal['internal', 'external', 'gps'],
+    Meta('Hardware source for the pulse per second (PPS) that starts each second'),
+]
+TimeEpoch = Annotated[
+    Literal['host', 'elapsed'],
+    Meta(
+        'Value set on the device clock at each sync: the time of the host clock '
+        '(host), or 0 (elapsed)'
+    ),
+]
+TimeSourceNames = Annotated[
+    frozendict[str, str],
+    Meta('the device name of each `time_source` value that differs from the value'),
+]
+ClockSourceNames = Annotated[
+    frozendict[str, str],
+    Meta('the device name of each `clock_source` value that differs from the value'),
+]
+TimeSources = Annotated[
+    Optional[tuple[str, ...]],
+    Meta('the `time_source` values that the device supports; None for every value'),
+]
+ClockSources = Annotated[
+    Optional[tuple[str, ...]],
+    Meta('the `clock_source` values that the device supports; None for every value'),
+]
+PPSTimeKey = Annotated[
+    str,
+    Meta('the device name of the hardware time that is set on the next PPS edge'),
 ]
 TimeSyncOn = Annotated[
     Literal['open', 'acquire'],
-    Meta('when to sync the hardware clock: on connection, or before each capture'),
+    Meta('when to set the device clock: on connection, or before each capture'),
 ]
 TransportDType = Annotated[
     Literal['int16', 'float32', 'complex64'],
