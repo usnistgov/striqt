@@ -969,11 +969,6 @@ else:
     ]
 
 
-def json_schema(cls: type[structs.SpecBase]) -> dict[str, Any]:
-    """return the JSON schema of the spec class `cls`."""
-    return cls.model_json_schema()
-
-
 @overload
 def freeze(obj: dict[_K, _V]) -> frozendict[_K, _V]:
     pass

@@ -211,4 +211,4 @@ The map of the test suite (where things are tested, which module owns shared set
 
 ## Status
 
-Early beta. Base-package APIs are expected to be stable; `.lib` internals, YAML schemas, and CLI options may still shift. The sweep schema is the set of spec structs under `striqt.sensor.specs` (`sa.specs.helpers.json_schema` renders it as JSON schema). `tests/sensor/sweeps/synthetic.yaml`, `tests/sensor/sweeps/site/*.yaml` and `tests/sensor/sweeps/fake_soapy-*.yaml` are the most current worked examples.
+Early beta. Base-package APIs are expected to be stable; `.lib` internals, YAML schemas, and CLI options may still shift. The sweep schema is the set of spec structs under `striqt.sensor.specs` (`model_json_schema()` on a spec class renders it as JSON schema). `tests/sensor/sweeps/synthetic.yaml`, `tests/sensor/sweeps/site/*.yaml` and `tests/sensor/sweeps/fake_soapy-*.yaml` are the most current worked examples.

@@ -34,7 +34,6 @@ from striqt.analysis.specs.helpers import (
     get_capture_type_attrs,
     hint_attrs,
     infer_coord_info,
-    json_schema,
     lru_cache_on_converted,
     narrow_analysis_group,
     resolve_hint,
@@ -361,11 +360,11 @@ def test_to_jsonable_of_a_finite_tree_only_converts_tuples(tree):
     assert not has_frozen_below(result)
 
 
-# %% json_schema
+# %% the JSON schema of a spec class
 
 
 def test_json_schema_of_bound_sweep(synthetic_sweep):
-    schema = json_schema(type(synthetic_sweep))
+    schema = type(synthetic_sweep).model_json_schema()
     name = schema['title']
     assert schema['properties']['binding']['const'] == name
 

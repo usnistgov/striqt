@@ -347,7 +347,7 @@ def test_tweaks_are_not_spec_fields():
     assert 'tweaks' not in plain.to_dict()
     assert tweaked.to_dict() == plain.to_dict()
     assert 'tweaks' not in sa.specs.helpers.field_names(SoapySource)
-    assert 'tweaks' not in sa.specs.helpers.json_schema(_TweakedSource)['properties']
+    assert 'tweaks' not in _TweakedSource.model_json_schema()['properties']
 
 
 def test_transport_dtype_of_a_function_source_is_not_a_field():
