@@ -574,6 +574,7 @@ _SSB_SPECTROGRAM_COORDS = [
 ]
 
 
+@util.lru_cache()
 def _ssb_spectrogram_spec(
     spec: specs.Cellular5GNRSSBSpectrogram, subcarrier_spacing: float
 ) -> specs.Spectrogram:
@@ -1395,6 +1396,7 @@ def _get_integration_bandwidth(
         return subcarrier_spacing
 
 
+@util.lru_cache()
 def _resource_grid_spectrogram_spec(
     spec: specs.CellularResourcePowerHistogram, subcarrier_spacing: float
 ) -> specs.Spectrogram:
