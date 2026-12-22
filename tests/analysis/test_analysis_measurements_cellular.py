@@ -11,7 +11,7 @@ from __future__ import annotations
 
 import math
 from fractions import Fraction
-from typing import Any
+from typing import Any, Literal
 
 import numpy as np
 import pytest
@@ -848,7 +848,7 @@ REMAPPED = {
         sa.measurements.spectrogram,
         lambda scs: {
             'window': 'hamming',
-            **sa.specs.cellular.symbol_stft_fields(scs, 12 * scs),
+            **cellular.symbol_stft_fields(scs, 12 * scs),
         },
     ),
     'power_spectral_density': (
@@ -856,28 +856,28 @@ REMAPPED = {
         sa.measurements.power_spectral_density,
         lambda scs: {
             'window': 'hamming',
-            **sa.specs.cellular.symbol_stft_fields(scs, scs),
+            **cellular.symbol_stft_fields(scs, scs),
         },
     ),
     'cyclic_channel_power': (
         sa.specs.CellularCyclicChannelPower(),
         sa.measurements.cyclic_channel_power,
         lambda scs: {
-            'cyclic_period': sa.specs.cellular.FRAME_PERIOD,
-            'detector_period': sa.specs.cellular.symbol_period(scs),
+            'cyclic_period': cellular.FRAME_PERIOD,
+            'detector_period': cellular.symbol_period(scs),
         },
     ),
     'channel_power_time_series': (
         sa.specs.CellularChannelPowerTimeSeries(),
         sa.measurements.channel_power_time_series,
-        lambda scs: {'detector_period': sa.specs.cellular.symbol_period(scs)},
+        lambda scs: {'detector_period': cellular.symbol_period(scs)},
     ),
     'channel_power_histogram': (
         sa.specs.CellularChannelPowerHistogram(**POWER_BINS),
         sa.measurements.channel_power_histogram,
         lambda scs: {
             **POWER_BINS,
-            'detector_period': sa.specs.cellular.symbol_period(scs),
+            'detector_period': cellular.symbol_period(scs),
         },
     ),
 }
@@ -905,3 +905,153 @@ def test_a_cellular_spec_is_evaluated_as_the_measurement_at_the_spacing_of_the_c
     # the histogram intervals do not depend on the detector period
     if name != 'channel_power_histogram':
         assert outputs[15e3].shape != outputs[30e3].shape
+
+
+# %% symbol_period
+
+# TS 38.211 §4.3.2: 14 symbols per slot with a normal cyclic prefix, 2**mu slots per
+# 1 ms subframe, so 280 symbols per 10 ms frame at 30 kHz (mu = 1)
+SYMBOL_30K = Fraction(1, 28000)
+
+
+@pytest.mark.parametrize(
+    'scs, period',
+    [(30e3, SYMBOL_30K), (15e3, Fraction(1, 14000))],
+    ids=['30kHz', '15kHz'],
+)
+def test_symbol_period_is_the_frame_over_its_symbol_count(
+    scs: float, period: Fraction
+) -> None:
+    assert cellular.symbol_period(scs) == period
+
+
+# %% symbol_stft_fields
+
+
+@pytest.mark.parametrize(
+    'cyclic_prefix, symbols_per_slot',
+    [('normal', 14), ('extended', 12)],
+    ids=['normal', 'extended'],
+)
+def test_symbol_stft_fields_hop_one_symbol_per_window(
+    cyclic_prefix: Literal['normal', 'extended'], symbols_per_slot: int
+) -> None:
+    # A slot at a subcarrier spacing of 30 kHz is 0.5 ms (3GPP TS 38.211 §4.3.2). A
+    # DFT window at a frequency resolution of 15 kHz is 1/15000 s. The hop is
+    # `window_fill` times the DFT window, so the hop equals the slot divided by the
+    # number of OFDM symbols in the slot.
+    fields = cellular.symbol_stft_fields(30e3, 360e3, cyclic_prefix)
+
+    assert fields['frequency_resolution'] == 15e3
+    assert fields['integration_bandwidth'] == 360e3
+    assert fields['window_fill'] * Fraction(1, 15000) == Fraction(
+        1, 2000 * symbols_per_slot
+    )
+    assert fields['fractional_overlap'] == 1 - fields['window_fill']
+
+
+# %% the convert functions of the remapped measurement specs
+
+SYMBOL_15K = Fraction(1, 14000)
+# A DFT window at a frequency resolution of half the subcarrier spacing spans 2
+# subcarrier periods. A hop of 15/28 of that DFT window is one OFDM symbol period with
+# a normal cyclic prefix.
+SYMBOL_GRID = {
+    'fractional_overlap': Fraction(13, 28),
+    'window_fill': Fraction(15, 28),
+}
+# a row is (convert function, cellular spec, the type of the return value, the fields
+# set from the subcarrier spacing at 15 kHz and at 30 kHz). A resource block is 12
+# subcarriers (TS 38.211 §4.4.4.1). A radio frame is 10 ms (TS 38.211 §4.3.1).
+CONVERTED = {
+    'spectrogram': (
+        cellular.cellular_spectrogram,
+        sa.specs.CellularSpectrogram(window='hann', time_aperture=1e-3),
+        sa.specs.Spectrogram,
+        {
+            15e3: {
+                **SYMBOL_GRID,
+                'frequency_resolution': 7.5e3,
+                'integration_bandwidth': 180e3,
+            },
+            30e3: {
+                **SYMBOL_GRID,
+                'frequency_resolution': 15e3,
+                'integration_bandwidth': 360e3,
+            },
+        },
+    ),
+    'power_spectral_density': (
+        cellular.cellular_power_spectral_density,
+        sa.specs.CellularPowerSpectralDensity(window='hann', time_statistic=('max',)),
+        sa.specs.PowerSpectralDensity,
+        {
+            15e3: {
+                **SYMBOL_GRID,
+                'frequency_resolution': 7.5e3,
+                'integration_bandwidth': 15e3,
+            },
+            30e3: {
+                **SYMBOL_GRID,
+                'frequency_resolution': 15e3,
+                'integration_bandwidth': 30e3,
+            },
+        },
+    ),
+    'cyclic_channel_power': (
+        cellular.cellular_cyclic_channel_power,
+        sa.specs.CellularCyclicChannelPower(cyclic_statistics=('mean',)),
+        sa.specs.CyclicChannelPower,
+        {
+            15e3: {'cyclic_period': 10e-3, 'detector_period': SYMBOL_15K},
+            30e3: {'cyclic_period': 10e-3, 'detector_period': SYMBOL_30K},
+        },
+    ),
+    'channel_power_time_series': (
+        cellular.cellular_channel_power_time_series,
+        sa.specs.CellularChannelPowerTimeSeries(power_detectors=('rms',)),
+        sa.specs.ChannelPowerTimeSeries,
+        {15e3: {'detector_period': SYMBOL_15K}, 30e3: {'detector_period': SYMBOL_30K}},
+    ),
+    'channel_power_time_series_with_a_detector_period': (
+        cellular.cellular_channel_power_time_series,
+        sa.specs.CellularChannelPowerTimeSeries(detector_period=1e-3),
+        sa.specs.ChannelPowerTimeSeries,
+        {
+            15e3: {'detector_period': Fraction(1, 1000)},
+            30e3: {'detector_period': Fraction(1, 1000)},
+        },
+    ),
+    'channel_power_histogram': (
+        cellular.cellular_channel_power_histogram,
+        sa.specs.CellularChannelPowerHistogram(**POWER_BINS),
+        sa.specs.ChannelPowerHistogram,
+        {15e3: {'detector_period': SYMBOL_15K}, 30e3: {'detector_period': SYMBOL_30K}},
+    ),
+    'channel_power_histogram_with_a_detector_period': (
+        cellular.cellular_channel_power_histogram,
+        sa.specs.CellularChannelPowerHistogram(detector_period=1e-3, **POWER_BINS),
+        sa.specs.ChannelPowerHistogram,
+        {
+            15e3: {'detector_period': Fraction(1, 1000)},
+            30e3: {'detector_period': Fraction(1, 1000)},
+        },
+    ),
+}
+
+
+@pytest.mark.parametrize('scs', [15e3, 30e3], ids=['15kHz', '30kHz'])
+@pytest.mark.parametrize('case', list(CONVERTED))
+def test_convert_sets_the_fields_that_follow_from_the_spacing_of_the_context(
+    case: str, scs: float
+) -> None:
+    convert, spec, converted_type, derived = CONVERTED[case]
+
+    converted = convert(spec, sa.specs.CellularContext(subcarrier_spacing=scs))
+
+    assert type(converted) is converted_type
+    assert {k: getattr(converted, k) for k in derived[scs]} == derived[scs]
+    kept = set(sa.specs.helpers.field_names(spec)) - set(derived[scs])
+    assert {k: getattr(converted, k) for k in kept} == {
+        k: getattr(spec, k) for k in kept
+    }

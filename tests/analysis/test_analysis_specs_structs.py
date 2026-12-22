@@ -8,9 +8,11 @@ import os
 import pickle
 import subprocess
 import sys
+import typing
 
 import pytest
 from analysis_strategies import (
+    POWER_BINS,
     descending_ranges,
     fractional_delay_kwargs,
     fractional_sample_captures,
@@ -232,3 +234,72 @@ class TestCellularCyclicAutocorrelator:
         with pytest.raises(sa.specs.ValidationError) as excinfo:
             CCA(symbol_range=(1, None))
         assert excinfo.value.path == ('.symbol_range',)
+
+
+# %% Cellular5GNRAnalysis
+
+
+def _optional_inner(field: sa.specs.helpers.SpecField) -> type:
+    (inner,) = set(typing.get_args(field.type)) - {type(None)}
+    return inner
+
+
+MEASUREMENT_TYPES = {
+    f.name: _optional_inner(f)
+    for f in sa.specs.helpers.spec_fields(sa.specs.BuiltinAnalyses)
+}
+CELLULAR_TYPES = {
+    f.name: _optional_inner(f)
+    for f in sa.specs.helpers.spec_fields(sa.specs.Cellular5GNRAnalysis)
+}
+# the cellular spec fields that are Optional where the measurement field is required
+WIDENED = {
+    'channel_power_time_series': {'detector_period'},
+    'channel_power_histogram': {'detector_period'},
+}
+
+
+@pytest.mark.parametrize('name', list(CELLULAR_TYPES))
+def test_cellular_spec_fields_are_those_of_the_measurement(name: str) -> None:
+    spec_fields = {
+        f.name: f for f in sa.specs.helpers.spec_fields(MEASUREMENT_TYPES[name])
+    }
+    cellular_fields = {
+        f.name: f for f in sa.specs.helpers.spec_fields(CELLULAR_TYPES[name])
+    }
+
+    assert set(cellular_fields) <= set(spec_fields)
+    for key, field in cellular_fields.items():
+        ref = spec_fields[key]
+        if key in WIDENED.get(name, ()):
+            assert field.default is None
+            assert set(typing.get_args(field.type)) == {ref.type, type(None)}
+        else:
+            assert (field.type, field.default) == (ref.type, ref.default)
+
+
+@pytest.mark.parametrize('name', list(CELLULAR_TYPES))
+def test_cellular_specs_leave_the_channel_parameters_to_the_context(name: str) -> None:
+    channel = set(sa.specs.helpers.field_names(S.CellularContext)) - set(
+        sa.specs.helpers.field_names(S.RadioContext)
+    )
+
+    fields = set(sa.specs.helpers.field_names(CELLULAR_TYPES[name]))
+    assert not channel & fields
+
+
+def test_cellular_analysis_round_trips_the_enabled_measurements() -> None:
+    group = S.Cellular5GNRAnalysis(
+        spectrogram=S.CellularSpectrogram(window='hann'),
+        cellular_5g_pss_sync=S.Cellular5GNPSSSync(max_beams=4),
+        channel_power_histogram=S.CellularChannelPowerHistogram(**POWER_BINS),
+    )
+
+    as_dict = group.to_dict()
+
+    assert set(as_dict) == {
+        'spectrogram',
+        'cellular_5g_pss_sync',
+        'channel_power_histogram',
+    }
+    assert S.Cellular5GNRAnalysis.from_dict(as_dict) == group

@@ -25,6 +25,61 @@ if typing.TYPE_CHECKING:
     ]
 
 
+# %% the OFDM symbol grid at a subcarrier spacing
+# the OFDM symbol grid of a normal cyclic prefix slot has 14 symbols per slot. At SCS/2
+# resolution the STFT windows overlap by 13/28 and the weighting fills 15/28 of each
+# window, so one hop is one symbol with its cyclic prefix
+SYMBOL_FRACTIONAL_OVERLAP = Fraction(13, 28)
+SYMBOL_WINDOW_FILL = Fraction(15, 28)
+# an extended cyclic prefix slot has 12 symbols (3GPP TS 38.211 §4.3.2)
+EXTENDED_SYMBOL_FRACTIONAL_OVERLAP = Fraction(3, 8)
+EXTENDED_SYMBOL_WINDOW_FILL = Fraction(5, 8)
+FRAME_PERIOD = 10e-3
+SYMBOLS_PER_SLOT = 14
+
+
+def symbol_period(subcarrier_spacing: float) -> Fraction:
+    """return the duration (in s) of one OFDM symbol at `subcarrier_spacing` (Hz).
+
+    The duration is the slot period divided by the 14 symbols of a normal cyclic prefix
+    slot (3GPP TS 38.211 §4.3.2).
+    """
+    slots_per_frame = round(10 * subcarrier_spacing / 15e3)
+    return Fraction(1, 100 * slots_per_frame * SYMBOLS_PER_SLOT)
+
+
+def symbol_stft_fields(
+    subcarrier_spacing: float,
+    integration_bandwidth: float,
+    cyclic_prefix: Literal['normal', 'extended'] = 'normal',
+) -> dict[str, Any]:
+    """return the `Spectrogram` fields of an STFT with one hop per OFDM symbol.
+
+    Args:
+        subcarrier_spacing: the subcarrier spacing (Hz) of the channel
+        integration_bandwidth: the bandwidth (Hz) of each output frequency bin
+        cyclic_prefix: ``'normal'`` selects the 14-symbol slot and ``'extended'`` the
+            12-symbol slot
+
+    Returns:
+        a dict with the keys ``'frequency_resolution'`` (Hz, half of
+        `subcarrier_spacing`), ``'fractional_overlap'``, ``'window_fill'``, and
+        ``'integration_bandwidth'`` (Hz)
+    """
+    if cyclic_prefix == 'normal':
+        fractional_overlap = SYMBOL_FRACTIONAL_OVERLAP
+        window_fill = SYMBOL_WINDOW_FILL
+    else:
+        fractional_overlap = EXTENDED_SYMBOL_FRACTIONAL_OVERLAP
+        window_fill = EXTENDED_SYMBOL_WINDOW_FILL
+    return {
+        'frequency_resolution': subcarrier_spacing / 2,
+        'fractional_overlap': fractional_overlap,
+        'window_fill': window_fill,
+        'integration_bandwidth': integration_bandwidth,
+    }
+
+
 # %% 5G NR synchronization block helpers
 def sync_params(
     spec: _Cellular5GNRSSBCorrelator,
@@ -519,7 +574,6 @@ _SSB_SPECTROGRAM_COORDS = [
 ]
 
 
-@util.lru_cache()
 def _ssb_spectrogram_spec(
     spec: specs.Cellular5GNRSSBSpectrogram, subcarrier_spacing: float
 ) -> specs.Spectrogram:
@@ -529,7 +583,7 @@ def _ssb_spectrogram_spec(
         window=spec.window,
         lo_bandstop=spec.lo_bandstop,
         trim_stopband=False,
-        **specs.cellular.symbol_stft_fields(scs, scs),
+        **symbol_stft_fields(scs, scs),
     )
 
 
@@ -628,19 +682,19 @@ def validated_ssb_spectrogram_sizing(
 
 def _burst_symbol_count(subcarrier_spacing: float) -> int:
     """return the OFDM symbol count of the SSB burst set in the first 2 ms of a frame"""
-    return round(Fraction(2, 1000) / specs.cellular.symbol_period(subcarrier_spacing))
+    return round(Fraction(2, 1000) / symbol_period(subcarrier_spacing))
 
 
 def _discovery_symbol_count(
     spec: specs.Cellular5GNRSSBSpectrogram, subcarrier_spacing: float
 ) -> int:
-    symbol_period = float(specs.cellular.symbol_period(subcarrier_spacing))
-    discovery_symbols = round(spec.discovery_periodicity / symbol_period)
+    period = float(symbol_period(subcarrier_spacing))
+    discovery_symbols = round(spec.discovery_periodicity / period)
     if discovery_symbols < 1:
         raise ValueError(
             'discovery_periodicity must span at least one OFDM symbol '
             f'(discovery_periodicity: {spec.discovery_periodicity}, '
-            f'symbol_period: {symbol_period})'
+            f'symbol_period: {period})'
         )
     return discovery_symbols
 
@@ -832,7 +886,7 @@ def tdd_config_from_str(
         )
 
     if normal_cp:
-        symbols_per_slot = specs.cellular.SYMBOLS_PER_SLOT
+        symbols_per_slot = SYMBOLS_PER_SLOT
     else:
         symbols_per_slot = 12
 
@@ -1035,7 +1089,7 @@ def validated_autocorrelation_lag_count(
             'frame_range must select at least one frame '
             f'(frame_range: {spec.frame_range!r})'
         )
-    frame_size = round(capture.sample_rate * specs.cellular.FRAME_PERIOD)
+    frame_size = round(capture.sample_rate * FRAME_PERIOD)
     samples = shared.capture_sample_count(capture)
     if min(frame_range) < 0 or (max(frame_range) + 1) * frame_size > samples:
         raise ValueError(
@@ -1341,7 +1395,6 @@ def _get_integration_bandwidth(
         return subcarrier_spacing
 
 
-@util.lru_cache()
 def _resource_grid_spectrogram_spec(
     spec: specs.CellularResourcePowerHistogram, subcarrier_spacing: float
 ) -> specs.Spectrogram:
@@ -1349,7 +1402,7 @@ def _resource_grid_spectrogram_spec(
     return specs.Spectrogram(
         window=spec.window,
         lo_bandstop=spec.lo_bandstop,
-        **specs.cellular.symbol_stft_fields(
+        **symbol_stft_fields(
             subcarrier_spacing,
             _get_integration_bandwidth(spec, subcarrier_spacing),
             spec.cyclic_prefix,
@@ -1518,28 +1571,82 @@ def cellular_resource_power_histogram(
 
 
 # %% the general measurements at the subcarrier spacing of a cellular capture
-register.remap(
+@register.remap(
     specs.CellularSpectrogram,
     base=spectrum.spectrogram,
     radio_context=specs.CellularContext,
-)(specs.cellular.convert_spectrogram)
-register.remap(
+)
+def cellular_spectrogram(
+    spec: specs.CellularSpectrogram, radio: specs.CellularContext
+) -> specs.Spectrogram:
+    """return the `Spectrogram` spec built from `spec` at `radio.subcarrier_spacing`."""
+    scs = radio.subcarrier_spacing
+    # a resource block is 12 subcarriers (3GPP TS 38.211 §4.4.4.1)
+    return specs.Spectrogram.from_spec(spec, **symbol_stft_fields(scs, 12 * scs))
+
+
+@register.remap(
     specs.CellularPowerSpectralDensity,
     base=spectrum.power_spectral_density,
     radio_context=specs.CellularContext,
-)(specs.cellular.convert_power_spectral_density)
-register.remap(
+)
+def cellular_power_spectral_density(
+    spec: specs.CellularPowerSpectralDensity, radio: specs.CellularContext
+) -> specs.PowerSpectralDensity:
+    """return the `PowerSpectralDensity` spec built from `spec` at `radio.subcarrier_spacing`."""
+    scs = radio.subcarrier_spacing
+    return specs.PowerSpectralDensity.from_spec(spec, **symbol_stft_fields(scs, scs))
+
+
+@register.remap(
     specs.CellularCyclicChannelPower,
     base=power.cyclic_channel_power,
     radio_context=specs.CellularContext,
-)(specs.cellular.convert_cyclic_channel_power)
-register.remap(
+)
+def cellular_cyclic_channel_power(
+    spec: specs.CellularCyclicChannelPower, radio: specs.CellularContext
+) -> specs.CyclicChannelPower:
+    """return the `CyclicChannelPower` spec built from `spec` at `radio.subcarrier_spacing`."""
+    return specs.CyclicChannelPower.from_spec(
+        spec,
+        cyclic_period=FRAME_PERIOD,
+        detector_period=symbol_period(radio.subcarrier_spacing),
+    )
+
+
+@register.remap(
     specs.CellularChannelPowerTimeSeries,
     base=power.channel_power_time_series,
     radio_context=specs.CellularContext,
-)(specs.cellular.convert_channel_power_time_series)
-register.remap(
+)
+def cellular_channel_power_time_series(
+    spec: specs.CellularChannelPowerTimeSeries, radio: specs.CellularContext
+) -> specs.ChannelPowerTimeSeries:
+    """return the `ChannelPowerTimeSeries` spec with the field values in `spec`.
+
+    A `detector_period` of None in `spec` selects one OFDM symbol period for a
+    subcarrier spacing of `radio.subcarrier_spacing`.
+    """
+    detector_period = spec.detector_period
+    if detector_period is None:
+        detector_period = symbol_period(radio.subcarrier_spacing)
+    return specs.ChannelPowerTimeSeries.from_spec(spec, detector_period=detector_period)
+
+
+@register.remap(
     specs.CellularChannelPowerHistogram,
     base=power.channel_power_histogram,
     radio_context=specs.CellularContext,
-)(specs.cellular.convert_channel_power_histogram)
+)
+def cellular_channel_power_histogram(
+    spec: specs.CellularChannelPowerHistogram, radio: specs.CellularContext
+) -> specs.ChannelPowerHistogram:
+    """return the `ChannelPowerHistogram` spec with the field values in `spec`.
+
+    A `detector_period` of None in `spec` selects one OFDM symbol period for a
+    subcarrier spacing of `radio.subcarrier_spacing`.
+    """
+    detector_period = spec.detector_period
+    if detector_period is None:
+        detector_period = symbol_period(radio.subcarrier_spacing)
+    return specs.ChannelPowerHistogram.from_spec(spec, detector_period=detector_period)
