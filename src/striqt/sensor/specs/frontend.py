@@ -36,7 +36,6 @@ SectionKind = Literal[
     'struct_list',
     'tagged_list',
     'optional_struct_dict',
-    'struct_dict',
     'field',
     'opaque',
 ]
@@ -134,9 +133,9 @@ class SectionSchema:
     """the element or struct schema selected by `kind`"""
     read_only: bool
     """True for kind ``'opaque'``"""
-    entries: tuple[SectionSchema, ...] = ()
-    """one section per field of the struct of a mapping value, for kind
-    ``'struct_dict'``; empty for any other kind"""
+    per_source: bool = False
+    """True for a field that a `DeployedCapturePlan` class sets for each source, with
+    the value at ``by_source[<key>][<name>]``"""
 
 
 @dataclasses.dataclass(frozen=True)
@@ -404,9 +403,6 @@ def _section(spec_cls: type, name: str, hint: Any, field: FieldSchema) -> Sectio
     - a list of a tagged union: ``'tagged_list'``
     - a list of one struct: ``'struct_list'``, with the capture type of `spec_cls`
       for ``captures``
-    - a mapping from a string key to one struct (``by_source``): ``'struct_dict'``,
-      with one section in `entries` for each field of the struct, classified by
-      these rules
     - a number, an integer, a string, a boolean, a literal, or a fraction, or a
       list of one of those kinds: ``'field'``
     - any other field: ``'opaque'``
@@ -443,15 +439,6 @@ def _section(spec_cls: type, name: str, hint: Any, field: FieldSchema) -> Sectio
         return SectionSchema(name, 'struct_list', field, struct_schema(cls), False)
 
     item = field.item
-    if field.kind == 'dict' and item is not None and item.kind == 'struct':
-        cls = None if item.variants else _struct_of(_mapping_value(hint))
-        if cls is None:
-            return opaque
-        entries = _struct_sections(spec_cls, cls)
-        return SectionSchema(
-            name, 'struct_dict', field, struct_schema(cls), False, entries
-        )
-
     if field.kind in _ROW_KINDS:
         return SectionSchema(name, 'field', field, field, False)
     if field.kind == 'list' and item is not None and item.kind in _ROW_KINDS:
@@ -460,49 +447,11 @@ def _section(spec_cls: type, name: str, hint: Any, field: FieldSchema) -> Sectio
     return opaque
 
 
-def _mapping_value(hint: Any) -> Any:
-    """return the value hint of a field annotated as one mapping type."""
-    return get_args(resolve_hint(hint).members[0])[1]
-
-
-def _struct_sections(
-    spec_cls: type, cls: type[pydantic.BaseModel]
-) -> tuple[SectionSchema, ...]:
-    """return one section for each field of the struct class `cls`, in declaration order"""
-    owners = field_owners(cls)
-    sections = []
-    for info in helpers.spec_fields(cls):
-        field = _field_schema(
-            info.name,
-            info.type,
-            owner=owners[info.name],
-            default=_raw_default(info),
-            required=info.required,
-        )
-        sections.append(_section(spec_cls, info.name, info.type, field))
-    return tuple(sections)
-
-
-def spec_schema(spec_cls: type[structs.ActionSpec]) -> SpecSchema:
-    """return the editor schema of the action spec class `spec_cls`.
-
-    A field of an unbound class that is annotated with a type variable resolves to
-    the class of the field default when the default is a spec instance, and to the
-    bound of the type variable (`Source`, `SensorCapture`, `Peripherals`,
-    `AnalysisGroup`) otherwise.
-
-    Args:
-        spec_cls: a bound action class from an action binding, or an unbound class
-            such as `Sweep`
-
-    Returns:
-        a `SpecSchema` with one section per top-level field other than the
-        ``binding`` tag field, in declaration order; `binding` is the tag of
-        `spec_cls`, or None for a class without a tag
-    """
+def _sections(spec_cls: type[structs.ActionBase]) -> dict[str, SectionSchema]:
+    """return the section of each field of `spec_cls` other than the tag field, by field name."""
     owners = field_owners(spec_cls)
     tag = helpers.tag_of(spec_cls)
-    sections = []
+    sections = {}
     for info in helpers.spec_fields(spec_cls):
         if tag is not None and info.name == tag[0]:
             continue
@@ -517,15 +466,54 @@ def spec_schema(spec_cls: type[structs.ActionSpec]) -> SpecSchema:
             default=default,
             required=info.required,
         )
-        sections.append(_section(spec_cls, info.name, hint, field))
+        sections[info.name] = _section(spec_cls, info.name, hint, field)
+    return sections
+
+
+def spec_schema(spec_cls: type[structs.ActionBase]) -> SpecSchema:
+    """return the editor schema of the action spec class `spec_cls`.
+
+    A field of an unbound class that is annotated with a type variable resolves to
+    the class of the field default when the default is a spec instance, and to the
+    bound of the type variable (`Source`, `SensorCapture`, `Peripherals`,
+    `AnalysisGroup`) otherwise.
+
+    The schema of a class returned by `action.deployed` has the sections of the
+    `plan_cls` of that class, in the same order, and has no ``by_source`` section.
+    The sections ``captures``, ``ports``, ``peripherals``, and ``sensor`` of that
+    schema have `per_source` True. The schema of any other class has one section
+    for each top-level field other than the ``binding`` tag field, in declaration
+    order.
+
+    Args:
+        spec_cls: a bound action class from an action binding, an unbound class
+            such as `Sweep`, or a class returned by `action.deployed`
+
+    Returns:
+        a `SpecSchema`; `binding` is the tag of `spec_cls`, or None for a class
+        without a tag
+    """
+    tag = helpers.tag_of(spec_cls)
+    plan_cls = getattr(spec_cls, 'plan_cls', None)
+    if plan_cls is None:
+        sections = _sections(spec_cls)
+    else:
+        # the fields that `action.deployed` copies from `plan_cls` have the deployed
+        # class as owner, so each section is read from `plan_cls`
+        sections = {}
+        for name, section in _sections(plan_cls).items():
+            if name in structs.SourceEntry.model_fields:
+                sections[name] = dataclasses.replace(section, per_source=True)
+            elif name in spec_cls.model_fields:
+                sections[name] = section
     return SpecSchema(
         action_cls=qualname(spec_cls),
         binding=None if tag is None else tag[1],
-        sections=tuple(sections),
+        sections=tuple(sections.values()),
     )
 
 
-def schema_json(spec_cls: type[structs.ActionSpec]) -> dict[str, Any]:
+def schema_json(spec_cls: type[structs.ActionBase]) -> dict[str, Any]:
     """return `spec_schema(spec_cls)` as a dict of JSON-able values.
 
     Returns:

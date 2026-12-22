@@ -414,6 +414,26 @@ def test_read_spec_dispatches_on_the_suffix(tmp_path, synthetic_sweep, suffix):
     assert ss.read_spec(path) == synthetic_sweep
 
 
+@pytest.mark.parametrize(
+    ('path', 'tag', 'deployed'),
+    [
+        (SITE_DIR / 'site-captures.yaml', 'site_single_tone', True),
+        (SITE_DIR / 'site-cpu.yaml', 'site_single_tone', False),
+        (SWEEP_DIR / 'synthetic.yaml', 'single_tone', False),
+    ],
+    ids=['by_source', 'site_captures_key', 'synthetic'],
+)
+def test_a_by_source_key_selects_the_deployed_class_of_the_binding(path, tag, deployed):
+    plan_cls = ss.lib.bindings.get_controller(tag).implementation.action_cls
+    expected = ss.specs.deployed(plan_cls) if deployed else plan_cls
+
+    assert type(ss.read_yaml_spec(path)) is expected
+
+    tree = sa.lib.io.decode_from_yaml_file(path)
+    assert ('by_source' in tree) == deployed
+    assert type(_decode_spec_tree(tree, path.parent)) is expected
+
+
 def test_read_spec_forwards_the_sink_overrides():
     spec = ss.read_spec(
         SWEEP_DIR / 'synthetic.yaml', output_path='out', store_backend='zip'

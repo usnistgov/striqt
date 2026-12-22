@@ -88,7 +88,7 @@ function dispatch(msg) {
 
 const RADIO_STATUSES = ['opening', 'open', 'error', 'closed'];
 const RADIO_TITLES = {
-    unknown: 'server \u2194 radio: unknown while the link to the server is down',
+    unknown: 'server \u2194 radio: unknown while the browser is not connected to the server',
     opening: 'server \u2194 radio: the server is opening the radio',
     open: 'server \u2194 radio: open',
     error: 'server \u2194 radio: the open failed',
@@ -96,7 +96,7 @@ const RADIO_TITLES = {
 };
 
 // The radio fields of the latest state message: `status` is one of 'opening', 'open',
-// 'error', 'closed', or 'unknown' while the link is down or before the first state
+// 'error', 'closed', or 'unknown' while the websocket is closed or before the first state
 // message. A state message without `radio` gives the status implied by its `mode`.
 export function radio() {
     const state = latest.state;
@@ -180,15 +180,15 @@ errorBar.querySelector('.error-close').addEventListener('click', () => {
 
 function setConnectionState(state) {
     statusDot.classList.remove('connecting', 'connected');
-    const link = 'browser \u2194 server';
+    const label = 'browser \u2194 server';
     if (state === 'connecting') {
         statusDot.classList.add('connecting');
-        statusButton.title = `${link}: connecting (click to cancel)`;
+        statusButton.title = `${label}: connecting (click to cancel)`;
     } else if (state === 'connected') {
         statusDot.classList.add('connected');
-        statusButton.title = `${link}: connected (click to disconnect)`;
+        statusButton.title = `${label}: connected (click to disconnect)`;
     } else {
-        statusButton.title = `${link}: disconnected (click to connect)`;
+        statusButton.title = `${label}: disconnected (click to connect)`;
     }
     statusText.textContent = state;
     statusButton.dataset.state = state;

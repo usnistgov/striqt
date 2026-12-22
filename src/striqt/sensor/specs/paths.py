@@ -32,7 +32,7 @@ def get_format_fields(s: str, exclude: tuple[str, ...] = ()) -> list[str]:
 
 
 def get_path_fields(
-    sweep: structs.ActionSpec,
+    sweep: structs.ActionBase,
     *,
     source_id: str | Callable[[], str],
     spec_path: Path | str | None = None,
@@ -63,7 +63,7 @@ def get_path_fields(
         a dict of the string value of each path field, keyed by field name
     """
 
-    assert isinstance(sweep, structs.ActionSpec)
+    assert isinstance(sweep, structs.ActionBase)
 
     if isinstance(source_id, str):
         id_ = source_id
@@ -75,7 +75,8 @@ def get_path_fields(
 
     fields = {}
     fields['start_time'] = start_time.strftime('%Y%m%d-%Hh%Mm%S')
-    fields['binding'] = type(sweep).__name__
+    spec_cls = type(sweep)
+    fields['binding'] = (getattr(spec_cls, 'plan_cls', None) or spec_cls).__name__
     if spec_path is not None:
         fields['spec_name'] = Path(spec_path).stem
         fields['parent_name'] = Path(spec_path).parent.absolute().name
@@ -91,7 +92,7 @@ class PathFormatter:
 
     def __init__(
         self,
-        sweep: structs.ActionSpec,
+        sweep: structs.ActionBase,
         spec_path: Path | str | None = None,
         id_timeout: float = 5,
     ):

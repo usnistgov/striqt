@@ -76,7 +76,7 @@ def loop_captures(
 
     Raises:
         ValidationError: if a loop names a field not declared by the capture
-            class, if the sweep has neither captures nor an action binding, if the sweep has a `by_source` entry, if a loop point does not
+            class, if the sweep has neither captures nor an action binding, if a loop point does not
             convert to the type of the capture field, or if an expanded capture does not convert to the capture class
             (a `Meta` bound, a rule of a `Capture` validator, or a required field
             left unset)
@@ -265,27 +265,6 @@ def sweep_ports(
     return tuple(sorted(ports))
 
 
-def require_resolved_sources(
-    spec: structs.ActionSpec[Any, Any, Any], *, before: str
-) -> None:
-    """raise for a `spec` with an entry in `by_source`.
-
-    Args:
-        spec: an action spec, with or without a `by_source` field
-        before: a clause that names the step that reads the resolved spec, e.g.,
-            ``'the captures are expanded'``; the message ends with the clause
-
-    Raises:
-        SpecValidationError: at ``$.by_source``, if `spec.by_source` has an entry
-    """
-    if getattr(spec, 'by_source', None):
-        raise SpecValidationError(
-            'Expected no entries, since `by_source` is resolved for a source by '
-            f'`resolve_source_entry` before {before}',
-            ('.by_source',),
-        )
-
-
 def _expand_plan(
     plan: structs.CapturePlan[Any, Any, SC, Any],
     limit: int | None = None,
@@ -293,10 +272,8 @@ def _expand_plan(
     """return the expanded captures of `plan` and the `CaptureOrigin` of each.
 
     Raises:
-        SpecValidationError: if `plan` has neither captures nor an action binding, or
-            if `plan` has a `by_source` entry
+        SpecValidationError: if `plan` has neither captures nor an action binding
     """
-    require_resolved_sources(plan, before='the captures are expanded')
     if len(plan.captures) == 0 and plan.implementation is None:
         raise SpecValidationError(
             'Expected a non-empty `captures` list, unless the sweep is bound to a '

@@ -75,9 +75,6 @@ def port_layout(sweep: specs.Sweep[Any, Any, Any, Any]) -> PortLayout | None:
     one tuple of 2 or more receiver port indexes for `sweep`, and None otherwise.
     `per_port_fields` has each capture field other than `port` that a capture
     returned by `specs.sequencing.loop_captures` sets to a tuple.
-
-    Raises:
-        ValidationError: if `sweep` has a `by_source` entry
     """
     captures = specs.sequencing.loop_captures(sweep)
     values = specs.sequencing.port_values(sweep)

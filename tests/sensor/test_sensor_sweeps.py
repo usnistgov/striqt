@@ -191,7 +191,7 @@ def check_site_captures(ds, written, stored):
     # site_entries/bench.yaml on a source name
     assert set(written.by_source) == {RADIO_ID, 'bench-jetson'}
     assert stored.captures == written.by_source[RADIO_ID].captures
-    assert not stored.by_source
+    assert type(stored) is type(written).plan_cls
     assert set(ds.source_id.values) == {RADIO_ID}
     assert ds.center_frequency.values.tolist() == [3750e6, 3829.8e6]
     assert ds.channel_name.values.tolist() == ['3750 MHz', '3830 MHz']
@@ -343,8 +343,6 @@ def test_convert_spec_keeps_the_source_entries(sweeps_copy):
         RADIO_ID: 2,
         'bench-jetson': 1,
     }
-    assert spec.captures == ()
-    assert spec.sensor == ss.specs.SensorInfo()
     assert {key: entry.sensor.latitude for key, entry in spec.by_source.items()} == {
         RADIO_ID: 39.99,
         'bench-jetson': None,

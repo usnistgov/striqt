@@ -131,15 +131,6 @@ def test_port_layout_follows_a_loop_over_port():
     assert datasets.port_layout(sweep.replace(loops=cycled)) is None
 
 
-def test_port_layout_rejects_a_sweep_with_source_entries():
-    sweep = two_port_run()[0].config.sweep_spec
-    entry = ss.specs.SourceEntry(captures=sweep.captures)
-    unresolved = sweep.replace(captures=(), by_source={'radio-01': entry})
-    with pytest.raises(sa.specs.ValidationError) as info:
-        datasets.port_layout(unresolved)
-    assert info.value.path == ('.by_source',)
-
-
 def test_from_delayed_attrs_hold_the_sweep_but_not_the_coordinates():
     ds = compute.from_delayed(two_port_run()[0])
     assert ds.attrs['binding'] == 'single_tone'

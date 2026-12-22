@@ -40,7 +40,7 @@ if TYPE_CHECKING:
 class Apply:
     """reopen the resources for `spec`"""
 
-    spec: ss.specs.ActionSpec
+    spec: ss.specs.ActionBase
     tree: Any = None
     """the merged tree of the files as decoded for `spec`, kept as `applied_tree`"""
 
@@ -187,13 +187,13 @@ class StudioSession:
     radio_error: Optional[str] = None
     """the type and text of the exception after which `worker` set mode ``'error'``;
     None before the first such exception and from the start of the next open"""
-    applied_spec: Optional[ss.specs.ActionSpec] = None
+    applied_spec: Optional[ss.specs.ActionBase] = None
     """the spec the resources are open for, with the sink path as written"""
     applied_tree: Any = None
     """the merged tree of the files as decoded for `applied_spec`"""
     apply_error: Optional[str] = None
     """the traceback text of the last `Apply` that failed to open, or None"""
-    edited_spec: Optional[ss.specs.ActionSpec] = None
+    edited_spec: Optional[ss.specs.ActionBase] = None
     """the spec decoded from the edited files, or None when a file fails to load or
     decode"""
     validation_errors: list[dict[str, Any]] = dataclasses.field(default_factory=list)
@@ -373,7 +373,7 @@ def _default_plot_options() -> sf.specs.PlotOptions:
 
 def configure(
     session: StudioSession,
-    spec: ss.specs.ActionSpec,
+    spec: ss.specs.ActionBase,
     tree: Any,
     resources: Resources,
 ) -> None:
@@ -575,7 +575,7 @@ def run_sweep(
 
 def serve_spec(
     session: StudioSession,
-    spec: ss.specs.ActionSpec,
+    spec: ss.specs.ActionBase,
     tree: Any,
     events: SessionEvents,
 ) -> Command:
@@ -658,7 +658,7 @@ def worker(session: StudioSession, events: SessionEvents) -> None:
     spec = session.applied_spec
     tree = session.applied_tree
     assert spec is not None
-    fallback: Optional[tuple[ss.specs.ActionSpec, Any]] = None
+    fallback: Optional[tuple[ss.specs.ActionBase, Any]] = None
     try:
         while not session.stop.is_set():
             was_open = True
@@ -789,7 +789,7 @@ def spec_schema_json(session: StudioSession) -> dict[str, Any]:
     return frontend.schema_json(type(spec))
 
 
-def current_spec(session: StudioSession) -> Optional[ss.specs.ActionSpec]:
+def current_spec(session: StudioSession) -> Optional[ss.specs.ActionBase]:
     """return the latest valid spec of the files, or the applied spec when none decodes."""
     return session.edited_spec or session.applied_spec
 
@@ -802,37 +802,126 @@ def spec_dir(session: StudioSession) -> Path:
 # %% reverting a section to the applied tree
 
 
+ENTRY_SECTIONS = ('captures', 'ports', 'peripherals', 'sensor')
+"""the fields that each entry of a ``by_source`` mapping sets for one source"""
+
+
+def _source_entries(tree: Any) -> dict[Any, Any]:
+    """return the ``by_source`` mapping of `tree`, or an empty dict for a tree without the mapping."""
+    entries = tree.get('by_source') if isinstance(tree, dict) else None
+    return entries if isinstance(entries, dict) else {}
+
+
+def _shared_entries(current: Any, applied: Any) -> list[tuple[Any, Any, Any]]:
+    """return ``(key, current entry, applied entry)`` for each ``by_source`` key with a mapping in both trees, in the key order of `current`."""
+    now, then = _source_entries(current), _source_entries(applied)
+    return [
+        (key, now[key], then[key])
+        for key in now
+        if isinstance(now[key], dict) and isinstance(then.get(key), dict)
+    ]
+
+
+def _without_entry_sections(entries: Any) -> Any:
+    """return `entries` without the `ENTRY_SECTIONS` keys of each entry that is a mapping."""
+    if not isinstance(entries, dict):
+        return entries
+    return {
+        key: {k: v for k, v in entry.items() if k not in ENTRY_SECTIONS}
+        if isinstance(entry, dict)
+        else entry
+        for key, entry in entries.items()
+    }
+
+
 def changed_sections(session: StudioSession) -> list[str]:
-    """return the top-level keys with a file value that differs from `applied_tree`."""
+    """return the sections with a file value that differs from `applied_tree`.
+
+    A section is listed by one of 3 rules:
+
+    - a top-level key other than ``by_source``: the values at the key differ
+      between the 2 trees.
+    - a name in `ENTRY_SECTIONS`: the values at ``/by_source/<key>/<name>`` differ
+      for a key with an entry in both trees.
+    - ``by_source``: the 2 trees differ under ``/by_source`` at a pointer that the
+      second rule does not compare, e.g., at a key with an entry in only one tree.
+
+    The names from the second and third rules take the position of the
+    ``by_source`` key. The return value is empty for a JSON spec.
+
+    Returns:
+        the section names, each listed once, in the key order of the files
+    """
     prov = session.provenance
     if prov is None or session.applied_tree is None:
         return []
     current = prov.tree if isinstance(prov.tree, dict) else {}
     applied = session.applied_tree if isinstance(session.applied_tree, dict) else {}
-    names = list(current) + [k for k in applied if k not in current]
-    return [str(k) for k in names if current.get(k) != applied.get(k)]
+    shared = _shared_entries(current, applied)
+    changed: list[str] = []
+    for key in list(current) + [k for k in applied if k not in current]:
+        if current.get(key) == applied.get(key):
+            continue
+        if key != 'by_source':
+            changed.append(str(key))
+            continue
+        changed.extend(
+            name
+            for name in ENTRY_SECTIONS
+            if any(now.get(name) != then.get(name) for _, now, then in shared)
+        )
+        rest = _without_entry_sections(current.get(key))
+        if rest != _without_entry_sections(applied.get(key)):
+            changed.append('by_source')
+    return list(dict.fromkeys(changed))
+
+
+def _node_edits(current: Any, applied: Any, key: Any, pointer: str) -> list[Any]:
+    """return the edits that restore the value at `key` of the mapping `current` to its value in the mapping `applied`.
+
+    Args:
+        current: a mapping in `StudioSession.provenance.tree`
+        applied: the mapping in `StudioSession.applied_tree` at the JSON pointer to
+            `current`
+        key: a key of either mapping, or of neither for an empty return value
+        pointer: the JSON pointer to `key` of `current`, from the root of
+            `StudioSession.provenance.tree`
+    """
+    from striqt.analysis.lib import yaml as spec_yaml
+    from striqt.analysis.lib.yaml import YAMLEdit
+
+    if key not in applied:
+        return [YAMLEdit(pointer, 'delete', None)] if key in current else []
+    if key not in current:
+        return [YAMLEdit(pointer, 'set', spec_yaml.yaml_flow_text(applied[key]))]
+    return spec_yaml.tree_edits(current[key], applied[key], pointer)
 
 
 def revert_edits(session: StudioSession, section: str) -> list[Any]:
     """return the edits that restore `section` of the files to `applied_tree`.
 
+    The edits restore the top-level key `section`. For a `section` in
+    `ENTRY_SECTIONS`, the edits also restore ``/by_source/<key>/<section>`` for
+    each key with an entry in both trees, so the return value restores each
+    difference for which `changed_sections` lists `section`.
+
     Raises:
-        KeyError: if `section` is a key of neither tree
+        KeyError: if `section` is a key of neither tree, and either `section` is
+            not in `ENTRY_SECTIONS` or no ``by_source`` key has an entry in both
+            trees
     """
     import jsonpointer
-
-    from striqt.analysis.lib import yaml as spec_yaml
-    from striqt.analysis.lib.yaml import YAMLEdit
 
     prov = session.provenance
     assert prov is not None and session.applied_tree is not None
     current = prov.tree
     applied = session.applied_tree
-    if section not in current and section not in applied:
+    shared = _shared_entries(current, applied) if section in ENTRY_SECTIONS else []
+    if section not in current and section not in applied and not shared:
         raise KeyError(section)
     pointer = jsonpointer.JsonPointer.from_parts([section]).path
-    if section not in applied:
-        return [YAMLEdit(pointer, 'delete', None)]
-    if section not in current:
-        return [YAMLEdit(pointer, 'set', spec_yaml.yaml_flow_text(applied[section]))]
-    return spec_yaml.tree_edits(current[section], applied[section], pointer)
+    edits = _node_edits(current, applied, section, pointer)
+    for key, now, then in shared:
+        pointer = jsonpointer.JsonPointer.from_parts(['by_source', str(key), section])
+        edits.extend(_node_edits(now, then, section, pointer.path))
+    return edits

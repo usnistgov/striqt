@@ -99,11 +99,11 @@ def open_store(
 def read_yaml_spec(
     path: str | Path,
     *,
-    type: type[specs.ActionSpec] | None = None,
+    type: type[specs.ActionBase] | None = None,
     output_path: Optional[str] = None,
     store_backend: Optional[str] = None,
     extensions: Literal['reload', 'keep'] = 'reload',
-) -> specs.ActionSpec:
+) -> specs.ActionBase:
     """decode the action spec in the yaml file at `path`.
 
     The `extensions` block of the file is imported before decoding. A relative
@@ -145,11 +145,11 @@ def read_yaml_spec(
 def read_json_spec(
     path: str | Path,
     *,
-    type: type[specs.ActionSpec] | None = None,
+    type: type[specs.ActionBase] | None = None,
     output_path: Optional[str] = None,
     store_backend: Optional[str] = None,
     extensions: Literal['reload', 'keep'] = 'reload',
-) -> specs.ActionSpec:
+) -> specs.ActionBase:
     """decode the action spec in the json file at `path`.
 
     The file has the schema of a yaml spec without ``!include`` directives. The
@@ -193,11 +193,11 @@ def read_json_spec(
 def read_spec(
     path: str | Path,
     *,
-    type: type[specs.ActionSpec] | None = None,
+    type: type[specs.ActionBase] | None = None,
     output_path: Optional[str] = None,
     store_backend: Optional[str] = None,
     extensions: Literal['reload', 'keep'] = 'reload',
-) -> specs.ActionSpec:
+) -> specs.ActionBase:
     """decode the action spec in the yaml or json file at `path` by its suffix.
 
     A ``.yaml`` or ``.yml`` suffix selects `read_yaml_spec`, and ``.json`` selects
@@ -245,12 +245,12 @@ def read_spec(
 def read_zarr_spec(
     path: str | Path,
     *,
-    type: type[specs.ActionSpec] | None = None,
+    type: type[specs.ActionBase] | None = None,
     output_path: Optional[str] = None,
     store_backend: Optional[str] = None,
     extension_root: str | Path | None = None,
     extensions: Literal['reload', 'keep'] = 'reload',
-) -> specs.ActionSpec:
+) -> specs.ActionBase:
     """decode the sweep spec saved in the attrs of the zarr store at `path`.
 
     The `extensions` block of the attrs is imported before decoding. The spec is
@@ -308,11 +308,11 @@ def _decode_spec_tree(
     tree: dict[str, Any],
     extension_root: str | Path,
     *,
-    type: type[specs.ActionSpec] | None = None,
+    type: type[specs.ActionBase] | None = None,
     output_path: Optional[str] = None,
     store_backend: Optional[str] = None,
     extensions: Literal['reload', 'keep'] = 'reload',
-) -> specs.ActionSpec:
+) -> specs.ActionBase:
     """decode an action spec from the dict form of a YAML or JSON file.
 
     The `extensions` block of `tree` is imported before decoding.
@@ -332,9 +332,9 @@ def _resolve_sweep_cls(
     tree: dict[str, Any],
     extension_root: str | Path,
     *,
-    type: type[specs.ActionSpec] | None = None,
+    type: type[specs.ActionBase] | None = None,
     extensions: Literal['reload', 'keep'] = 'reload',
-) -> type[specs.ActionSpec] | None:
+) -> type[specs.ActionBase] | None:
     """return the spec class of `tree` after importing the `extensions` block of `tree`.
 
     The tag of `tree` is looked up in the registry after the import. The return
@@ -377,20 +377,37 @@ def _resolve_sweep_cls(
         # `tree` validates as `bound_cls` only when the tag field of `tree` equals
         # the class name
         tree[specs.structs.BINDING_TAG_FIELD] = bound_cls.__name__
-        return bound_cls
+        return _class_for_shape(bound_cls, tree)
     else:
         bound_cls = get_controller(tag).implementation.action_cls
 
-    return bound_cls if type is None else type
+    return _class_for_shape(bound_cls if type is None else type, tree)
+
+
+def _class_for_shape(
+    spec_cls: type[specs.ActionBase] | None, tree: dict[str, Any]
+) -> type[specs.ActionBase] | None:
+    """return the class for the shape of `tree`: `spec_cls`, or its deployed class.
+
+    The return value is ``specs.deployed(spec_cls)`` when `tree` has a ``by_source``
+    key and `spec_cls` is a `CapturePlan` subclass, and `spec_cls` otherwise.
+    """
+    if (
+        spec_cls is not None
+        and 'by_source' in tree
+        and issubclass(spec_cls, specs.CapturePlan)
+    ):
+        return specs.deployed(spec_cls)
+    return spec_cls
 
 
 def _decode_sweep(
     tree: dict[str, Any],
-    sweep_cls: type[specs.ActionSpec] | None,
+    sweep_cls: type[specs.ActionBase] | None,
     *,
     output_path: str | None = None,
     store_backend: str | None = None,
-) -> specs.ActionSpec:
+) -> specs.ActionBase:
     """decode `tree` as `sweep_cls` and apply the sink path and store overrides.
 
     When `sweep_cls` is None, `tree` is decoded against the tagged union of all

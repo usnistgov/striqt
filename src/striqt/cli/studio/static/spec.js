@@ -8,25 +8,23 @@ import {
     el, isObject, addTitle, iconButton, preOf, busy, shortPath, lockIcon,
 } from './util.js';
 import {
-    pointer, child, parentPointer, valueAt, shortName, presentKeys, scalarText, entryText,
+    child, parentPointer, valueAt, shortName, presentKeys, scalarText, entryText,
     portCount, setEdit, insertEdit,
 } from './spec_yaml.js';
 import {
     fieldTip, errorsAt, markProvenance, markErrors, sectionShell, renderGrid, entryHeader,
-    fieldRows,
+    fieldRows, sectionPointer, sectionPointers,
 } from './spec_grid.js';
 
 // the groups of the section list, in order; a section named in no group is listed
 // under `other`
 const NAV_GROUPS = [
     ['hardware', ['source', 'peripherals', 'sensor', 'ports']],
-    ['sweep', ['captures', 'loops', 'by_source', 'analysis', 'options']],
+    ['sweep', ['captures', 'loops', 'analysis', 'options']],
     ['output', ['sink', 'plot_hint']],
 ];
 // the name of the list item that shows every section of kind `field` in one grid
 const FIELDS_ITEM = 'fields';
-// the fields of the spec that a `by_source` entry replaces
-const ENTRY_FIELDS = ['captures', 'ports', 'peripherals', 'sensor'];
 
 // The items of the section list as [{label, items: [{name, sections}]}]: the groups
 // of NAV_GROUPS, then `other` with the remaining sections in schema order and one
@@ -52,25 +50,6 @@ function navGroups(schema) {
     return groups.filter((g) => g.items.length);
 }
 
-function sourceKeys(ctx) {
-    const mapping = ctx.tree.by_source;
-    return isObject(mapping) ? Object.keys(mapping) : [];
-}
-
-function isEmpty(value) {
-    return value === undefined || value === null
-        || (Array.isArray(value) && value.length === 0)
-        || (isObject(value) && Object.keys(value).length === 0);
-}
-
-// whether the top-level `section` has no value in a spec with `by_source` entries,
-// which set that field for each source
-function setBySource(section, ctx) {
-    return ENTRY_FIELDS.includes(section.name)
-        && sourceKeys(ctx).length > 0
-        && isEmpty(ctx.tree[section.name]);
-}
-
 // %% the tab
 
 export function init(app) {
@@ -91,7 +70,8 @@ export function init(app) {
     // false until a click names a section; the default section is chosen again on
     // each render until then, since the spec arrives after the schema
     let chosen = false;
-    // the `by_source` key shown in the Spec tab; null selects the first key
+    // the `by_source` key shown in every per-source section; null selects the key of
+    // the open source, else the first key
     const view = { sourceKey: null };
     let dirty = true;
     let lastValidation = null;
@@ -160,11 +140,6 @@ export function init(app) {
             // the id and name of the open source, when the state message has them
             radio: state && isObject(state.radio) ? state.radio : null,
             view,
-            show: (name) => {
-                chosen = true;
-                selected = name;
-                render();
-            },
             render,
             send: sendEdits,
             revert: (section) => app.send({ type: 'revert', section }),
@@ -247,13 +222,15 @@ export function init(app) {
         const groups = navGroups(schema);
         const items = groups.flatMap((g) => g.items);
         if (!chosen || !items.some((i) => i.name === selected)) {
-            const first = (sourceKeys(ctx).length ? items.find((i) => i.name === 'by_source') : null)
-                || items.find((i) => i.name === 'captures')
+            const first = items.find((i) => i.name === 'captures')
                 || items.find((i) => !i.sections[0].read_only)
                 || items[0];
             selected = first ? first.name : null;
         }
-        const title = el('div', 'spec-nav-title panel-heading', shortName(schema.action_cls));
+        // the class returned by `specs.deployed` is named `<plan class>.deployed`
+        const plain = schema.action_cls.replace(/\.deployed$/, '');
+        const name = shortName(plain);
+        const title = el('div', 'spec-nav-title panel-heading', name);
         title.title = schema.action_cls;
         nav.append(title);
         for (const group of groups) {
@@ -272,10 +249,6 @@ export function init(app) {
             button.classList.add('read-only');
             button.append(lockIcon());
         }
-        if (item.sections.some((s) => setBySource(s, ctx))) {
-            button.classList.add('unset');
-            button.title = 'set for each source in by_source';
-        }
         if (item.name === selected) {
             button.classList.add('active');
         }
@@ -283,7 +256,8 @@ export function init(app) {
             button.classList.add('changed');
             addTitle(button, 'edited since the last apply');
         }
-        if (item.sections.some((s) => errorsAt(pointer([s.name]), ctx).length)) {
+        const invalid = (s) => sectionPointers(s, ctx).some((ptr) => errorsAt(ptr, ctx).length);
+        if (item.sections.some(invalid)) {
             button.classList.add('invalid');
         }
         button.addEventListener('click', () => {
@@ -368,42 +342,25 @@ export function init(app) {
 
 // %% the sections
 
-// `at` is the pointer of the section value when the section is a field of a
-// `by_source` entry; null for a top-level field of the spec
-function renderSection(section, ctx, at = null) {
-    if (at === null && setBySource(section, ctx)) {
-        return renderSetBySource(section, ctx);
+// a per-source section shows the value for the source selected in `ctx.view`
+function renderSection(section, ctx) {
+    if (sectionPointer(section, ctx) === null) {
+        const wrap = sectionShell(section, ctx);
+        wrap.append(el('p', 'placeholder', 'no entries in by_source'));
+        return wrap;
     }
     switch (section.kind) {
         case 'struct_list':
-            return renderStructList(section, ctx, at);
+            return renderStructList(section, ctx);
         case 'tagged_list':
-            return renderTaggedList(section, ctx, at);
+            return renderTaggedList(section, ctx);
         case 'struct':
-            return renderStruct(section, ctx, at);
+            return renderStruct(section, ctx);
         case 'optional_struct_dict':
             return renderOptionalStructDict(section, ctx);
-        case 'struct_dict':
-            return renderStructDict(section, ctx);
         default:
-            return renderOpaque(section, ctx, at);
+            return renderOpaque(section, ctx);
     }
-}
-
-function basePointer(section, at) {
-    return at === null ? pointer([section.name]) : at;
-}
-
-// one line in place of an empty grid, with a button that shows `by_source`
-function renderSetBySource(section, ctx) {
-    const wrap = sectionShell(section, ctx);
-    const line = el('p', 'note by-source-note');
-    const link = el('button', 'link-button', 'by_source');
-    link.type = 'button';
-    link.addEventListener('click', () => ctx.show('by_source'));
-    line.append(`${section.name} is set for each source in `, link);
-    wrap.append(line);
-    return wrap;
 }
 
 // the sections of kind `field` as the rows of one grid at the root of the spec
@@ -426,78 +383,12 @@ function renderFields(sections, ctx) {
     return wrap;
 }
 
-// the key of the entry for the open source: the source id, else the source name
-function openSourceKey(keys, radio) {
-    if (!radio) {
-        return null;
-    }
-    for (const key of [radio.source_id, radio.source_name]) {
-        if (key !== null && key !== undefined && keys.includes(String(key))) {
-            return String(key);
-        }
-    }
-    return null;
-}
-
-// A mapping from a key to a struct (`by_source`): one tab per key, the key of the
-// open source first, and the fields of the selected entry as nested sections.
-function renderStructDict(section, ctx) {
-    const base = pointer([section.name]);
-    const wrap = sectionShell(section, ctx);
-    const mapping = valueAt(ctx.tree, base);
-    const keys = isObject(mapping) ? Object.keys(mapping) : [];
-    if (keys.length === 0) {
-        const names = section.entries.map((s) => s.name).join(', ');
-        wrap.append(el('p', 'placeholder', `no entries: every source runs the top-level ${names}`));
-        return wrap;
-    }
-    const open = openSourceKey(keys, ctx.radio);
-    const ordered = open === null ? keys : [open, ...keys.filter((k) => k !== open)];
-    const current = keys.includes(ctx.view.sourceKey) ? ctx.view.sourceKey : ordered[0];
-    const tabs = el('div', 'source-tabs');
-    tabs.setAttribute('role', 'tablist');
-    for (const key of ordered) {
-        const ptr = child(base, key);
-        const tab = el('button', 'source-tab');
-        tab.type = 'button';
-        tab.dataset.key = key;
-        tab.setAttribute('role', 'tab');
-        tab.setAttribute('aria-selected', String(key === current));
-        tab.append(el('span', 'source-key', key));
-        if (key === open) {
-            tab.classList.add('open');
-            tab.append(el('span', 'source-open', 'open'));
-            tab.title = 'the entry for the open source';
-        }
-        if (key === current) {
-            tab.classList.add('active');
-        }
-        markProvenance(tab, ptr, ctx);
-        markErrors(tab, ptr, ctx);
-        tab.addEventListener('click', () => {
-            ctx.view.sourceKey = key;
-            ctx.render();
-        });
-        tabs.append(tab);
-    }
-    wrap.append(tabs);
-    if (open === null && ctx.radio && ctx.radio.source_id) {
-        const names = [ctx.radio.source_id, ctx.radio.source_name].filter(Boolean).join(' / ');
-        wrap.append(el('p', 'note warn', `no entry for the open source (${names})`));
-    }
-    const entry = child(base, current);
-    for (const sub of section.entries) {
-        wrap.append(renderSection(sub, ctx, child(entry, sub.name)));
-    }
-    return wrap;
-}
-
-function renderStructList(section, ctx, at = null) {
-    const base = basePointer(section, at);
+function renderStructList(section, ctx) {
+    const base = sectionPointer(section, ctx);
     const items = valueAt(ctx.tree, base);
     const list = Array.isArray(items) ? items : [];
     const fields = section.schema.fields;
-    const wrap = sectionShell(section, ctx, at);
+    const wrap = sectionShell(section, ctx);
     const columns = list.map((item, i) => ({
         pointer: child(base, i),
         label: `#${i}`,
@@ -518,12 +409,12 @@ function renderStructList(section, ctx, at = null) {
     return wrap;
 }
 
-function renderStruct(section, ctx, at = null) {
-    const wrap = sectionShell(section, ctx, at);
+function renderStruct(section, ctx) {
+    const wrap = sectionShell(section, ctx);
     if (section.schema.fields.length === 0) {
         wrap.append(el('p', 'placeholder', 'no fields'));
     } else {
-        const columns = [{ pointer: basePointer(section, at) }];
+        const columns = [{ pointer: sectionPointer(section, ctx) }];
         wrap.append(renderGrid(section.schema.fields, columns, ctx, { single: true }));
     }
     return wrap;
@@ -578,13 +469,13 @@ function loopFieldControl() {
     };
 }
 
-function renderTaggedList(section, ctx, at = null) {
-    const base = basePointer(section, at);
+function renderTaggedList(section, ctx) {
+    const base = sectionPointer(section, ctx);
     const items = valueAt(ctx.tree, base);
     const list = Array.isArray(items) ? items : [];
     const schema = section.schema;
     const tag = schema.tag;
-    const wrap = sectionShell(section, ctx, at);
+    const wrap = sectionShell(section, ctx);
     list.forEach((item, i) => {
         const ptr = child(base, i);
         const card = el('div', 'entry');
@@ -660,7 +551,7 @@ function fieldLabelWidth(fields) {
 }
 
 function renderOptionalStructDict(section, ctx) {
-    const base = pointer([section.name]);
+    const base = sectionPointer(section, ctx);
     const mapping = valueAt(ctx.tree, base);
     const table = isObject(mapping) ? mapping : {};
     const wrap = sectionShell(section, ctx);
@@ -713,9 +604,9 @@ function renderOptionalStructDict(section, ctx) {
     return wrap;
 }
 
-function renderOpaque(section, ctx, at = null) {
-    const wrap = sectionShell(section, ctx, at);
-    const value = valueAt(ctx.tree, basePointer(section, at));
+function renderOpaque(section, ctx) {
+    const wrap = sectionShell(section, ctx);
+    const value = valueAt(ctx.tree, sectionPointer(section, ctx));
     wrap.append(preOf(value === undefined ? section.field.default : value));
     wrap.append(el('p', 'placeholder', 'this section is edited in the file'));
     return wrap;

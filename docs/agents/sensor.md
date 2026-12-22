@@ -19,9 +19,9 @@ defaults of those 2 fields.
 One `pydantic.create_model` call builds that subclass and re-annotates
 `source`, `peripherals`, `captures` (when the action declares that field), and
 `analysis` (when the action is a `Sweep`) with the types of the schema. For an
-action that declares `captures`, the call also annotates `sensor` with `Schema.sensor`,
-and annotates `by_source` with an entry class that has the `peripherals` and `sensor` types
-of the schema (see "Source entries" below). `bind_action` raises `TypeError` for a
+action that declares `captures`, the call also annotates `sensor` with `Schema.sensor`.
+The bound class has no `by_source` field. `specs.deployed(cls)` returns the class with
+that field for a bound `CapturePlan` class (see "Source entries" below). `bind_action` raises `TypeError` for a
 `Schema.sensor` with a field that `specs.captures.sensor_info_coords` rejects (see "Sensor
 description" below). The tagged
 classes of registered bindings are unioned into the type returned by
@@ -34,7 +34,7 @@ separate key from `air7101b`.
 
 The bound class has 4 class attributes:
 
-- `sensor`: the `BoundImplementation`.
+- `implementation`: the `BoundImplementation`.
 - `schema`: the `Schema`.
 - `controller`: the registered `Controller` subclass.
 - `sweep_cls`: the bound `Sweep` class with the same spec types. When the action is a
@@ -43,16 +43,23 @@ The bound class has 4 class attributes:
 
 ### Action specs
 
-Action specs form a data-only chain in `specs/structs.py`:
+Action specs are data-only classes in `specs/structs.py`. `ActionBase` has 2
+subclasses, `ActionSpec` and `DeployedCapturePlan`, and the other classes subclass
+`ActionSpec`:
 
-- `ActionSpec`: `description`, `source`, `peripherals`, `extensions`, and `sink`. The
+- `ActionBase`: `description`, `source`, `extensions`, and `sink`. The
   `sink` is a `Sink` with `path`, `log_path`, and `log_level`.
+- `ActionSpec` subclasses `ActionBase` and adds `peripherals`. An action runner takes
+  an `ActionSpec`.
+- `DeployedCapturePlan` subclasses `ActionBase` and adds the required `by_source`
+  (see "Source entries" below). A `DeployedCapturePlan` has no `captures`, `ports`,
+  `peripherals`, or `sensor` field.
 - `CapturePlan` subclasses `ActionSpec` and adds `captures`, `loops`, `ports` (see
-  "Port descriptions" below), `sensor` (see "Sensor description" below), and `by_source`
-  (see "Source entries" below). Construction
+  "Port descriptions" below), and `sensor` (see "Sensor description" below).
+  Construction
   rejects a `Repeat` loop that is not the outermost loop, 2 loops over the same
   field, and a loop over a field that the `captures` entries set to different
-  values.
+  values. A `CapturePlan` has no `by_source` field.
 - `Sweep`, a subclass of `CapturePlan`: adds `plot_hint`, `analysis`, and `options`,
   and narrows `sink` to `ZarrSink`, which adds the zarr store fields. `validate_sweep`
   checks a `Sweep`.
@@ -74,8 +81,9 @@ through 3 public functions and the private `_expand_plan`:
 class of `captures[0]`, otherwise `schema.capture` of the binding) and applies
 `options.loop_only_nyquist` only to a plan with an `options` field. `plan_choices` and
 `select_plan` read the value of a loop from the looped field of each expanded
-capture. `specs/paths.py:PathFormatter` reads the action spec. The class name of the
-action spec is the `{binding}` field.
+capture. `specs/paths.py:PathFormatter` reads the action spec. The `{binding}` field
+is the class name of the action spec, or the name of `plan_cls` for a
+`DeployedCapturePlan`.
 
 `SensorCapture.burst` is the number of back-to-back acquisitions that one capture
 produces with the stream left enabled, 1 by default. `Source.bursts` is a `BurstOptions`
@@ -117,8 +125,9 @@ frequency requested from the radio for a port is the magnitude of
 frequency and the conjugate flag from the same functions.
 
 `validate_sweep` runs once for each spec, at `Sweep` construction, with `info=None`.
-For a spec with `by_source` entries, `resolve_source_entry` constructs the resolved copy
-after the source opens, so the resolved copy is validated at that construction.
+A `DeployedCapturePlan` is not a `Sweep`, so `validate_sweep` runs at the construction
+of the `Sweep` for each `by_source` key, and again when `resolve_source_entry`
+constructs the `Sweep` for the open source.
 `lib/resources.py` does not call `validate_sweep` at open.
 
 The `share_stream_across_ports` tweak selects how the Soapy stream follows the ports
@@ -221,33 +230,48 @@ has `action` set to `ManualYFactorCalibration`.
 
 ### Source entries
 
-`CapturePlan.by_source` maps a source id or a source name to a `SourceEntry`, so that the
+A deployed spec is an instance of a `DeployedCapturePlan` subclass. The `by_source`
+field maps a source id or a source name to a `SourceEntry`, so that the
 same spec file runs on each sensor of a deployment with the settings of that sensor.
 A `SourceEntry` has 4 fields: `captures`, `ports`, `peripherals`, and `sensor`.
-Each field has the default of the spec field with the same name, and does not
-accept None. The entry for the open source replaces all 4 fields of the spec, so an
-entry without `ports` resolves to a spec without port descriptions.
-Construction rejects a spec with a `by_source` entry and a value other than the
-default in `captures`, `ports`, `peripherals`, or `sensor`. Construction validates one copy of the spec for each key, with the
-fields of the entry at that key and an empty `by_source`. The validators of `Sweep`,
-`ManualYFactorCalibration`, and `Cellular5GNRSweep` run on each copy and return early
-for the spec itself. A failure in one of the 4 fields is located under
+Each field has the default of the `CapturePlan` field with the same name, and does not
+accept None, so an entry without `ports` gives a plan without port descriptions.
+
+`specs.deployed(plan_cls)` (`specs/action.py`) returns the deployed class of a
+`CapturePlan` subclass, and returns the same class at each call. The deployed class is
+named `<plan_cls name>.deployed`. The class has 3 parts:
+
+- each field of `plan_cls` other than the 4 entry fields, with the same type and
+  default;
+- the required `by_source`, with values of an entry class named
+  `<plan_cls name>.SourceEntry`. The entry class is a `SourceEntry` subclass with the
+  capture, `peripherals`, and `sensor` types of `plan_cls`, so an entry accepts the
+  fields of `Schema.peripherals` and `Schema.sensor`. An instance of the unbound
+  `SourceEntry` is accepted, and is validated as the entry class from the field
+  values of the instance;
+- the class attributes `plan_cls`, `schema`, `implementation`, `controller`, and
+  `sweep_cls`, with the last 4 copied from `plan_cls`.
+
+The class is selected by the shape of the file. `lib/io.py:_class_for_shape` returns
+`specs.deployed(cls)` for a tree with a `by_source` key and `cls` otherwise, where
+`cls` is the class of the `binding` tag, of the mock binding, or of the `type`
+argument. Thus, `read_yaml_spec`, `read_json_spec`, and `read_spec` return a
+`DeployedCapturePlan` for a file with `by_source`. The plain class rejects a
+`by_source` key, and the deployed class rejects a top-level `captures`, `ports`,
+`peripherals`, or `sensor` key, as unknown fields.
+
+Construction of a deployed spec rejects an empty `by_source`, then constructs the
+`plan_cls` instance for each key, so the validators of `Sweep`,
+`ManualYFactorCalibration`, and `Cellular5GNRSweep` run once for each key. A failure
+in one of the 4 entry fields is located under
 `.by_source['key']` (`.by_source['key'].captures[0].gain`, `.by_source['key'].ports`).
-`specs/sequencing.py:_expand_plan` and `actions/core.py:derive_sweep` call
-`sequencing.require_resolved_sources`, which raises
-`SpecValidationError` at `.by_source` for a spec with an entry, so a caller of
-`loop_captures`, `plan_choices`, or `count_acquisitions` passes a resolved spec.
+`loop_captures`, `plan_choices`, and `count_acquisitions` take a `CapturePlan`, and
+`actions/core.py:derive_sweep` raises `TypeError` for a `DeployedCapturePlan`.
 
-The entry class of a bound spec class is a subclass of `SourceEntry` named
-`<key>.SourceEntry`, with the `peripherals` and `sensor` types of the schema. The bound
-class validates each `by_source` value as that entry class, so an entry accepts the
-fields of `Schema.peripherals` and `Schema.sensor`. An instance of the unbound
-`SourceEntry` is accepted, and is validated as the entry class from the field values
-of the instance.
-
-`specs.action.resolve_source_entry(spec, source_id, source_name)` returns the resolved
-spec: a copy with the fields of one entry and an empty `by_source`. One key selects the
-`captures`, the `ports`, the `peripherals`, and the `sensor` of the copy. The entry is selected by 2 rules, in order:
+`specs.action.resolve_source_entry(spec, source_id, source_name)` returns the plan for
+one source: an instance of `plan_cls` with the `captures`, `ports`, `peripherals`, and
+`sensor` of one entry and every other field of `spec`. The function returns a `spec`
+that is not a `DeployedCapturePlan` unchanged. The entry is selected by 2 rules, in order:
 
 1. the entry with the key `source_id`;
 2. the entry with the key `source_name`, when `source_name` is not None.
@@ -255,29 +279,30 @@ spec: a copy with the fields of one entry and an empty `by_source`. One key sele
 The id is tried first because Jetsons cloned from the same image share a hostname.
 The function raises `SpecValidationError` at `.by_source` when neither key is
 present. An entry sets no field of another entry. The layout of the stored dataset
-follows the resolved spec, so 2 entries with different port patterns give one dataset
+follows the plan for the open source, so 2 entries with different port patterns give one dataset
 with a `port` dimension and one without (see "The `port` dimension" under "Sweep
 execution").
 
-`lib/resources.py:_open` resolves the spec once, with `lookup.id` and `lookup.name`
+`lib/resources.py:_open` calls `resolve_source_entry` once, with `lookup.id` and `lookup.name`
 for `spec.source`. Both calls block until `Controller._setup` has constructed the
 backend and stored the id and the name. The runner, the sink, and the
-peripherals follow the resolved spec, so
+peripherals are built from the returned plan, so
 `resources['action_spec']`, `resources['sweep_spec']`, and the attrs of the stored
 dataset have the `captures`, `ports`, `peripherals`, and `sensor` of the selected
-entry. For a spec with source entries, `_open_devices` constructs the peripherals from
-the sweep of the resolved runner, after the id of the source is stored. For a spec
-without source entries, `_open_devices` constructs the peripherals concurrently with
+entry, and the stored spec has no `by_source` key. For a deployed spec, `_open_devices` constructs the peripherals from
+the sweep of the runner for that plan, after the id of the source is stored. For any
+other spec, `_open_devices` constructs the peripherals concurrently with
 the source. 3 steps of `_open` start before the id
 is stored, and use every source key or the first source key:
 
 - The stream opens on the receiver ports of the sweep for every source key
   (`more_rx_ports` of `Controller.from_sweep_spec`).
-- The controller is constructed for the sweep of the first source key. After the spec
-  is resolved, `Controller.set_sweep` replaces the analysis, the signal trigger, and
-  `reuse_iq` of the controller with those of the resolved sweep.
+- The controller is constructed for the sweep of the first source key. After
+  `resolve_source_entry` returns, `Controller.set_sweep` replaces the analysis, the
+  signal trigger, and `reuse_iq` of the controller with those of the sweep for the
+  open source.
 - The compute warmup runs the captures of the first source key, so the warmup
-  overlaps the open of the device as for a spec without source entries.
+  overlaps the open of the device as for a spec without `by_source`.
 
 `get_id` and `get_name` return the id and the name, by source class:
 
@@ -297,14 +322,32 @@ or an empty string for None. The controller sets the same string on the
 `PathFormatter` was constructed, so every path formatted for one run has the same
 start time.
 
-A front end reads one of 2 specs. `check-sweep`, `sensor-sweep`, and the preview and
-run of `striqt-studio` read the resolved spec from the open resources. `check-sweep`
-prints the `sensor` and `peripherals` blocks of the resolved spec. `convert-spec`
-and the spec editor of `striqt-studio` read the spec decoded from the files, so both
-keep every entry. The editor shows `by_source` as a `struct_dict` section
-(`specs/frontend.py:_section`): one entry at a time, with the `captures`, `ports`,
-`peripherals`, and `sensor` of the entry edited by the renderers of the top-level
-sections at the pointer `/by_source/<key>`. In the `plot_hint` section, the editor
+A front end reads one of 2 specs: the plan for the open source, or the deployed spec
+decoded from the files. `check-sweep`, `sensor-sweep`, and the preview and
+run of `striqt-studio` read the plan from the open resources, and `check-sweep`
+prints the `sensor` and `peripherals` blocks of that plan. `convert-spec`
+and the spec editor of `striqt-studio` read the deployed spec, so both
+keep every entry. `cli/_spec.py:binding_name` returns the name of `plan_cls` for a
+deployed spec. `check-sweep` prints that name, and the `state` message of the studio
+has the name as `action_class`.
+
+The editor has no `by_source` section. `specs/frontend.py:spec_schema` of a deployed
+class returns the sections of `plan_cls`, with `per_source` True on `captures`,
+`ports`, `peripherals`, and `sensor`. The page draws a source selector at the top of
+each of those 4 sections and edits the content at the pointer
+`/by_source/<key>/<section>`. `session.py:changed_sections` and `revert_edits`
+follow 3 rules for a tree with `by_source`:
+
+- One of the 4 section names is in `changed_sections` when the values at
+  `/by_source/<key>/<section>` differ from the applied tree for a key with an entry
+  in both trees.
+- A `revert` message with one of those names restores `/by_source/<key>/<section>`
+  for each such key, and the top-level key with that name.
+- `by_source` is in `changed_sections` when the trees differ elsewhere under
+  `/by_source`, e.g., at a key with an entry in only one tree, and a `revert` of
+  `by_source` restores the whole mapping.
+
+In the `plot_hint` section, the editor
 shows `data` as a read-only field (`_READ_ONLY_FIELDS`) and edits the fields of
 `plotter`.
 `tests/sensor/sweeps/site/site-captures.yaml` includes one file per key from
@@ -344,7 +387,7 @@ sink store the same set. The coordinates span `port` in the dataset of a multi-p
 sweep, and span `capture` otherwise (see "The `port` dimension" under "Sweep
 execution").
 
-A `by_source` entry sets the `ports` of one source (see "Source entries" above). The
+A `by_source` entry of a deployed spec sets the `ports` of one source (see "Source entries" above). The
 editor shows `ports` as a tagged list.
 
 The Y-factor action reads the ENR and the ambient temperature from the
@@ -379,7 +422,7 @@ coordinate named like a field of the capture type or like a coordinate returned 
 each `sensor_<field>` coordinate without a dimension, so the zarr sink writes each
 value once to the store.
 
-A `by_source` entry sets the `sensor` of one source (see "Source entries" above).
+A `by_source` entry of a deployed spec sets the `sensor` of one source (see "Source entries" above).
 
 ## The cellular sweep
 
@@ -522,8 +565,9 @@ cannot be executed on a laptop. A cupy-only change is unverified until someone r
 `open_resources(spec, spec_path, test_only=...)` returns a `ConnectionManager`; on
 entry the manager builds the runner registered for the type of the spec and opens the
 source, peripherals, and sink for `runner.sweep`. The yielded `Resources` dict has the
-keys `action_spec` (the spec passed in, resolved for the source when the spec has
-`by_source` entries), `sweep_spec` (the built sweep), `runner`, and `callbacks`.
+keys `action_spec` (the spec passed in, or the plan that `resolve_source_entry`
+returns for the open source when the spec is a `DeployedCapturePlan`), `sweep_spec`
+(the built sweep), `runner`, and `callbacks`.
 
 The analysis of a sweep is `sweep.analysis` for every capture, and every loop sets a
 capture field. The radio context of one capture is `source.radio_context(capture)`,
@@ -596,7 +640,7 @@ registers; `striqt-studio` registers `log_overloads` from its own
 `cli/studio/` is the browser page of `striqt-studio`. `session.py:worker` holds one open
 `Resources` in a thread named `striqt-studio` and executes the commands queued by the
 websocket handlers in order, so a preview, a run, and a reopen never overlap. The facts
-derived from the open resources (the sweep, the resolved action spec with the sink of
+derived from the open resources (the sweep, the `action_spec` of the resources with the sink of
 the applied spec, plan choices, varying fields, output path,
 plot variables, and plotter) live in one `OpenSpec` on the session, None while closed. A preview runs
 `actions/preview.py:iterate_preview(res, captures, callbacks=...)` over the captures
@@ -628,7 +672,7 @@ or a `reopen` message, and a `reopen` retries the spec of the failed open.
 The `state` message has a `radio` block from `server.py:radio_message`: `status`
 (`opening`, `open`, `error`, or `closed`), `source_id` and `source_name` of the open
 controller, and `error`. The page shows the block in the radio indicator of the
-header, beside the indicator of the websocket link, and shows the error in a banner
+header, beside the `server` indicator of the websocket, and shows the error in a banner
 with a Retry button.
 
 The resources open with `sink.path` None
@@ -640,7 +684,7 @@ fields the sidebar table keeps; `specs/frontend.py:spec_schema` describes the sp
 the grid editor. `session.py:revalidate` reads the files through
 `analysis/lib/yaml.py:load_yaml_provenance` and `read_spec` after each edit, and the page
 writes each edit into the owning YAML file through `analysis/lib/yaml.py:apply_yaml_edits`;
-a `revert` restores one section through `tree_edits` against the tree kept at the last
+a `revert` restores one section through `session.py:revert_edits` and `tree_edits` against the tree kept at the last
 apply. `revalidate` runs while the preview holds the hardware open, so it reads with
 `extensions='keep'` and never reloads an extension. A spec that names another
 extension directory, or an extension with an edited source file, fails to validate at
@@ -822,7 +866,7 @@ the store (see `on_gap` above).
 ### The `port` dimension
 
 `compute/datasets.py:port_layout(sweep)` selects one of 2 layouts for the dataset of a
-resolved sweep, from the port patterns that `validate_sweep` accepts:
+sweep, from the port patterns that `validate_sweep` accepts:
 
 - Every capture has the same `port` tuple of 2 or more ports: the dataset has a `port`
   dimension. One acquisition is one entry along `capture`, and a data variable has the

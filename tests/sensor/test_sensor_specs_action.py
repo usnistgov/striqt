@@ -22,6 +22,7 @@ from sweep_strategies import (
     make_capture_kws,
     make_cellular_capture,
     make_cellular_sweep,
+    make_deployed_sweep,
     make_sweep,
     make_sweep_kws,
     site_entries,
@@ -348,12 +349,11 @@ def test_the_entry_is_selected_by_the_id_and_then_by_the_name(
     keys, source_id, source_name, expected
 ):
     entries = {SOURCE_ID: BY_ID, SOURCE_NAME: BY_NAME}
-    sweep = make_sweep(by_source=site_entries({key: entries[key] for key in keys}))
+    sweep = make_deployed_sweep(site_entries({key: entries[key] for key in keys}))
 
     resolved = ss.specs.action.resolve_source_entry(sweep, source_id, source_name)
 
     assert resolved.captures == expected
-    assert resolved.by_source == {}
     assert ss.specs.sequencing.loop_captures(resolved) == expected
     assert resolved == make_sweep(captures=expected)
 
@@ -363,7 +363,7 @@ def test_the_entry_is_selected_by_the_id_and_then_by_the_name(
     [('ffff', 'radio-04'), (None, 'radio-04'), ('ffff', None), (None, None)],
 )
 def test_a_source_without_an_entry_is_rejected_at_sites(source_id, source_name):
-    sweep = make_sweep(by_source=site_entries({SOURCE_ID: BY_ID, SOURCE_NAME: BY_NAME}))
+    sweep = make_deployed_sweep(site_entries({SOURCE_ID: BY_ID, SOURCE_NAME: BY_NAME}))
 
     with pytest.raises(SpecValidationError) as info:
         ss.specs.action.resolve_source_entry(sweep, source_id, source_name)
@@ -379,8 +379,28 @@ def test_a_spec_without_sites_is_returned_unchanged():
     assert ss.specs.action.resolve_source_entry(no_plan, SOURCE_ID, None) is no_plan
 
 
+def test_the_resolved_spec_is_the_plan_class_with_the_fields_of_the_entry():
+    ridge = ss.specs.SensorInfo(latitude=40.0)
+    entry = {'captures': BY_ID, 'ports': ANTENNAS[:1], 'sensor': ridge}
+    shared = {
+        'loops': (Repeat(count=2),),
+        'analysis': SPG,
+        'sink': ss.specs.ZarrSink(path='out/run', store='zip'),
+        'description': ss.specs.Description(summary='deployed'),
+    }
+    sweep = make_deployed_sweep({SOURCE_ID: entry}, **shared)
+
+    resolved = ss.specs.action.resolve_source_entry(sweep, SOURCE_ID, None)
+
+    assert type(resolved) is SweepCls
+    assert type(sweep).plan_cls is SweepCls
+    assert resolved == make_sweep(**entry, **shared)
+    assert not ss.specs.action.has_source_entries(resolved)
+    assert ss.specs.action.has_source_entries(sweep)
+
+
 def test_source_entry_specs_has_one_resolved_copy_per_source_key():
-    sweep = make_sweep(by_source=site_entries({SOURCE_ID: BY_ID, SOURCE_NAME: BY_NAME}))
+    sweep = make_deployed_sweep(site_entries({SOURCE_ID: BY_ID, SOURCE_NAME: BY_NAME}))
 
     by_id, by_name = ss.specs.action.source_entry_specs(sweep)
 
@@ -388,6 +408,39 @@ def test_source_entry_specs_has_one_resolved_copy_per_source_key():
     assert by_name == ss.specs.action.resolve_source_entry(sweep, None, SOURCE_NAME)
     plain = make_sweep(captures=BY_ID)
     assert ss.specs.action.source_entry_specs(plain) == (plain,)
+
+
+# %% deployed
+
+
+@pytest.mark.parametrize(
+    'plan_cls',
+    [SweepCls, ss.specs.Sweep, ss.specs.CapturePlan],
+    ids=['bound', 'unbound_sweep', 'unbound_plan'],
+)
+def test_deployed_returns_one_class_for_each_plan_class(plan_cls):
+    deployed_cls = ss.specs.deployed(plan_cls)
+
+    assert ss.specs.deployed(plan_cls) is deployed_cls
+    assert issubclass(deployed_cls, ss.specs.DeployedCapturePlan)
+    assert deployed_cls.plan_cls is plan_cls
+    entry_fields = {'captures', 'ports', 'peripherals', 'sensor'}
+    assert set(deployed_cls.model_fields) == (
+        set(plan_cls.model_fields) - entry_fields
+    ) | {'by_source'}
+
+
+@pytest.mark.parametrize(
+    'cls',
+    [ss.specs.ActionSpec, ss.specs.deployed(SweepCls), ss.specs.SourceEntry, int],
+    ids=['action_spec', 'deployed_class', 'source_entry', 'int'],
+)
+def test_deployed_rejects_a_class_that_is_not_a_capture_plan(cls):
+    with pytest.raises(TypeError):
+        ss.specs.deployed(cls)
+
+
+# %% _at_source_entry
 
 
 @pytest.mark.parametrize(
@@ -435,8 +488,8 @@ def test_null_sink_clears_the_path_and_keeps_the_rest_of_the_spec():
 
 
 def test_restore_sink_sets_the_sink_and_keeps_the_rest_of_the_resolved_spec():
-    spec = make_sweep(
-        by_source=site_entries({SOURCE_ID: BY_ID}),
+    spec = make_deployed_sweep(
+        site_entries({SOURCE_ID: BY_ID}),
         sink=ss.specs.ZarrSink(path='out/run', store='zip'),
     )
     nulled = ss.specs.action.null_sink(spec)
@@ -524,22 +577,20 @@ ELSEWHERE_INFO = (ss.specs.MeasurementInfo(name='generator'),)
 
 
 def test_the_ports_of_the_entry_for_the_source_replace_ports():
-    sweep = make_sweep(
-        by_source=site_entries(
+    sweep = make_deployed_sweep(
+        site_entries(
             {SOURCE_NAME: BY_ID, SOURCE_ID: BY_ID},
             {SOURCE_NAME: ELSEWHERE_INFO, SOURCE_ID: ANTENNAS},
         ),
     )
     resolved = ss.specs.action.resolve_source_entry(sweep, SOURCE_ID, SOURCE_NAME)
     assert resolved.ports == ANTENNAS
-    assert resolved.by_source == {}
     assert resolved.captures == BY_ID
-    assert not ss.specs.action.has_source_entries(resolved)
 
 
 def test_one_key_selects_the_captures_and_the_ports_of_an_entry():
-    sweep = make_sweep(
-        by_source=site_entries(
+    sweep = make_deployed_sweep(
+        site_entries(
             {SOURCE_ID: BY_ID, SOURCE_NAME: BY_NAME},
             {SOURCE_ID: ANTENNAS, SOURCE_NAME: (None, *ELSEWHERE_INFO)},
         )
@@ -549,7 +600,7 @@ def test_one_key_selects_the_captures_and_the_ports_of_an_entry():
 
 
 def test_an_entry_without_ports_resolves_to_a_spec_without_port_descriptions():
-    sweep = make_sweep(by_source=site_entries({SOURCE_ID: BY_ID}))
+    sweep = make_deployed_sweep(site_entries({SOURCE_ID: BY_ID}))
     resolved = ss.specs.action.resolve_source_entry(sweep, SOURCE_ID, None)
     assert (resolved.captures, resolved.ports) == (BY_ID, ())
 
@@ -695,7 +746,7 @@ def test_the_sensor_of_the_entry_for_the_source_replaces_sensor():
         SOURCE_ID: {'captures': BY_ID, 'sensor': ridge},
         SOURCE_NAME: {'captures': BY_NAME},
     }
-    sweep = make_sweep(by_source=entries)
+    sweep = make_deployed_sweep(entries)
 
     assert ss.specs.action.resolve_source_entry(sweep, SOURCE_ID, None).sensor == ridge
     by_name = ss.specs.action.resolve_source_entry(sweep, None, SOURCE_NAME)
@@ -710,13 +761,13 @@ def test_the_peripherals_of_the_entry_for_the_source_replace_peripherals():
         SOURCE_ID: {'captures': captures, 'peripherals': {'control_orientation': True}},
         SOURCE_NAME: {'captures': captures},
     }
-    sweep = SiteSweepCls(source=SOURCE, by_source=entries)
+    sweep = make_deployed_sweep(entries, cls=SiteSweepCls)
 
     by_id = ss.specs.action.resolve_source_entry(sweep, SOURCE_ID, None)
     assert by_id.peripherals.control_orientation is True
-    assert type(by_id.peripherals) is type(sweep.peripherals)
+    assert type(by_id.peripherals) is SiteSweepCls.schema.peripherals
     by_name = ss.specs.action.resolve_source_entry(sweep, None, SOURCE_NAME)
-    assert by_name.peripherals == sweep.peripherals
+    assert by_name.peripherals == SiteSweepCls.schema.peripherals()
 
 
 def test_an_unknown_peripherals_field_in_an_entry_is_located_in_the_entry():
@@ -728,6 +779,7 @@ def test_an_unknown_peripherals_field_in_an_entry_is_located_in_the_entry():
             'peripherals': {'control_orientation': 'x'},
         }
     }
+    deployed_cls = ss.specs.deployed(SiteSweepCls)
     with pytest.raises(SpecValidationError) as info:
-        SiteSweepCls.from_dict({'source': SOURCE.to_dict(), 'by_source': entries})
+        deployed_cls.from_dict({'source': SOURCE.to_dict(), 'by_source': entries})
     assert info.value.path[:3] == ('.by_source', f'[{SOURCE_ID!r}]', '.peripherals')

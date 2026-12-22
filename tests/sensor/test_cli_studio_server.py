@@ -806,12 +806,22 @@ def test_spec_and_schema_messages_of_a_sweep_with_source_entries():
     ]
 
     schema = json.loads(server._encode(server.schema_message(state)))
-    kinds = {
-        s['name']: (s['kind'], s['read_only']) for s in schema['schema']['sections']
-    }
-    assert kinds['by_source'] == ('struct_dict', False)
-    assert kinds['captures'] == ('struct_list', False)
-    assert kinds['plot_hint'] == ('struct', False)
+    sections = {s['name']: s for s in schema['schema']['sections']}
+    assert 'by_source' not in sections
+    assert {name for name, s in sections.items() if s['per_source']} == set(
+        session.ENTRY_SECTIONS
+    )
+    assert sections['captures']['kind'] == 'struct_list'
+    assert (sections['plot_hint']['kind'], sections['plot_hint']['per_source']) == (
+        'struct',
+        False,
+    )
+
+    state.applied_spec = state.edited_spec
+    status = json.loads(server._encode(server.state_message(state)))
+    assert status['action_class'] == message['tree']['binding'] == 'site_single_tone'
+    assert status['validation'] == {'ok': True, 'errors': []}
+    assert status['applied_differs'] is False
 
 
 @pytest.mark.parametrize('loaded', [False, True], ids=['no_dataset', 'dataset'])
@@ -878,6 +888,54 @@ def test_revert_restores_the_applied_section(sweeps_copy, monkeypatch):
     assert reverted['changed_sections'] == []
     assert reverted['applied_differs'] is False
     assert path.read_text() == original
+
+
+def test_revert_of_an_entry_section_restores_it_for_every_source(
+    sweeps_copy, monkeypatch
+):
+    import copy
+
+    from fastapi.testclient import TestClient
+
+    path = sweeps_copy / 'site' / 'site-captures.yaml'
+    state = server.SESSION
+    monkeypatch.setattr(state, 'spec_path', str(path))
+    monkeypatch.setattr(state, 'edited_spec', None)
+    monkeypatch.setattr(state, 'provenance', None)
+    monkeypatch.setattr(state, 'validation_errors', [])
+    session.revalidate(state)
+    monkeypatch.setattr(state, 'applied_spec', state.edited_spec)
+    monkeypatch.setattr(state, 'applied_tree', copy.deepcopy(state.provenance.tree))
+    monkeypatch.setattr(server.CLIENTS, 'websockets', set())
+    pointers = [
+        '/by_source/48b02d17a587/captures/0/gain',
+        '/by_source/bench-jetson/captures/0/gain',
+    ]
+
+    with TestClient(server.app) as client, client.websocket_connect('/ws') as ws:
+        ws.send_json({
+            'type': 'edit',
+            'edits': [
+                {'pointer': p, 'op': 'set', 'value_text': '-3'} for p in pointers
+            ],
+        })
+        edited_spec = ws.receive_json()
+        edited = ws.receive_json()
+        ws.send_json({'type': 'revert', 'section': 'captures'})
+        reverted_spec = ws.receive_json()
+        reverted = ws.receive_json()
+
+    def gains(message):
+        entries = message['tree']['by_source']
+        return {key: entry['captures'][0]['gain'] for key, entry in entries.items()}
+
+    assert gains(edited_spec) == {'48b02d17a587': -3, 'bench-jetson': -3}
+    assert edited['validation'] == {'ok': True, 'errors': []}
+    assert edited['changed_sections'] == ['captures']
+    assert edited['applied_differs'] is True
+    assert gains(reverted_spec) == {'48b02d17a587': 0, 'bench-jetson': -10}
+    assert reverted['changed_sections'] == []
+    assert reverted['applied_differs'] is False
 
 
 # %% session_events

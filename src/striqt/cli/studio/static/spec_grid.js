@@ -2,8 +2,9 @@
 // marks, the value cells and their controls, and the per-port cells of a capture.
 //
 // Every function takes the `ctx` built by spec.js: `tree`, `origin`, `regions`,
-// `files`, `errors`, `editable`, `changed`, `busy`, `review`, `schema`, `send`, and
-// `revert(section)`.
+// `files`, `errors`, `editable`, `changed`, `busy`, `review`, `schema`, `radio`,
+// `view` (`sourceKey`, the `by_source` key selected in a per-source section),
+// `render`, `send`, and `revert(section)`.
 
 import { el, isObject, addTitle, iconButton, lockIcon } from './util.js';
 import {
@@ -96,17 +97,114 @@ export function markErrors(node, ptr, ctx, exact = false) {
 
 // %% sections and grids
 
-// `at` is the pointer of a section nested in another section (a field of a
-// `by_source` entry); such a section has a subheading and no Revert button
-export function sectionShell(section, ctx, at = null) {
-    const wrap = el('section', at === null ? 'spec-section' : 'spec-section sub');
+// the keys of `by_source` in the tree; empty for a spec without the mapping
+export function sourceKeys(ctx) {
+    const mapping = ctx.tree.by_source;
+    return isObject(mapping) ? Object.keys(mapping) : [];
+}
+
+// the key of the entry for the open source: the source id, else the source name
+export function openSourceKey(keys, radio) {
+    if (!radio) {
+        return null;
+    }
+    for (const key of [radio.source_id, radio.source_name]) {
+        if (key !== null && key !== undefined && keys.includes(String(key))) {
+            return String(key);
+        }
+    }
+    return null;
+}
+
+// The source shown in every per-source section: `ctx.view.sourceKey` while that key
+// is in `by_source`, else the key of the open source, else the first key; null
+// for a spec without a key.
+export function currentSource(ctx) {
+    const keys = sourceKeys(ctx);
+    if (keys.includes(ctx.view.sourceKey)) {
+        return ctx.view.sourceKey;
+    }
+    const open = openSourceKey(keys, ctx.radio);
+    return open !== null ? open : keys.length ? keys[0] : null;
+}
+
+// the pointer of the value of `section`: the field of the `by_source` entry for
+// `key` (the current source by default) for a per-source section, else the
+// top-level field; null for a per-source section of a spec without a key
+export function sectionPointer(section, ctx, key = currentSource(ctx)) {
+    if (!section.per_source) {
+        return pointer([section.name]);
+    }
+    return key === null ? null : pointer(['by_source', key, section.name]);
+}
+
+// the pointers of the values of `section` for every source
+export function sectionPointers(section, ctx) {
+    if (!section.per_source) {
+        return [pointer([section.name])];
+    }
+    return sourceKeys(ctx).map((key) => sectionPointer(section, ctx, key));
+}
+
+// One tab per key of `by_source`, the key of the open source first. A click
+// selects the source shown in every per-source section.
+function sourceSelector(section, ctx) {
+    const keys = sourceKeys(ctx);
+    const open = openSourceKey(keys, ctx.radio);
+    const ordered = open === null ? keys : [open, ...keys.filter((k) => k !== open)];
+    const current = currentSource(ctx);
+    const row = el('div', 'source-select');
+    const tabs = el('div', 'source-tabs');
+    tabs.setAttribute('role', 'tablist');
+    tabs.setAttribute('aria-label', 'source');
+    row.append(el('span', 'source-label', 'source'), tabs);
+    markErrors(row, pointer(['by_source']), ctx, true);
+    for (const key of ordered) {
+        const tab = el('button', 'source-tab');
+        tab.type = 'button';
+        tab.dataset.key = key;
+        tab.setAttribute('role', 'tab');
+        tab.setAttribute('aria-selected', String(key === current));
+        tab.append(el('span', 'source-key', key));
+        if (key === open) {
+            tab.classList.add('open');
+            tab.append(el('span', 'source-open', 'open'));
+            tab.title = 'the entry for the open source';
+        }
+        if (key === current) {
+            tab.classList.add('active');
+        }
+        markProvenance(tab, pointer(['by_source', key]), ctx);
+        markErrors(tab, pointer(['by_source', key]), ctx, true);
+        markErrors(tab, sectionPointer(section, ctx, key), ctx);
+        tab.addEventListener('click', () => {
+            ctx.view.sourceKey = key;
+            ctx.render();
+        });
+        tabs.append(tab);
+    }
+    if (open === null && ctx.radio && ctx.radio.source_id) {
+        const names = [ctx.radio.source_id, ctx.radio.source_name].filter(Boolean).join(' / ');
+        row.append(el('span', 'note warn', `no entry for the open source (${names})`));
+    }
+    return row;
+}
+
+// the heading of `section` with the Revert button and the marks of the section
+// value, and the source selector of a per-source section
+export function sectionShell(section, ctx) {
+    const wrap = el('section', 'spec-section');
     const header = el('header', 'section-header');
-    const ptr = at === null ? pointer([section.name]) : at;
-    header.append(el(at === null ? 'h2' : 'h3', '', section.name));
-    if (at === null && ctx.changed.has(section.name) && ctx.editable) {
+    const ptr = sectionPointer(section, ctx);
+    header.append(el('h2', '', section.name));
+    // the server lists a per-source section as changed when the value for any
+    // source differs, and a revert restores the value for every source
+    if (ctx.changed.has(section.name) && ctx.editable) {
         const revert = el('button', 'revert-button button outline', 'Revert');
         revert.type = 'button';
-        revert.title = 'discard the edits to this section since the last apply';
+        revert.title = section.per_source
+            ? 'discard the edits to this section since the last apply, for every source'
+            : 'discard the edits to this section since the last apply';
         revert.disabled = ctx.busy;
         revert.addEventListener('click', () => ctx.revert(section.name));
         header.append(revert);
@@ -115,9 +213,14 @@ export function sectionShell(section, ctx, at = null) {
         header.append(lockIcon(), el('span', 'note', 'read-only'));
     }
     addTitle(header, fieldTip(section.field));
-    markProvenance(header, ptr, ctx);
-    markErrors(header, ptr, ctx);
+    if (ptr !== null) {
+        markProvenance(header, ptr, ctx);
+        markErrors(header, ptr, ctx);
+    }
     wrap.append(header);
+    if (section.per_source) {
+        wrap.append(sourceSelector(section, ctx));
+    }
     return wrap;
 }
 
