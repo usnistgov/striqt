@@ -6,6 +6,7 @@ from __future__ import annotations
 
 import logging
 import threading
+from typing import Any
 
 import pytest
 from studio_helpers import (
@@ -169,8 +170,8 @@ def test_revalidate_reports_the_path_of_a_bad_value(sweeps_copy):
     path.write_text(text)
     session.revalidate(state)
     assert state.edited_spec is None
-    (error,) = state.validation_errors
-    assert '/captures/0' in [error['path'], *error['locations']]
+    paths = [error['path'] for error in state.validation_errors]
+    assert paths == ['/analysis/spectrogram', '/captures/0']
 
 
 EXTENSION_SPEC = """
@@ -224,10 +225,77 @@ def test_revalidate_reports_every_bad_value(sweeps_copy):
     path.write_text(text + 'bogus_section: 1\n')
     session.revalidate(state)
     assert state.edited_spec is None
-    assert len(state.validation_errors) == 2
     paths = [error['path'] for error in state.validation_errors]
-    assert any(p.startswith('/captures/0') for p in paths)
-    assert any('bogus_section' in e['message'] for e in state.validation_errors)
+    assert paths == ['/captures/0/duration', '/bogus_section']
+
+
+# %% error_pointer
+
+# each case is the `loc` of a line error, the validated tree, and the JSON pointer
+# (RFC 6901 §3: `~` is written `~0` and `/` is written `~1` in a reference token)
+ERROR_POINTERS: dict[str, tuple[tuple[Any, ...], Any, str]] = {
+    'field_at_a_list_index': (
+        ('captures', 1, 'duration'),
+        {'captures': [{'duration': 1}, {'duration': -1}]},
+        '/captures/1/duration',
+    ),
+    'field_at_a_mapping_key': (
+        ('by_source', 'bench', 'captures', 0, 'gain'),
+        {'by_source': {'bench': {'captures': [{'gain': 'x'}]}}},
+        '/by_source/bench/captures/0/gain',
+    ),
+    'mapping_key_with_reserved_characters': (
+        ('by_source', 'rack/1~a', 'gain'),
+        {'by_source': {'rack/1~a': {'gain': 'x'}}},
+        '/by_source/rack~11~0a/gain',
+    ),
+    'unknown_field_at_the_root': (
+        ('bogus_section',),
+        {'captures': [], 'bogus_section': 1},
+        '/bogus_section',
+    ),
+    'tag_of_a_tagged_union': (
+        ('loops', 0, 'range', 'start'),
+        {'loops': [{'kind': 'range', 'field': 'gain', 'start': 'x'}]},
+        '/loops/0/start',
+    ),
+    'union_member_before_an_index': (
+        ('captures', 0, 'gain', 'tuple[float, ...]', 1),
+        {'captures': [{'gain': [0, 'x']}]},
+        '/captures/0/gain/1',
+    ),
+    'union_member_at_a_mapping': (
+        ('captures', 0, 'gain', 'float'),
+        {'captures': [{'gain': {'a': 1}}]},
+        '/captures/0/gain',
+    ),
+    'union_member_at_a_scalar': (
+        ('captures', 0, 'gain', 'float'),
+        {'captures': [{'gain': 'x'}]},
+        '/captures/0/gain',
+    ),
+    'index_beyond_the_list': (
+        ('captures', 3, 'duration'),
+        {'captures': [{'duration': 1}]},
+        '/captures',
+    ),
+    'root': ((), {'captures': []}, ''),
+    'no_tree': (('loops', 0, 'range', 'a/b'), None, '/loops/0/range/a~1b'),
+}
+
+
+@pytest.mark.parametrize('case', list(ERROR_POINTERS), ids=list(ERROR_POINTERS))
+def test_error_pointer_keeps_the_parts_that_address_the_tree(case: str) -> None:
+    loc, tree, pointer = ERROR_POINTERS[case]
+    assert session.error_pointer(loc, tree) == pointer
+
+
+def test_error_pointer_keeps_the_name_of_a_missing_field() -> None:
+    loc = ('source', 'master_clock_rate')
+    tree = {'source': {'num_rx_ports': 2}}
+
+    assert session.error_pointer(loc, tree, missing=True) == '/source/master_clock_rate'
+    assert session.error_pointer(loc, tree) == '/source'
 
 
 # %% the worker thread

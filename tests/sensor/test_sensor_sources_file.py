@@ -13,6 +13,7 @@ from types import SimpleNamespace
 
 import numpy as np
 import pytest
+from conftest import error_locs
 from numeric_checks import assert_close, to_numpy
 from pytest_lazy_fixtures import lf
 from synthetic_sources import (
@@ -323,8 +324,10 @@ def test_zarr_sweep_rejects_a_cellular_measurement(zarr_iq_file):
         ss.bindings.zarr_iq.implementation.action_cls(
             source=zarr_spec(zarr_iq_file), captures=(capture,), analysis=analysis
         )
-    assert info.value.path == ('.analysis', '.cellular_5g_pss_sync')
-    assert info.value.locations == ('.captures[0]',)
+    assert error_locs(info) == [
+        ('analysis', 'cellular_5g_pss_sync'),
+        ('captures', 0),
+    ]
 
 
 CELL_STORE_FREQUENCY = 1e9

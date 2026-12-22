@@ -8,6 +8,8 @@ import json
 import shutil
 import subprocess
 import threading
+from pathlib import Path
+from typing import Any
 
 import pytest
 from soapy_factories import soapy_capture
@@ -545,6 +547,65 @@ def test_frames_js_rejects_a_truncated_message(cut):
     assert set(decode_with_node(payload[:cut])) == {'error'}
 
 
+SPEC_GRID_JS = server._STATIC_DIR / 'spec_grid.js'
+
+ERROR_TEXT_WITH_NODE = """
+import { readFileSync } from 'node:fs';
+import { errorText } from '%s';
+
+const cases = JSON.parse(readFileSync(0, 'utf8'));
+console.log(JSON.stringify(cases.map(({ error, ctx }) => errorText(error, ctx))));
+"""
+
+
+def error_texts_with_node(cases: list[dict[str, Any]]) -> list[str]:
+    """return the string that `errorText` in ``static/spec_grid.js`` returns for each case."""
+    node = shutil.which('node')
+    if node is None:
+        pytest.skip('node is not installed')
+    done = subprocess.run(
+        [
+            node,
+            '--input-type=module',
+            '-e',
+            ERROR_TEXT_WITH_NODE % SPEC_GRID_JS.as_uri(),
+        ],
+        input=json.dumps(cases).encode(),
+        capture_output=True,
+        check=True,
+        timeout=60,
+    )
+    return json.loads(done.stdout)
+
+
+def test_spec_grid_js_names_the_file_of_an_error_in_a_spec_with_included_files() -> (
+    None
+):
+    error = {'path': '/captures/0/duration', 'message': 'not a number'}
+    one_file = {'files': ['sweep.yaml'], 'origin': {'': [0, '']}, 'regions': {}}
+    included = {
+        'files': ['sweep.yaml', 'fragments/tone.yaml'],
+        'origin': {
+            '': [0, ''],
+            '/captures': [0, '/captures'],
+            '/captures/0': [1, '/0'],
+        },
+        'regions': {},
+    }
+
+    texts = error_texts_with_node([
+        {'error': error, 'ctx': one_file},
+        {'error': error, 'ctx': included},
+        {'error': {'path': '', 'message': 'not a mapping'}, 'ctx': included},
+    ])
+
+    assert texts == [
+        '/captures/0/duration: not a number',
+        '/captures/0/duration: not a number (fragments/tone.yaml)',
+        'not a mapping',
+    ]
+
+
 def test_facet_titles_of_a_two_port_capture_read_the_capture_fields():
     import striqt.figures as sf
     from striqt.figures.backend import PlotlyBackend
@@ -757,8 +818,8 @@ def test_edit_writes_the_file_and_reports_the_validation(sweeps_copy, monkeypatc
 
     assert bad_spec['tree']['captures'][0]['duration'] == -1
     assert bad_status['validation']['ok'] is False
-    (error,) = bad_status['validation']['errors']
-    assert '/captures/0' in [error['path'], *error['locations']]
+    paths = [error['path'] for error in bad_status['validation']['errors']]
+    assert paths == ['/analysis/spectrogram', '/captures/0']
     assert (refused['type'], refused['command']) == ('error', 'apply')
     assert after_refusal['type'] == 'state'
 
@@ -822,6 +883,27 @@ def test_spec_and_schema_messages_of_a_sweep_with_source_entries():
     assert status['action_class'] == message['tree']['binding'] == 'site_single_tone'
     assert status['validation'] == {'ok': True, 'errors': []}
     assert status['applied_differs'] is False
+
+
+def test_a_failure_in_an_included_file_is_reported_at_a_pointer_into_that_file(
+    sweeps_copy: Path,
+) -> None:
+    fragment = sweeps_copy / 'fragments' / 'captures' / 'tone.yaml'
+    fragment.write_text(
+        fragment.read_text().replace('duration: 2e-3', 'duration: abc', 1)
+    )
+    state = session.StudioSession(spec_path=str(sweeps_copy / 'site' / 'site-cpu.yaml'))
+    session.revalidate(state)
+
+    message = json.loads(server._encode(server.spec_message(state)))
+    status = json.loads(server._encode(server.state_message(state)))
+
+    assert status['validation']['ok'] is False
+    paths = [error['path'] for error in status['validation']['errors']]
+    assert paths == ['/captures/0/duration']
+    file_index, local = message['origin'][paths[0]]
+    assert message['files'][file_index] == '../fragments/captures/tone.yaml'
+    assert local == '/0/duration'
 
 
 @pytest.mark.parametrize('loaded', [False, True], ids=['no_dataset', 'dataset'])

@@ -10,7 +10,7 @@ from typing import Any
 import striqt.analysis as sa
 import striqt.waveform as sw
 from striqt.analysis.lib import register as sa_register
-from striqt.analysis.specs.helpers import SpecValidationError
+from striqt.analysis.specs.helpers import error_at
 
 from ... import specs
 from ..typing import PC, PS, SA, SC, SP, SS
@@ -63,7 +63,7 @@ def check_ssb_cases(spec: specs.Cellular5GNRSweep[Any, Any, Any, Any]) -> None:
     if len(measurements) == 0:
         return
 
-    for capture, locate in specs.sequencing.located_captures(spec):
+    for capture, where in specs.sequencing.located_captures(spec):
         radio = spec.source.radio_context(capture)
         for measurement in measurements:
             try:
@@ -74,7 +74,7 @@ def check_ssb_cases(spec: specs.Cellular5GNRSweep[Any, Any, Any, Any]) -> None:
                     capture.ssb_case,
                 )
             except ValueError as ex:
-                raise SpecValidationError(str(ex), ('.ssb_case',), locate()) from ex
+                raise specs.sequencing.capture_error(str(ex), where, 'ssb_case') from ex
 
 
 def check_sample_rates(spec: specs.Cellular5GNRSweep[Any, Any, Any, Any]) -> None:
@@ -89,22 +89,22 @@ def check_sample_rates(spec: specs.Cellular5GNRSweep[Any, Any, Any, Any]) -> Non
             TS 38.104 FR1 channel bandwidth at the `subcarrier_spacing` of the
             capture, or if the `sample_rate` of a capture is below the minimum
     """
-    for capture, locate in specs.sequencing.located_captures(spec):
+    for capture, where in specs.sequencing.located_captures(spec):
         try:
             minimum = sw.comms_5gnr.nr_sample_rate(
                 capture.analysis_bandwidth, capture.subcarrier_spacing
             )
         except ValueError as ex:
-            raise SpecValidationError(
-                str(ex), ('.analysis_bandwidth',), locate()
+            raise specs.sequencing.capture_error(
+                str(ex), where, 'analysis_bandwidth'
             ) from ex
         if capture.sample_rate < minimum:
-            raise SpecValidationError(
+            raise specs.sequencing.capture_error(
                 f'Expected at least {minimum!r} S/s for a channel bandwidth '
                 f'(`analysis_bandwidth`) of {capture.analysis_bandwidth!r} Hz, got '
                 f'{capture.sample_rate!r}',
-                ('.sample_rate',),
-                locate(),
+                where,
+                'sample_rate',
             )
 
 
@@ -126,22 +126,22 @@ def check_signal_trigger(spec: specs.Cellular5GNRSweep[Any, Any, Any, Any]) -> N
         names = sorted(
             k for k in sa_register.registry.signal_trigger if isinstance(k, str)
         )
-        raise SpecValidationError(
+        raise error_at(
             f'Expected one of the registered triggers {names!r}, or the struct '
             f'form of signal_trigger, got {trigger!r}',
-            ('.source', '.signal_trigger'),
+            ('source', 'signal_trigger'),
         )
     name = sa_register.get_signal_trigger_measurement_name(trigger)
     if name not in sa.specs.helpers.field_names(spec.analysis):
-        raise SpecValidationError(
+        raise error_at(
             f'The cellular analysis has no `{name}` block for the trigger '
             f'{trigger!r}; use the struct form of signal_trigger',
-            ('.source', '.signal_trigger'),
+            ('source', 'signal_trigger'),
         )
     if getattr(spec.analysis, name) is None:
-        raise SpecValidationError(
+        raise error_at(
             f'Expected a `{name}` block, since the source triggers on {trigger!r}',
-            ('.analysis', f'.{name}'),
+            ('analysis', name),
         )
 
 

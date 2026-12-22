@@ -22,6 +22,7 @@ from analysis_strategies import (
     valid_frame_ranges,
     valid_symbol_ranges,
 )
+from conftest import error_locs
 from hypothesis import example, given
 
 import striqt.analysis as sa
@@ -178,16 +179,16 @@ class TestCapture:
 
     # the sample count check rejects an infinite `sample_rate` without a field path
     @pytest.mark.parametrize(
-        ('sample_rate', 'path'),
-        [(math.nan, ('.sample_rate',)), (math.inf, ()), (-1e6, ('.sample_rate',))],
+        ('sample_rate', 'loc'),
+        [(math.nan, ('sample_rate',)), (math.inf, ()), (-1e6, ('sample_rate',))],
         ids=['nan', 'inf', 'negative'],
     )
     def test_nonfinite_or_negative_sample_rate_is_rejected(
-        self, sample_rate: float, path: tuple[str, ...]
+        self, sample_rate: float, loc: tuple[str, ...]
     ) -> None:
         with pytest.raises(sa.specs.ValidationError) as excinfo:
             Capture(duration=1e-3, sample_rate=sample_rate)
-        assert excinfo.value.path == path
+        assert error_locs(excinfo) == [loc]
 
 
 # %% CellChannelFields
@@ -198,17 +199,17 @@ FRAME_SLOT_COUNTS = {15e3: 10, 30e3: 20, 60e3: 40}
 CHANNEL_TYPES = pytest.mark.parametrize(
     'cls', (S.CellChannelFields, S.CellularContext), ids=lambda c: c.__name__
 )
-# a row is (channel fields, path of the rejected field)
+# a row is (channel fields, loc of the rejected field)
 CHANNEL_REJECTED = {
-    'unknown_character': ({'frame_slots': 19 * 'd' + 'x'}, ('.frame_slots',)),
-    'unknown_single_character': ({'frame_slots': 'X'}, ('.frame_slots',)),
+    'unknown_character': ({'frame_slots': 19 * 'd' + 'x'}, ('frame_slots',)),
+    'unknown_single_character': ({'frame_slots': 'X'}, ('frame_slots',)),
     'special_slot_without_symbols': (
         {'frame_slots': 'dsu' + 17 * 'd'},
-        ('.special_symbols',),
+        ('special_symbols',),
     ),
     'uppercase_special_slot_without_symbols': (
         {'frame_slots': 'DSU' + 17 * 'D'},
-        ('.special_symbols',),
+        ('special_symbols',),
     ),
 }
 CHANNEL_ACCEPTED = {
@@ -238,7 +239,7 @@ class TestCellChannelFields:
     def test_other_spacings_are_rejected(self, cls, spacing: float) -> None:
         with pytest.raises(sa.specs.ValidationError) as excinfo:
             cls(subcarrier_spacing=spacing)
-        assert excinfo.value.path == ('.subcarrier_spacing',)
+        assert error_locs(excinfo) == [('subcarrier_spacing',)]
 
     @pytest.mark.parametrize('spacing', list(FRAME_SLOT_COUNTS))
     def test_frame_slots_has_the_slot_count_of_a_radio_frame(
@@ -253,14 +254,14 @@ class TestCellChannelFields:
         for other in (count - 1, count + 1, 2, 2 * count):
             with pytest.raises(sa.specs.ValidationError) as excinfo:
                 channel.replace(frame_slots=other * 'd')
-            assert excinfo.value.path == ('.frame_slots',), other
+            assert error_locs(excinfo) == [('frame_slots',)], other
 
     @pytest.mark.parametrize('case', list(CHANNEL_REJECTED))
     def test_frame_rules_reject_the_field(self, case: str) -> None:
-        fields, path = CHANNEL_REJECTED[case]
+        fields, loc = CHANNEL_REJECTED[case]
         with pytest.raises(sa.specs.ValidationError) as excinfo:
             S.CellChannelFields(**fields)
-        assert excinfo.value.path == path
+        assert error_locs(excinfo) == [loc]
 
     @pytest.mark.parametrize('case', list(CHANNEL_ACCEPTED))
     def test_frame_rules_accept_the_fields(self, case: str) -> None:
@@ -304,12 +305,12 @@ class TestCellularCyclicAutocorrelator:
     def test_descending_range_rejected(self, field, range_):
         with pytest.raises(sa.specs.ValidationError) as excinfo:
             CCA(**{field: range_})
-        assert excinfo.value.path == (f'.{field}',)
+        assert error_locs(excinfo) == [(field,)]
 
     def test_open_ended_symbol_range_needs_zero_start(self):
         with pytest.raises(sa.specs.ValidationError) as excinfo:
             CCA(symbol_range=(1, None))
-        assert excinfo.value.path == ('.symbol_range',)
+        assert error_locs(excinfo) == [('symbol_range',)]
 
 
 # %% Cellular5GNRAnalysis

@@ -8,7 +8,7 @@ import itertools
 import math
 
 import pytest
-from conftest import SITE_CELLULAR_SSB_SPEC
+from conftest import SITE_CELLULAR_SSB_SPEC, error_locs
 from hypothesis import given, settings, strategies as st
 from site_strategies import (
     SurveySweepCls,
@@ -25,8 +25,9 @@ from sweep_strategies import (
     sweeps,
 )
 
+import striqt.analysis as sa
 import striqt.sensor as ss
-from striqt.analysis.specs.helpers import frozendict
+from striqt.analysis.specs.helpers import error_at, frozendict
 
 S = ss.specs.sequencing
 
@@ -168,7 +169,7 @@ def test_a_bad_loop_point_names_its_position_in_the_declared_loops(only_fields):
         S._expand_capture_loops_with_origins(
             (make_capture(),), loops, only_fields=only_fields
         )
-    assert info.value.path == ('.loops', f'[{bad_index}]')
+    assert error_locs(info) == [('loops', bad_index)]
 
 
 def test_loops_without_captures_build_new_instances():
@@ -186,9 +187,7 @@ def test_no_captures_and_no_capture_field_loops_expand_to_nothing(loops):
     assert S.loop_captures(make_sweep(loops=loops)) == ()
 
 
-def test_loops_that_leave_a_required_field_unset_name_the_loop_point():
-    """without a `captures:` entry the loops supply every required capture field. The
-    loop point is the only place at which the failure can be reported."""
+def test_loops_that_leave_a_required_field_unset_are_rejected_at_loops():
     loops = (ss.specs.List(field='snr', values=(1.0, 2.0)),)
 
     with pytest.raises(ss.specs.ValidationError) as info:
@@ -196,15 +195,14 @@ def test_loops_that_leave_a_required_field_unset_name_the_loop_point():
 
     # an index into the captures expanded by `loop_captures` is not a place in the
     # sweep
-    assert info.value.path == ()
-    assert info.value.locations == (".loops: {'snr': 1.0}",)
+    assert error_locs(info) == [('loops',)]
 
 
 def test_unknown_loop_field_raises():
     loops = (ss.specs.List(field='nope', values=(1,)),)
     with pytest.raises(ss.specs.ValidationError) as info:
         make_sweep(captures=(make_capture(),), loops=loops)
-    assert info.value.path == ('.loops',)
+    assert error_locs(info) == [('loops',)]
 
 
 @pytest.mark.parametrize(
@@ -245,8 +243,8 @@ def test_located_captures_filter_nyquist_only_for_a_plan_with_options(
         plan = make_plan(captures=captures, loops=loops)
     located = list(S.located_captures(plan))
     assert [c.analysis_bandwidth for c, _ in located] == expected
-    assert [locate() for _, locate in located] == [
-        (f".loops: {{'analysis_bandwidth': {bandwidth!r}}}", '.captures[0]')
+    assert [where for _, where in located] == [
+        S.CaptureLocation(0, {'analysis_bandwidth': bandwidth})
         for bandwidth in expected
     ]
 
@@ -330,7 +328,7 @@ def test_range_loop_on_an_int_field_rejects_fractions():
     loops = (ss.specs.Range(field='azimuth_repeat', start=0, stop=3, step=1.5),)
     with pytest.raises(ss.specs.ValidationError) as info:
         make_site_sweep(cls=SurveySweepCls, loops=loops)
-    assert info.value.path == ('.loops', '[0]')
+    assert error_locs(info) == [('loops', 0)]
 
 
 # %% field_values
@@ -510,7 +508,7 @@ def test_a_repeated_loop_value_collapses_onto_the_first_origin():
     assert origin.spec_index == 0
 
 
-# %% describe_capture_origin
+# %% locate_capture
 
 
 @pytest.mark.parametrize(
@@ -523,17 +521,14 @@ def test_a_repeated_loop_value_collapses_onto_the_first_origin():
                 ss.specs.List(field='frequency_offset', values=('1e5',)),
             ),
             None,
-            (
-                # a Repeat is left to the sweep runner, so only its first pass is validated
-                ".loops: {'repeat': 0, 'frequency_offset': 100000.0}",
-                '.captures[0]',
-            ),
+            # a Repeat is left to the sweep runner, so only its first pass is validated
+            S.CaptureLocation(0, {'repeat': 0, 'frequency_offset': 1e5}),
         ),
         (
             (),
             CAPTURELESS_LOOPS,
             None,
-            (".loops: {'port': 0, 'sample_rate': 1000000.0, 'duration': 0.001}",),
+            S.CaptureLocation(None, {'port': 0, 'sample_rate': 1e6, 'duration': 1e-3}),
         ),
         (
             (make_capture(frequency_offset=7.0),),
@@ -542,12 +537,12 @@ def test_a_repeated_loop_value_collapses_onto_the_first_origin():
                 ss.specs.List(field='snr', values=(10.0,)),
             ),
             ('snr',),
-            (".loops: {'snr': 10.0}", '.captures[0]'),
+            S.CaptureLocation(0, {'snr': 10.0}),
         ),
     ],
     ids=['entry_and_every_loop', 'without_a_capture_list', 'only_fields_filtered'],
 )
-def test_describe_capture_origin_names_the_loop_point_and_the_entry(
+def test_locate_capture_returns_the_entry_and_the_loop_point(
     captures, loops, only_fields, expected
 ):
     sweep = make_sweep(captures=captures, loops=loops)
@@ -560,7 +555,102 @@ def test_describe_capture_origin_names_the_loop_point_and_the_entry(
         for loop in sweep.loops
         if only_fields is None or loop.field is None or loop.field in only_fields
     )
-    assert S.describe_capture_origin(kept, capture, origin) == expected
+    where = S.locate_capture(kept, capture, origin)
+    assert where == expected
+    assert list(where.loop_point) == list(expected.loop_point)
+
+
+def test_locate_capture_reads_the_loop_point_of_the_second_entry():
+    captures = (make_capture(), make_capture(frequency_offset=1.0))
+    loops = (ss.specs.List(field='snr', values=(10.0, 20.0)),)
+    sweep = make_sweep(captures=captures, loops=loops)
+    expanded = S.loop_captures(sweep)
+    origins = S.loop_capture_origins(sweep)
+    located = [S.locate_capture(loops, c, origins[c]) for c in expanded]
+    assert located == [
+        S.CaptureLocation(index, {'snr': snr})
+        for snr in (10.0, 20.0)
+        for index in (0, 1)
+    ]
+
+
+# %% capture_error, capture_errors
+
+AT_ENTRY = S.CaptureLocation(2, {'snr': 10.0})
+FROM_LOOPS = S.CaptureLocation(None, {'port': 1})
+
+
+@pytest.mark.parametrize(
+    'where, parts, also, expected',
+    [
+        (AT_ENTRY, ('port',), (), [('captures', 2, 'port')]),
+        (AT_ENTRY, (), (), [('captures', 2)]),
+        (S.CaptureLocation(0, {}), ('gain', 1), (), [('captures', 0, 'gain', 1)]),
+        (FROM_LOOPS, ('port',), (), [('loops',)]),
+        (
+            AT_ENTRY,
+            ('burst',),
+            (('options', 'reuse_iq'),),
+            [('options', 'reuse_iq'), ('captures', 2, 'burst')],
+        ),
+        (
+            FROM_LOOPS,
+            ('port',),
+            (('ports',), ('analysis', 'spectrogram')),
+            [('ports',), ('analysis', 'spectrogram'), ('loops',)],
+        ),
+    ],
+    ids=[
+        'field_of_an_entry',
+        'entry',
+        'nested_parts',
+        'sweep_without_entries',
+        'also_before_the_entry',
+        'also_before_loops',
+    ],
+)
+def test_capture_error_is_located_at_the_entry_or_at_loops(
+    where, parts, also, expected
+):
+    error = S.capture_error('rejected', where, *parts, also=also)
+    assert isinstance(error, sa.specs.ValidationError)
+    assert error_locs(error) == expected
+
+
+CAPTURE_BLOCK_ERRORS = {
+    'value_error': (ValueError('rejected'), []),
+    'type_error': (TypeError('rejected'), []),
+    'validation_error': (
+        error_at('rejected', ('analysis', 'spectrogram'), ('ports',)),
+        [('analysis', 'spectrogram'), ('ports',)],
+    ),
+}
+
+
+@pytest.mark.parametrize(
+    'raised', list(CAPTURE_BLOCK_ERRORS), ids=list(CAPTURE_BLOCK_ERRORS)
+)
+@pytest.mark.parametrize(
+    'where, last',
+    [(AT_ENTRY, ('captures', 2, 'duration')), (FROM_LOOPS, ('loops',))],
+    ids=['entry', 'sweep_without_entries'],
+)
+def test_capture_errors_locates_an_error_raised_in_the_block(raised, where, last):
+    error, also = CAPTURE_BLOCK_ERRORS[raised]
+    with (
+        pytest.raises(sa.specs.ValidationError) as info,
+        S.capture_errors(where, 'duration'),
+    ):
+        raise error
+    assert error_locs(info) == [*also, last]
+    assert info.value.__cause__ is error
+
+
+def test_capture_errors_passes_a_block_without_an_error_and_other_exceptions():
+    with S.capture_errors(AT_ENTRY, 'duration'):
+        pass
+    with pytest.raises(KeyError), S.capture_errors(AT_ENTRY, 'duration'):
+        raise KeyError('duration')
 
 
 # %% plan_choices

@@ -9,6 +9,7 @@ import logging
 import sys
 
 import pytest
+from conftest import error_locs
 
 import striqt.analysis as sa
 import striqt.sensor as ss
@@ -138,9 +139,8 @@ def test_keep_leaves_the_loaded_extension_in_place(sites):
 
     with pytest.raises(sa.specs.ValidationError) as info:
         ss.read_yaml_spec(sites['b'], extensions='keep')
-    # the capture class of the kept extension has no `beta` field, so entry 0 of
-    # `captures` is rejected
-    assert info.value.path == ('.captures', '[0]')
+    # the capture class of the kept extension has no `beta` field
+    assert error_locs(info) == [('captures', 0, 'beta')]
 
     assert executions() == ['a']
     assert (

@@ -8,7 +8,7 @@ import numbers
 from typing import TYPE_CHECKING, Any, get_args
 
 import striqt.analysis as sa
-from striqt.analysis.specs.helpers import SpecValidationError
+from striqt.analysis.specs.helpers import SpecValidationError, error_at
 
 from . import structs
 
@@ -235,21 +235,21 @@ def validate_ports(capture: structs.SensorCapture) -> None:
     """
     port = capture.port
     if isinstance(port, tuple) and len(set(port)) != len(port):
-        raise SpecValidationError('port indices must be unique', ('.port',))
+        raise error_at('port indices must be unique', ('port',))
 
     for name in _per_port_fields(type(capture)):
         value = getattr(capture, name)
         if not isinstance(value, tuple):
             continue
         if not isinstance(port, tuple):
-            raise SpecValidationError(
+            raise error_at(
                 f'{name} must be a single value unless multiple ports are specified',
-                (f'.{name}',),
+                (name,),
             )
         if len(value) != len(port):
-            raise SpecValidationError(
+            raise error_at(
                 f'{name}, when specified as a tuple, must match port count',
-                (f'.{name}',),
+                (name,),
             )
 
 

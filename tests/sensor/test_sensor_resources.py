@@ -7,7 +7,7 @@ import math
 from pathlib import Path
 
 import pytest
-from conftest import FAKE_SOAPY_SPEC, assert_source_released
+from conftest import FAKE_SOAPY_SPEC, assert_source_released, error_locs
 from site_strategies import RADIO_ID, SiteSweepCls, make_site_capture, make_site_sweep
 from sweep_strategies import make_cellular_sweep, make_deployed_sweep, site_entries
 from synthetic_sources import (
@@ -383,7 +383,7 @@ def test_a_source_without_a_source_key_raises_on_entry_and_closes_the_source(
     ):
         pass
 
-    assert info.value.path == ('.by_source',)
+    assert error_locs(info) == [('by_source',)]
     assert opened == []
     assert peripherals == []
     assert Path.cwd().resolve() == tmp_path.resolve()

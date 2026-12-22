@@ -21,6 +21,7 @@ from analysis_strategies import (
     capture,
     tolerance,
 )
+from conftest import error_locs
 from numeric_checks import assert_close, populated
 
 import striqt.analysis as sa
@@ -118,18 +119,14 @@ class TestChannelPowerTimeSeries:
         with pytest.raises(sa.specs.ValidationError) as excinfo:
             cpts(iq, power_detectors=('peak', 0.5))
 
-        assert excinfo.value.path == ('.power_detectors', '[1]')
+        assert error_locs(excinfo) == [('power_detectors', 1)]
 
     @pytest.mark.parametrize(
-        ('kwargs', 'duration', 'token'),
+        ('kwargs', 'duration'),
         [
-            (
-                {'detector_period': fractions.Fraction(1, 300_000)},
-                DURATION,
-                'detector_period must',
-            ),
-            ({}, 10.5 * float(DETECTOR_PERIOD), 'duration must'),
-            ({'power_detectors': ('rms', 'bogus')}, DURATION, 'power_detectors entry'),
+            ({'detector_period': fractions.Fraction(1, 300_000)}, DURATION),
+            ({}, 10.5 * float(DETECTOR_PERIOD)),
+            ({'power_detectors': ('rms', 'bogus')}, DURATION),
         ],
         ids=[
             'detector_period_3.33_samples',
@@ -138,15 +135,17 @@ class TestChannelPowerTimeSeries:
         ],
     )
     def test_unevenly_tiled_capture_is_rejected(
-        self, kwargs: dict[str, object], duration: float, token: str
+        self, kwargs: dict[str, object], duration: float
     ) -> None:
         """the cases are a `detector_period` of 10/3 samples at `sample_rate`, a
         capture 10.5 detector periods long, and a detector name unknown to
         `stat_ufunc_from_shorthand`. `iq_to_bin_power` and `axis_to_blocks` reject all
         3 once given IQ. The validator rejects each before any IQ is acquired."""
         iq = testing.tone(duration, FS, frequency=1e5)
-        with pytest.raises(sa.specs.ValidationError, match=token):
+        with pytest.raises(sa.specs.ValidationError) as excinfo:
             cpts(iq, duration=duration, as_xarray=False, **kwargs)
+
+        assert error_locs(excinfo) == [('channel_power_time_series',)]
 
     def test_absolute_level_is_the_amplitude_in_dBm(self) -> None:
         power = -13.0
@@ -205,15 +204,11 @@ class TestCyclicChannelPower:
         assert tuple(da.coords['cyclic_statistic'].values) == statistics
 
     @pytest.mark.parametrize(
-        ('kwargs', 'duration', 'token'),
+        ('kwargs', 'duration'),
         [
-            ({}, 1.5 * CYCLIC_PERIOD, 'duration must'),
-            (
-                {'cyclic_period': 2.5 * float(DETECTOR_PERIOD)},
-                DURATION,
-                'cyclic_period must',
-            ),
-            ({'cyclic_statistics': ('min', 1.5)}, DURATION, 'cyclic_statistics entry'),
+            ({}, 1.5 * CYCLIC_PERIOD),
+            ({'cyclic_period': 2.5 * float(DETECTOR_PERIOD)}, DURATION),
+            ({'cyclic_statistics': ('min', 1.5)}, DURATION),
         ],
         ids=[
             'duration_1.5_cycles',
@@ -222,11 +217,13 @@ class TestCyclicChannelPower:
         ],
     )
     def test_unevenly_nested_periods_are_rejected(
-        self, kwargs: dict[str, object], duration: float, token: str
+        self, kwargs: dict[str, object], duration: float
     ) -> None:
         iq = testing.tone(duration, FS, frequency=1e5)
-        with pytest.raises(sa.specs.ValidationError, match=token):
+        with pytest.raises(sa.specs.ValidationError) as excinfo:
             cyclic(iq, duration=duration, as_xarray=False, **kwargs)
+
+        assert error_locs(excinfo) == [('cyclic_channel_power',)]
 
     def test_statistics_are_taken_in_linear_power(self):
         """cycles that alternate between 0 dBm and 20 dBm average to 17.03 dBm in

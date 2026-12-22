@@ -836,7 +836,7 @@ def measurement(
             info = registry.measurements[spec_type]
             if validate is not None:
                 projected = specs.helpers.convert_spec_cached(capture, specs.Capture)
-                with specs.helpers.validation_path(f'.{info.name}'):
+                with specs.helpers.error_prefix(info.name):
                     _call_validator(info, projected, spec, context)
 
             ret = _call_with_context(
@@ -1151,7 +1151,7 @@ def _validate_analysis_group(
     radio: specs.RadioContext | None,
 ) -> None:
     for name, spec, info in enabled_measurements(analysis):
-        with specs.helpers.validation_path('.analysis', f'.{name}'):
+        with specs.helpers.error_prefix('analysis', name):
             context = radio
             if info.radio_context is not None:
                 context = as_radio_context(radio, info.radio_context)

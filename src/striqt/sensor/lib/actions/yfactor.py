@@ -15,7 +15,7 @@ from typing import TYPE_CHECKING, Any, Generic
 
 import striqt.analysis as sa
 from striqt.analysis.lib.util import np, pd, xr
-from striqt.analysis.specs.helpers import SpecValidationError
+from striqt.analysis.specs.helpers import error_at
 
 from ... import specs
 from .. import compute, io
@@ -54,10 +54,10 @@ def calibration_analysis(
     if period is None:
         durations = set(specs.sequencing.field_values(spec, 'duration'))
         if len(durations) != 1:
-            raise SpecValidationError(
+            raise error_at(
                 'Expected a `detector_period`, since the captures and loops do not '
                 'share one `duration`',
-                ('.calibration', '.detector_period'),
+                ('calibration', 'detector_period'),
             )
         (period,) = durations
 
@@ -312,11 +312,11 @@ def diode_enrs(
         for port in specs.captures.ensure_tuple(ports):
             info = spec.ports[port] if port < len(spec.ports) else None
             if not isinstance(info, specs.NoiseDiodeInfo):
-                raise SpecValidationError(
+                raise error_at(
                     f'Expected a `noise_diode` entry at index {port}, since the '
                     f'calibration reads the excess noise ratio and the ambient '
                     f'temperature of port {port} from that entry',
-                    ('.ports',),
+                    ('ports', port) if info is not None else ('ports',),
                 )
             enrs[port] = info.enr
     return enrs

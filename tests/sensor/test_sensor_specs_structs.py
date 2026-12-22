@@ -6,6 +6,7 @@ import math
 from typing import ClassVar, Optional
 
 import pytest
+from conftest import error_locs
 from sweep_strategies import (
     CELL_CHANNEL_FIELDS,
     SOURCE,
@@ -60,15 +61,16 @@ class TestSoapyCapture:
     def test_downstream_per_port_str_field_rejected(self, port, label):
         with pytest.raises(sa.specs.ValidationError) as info:
             _LabeledCapture(port=port, gain=0.0, label=label, **BASE)
-        assert info.value.path == ('.label',)
+        assert error_locs(info) == [('label',)]
 
 
 @pytest.mark.parametrize(
     'cls', [FileCapture, ss.specs.CellFileCapture], ids=['file', 'cell_file']
 )
 def test_a_file_capture_rejects_a_backend_sample_rate(cls: type) -> None:
-    with pytest.raises(TypeError):
+    with pytest.raises(sa.specs.ValidationError) as info:
         cls(**FILE_CAPTURE_KWS, backend_sample_rate=1e6)
+    assert error_locs(info) == [('backend_sample_rate',)]
 
 
 # %% Bursts
@@ -76,17 +78,17 @@ def test_a_file_capture_rejects_a_backend_sample_rate(cls: type) -> None:
 
 class TestBursts:
     @pytest.mark.parametrize(
-        ('build', 'path'),
+        ('build', 'loc'),
         [
-            (lambda: SoapyCapture(port=0, gain=0, burst=0, **BASE), ('.burst',)),
-            (lambda: ss.specs.BurstOptions(buffers=0), ('.buffers',)),
+            (lambda: SoapyCapture(port=0, gain=0, burst=0, **BASE), ('burst',)),
+            (lambda: ss.specs.BurstOptions(buffers=0), ('buffers',)),
         ],
         ids=['capture_burst', 'source_buffers'],
     )
-    def test_a_count_below_one_is_rejected(self, build, path):
+    def test_a_count_below_one_is_rejected(self, build, loc):
         with pytest.raises(sa.specs.ValidationError) as info:
             build()
-        assert info.value.path == path
+        assert error_locs(info) == [loc]
 
 
 class TestSignalTrigger:
@@ -380,7 +382,7 @@ def test_sweep_sink_is_a_zarr_sink():
 
 SOURCE_ID = '48b02d17a587'
 SOURCE_NAME = 'radio-03'
-AT_ID = ('.by_source', f'[{SOURCE_ID!r}]', '.captures')
+AT_ID = ('by_source', SOURCE_ID, 'captures')
 PORT_INFO = (
     ss.specs.AntennaInfo(name='Omni', polarization='Vertical'),
     None,
@@ -419,7 +421,7 @@ class TestSites:
         entries = site_entries({SOURCE_ID: (make_capture(),)})
         with pytest.raises(sa.specs.ValidationError) as info:
             cls(**kws, by_source=entries)
-        assert info.value.path == ()
+        assert error_locs(info) == [('by_source',)]
 
     @pytest.mark.parametrize(
         ('plan_cls', 'field', 'value'),
@@ -439,13 +441,13 @@ class TestSites:
         make_deployed_sweep(entries, cls=plan_cls)
         with pytest.raises(sa.specs.ValidationError) as info:
             make_deployed_sweep(entries, cls=plan_cls, **{field: value})
-        assert info.value.path == ()
+        assert error_locs(info) == [(field,)]
 
     @pytest.mark.parametrize('plan_cls', [PlanCls, SweepCls], ids=['plan', 'sweep'])
     def test_a_deployed_class_rejects_an_empty_by_source(self, plan_cls: type) -> None:
         with pytest.raises(sa.specs.ValidationError) as info:
             make_deployed_sweep({}, cls=plan_cls)
-        assert info.value.path == ('.by_source',)
+        assert error_locs(info) == [('by_source',)]
 
     def test_a_field_failure_in_an_entry_is_located_by_key_and_index(self):
         entry = [
@@ -460,14 +462,7 @@ class TestSites:
         with pytest.raises(sa.specs.ValidationError) as info:
             ss.specs.deployed(SweepCls).from_dict(sa.specs.helpers.to_builtins(kws))
 
-        assert info.value.path == (*AT_ID, '[1]', '.duration')
-        assert str(info.value).startswith(
-            f'$.by_source[{SOURCE_ID!r}].captures[1].duration: '
-        )
-        assert sa.specs.helpers.pointers_of(info.value) == (
-            f'/by_source/{SOURCE_ID}/captures/1/duration',
-            [],
-        )
+        assert error_locs(info) == [(*AT_ID, 1, 'duration')]
 
     def test_a_loop_collision_in_an_entry_is_located_at_the_entry(self):
         deployed = {
@@ -481,11 +476,11 @@ class TestSites:
         for cls in (PlanCls, SweepCls):
             with pytest.raises(sa.specs.ValidationError) as info:
                 make_deployed_sweep(site_entries(deployed), loops, cls=cls)
-            assert info.value.path == ('.loops', '[0]')
-            assert info.value.locations == (
-                f'.by_source[{SOURCE_ID!r}].captures[0]',
-                f'.by_source[{SOURCE_ID!r}].captures[1]',
-            )
+            assert error_locs(info) == [
+                ('loops', 0),
+                (*AT_ID, 0, 'frequency_offset'),
+                (*AT_ID, 1, 'frequency_offset'),
+            ]
 
     def test_a_sweep_check_of_an_entry_is_located_at_the_entry(self):
         # a 5 MHz analysis bandwidth exceeds the 1 MS/s sample rate of the capture
@@ -493,8 +488,7 @@ class TestSites:
         with pytest.raises(sa.specs.ValidationError) as info:
             make_deployed_sweep(site_entries({SOURCE_ID: entry}))
 
-        assert info.value.path == (*AT_ID, '[1]', '.analysis_bandwidth')
-        assert info.value.locations == (f'.by_source[{SOURCE_ID!r}].captures[1]',)
+        assert error_locs(info) == [(*AT_ID, 1, 'analysis_bandwidth')]
 
     def test_the_calibration_rules_apply_to_each_entry(self):
         kws = make_calibration_sweep_kws()
@@ -509,16 +503,16 @@ class TestSites:
         entry = (make_calibration_capture(), make_calibration_capture(gain=-10))
         with pytest.raises(sa.specs.ValidationError) as info:
             make_deployed_sweep(site_entries({SOURCE_ID: entry}, ports), **kws)
-        assert info.value.path == AT_ID
+        assert error_locs(info) == [AT_ID]
 
         entry = (make_calibration_capture(burst=2),)
         with pytest.raises(sa.specs.ValidationError) as info:
             make_deployed_sweep(site_entries({SOURCE_ID: entry}, ports), **kws)
-        assert info.value.path == (*AT_ID, '[0]', '.burst')
+        assert error_locs(info) == [(*AT_ID, 0, 'burst')]
 
         with pytest.raises(sa.specs.ValidationError) as info:
             make_deployed_sweep(site_entries({SOURCE_ID: captures}), **kws)
-        assert info.value.path == ('.by_source', f'[{SOURCE_ID!r}]', '.ports')
+        assert error_locs(info) == [('by_source', SOURCE_ID, 'ports')]
 
     def test_the_cellular_rules_apply_to_each_entry(self):
         kws = make_cellular_sweep_kws()
@@ -531,8 +525,9 @@ class TestSites:
         entry = (*captures, make_cellular_capture(sample_rate=1e6))
         with pytest.raises(sa.specs.ValidationError) as info:
             make_deployed_sweep(site_entries({SOURCE_NAME: entry}), **kws)
-        assert info.value.path == ('.sample_rate',)
-        assert info.value.locations == (f'.by_source[{SOURCE_NAME!r}].captures[1]',)
+        assert error_locs(info) == [
+            ('by_source', SOURCE_NAME, 'captures', 1, 'sample_rate')
+        ]
 
 
 # %% ManualYFactorCalibration
@@ -544,7 +539,7 @@ class TestManualYFactorCalibration:
         kws = make_calibration_sweep_kws(captures=captures)
         with pytest.raises(sa.specs.ValidationError) as info:
             CalSweepCls(**kws)
-        assert info.value.path == ('.captures',)
+        assert error_locs(info) == [('captures',)]
 
         peripheral = ss.specs.ManualYFactorSpec(implied_loops=('gain',))
         kws = make_calibration_sweep_kws(captures=captures, calibration=peripheral)
@@ -554,12 +549,12 @@ class TestManualYFactorCalibration:
         kws = make_calibration_sweep_kws(source=CalSourceCls(calibration='cal.nc'))
         with pytest.raises(sa.specs.ValidationError) as info:
             CalSweepCls(**kws)
-        assert info.value.path == ('.source', '.calibration')
+        assert error_locs(info) == [('source', 'calibration')]
 
     def test_calibration_rejects_a_capture_burst(self):
         with pytest.raises(sa.specs.ValidationError) as info:
             make_calibration_sweep(captures=(make_calibration_capture(burst=2),))
-        assert info.value.path == ('.captures', '[0]', '.burst')
+        assert error_locs(info) == [('captures', 0, 'burst')]
 
     def test_a_calibration_requires_a_noise_diode_at_each_port(self):
         kws = make_calibration_sweep_kws(
@@ -568,7 +563,7 @@ class TestManualYFactorCalibration:
         )
         with pytest.raises(sa.specs.ValidationError) as info:
             CalSweepCls(**kws)
-        assert info.value.path == ('.ports',)
+        assert error_locs(info) == [('ports', 1)]
 
 
 # %% Cellular5GNRSweep
@@ -596,7 +591,7 @@ def test_cellular_sweep_accepts_a_15_khz_spacing_with_a_channel_of_that_spacing(
     # a radio frame has 20 slots at a subcarrier spacing of 30 kHz
     with pytest.raises(sa.specs.ValidationError) as info:
         capture.replace(subcarrier_spacing=30e3)
-    assert info.value.path == ('.frame_slots',)
+    assert error_locs(info) == [('frame_slots',)]
 
 
 def test_cellular_sweep_rejects_a_root_subcarrier_spacing():
@@ -626,21 +621,21 @@ class TestPortInfo:
         assert SweepCls.from_dict(sweep.to_dict(frozen=False)) == sweep
 
     @pytest.mark.parametrize(
-        ('entry', 'path'),
+        ('entry', 'loc'),
         [
-            ({'kind': 'dish'}, ('.ports', '[0]')),
+            ({'kind': 'dish'}, ('ports', 0)),
             (
                 {'kind': 'noise_diode', 'enr': 3.0, 'ambient_temperature': 0},
-                ('.ports', '[0]', '.ambient_temperature'),
+                ('ports', 0, 'noise_diode', 'ambient_temperature'),
             ),
         ],
         ids=['unknown kind', 'bound'],
     )
-    def test_an_invalid_entry_is_located_by_index(self, entry, path):
+    def test_an_invalid_entry_is_located_by_index(self, entry, loc):
         kws = make_sweep_kws(captures=(make_capture(),), ports=(entry,))
         with pytest.raises(sa.specs.ValidationError) as info:
             SweepCls.from_dict(sa.specs.helpers.to_builtins(kws))
-        assert info.value.path == path
+        assert error_locs(info) == [loc]
 
     def test_the_ports_of_a_source_entry_are_validated_with_the_captures_of_the_entry(
         self,
@@ -651,16 +646,18 @@ class TestPortInfo:
         )
         with pytest.raises(sa.specs.ValidationError) as info:
             make_deployed_sweep(entries)
-        assert info.value.path == ('.by_source', f'[{SOURCE_ID!r}]', '.ports')
-        assert info.value.locations == (f'.by_source[{SOURCE_ID!r}].captures[0]',)
+        assert error_locs(info) == [
+            ('by_source', SOURCE_ID, 'ports'),
+            (*AT_ID, 0, 'port'),
+        ]
 
 
-def test_a_field_failure_in_a_loop_is_located_without_the_kind():
+def test_a_field_failure_in_a_loop_is_located_under_the_kind_tag():
     loop = {'kind': 'range', 'field': 'gain', 'start': 'x', 'stop': 1, 'step': 1}
     kws = make_sweep_kws(captures=(make_capture(),), loops=(loop,))
     with pytest.raises(sa.specs.ValidationError) as info:
         SweepCls.from_dict(sa.specs.helpers.to_builtins(kws))
-    assert info.value.path == ('.loops', '[0]', '.start')
+    assert error_locs(info) == [('loops', 0, 'range', 'start')]
 
 
 # %% AcquisitionInfo
