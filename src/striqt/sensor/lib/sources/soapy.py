@@ -821,13 +821,13 @@ def _require_listed(name: str, listed: tuple[str, ...], field: str) -> None:
     """raise if `listed` is not empty and does not contain `name`.
 
     Raises:
-        SpecValidationError: at ``$.source.<field>``, if `listed` is not empty and
-            does not contain `name`
+        ValidationError: with the `loc` ``('source', field)``, if `listed` is not
+            empty and does not contain `name`
     """
     if listed and name not in listed:
-        raise specs.SpecValidationError(
+        raise sa.specs.helpers.error_at(
             f'Expected one of {listed!r} for this device, got {name!r}',
-            ('.source', f'.{field}'),
+            ('source', field),
         )
 
 

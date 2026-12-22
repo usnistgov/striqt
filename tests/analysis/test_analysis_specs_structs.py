@@ -296,7 +296,7 @@ def test_the_timebase_values_are_the_4_references() -> None:
 def test_a_radio_context_rejects_another_timebase(cls, timebase) -> None:
     with pytest.raises(sa.specs.ValidationError) as excinfo:
         cls(timebase=timebase)
-    assert excinfo.value.path == ('.timebase',)
+    assert error_locs(excinfo) == [('timebase',)]
 
 
 # %% Cellular 5G NR SSB correlators

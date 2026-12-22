@@ -330,19 +330,19 @@ class SoapySource(Source):
         ):
             value = getattr(self, name)
             if supported is not None and value not in supported:
-                raise SpecValidationError(
+                raise error_at(
                     f'Expected one of {supported!r} for {type(self).__name__}, '
                     f'got {value!r}',
-                    (f'.{name}',),
+                    (name,),
                 )
         # the strobe grid is whole multiples of `trigger_strobe` in device time, so
         # a device clock that is set to 0 before each capture restarts the grid
         restarts = self.time_epoch == 'elapsed' and self.time_sync_at == 'acquire'
         if self.trigger_strobe and restarts:
-            raise SpecValidationError(
+            raise error_at(
                 'Expected `time_sync_at: open` or `time_epoch: host` with a '
                 'trigger strobe',
-                ('.trigger_strobe',),
+                ('trigger_strobe',),
             )
         return self
 

@@ -7,6 +7,7 @@ import math
 
 import numpy as np
 import pytest
+from conftest import error_locs
 from fake_soapy import (
     CONSTANTS,
     DRIVER_KEY,
@@ -576,7 +577,7 @@ class TestSoapySourceSetup:
         with pytest.raises(ss.specs.SpecValidationError) as excinfo:
             source.setup()
 
-        assert excinfo.value.path == ('.source', f'.{field}')
+        assert error_locs(excinfo) == [('source', field)]
         assert device.calls_named('setTimeSource', 'setClockSource') == []
 
     def test_accepts_any_source_name_when_the_device_lists_none(self, fake_soapy):

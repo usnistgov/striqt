@@ -26,6 +26,7 @@ from conftest import (
     SITE_CELLULAR_SSB_SPEC,
     SITE_DIR,
     SWEEP_DIR,
+    error_locs,
 )
 from numeric_checks import COLA_LEVEL_DB, COLA_RIPPLE_DB, assert_close, cross_backend
 from site_strategies import RADIO_ID
@@ -418,7 +419,7 @@ def test_check_sweep_reports_a_clock_source_that_the_device_does_not_list(
 
     cause = excinfo.value.__cause__
     assert isinstance(cause, ss.specs.SpecValidationError)
-    assert cause.path == ('.source', '.clock_source')
+    assert error_locs(cause) == [('source', 'clock_source')]
 
 
 # %% cellular sweeps: the Sweep that the runner derives from a Cellular5GNRSweep

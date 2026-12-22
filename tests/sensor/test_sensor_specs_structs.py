@@ -332,7 +332,7 @@ def test_a_soapy_source_defaults_to_the_host_clock_without_a_pps():
 def test_a_host_time_source_is_rejected_at_the_field():
     with pytest.raises(sa.specs.ValidationError) as info:
         SoapySource(time_source='host', **MCR)
-    assert info.value.path == ('.time_source',)
+    assert error_locs(info) == [('time_source',)]
 
 
 def _host_time_source_fields(time_source: str = 'host') -> dict:
@@ -348,7 +348,7 @@ def test_a_host_time_source_in_a_sweep_dict_is_located_under_the_source():
     sweep_cls = ss.bindings.air7101b.implementation.action_cls
     with pytest.raises(sa.specs.ValidationError) as info:
         sweep_cls.from_dict(_host_time_source_fields())
-    assert info.value.path == ('.source', '.time_source')
+    assert error_locs(info) == [('source', 'time_source')]
 
     sweep = sweep_cls.from_dict(_host_time_source_fields('internal'))
     assert sweep.source.time_source == 'internal'
@@ -361,7 +361,7 @@ def test_a_host_time_source_in_a_sweep_file_is_located_under_the_source(tmp_path
     path.write_text(yaml.safe_dump(_host_time_source_fields()))
     with pytest.raises(sa.specs.ValidationError) as info:
         ss.read_yaml_spec(path)
-    assert info.value.path == ('.source', '.time_source')
+    assert error_locs(info) == [('source', 'time_source')]
 
 
 STROBE_ACCEPTED = {
@@ -401,7 +401,7 @@ def test_a_trigger_strobe_is_rejected_with_a_clock_reset_before_each_capture(
             time_source=time_source,
             **MCR,
         )
-    assert info.value.path == ('.trigger_strobe',)
+    assert error_locs(info) == [('trigger_strobe',)]
 
 
 @ss.specs.tweak_soapy(
@@ -419,7 +419,7 @@ def test_a_reference_outside_the_tweaks_of_the_class_is_rejected(field):
     )
     with pytest.raises(sa.specs.ValidationError) as info:
         _TwoReferenceSource(**{field: 'gps'}, **MCR)
-    assert info.value.path == (f'.{field}',)
+    assert error_locs(info) == [(field,)]
 
 
 # %% SourceTweaks, SoapyTweaks, and tweak_soapy
