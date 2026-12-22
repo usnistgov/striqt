@@ -90,10 +90,19 @@ uses, because a validator with the name of a base class validator replaces it.
 A mapping field is annotated `frozendict[K, V]` (`analysis/specs/helpers.py`), and
 a sequence field `tuple[T, ...]`. A dict input validates against `K` and `V` and is
 stored as a `frozendict`, and a list input is stored as a tuple, so an instance is
-hashable. A container in a value annotated `Any` is frozen at every depth. `to_dict` returns builtin values without calling the pydantic serializer:
-`helpers.to_builtins` walks the spec, and `frozen` selects a dict with tuples
-(None), a dict with lists (False), or a hashable `frozendict` that the instance
-builds once (True).
+hashable. A container in a value annotated `Any` is frozen at every depth.
+
+`to_dict` returns builtin values without calling the pydantic serializer, because
+`helpers.to_builtins` walks the spec. `to_dict` has 2 forms:
+
+- `to_dict()` returns a hashable `frozendict` with nested `frozendict` and tuple
+  values. The instance builds the mapping at the first call and returns the same
+  object at each later call, so a call in the capture loop costs a dict lookup.
+- `to_dict(frozen=False)` returns a new dict with nested dicts and lists, for a
+  JSON or YAML encoder and for the attrs written to a store.
+
+Both forms have the tag field as the first key. A caller that needs a mutable
+copy of the default form writes `dict(spec.to_dict())`.
 
 ### Measurement specs with 2 parts
 
@@ -154,6 +163,13 @@ A registration made by `remap` shares the name of the base measurement, so
 `register.resolve(info, spec, radio)` returns the base registration and the converted
 spec. The registry calls `resolve` for the tolerance of a group, and
 `measurement_grids` in the sensor calls `resolve` for the coordinates of each capture.
+
+`remap` registers each convert function under an `lru_cache` of 1024 entries keyed
+by the spec and the radio context, so a convert function returns the same spec for
+equal arguments. A capture that repeats in a sweep is evaluated with the same
+converted spec instance, and that instance keeps its hash and its `to_dict` mapping.
+The controller reads the radio context of a repeated capture from a cache for the
+same reason. `sw.util.clear_caches` empties both caches.
 
 ## The measurement registry
 
