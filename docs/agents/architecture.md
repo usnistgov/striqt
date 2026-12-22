@@ -132,14 +132,19 @@ has 2 kinds of spec:
 - 5 specs subclass the settings class of a general measurement
   (`CellularSpectrogram`, `CellularPowerSpectralDensity`,
   `CellularCyclicChannelPower`, `CellularChannelPowerTimeSeries`,
-  `CellularChannelPowerHistogram`). `register.remap(base, spec_type,
-  radio_context=..., convert=...)` registers each one as another parameterization
-  of the general measurement: a spec of `spec_type` is evaluated as `base` with the
-  spec returned by `convert(spec, radio)`, and the output has the name, dimensions,
-  coordinates, and attrs of `base`. The convert functions are in
-  `analysis/specs/cellular.py`, and `symbol_stft_fields` returns the STFT fields
-  with one hop per OFDM symbol for the spectrogram and PSD specs, and for the
-  spectrogram specs of the SSB and resource grid measurements.
+  `CellularChannelPowerHistogram`). The decorator `@register.remap(spec_type,
+  base=..., radio_context=...)` on a `convert(spec, radio)` function registers
+  each one as another parameterization of the general measurement: a spec of
+  `spec_type` is evaluated as `base` with the spec returned by
+  `convert(spec, radio)`, and the output has the name, dimensions, coordinates,
+  and attrs of `base`. The 5 convert functions are `cellular_spectrogram`,
+  `cellular_power_spectral_density`, `cellular_cyclic_channel_power`,
+  `cellular_channel_power_time_series`, and `cellular_channel_power_histogram` in
+  `analysis/measurements/cellular.py`, beside `symbol_period` and
+  `symbol_stft_fields`. `symbol_stft_fields` returns the STFT fields with one hop
+  per OFDM symbol for the spectrogram and PSD specs, and for the spectrogram specs
+  of the SSB and resource grid measurements. `striqt.analysis` does not export the 5
+  convert functions.
 
 A registration made by `remap` shares the name of the base measurement, so
 `registry.names` and `measurements_by_name` list the base registration only.
@@ -159,13 +164,13 @@ take a registry argument, and do not rebind `registry`. A test that registers a
 measurement requests the `isolated_analysis_registry` fixture, so the contents of
 every named `sw.util.Registry` are restored at teardown.
 
-The decorators are `measurement`, `coordinates`, `dimension`, `signal_trigger`, and
-`hint_keywords`.
+The decorators are `measurement`, `remap`, `coordinates`, `dimension`,
+`signal_trigger`, and `hint_keywords`.
 `cache_context`, `validate_group`, `group_tolerances`, and `check_group_registered`
 read the registrations to evaluate a capture or to check an analysis group.
 
 Code reaches the registry through 2 modules. The public module
-`striqt.analysis.register` re-exports the 5 decorators and `KwArgCache`, and every
+`striqt.analysis.register` re-exports the 6 decorators and `KwArgCache`, and every
 measurement module and extension decorates through that module. Code that reads
 `registry` or calls one of the other 4 functions (`striqt.sensor`, `striqt.figures`,
 the tests, the docs generator) imports `striqt.analysis.lib.register`, which is not
