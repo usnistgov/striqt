@@ -149,9 +149,11 @@ class BurstOptions(SpecBase):
     """the `bursts` block of a `Source`: the policy for the segments of a capture burst.
 
     A capture with `burst` above 1 is acquired as that many back-to-back segments
-    with the stream left enabled, and the segments are sample-contiguous. The
-    hardware clock syncs once per burst. Acquisition of a capture with `burst` 1
-    blocks until a buffer slot is free and is never dropped.
+    with the stream left enabled. For a device source, the acquisition thread drops
+    a segment of such a capture or raises `AcquisitionOverrunError` when the queue
+    of acquisitions ahead of analysis is full. The acquisition thread waits for a
+    free slot when the source is a function source or a file source, or when the
+    capture has `burst` 1.
     """
 
     on_gap: types.OnGap = 'skip'

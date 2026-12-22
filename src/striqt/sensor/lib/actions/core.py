@@ -284,8 +284,8 @@ def iterate_captures(
     An acquisition thread arms each capture and acquires the `burst` segments of the
     capture into a queue with ``source.bursts.buffers`` slots. The calling thread
     takes one acquisition per step, and runs N + 2 steps for N delivered
-    acquisitions. With `yield_values` or `always_yield` set, each step ends at
-    one yield, in this order:
+    acquisitions. With `yield_values` True, each step ends at one yield, in this
+    order:
 
     ```
     0. `(Take 0)` ➔ yield `None`
@@ -298,23 +298,22 @@ def iterate_captures(
 
     `Result i` is the return value of ``sink.append`` for acquisition `i`.
 
-    A segment of a capture with `burst` above 1 is dropped under
-    ``source.bursts.on_gap='skip'`` when the queue is full. Under
+    A segment of a capture with `burst` above 1 from a source with a live stream is
+    dropped under ``source.bursts.on_gap='skip'`` when the queue is full. Under
     ``source.bursts.trigger_on='first'``, the signal trigger runs on the first
     delivered segment of each burst, then the alignment shifts from that segment are
     set on every segment of the burst.
 
-    Without a `captures` argument, the acquired captures are the loop expansion of
-    the sweep for the open source. With a
-    `Repeat` first in `loops`, the expanded captures run `count` times. A `captures`
-    iterable is advanced in the acquisition thread between captures. The generator
+    With a `Repeat` first in `loops`, the expanded captures run `count` times.
+
+    A `captures` iterable is advanced in the acquisition thread between captures. The
+    generator
     joins that thread when closed or exhausted, so an iterable that waits between
     items must return once the run ends.
 
-    After the sink step of each acquisition, one record at `PERFORMANCE_INFO` on the
-    ``sweep`` logger carries the total time (in s) of each `stage` of that
-    acquisition in its ``stage_s`` field. The stages of the acquisition thread are
-    attributed to the first segment of a burst.
+    After the sink step of each acquisition, the generator logs on the ``sweep``
+    logger at `PERFORMANCE_INFO`, with the total time (in s) of each `stage` of that
+    acquisition in the ``stage_s`` field of the record.
 
     The `on_analyzed`, `on_sink_cached`, and `select_analysis` hooks of
     ``resources['callbacks']`` run in the calling thread. An exception from a hook
@@ -336,9 +335,8 @@ def iterate_captures(
         extra_data: entries merged into the `extra_data` of every acquisition, in
             place of the source and peripheral entries with the same key
         indexer: the counter that stamps `capture_index` and `sweep_index` on each
-            acquisition, numbering the captures of every call that receives the
-            same counter consecutively; None starts a counter over the captures of
-            this sweep
+            acquisition, continued by each call that receives the same counter;
+            None starts a counter over the captures of this sweep
         **replace: entries that replace those of `resources` for this run
 
     Yields:
@@ -350,7 +348,8 @@ def iterate_captures(
     Raises:
         ValueError: if `captures` is given with `loop` True
         AcquisitionOverrunError: if the queue is full when a segment of a capture
-            with `burst` above 1 is acquired under ``source.bursts.on_gap='except'``
+            with `burst` above 1 is acquired from a source with a live stream under
+            ``source.bursts.on_gap='except'``
     """
 
     if loop and captures is not None:

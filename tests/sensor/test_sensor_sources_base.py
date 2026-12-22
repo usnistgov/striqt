@@ -175,3 +175,30 @@ def test_no_source_read_leaves_the_buffers_alone():
 def test_acquisition_info_cls_of_a_binding(name, expected):
     source_cls = ss.lib.bindings.registry[name].implementation.source_cls
     assert sources.acquisition_info_cls(source_cls) is expected
+
+
+# %% has_live_stream
+
+
+class _UndeclaredSource:
+    pass
+
+
+@pytest.mark.parametrize(
+    'source_cls, expected',
+    [
+        (sources.NoSource, False),
+        (sources.SingleToneSource, False),
+        (sources.ZarrIQSource, False),
+        (sources.MATSource, False),
+        (sources.TDMSSource, False),
+        (sources.soapy.SoapySource, True),
+        (_UndeclaredSource, True),
+    ],
+    ids=lambda value: getattr(value, '__name__', None),
+)
+def test_has_live_stream_follows_the_class_attribute(source_cls, expected):
+    # `has_live_stream` reads the class, so the instance is built without a device
+    # or a file
+    source = object.__new__(source_cls)
+    assert sources.base.has_live_stream(source) is expected

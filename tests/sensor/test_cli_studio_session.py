@@ -16,7 +16,7 @@ from studio_helpers import (
     preview_session,
     recording_events,
 )
-from synthetic_sources import ANALYSIS, TONE_OFFSETS
+from synthetic_sources import ANALYSIS, BINDINGS, TONE_OFFSETS, LiveStreamSource
 
 from striqt.cli.studio import session
 from striqt.sensor.specs import sequencing
@@ -301,12 +301,19 @@ def test_error_pointer_keeps_the_name_of_a_missing_field() -> None:
 # %% the worker thread
 
 
-def test_worker_previews_a_burst_under_on_gap_except_with_a_slow_consumer():
+@pytest.mark.parametrize('live_stream', [True, False], ids=['live', 'not_live'])
+def test_worker_previews_a_burst_under_on_gap_except_with_a_slow_consumer(
+    live_stream, monkeypatch
+):
     """check that the preview continues when each dataset callback takes 50 ms"""
     import time
 
     import striqt.sensor as ss
 
+    if live_stream:
+        monkeypatch.setattr(
+            BINDINGS['single_tone'].implementation, 'source_cls', LiveStreamSource
+        )
     base = looped_sweep()
     bursts = ss.specs.BurstOptions(buffers=1, on_gap='except')
     spec = base.replace(
@@ -322,9 +329,10 @@ def test_worker_previews_a_burst_under_on_gap_except_with_a_slow_consumer():
         wait_for(lambda: len(datasets) >= 6, what='6 preview datasets')
         assert state.mode == 'preview'
         assert thread.is_alive()
-        # `derive_preview_sweep` sets ``on_gap='skip'``, so `acquire_burst` skips the
-        # put of a segment while the acquisition queue is full
-        wait_for(lambda: state.dropped.count > 0, what='a dropped segment')
+        if live_stream:
+            # `derive_preview_sweep` sets ``on_gap='skip'``, so `acquire_burst` skips
+            # the put of a segment while the acquisition queue is full
+            wait_for(lambda: state.dropped.count > 0, what='a dropped segment')
         assert state.dropped in source_logger.handlers
         state.commands.put(session.Close())
         wait_for(closed.is_set, what='the close')
@@ -333,6 +341,8 @@ def test_worker_previews_a_burst_under_on_gap_except_with_a_slow_consumer():
         thread.join(60)
     assert not thread.is_alive()
     assert state.dropped not in source_logger.handlers
+    if not live_stream:
+        assert state.dropped.count == 0
 
 
 def wait_for(condition, timeout=60.0, what='the condition'):

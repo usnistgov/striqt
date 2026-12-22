@@ -1,7 +1,7 @@
 from __future__ import annotations as __
 
 import time
-from typing import TYPE_CHECKING, Any
+from typing import TYPE_CHECKING, Any, ClassVar
 
 from striqt.analysis.lib.util import np
 
@@ -24,8 +24,18 @@ class ReceiveStreamError(IOError):
 
 
 class AcquisitionOverrunError(RuntimeError):
-    """the acquisition queue has no free slot for a burst segment under
-    ``bursts.on_gap='except'``."""
+    """the acquisition queue has no free slot for a burst segment from a source with
+    a live stream under ``bursts.on_gap='except'``."""
+
+
+def has_live_stream(source: SourceBackend[Any, Any]) -> bool:
+    """return whether the samples read from `source` depend on the time of the read.
+
+    Returns:
+        the `live_stream` class attribute of the class of `source`; True for a
+        class without the attribute
+    """
+    return getattr(type(source), 'live_stream', True)
 
 
 def acquisition_info_cls(
@@ -46,6 +56,7 @@ def acquisition_info_cls(
 class NoSource(SourceBackend[specs.NoSource, specs.SensorCapture]):
     """fast paths to acquire empty buffers"""
 
+    live_stream: ClassVar[bool] = False
     _samples_elapsed = 0
     post_acquire_hook: Callable[[specs.AcquiredIQ, Array], None] | None = None
     """the function called by `package_iq` with the acquisition and the acquired
@@ -129,6 +140,8 @@ class VirtualSource(SourceBackend[SS, SC]):
     continues the time base: the first sample read after `arm` is stamped at the end
     time of the samples read before the re-arm.
     """
+
+    live_stream: ClassVar[bool] = False
 
     setup_spec: SS
     _samples_elapsed = 0

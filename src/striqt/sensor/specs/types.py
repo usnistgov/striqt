@@ -132,7 +132,9 @@ OnGap = Annotated[
     Meta(
         "the response to a timing gap in a burst: 'skip' drops a segment when the "
         "queue is full and resumes after a stream overflow; 'except' raises on a "
-        'full queue and restarts the burst after a stream overflow'
+        'full queue and restarts the burst after a stream overflow; with a function '
+        'or file source, the acquisition thread waits for a free queue slot under '
+        'either value'
     ),
 ]
 TriggerOn = Annotated[

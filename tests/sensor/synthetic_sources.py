@@ -548,12 +548,20 @@ class PacedSource(BINDINGS['single_tone'].implementation.source_cls):
     reads: ClassVar[int] = 0
 
     def read(self, buffers, offset, count, timeout_sec=None, *, on_overflow='except'):
-        type(self).reads += 1
+        PacedSource.reads += 1
         if self.reads > 1 and not self.entered.wait(timeout=30):
             raise TimeoutError('the hook was never entered')
         return super().read(
             buffers, offset, count, timeout_sec, on_overflow=on_overflow
         )
+
+
+class LivePacedSource(PacedSource):
+    live_stream: ClassVar[bool] = True
+
+
+class LiveStreamSource(BINDINGS['single_tone'].implementation.source_cls):
+    live_stream: ClassVar[bool] = True
 
 
 class BlockedHook:
@@ -579,9 +587,14 @@ class BlockedHook:
         self.seen.append((int(coords.capture_index), int(coords.burst_index)))
 
 
-def blocked_hook(monkeypatch, returns) -> BlockedHook:
-    """return a `BlockedHook` over a `PacedSource` binding. The hook is released when
-    `Controller.acquire_burst` has returned or raised `returns` times."""
+def blocked_hook(monkeypatch, returns, *, live_stream=False) -> BlockedHook:
+    """install a paced source class in the ``single_tone`` binding, and return a
+    `BlockedHook`.
+
+    The source class is `LivePacedSource` when `live_stream` is True, and
+    `PacedSource` otherwise. The hook is released when `Controller.acquire_burst`
+    has returned or raised `returns` times.
+    """
     entered = threading.Event()
     release = threading.Event()
     acquire_burst = ss.lib.controller.Controller.acquire_burst
@@ -597,8 +610,30 @@ def blocked_hook(monkeypatch, returns) -> BlockedHook:
 
     monkeypatch.setattr(ss.lib.controller.Controller, 'acquire_burst', counted)
     monkeypatch.setattr(
-        BINDINGS['single_tone'].implementation, 'source_cls', PacedSource
+        BINDINGS['single_tone'].implementation,
+        'source_cls',
+        LivePacedSource if live_stream else PacedSource,
     )
     monkeypatch.setattr(PacedSource, 'entered', entered)
     monkeypatch.setattr(PacedSource, 'reads', 0)
+    return BlockedHook(entered, release)
+
+
+def backpressure_hook(monkeypatch) -> BlockedHook:
+    """return a `BlockedHook` that is released at the first `AcquisitionQueue.put` on
+    a queue that is full after the hook is entered."""
+    entered = threading.Event()
+    release = threading.Event()
+    queue_cls = ss.lib.controller.AcquisitionQueue
+    put = queue_cls.put
+
+    def watched(self, item, block=True, timeout=None):
+        if self.full():
+            if not entered.wait(timeout=30):
+                raise TimeoutError('the hook was never entered')
+            if self.full():
+                release.set()
+        return put(self, item, block, timeout)
+
+    monkeypatch.setattr(queue_cls, 'put', watched)
     return BlockedHook(entered, release)

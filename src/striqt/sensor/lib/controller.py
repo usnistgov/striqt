@@ -1050,10 +1050,11 @@ class Controller(Generic[SS, SP, SC, SA, PS, PC]):
 
         Each segment passes through `finalize` before it is queued or returned. When
         `queue` is full, the put of a segment of a capture with `burst` above 1 is
-        skipped under ``'skip'`` and raises under ``'except'``. The put of a capture
-        with `burst` 1 waits for a free slot. The method logs on the ``source`` logger
-        at WARNING when the burst ends with 1 or more skipped puts, in one record with
-        the number of skipped puts in the `dropped_segments` field.
+        skipped under ``'skip'`` and raises under ``'except'``. The put waits for a
+        free slot for a capture with `burst` 1, and for a backend without a live
+        stream (`sources.base.has_live_stream`). The method logs on the ``source``
+        logger at WARNING when the burst ends with 1 or more skipped puts, in one
+        record with the number of skipped puts in the `dropped_segments` field.
 
         Args:
             overlaps: the ``(lead, tail)`` overlap in source samples, or None for
@@ -1074,8 +1075,9 @@ class Controller(Generic[SS, SP, SC, SA, PS, PC]):
         Raises:
             ValueError: if `burst` is above 1 and `capture.duration` is not a whole
                 number of `trigger_strobe` periods
-            AcquisitionOverrunError: if `queue` is full under
-                ``bursts.on_gap='except'``
+            AcquisitionOverrunError: if `queue` is full at the put of a segment of
+                a capture with `burst` above 1 under ``bursts.on_gap='except'``,
+                for a backend with a live stream
             ReceiveStreamError: on a stream error once the retries are exhausted
             OverflowError: on a stream overflow once the retries are exhausted
             ThreadInterruptRequest: in a worker thread, when `cancel_threads` has
@@ -1124,7 +1126,9 @@ class Controller(Generic[SS, SP, SC, SA, PS, PC]):
 
             if queue is None:
                 results.append(iq)
-            elif capture.burst == 1:
+            elif capture.burst == 1 or not base.has_live_stream(self.backend):
+                # a source without a live stream does not lose samples during the
+                # wait
                 _put_waiting(queue, iq)
             else:
                 queued_index = iq.info.capture_index
