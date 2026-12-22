@@ -8,9 +8,11 @@ import os
 import pickle
 import subprocess
 import sys
+import typing
 
 import pytest
 from analysis_strategies import (
+    POWER_BINS,
     descending_ranges,
     fractional_delay_kwargs,
     fractional_sample_captures,
@@ -112,6 +114,85 @@ class TestCapture:
         assert excinfo.value.path == path
 
 
+# %% CellChannelFields
+
+# the slot count of a 10 ms radio frame at each subcarrier spacing in Hz (3GPP TS
+# 38.211 §4.3.2)
+FRAME_SLOT_COUNTS = {15e3: 10, 30e3: 20, 60e3: 40}
+CHANNEL_TYPES = pytest.mark.parametrize(
+    'cls', (S.CellChannelFields, S.CellularContext), ids=lambda c: c.__name__
+)
+# a row is (channel fields, path of the rejected field)
+CHANNEL_REJECTED = {
+    'unknown_character': ({'frame_slots': 19 * 'd' + 'x'}, ('.frame_slots',)),
+    'unknown_single_character': ({'frame_slots': 'X'}, ('.frame_slots',)),
+    'special_slot_without_symbols': (
+        {'frame_slots': 'dsu' + 17 * 'd'},
+        ('.special_symbols',),
+    ),
+    'uppercase_special_slot_without_symbols': (
+        {'frame_slots': 'DSU' + 17 * 'D'},
+        ('.special_symbols',),
+    ),
+}
+CHANNEL_ACCEPTED = {
+    'unset': {},
+    'one_character': {'frame_slots': 'u'},
+    'uppercase_one_character': {'frame_slots': 'D'},
+    'no_special_slot': {'frame_slots': 10 * 'du'},
+    'special_slot_with_symbols': {
+        'frame_slots': 'dsu' + 17 * 'd',
+        'special_symbols': 'ddddddfffffffu',
+    },
+    'uppercase_special_slot_with_symbols': {
+        'frame_slots': 'DSU' + 17 * 'D',
+        'special_symbols': 'ddddddfffffffu',
+    },
+}
+
+
+class TestCellChannelFields:
+    @CHANNEL_TYPES
+    @pytest.mark.parametrize('spacing', list(FRAME_SLOT_COUNTS))
+    def test_15_khz_times_a_power_of_2_is_accepted(self, cls, spacing: float) -> None:
+        assert cls(subcarrier_spacing=spacing).subcarrier_spacing == spacing
+
+    @CHANNEL_TYPES
+    @pytest.mark.parametrize('spacing', [0, 7.5e3, 20e3, 45e3, -15e3])
+    def test_other_spacings_are_rejected(self, cls, spacing: float) -> None:
+        with pytest.raises(sa.specs.ValidationError) as excinfo:
+            cls(subcarrier_spacing=spacing)
+        assert excinfo.value.path == ('.subcarrier_spacing',)
+
+    @pytest.mark.parametrize('spacing', list(FRAME_SLOT_COUNTS))
+    def test_frame_slots_has_the_slot_count_of_a_radio_frame(
+        self, spacing: float
+    ) -> None:
+        count = FRAME_SLOT_COUNTS[spacing]
+        channel = S.CellChannelFields(
+            subcarrier_spacing=spacing, frame_slots=count * 'd'
+        )
+        assert channel.frame_slots == count * 'd'
+
+        for other in (count - 1, count + 1, 2, 2 * count):
+            with pytest.raises(sa.specs.ValidationError) as excinfo:
+                channel.replace(frame_slots=other * 'd')
+            assert excinfo.value.path == ('.frame_slots',), other
+
+    @pytest.mark.parametrize('case', list(CHANNEL_REJECTED))
+    def test_frame_rules_reject_the_field(self, case: str) -> None:
+        fields, path = CHANNEL_REJECTED[case]
+        with pytest.raises(sa.specs.ValidationError) as excinfo:
+            S.CellChannelFields(**fields)
+        assert excinfo.value.path == path
+
+    @pytest.mark.parametrize('case', list(CHANNEL_ACCEPTED))
+    def test_frame_rules_accept_the_fields(self, case: str) -> None:
+        fields = CHANNEL_ACCEPTED[case]
+        channel = S.CellChannelFields(**fields)
+        assert channel.to_dict() == {**S.CellChannelFields().to_dict(), **fields}
+
+
 # %% Cellular 5G NR SSB correlators
 
 
@@ -119,14 +200,14 @@ class TestSSBCorrelators:
     @by_correlator_and_sync
     @given(kws=integer_delay_kwargs())
     def test_integer_delay_samples_accepted(self, cls, kws):
-        spec = cls(subcarrier_spacing=SCS, **kws)
+        spec = cls(**kws)
         assert spec.delay == kws['delay']
 
     @by_correlator_and_sync
     @given(kws=fractional_delay_kwargs())
     def test_fractional_delay_samples_rejected(self, cls, kws):
         with pytest.raises(sa.specs.ValidationError):
-            cls(subcarrier_spacing=SCS, **kws)
+            cls(**kws)
 
 
 # %% CellularCyclicAutocorrelator
@@ -153,3 +234,72 @@ class TestCellularCyclicAutocorrelator:
         with pytest.raises(sa.specs.ValidationError) as excinfo:
             CCA(symbol_range=(1, None))
         assert excinfo.value.path == ('.symbol_range',)
+
+
+# %% Cellular5GNRAnalysis
+
+
+def _optional_inner(field: sa.specs.helpers.SpecField) -> type:
+    (inner,) = set(typing.get_args(field.type)) - {type(None)}
+    return inner
+
+
+MEASUREMENT_TYPES = {
+    f.name: _optional_inner(f)
+    for f in sa.specs.helpers.spec_fields(sa.specs.BuiltinAnalyses)
+}
+CELLULAR_TYPES = {
+    f.name: _optional_inner(f)
+    for f in sa.specs.helpers.spec_fields(sa.specs.Cellular5GNRAnalysis)
+}
+# the cellular spec fields that are Optional where the measurement field is required
+WIDENED = {
+    'channel_power_time_series': {'detector_period'},
+    'channel_power_histogram': {'detector_period'},
+}
+
+
+@pytest.mark.parametrize('name', list(CELLULAR_TYPES))
+def test_cellular_spec_fields_are_those_of_the_measurement(name: str) -> None:
+    spec_fields = {
+        f.name: f for f in sa.specs.helpers.spec_fields(MEASUREMENT_TYPES[name])
+    }
+    cellular_fields = {
+        f.name: f for f in sa.specs.helpers.spec_fields(CELLULAR_TYPES[name])
+    }
+
+    assert set(cellular_fields) <= set(spec_fields)
+    for key, field in cellular_fields.items():
+        ref = spec_fields[key]
+        if key in WIDENED.get(name, ()):
+            assert field.default is None
+            assert set(typing.get_args(field.type)) == {ref.type, type(None)}
+        else:
+            assert (field.type, field.default) == (ref.type, ref.default)
+
+
+@pytest.mark.parametrize('name', list(CELLULAR_TYPES))
+def test_cellular_specs_leave_the_channel_parameters_to_the_context(name: str) -> None:
+    channel = set(sa.specs.helpers.field_names(S.CellularContext)) - set(
+        sa.specs.helpers.field_names(S.RadioContext)
+    )
+
+    fields = set(sa.specs.helpers.field_names(CELLULAR_TYPES[name]))
+    assert not channel & fields
+
+
+def test_cellular_analysis_round_trips_the_enabled_measurements() -> None:
+    group = S.Cellular5GNRAnalysis(
+        spectrogram=S.CellularSpectrogram(window='hann'),
+        cellular_5g_pss_sync=S.Cellular5GNPSSSync(max_beams=4),
+        channel_power_histogram=S.CellularChannelPowerHistogram(**POWER_BINS),
+    )
+
+    as_dict = group.to_dict()
+
+    assert set(as_dict) == {
+        'spectrogram',
+        'cellular_5g_pss_sync',
+        'channel_power_histogram',
+    }
+    assert S.Cellular5GNRAnalysis.from_dict(as_dict) == group

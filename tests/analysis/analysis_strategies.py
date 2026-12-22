@@ -154,11 +154,14 @@ def _split_capture(params: dict) -> tuple[sa.specs.Capture, dict]:
 def _split_radio(params: dict) -> tuple[sa.specs.CellularContext, dict]:
     """split a drawn parameter set into a `CellularContext` and the remaining fields."""
     params = dict(params)
-    fields = sa.specs.helpers.field_names(sa.specs.CellularContext)
-    radio = sa.specs.CellularContext(**{
-        k: params.pop(k) for k in fields if k in params
-    })
-    return radio, params
+    fields = set(sa.specs.helpers.field_names(sa.specs.CellularContext))
+    radio_fields = {k: params.pop(k) for k in fields if k in params}
+    if 'subcarrier_spacing' in radio_fields:
+        pass
+    elif len(radio_fields.get('frame_slots') or '') > 1:
+        # a 10 ms radio frame has 10 slots per 15 kHz of subcarrier spacing
+        radio_fields['subcarrier_spacing'] = 1.5e3 * len(radio_fields['frame_slots'])
+    return sa.specs.CellularContext(**radio_fields), params
 
 
 def _statistic_tuples(values, max_size=3):
@@ -360,6 +363,7 @@ def autocorrelation_pairs(draw):
         'subcarrier_spacings': scs,
         'frame_range': draw(st.sampled_from(frame_ranges)),
         'frame_slots': draw(st.sampled_from(frame_slots)),
+        'special_symbols': 'ddddddfffffffu',
         'symbol_range': draw(
             st.sampled_from(((0, None), (0, 14), (2, 5), (13, 14), (-14, 0), 3))
         ),
@@ -369,7 +373,7 @@ def autocorrelation_pairs(draw):
         'samples': st.just(round(5e-3 * fs)),
         'subcarrier_spacings': st.just(60e3),
         'frame_range': st.sampled_from(((0, 3), (2, 3), (0, 0), 2)),
-        'frame_slots': st.sampled_from(('u', 'd' * 39, TDD_10_SLOTS, TDD_20_SLOTS)),
+        'frame_slots': st.sampled_from(('u', 'd' * 40, TDD_10_SLOTS, TDD_20_SLOTS)),
         'symbol_range': st.sampled_from(((0, 15), (14, 15), (-15, 0), (0, 0))),
     }
     capture, kwargs = _split_capture(_perturbed(draw, valid, perturbations))
@@ -403,10 +407,11 @@ def resource_grid_pairs(draw):
         'samples': st.just(round(0.25e-3 * fs)),
         'sample_rate': st.just(300e3),
         'analysis_bandwidth': st.just(1.5 * fs),
-        'special_symbols': st.just(None),
         'cyclic_prefix': st.just('extended'),
         'lo_bandstop': st.just(2 * fs),
     }
+    if valid['frame_slots'] != tdd:
+        perturbations['special_symbols'] = st.just(None)
     capture, kwargs = _split_capture(_perturbed(draw, valid, perturbations))
     radio, kwargs = _split_radio(kwargs)
     return capture, sa.specs.CellularResourcePowerHistogram(**kwargs), radio

@@ -33,7 +33,7 @@ from striqt.sensor.lib.actions import SweepRunner, warmup
 
 WARMUP_ENABLED = ss.specs.SweepOptions(skip_warmup=False)
 PSS_SYNC = sa.specs.Cellular5GNRAnalysis(
-    cellular_5g_pss_sync=sa.specs.Cellular5GNRSSBSyncSettings()
+    cellular_5g_pss_sync=sa.specs.Cellular5GNPSSSync()
 )
 
 

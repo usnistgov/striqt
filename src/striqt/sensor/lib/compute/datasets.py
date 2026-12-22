@@ -976,12 +976,17 @@ def measurement_grids(
 
     for name, spec, info in sa_register.enabled_measurements(sweep.analysis):
         per_capture = []
+        capture_attrs: list[dict[str, Any]] = []
         for capture, radio in zip(distinct, radios):
+            base_info, base_spec = sa_register.resolve(info, spec, radio)
             coords = sa.dataarrays.measurement_coords(
-                info, capture, spec, power_units, radio
+                base_info, capture, base_spec, power_units, radio
             )
-            sizes = sa.dataarrays.measurement_dim_sizes(info, capture, spec)
+            sizes = sa.dataarrays.measurement_dim_sizes(base_info, capture, base_spec)
             per_capture.append((coords, sizes))
+            capture_attrs.append(
+                sa.dataarrays.measurement_attrs(base_info, base_spec, {}, power_units)
+            )
         dims = sa.dataarrays.measurement_dims(info)
 
         union: dict[str, np.ndarray] = {}
@@ -1025,7 +1030,7 @@ def measurement_grids(
             dtype=dtype,
             coords=union,
             coord_attrs=coord_attrs,
-            attrs=sa.dataarrays.measurement_attrs(info, spec, {}, power_units),
+            attrs=drop_conflicts(capture_attrs),
             mixed=mixed,
         )
 

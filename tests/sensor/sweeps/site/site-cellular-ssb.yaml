@@ -25,7 +25,6 @@ captures:
 
 loops: !include ../fragments/loops/ssb_offsets.yaml
 
-subcarrier_spacing: 30e3
 
 analysis:
   cellular_5g_ssb_spectrogram:

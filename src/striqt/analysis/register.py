@@ -18,5 +18,6 @@ from .lib.register import (  # noqa: F401, the public names of this module
     dimension,
     hint_keywords,
     measurement,
+    remap,
     signal_trigger,
 )

@@ -7,7 +7,6 @@ import functools
 from typing import Any, ClassVar, Optional
 
 import numpy as np
-import pydantic
 import xarray as xr
 from hypothesis import strategies as st
 from soapy_factories import MCR, soapy_capture
@@ -597,31 +596,6 @@ def make_cellular_sweep(**kws):
 def make_cellular_runner(**kws):
     """return the `Cellular5GNRSweepRunner` of ``make_cellular_sweep(**kws)``"""
     return ss.lib.actions.Cellular5GNRSweepRunner(make_cellular_sweep(**kws))
-
-
-# the built-in measurements that a Cellular5GNRSweep generates, and no others
-CellularAnalyses = pydantic.create_model(
-    'CellularAnalyses',
-    __base__=sa.specs.AnalysisGroup,
-    __module__=__name__,
-    **{
-        f.name: (f.type, None)
-        for f in sa.specs.helpers.spec_fields(sa.specs.BuiltinAnalyses)
-        if f.name in sa.specs.helpers.field_names(sa.specs.Cellular5GNRAnalysis)
-    },
-)
-
-
-def restricted_cellular_binding() -> type[ss.lib.controller.Controller]:
-    """return the `site_cellular` sensor bound over `CellularAnalyses`, unregistered"""
-    from site_strategies import EXT
-
-    return _restricted_cellular_binding(EXT.site_cellular)
-
-
-@functools.lru_cache
-def _restricted_cellular_binding(origin):
-    return rebound(origin, 'cellular_restricted', analysis=CellularAnalyses)
 
 
 # %% air7101b sweeps and delayed datasets

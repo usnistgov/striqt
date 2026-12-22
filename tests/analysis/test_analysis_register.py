@@ -711,7 +711,6 @@ CONTRACT_SPECS = (
     sa.specs.Spectrogram(window='hamming', frequency_resolution=7.5e3),
     sa.specs.PowerSpectralDensity(window='hamming', frequency_resolution=7.5e3),
     sa.specs.Cellular5GNRSSBSpectrogram(
-        subcarrier_spacing=CONTRACT_SCS,
         sample_rate=CONTRACT_FS / 2,
         discovery_periodicity=CONTRACT_CAPTURE.duration,
     ),
@@ -729,14 +728,12 @@ CONTRACT_SPECS = (
     sa.specs.SpectrogramHistogramRatio(
         window='hamming', frequency_resolution=7.5e3, **POWER_BINS
     ),
-    sa.specs.CellularResourcePowerHistogram(
-        window='hamming', subcarrier_spacing=CONTRACT_SCS, **POWER_BINS
-    ),
+    sa.specs.CellularResourcePowerHistogram(window='hamming', **POWER_BINS),
 )
 
 CONTRACT_FRAME_CAPTURE = capture_of(CELL_FRAME, CELL_FS)
+CONTRACT_RADIO = sa.specs.CellularContext(subcarrier_spacing=CONTRACT_SCS)
 CONTRACT_SSB = {
-    'subcarrier_spacing': CONTRACT_SCS,
     'sample_rate': CELL_FS / 2,
     'discovery_periodicity': CONTRACT_FRAME_CAPTURE.duration,
 }
@@ -776,7 +773,10 @@ def measure(spec, as_xarray):
     ports = 2 if isinstance(spec, sa.specs.SpectrogramHistogramRatio) else 1
     x = sa.testing.tone(capture.duration, capture.sample_rate, ports=ports)
     iq = sa.AcquiredIQ(x, capture, power_units='mW', dynamic_range_dB=None)
-    return info, info.func(iq, capture, as_xarray=as_xarray, **spec.to_dict())
+    radio = None if info.radio_context is None else CONTRACT_RADIO
+    return info, info.func(
+        iq, capture, as_xarray=as_xarray, radio=radio, **spec.to_dict()
+    )
 
 
 @pytest.mark.parametrize('spec', CONTRACT_SPECS, ids=SPEC_IDS)
@@ -873,9 +873,10 @@ def test_measurement_geometry_matches_the_measured_dataarray(spec):
 
     assert dataarrays.measurement_dims(info) == da.dims[1:]
     capture = contract_capture(spec)
-    assert dataarrays.measurement_shape(info, capture, spec) == da.shape[1:]
+    radio = None if info.radio_context is None else CONTRACT_RADIO
+    assert dataarrays.measurement_shape(info, capture, spec, radio) == da.shape[1:]
 
-    coords = dataarrays.measurement_coords(info, capture, spec, 'mW')
+    coords = dataarrays.measurement_coords(info, capture, spec, 'mW', radio)
     assert set(coords) == set(da.coords)
     for name, (values, attrs) in coords.items():
         assert values.dtype == da[name].dtype, name
@@ -918,13 +919,15 @@ def test_registered_tolerance_is_a_dB_budget_that_grows_with_input_error(spec):
     """the registered budget bounds a level in dB with a peak at or above the rms.
     An amplitude error in the IQ widens both."""
     capture = contract_capture(spec)
-    exact = registered_tolerance(capture, spec, input_error=0.0)
+    exact = registered_tolerance(capture, spec, input_error=0.0, radio=CONTRACT_RADIO)
     assert isinstance(exact, sa.specs.Tolerance)
     assert exact.units == 'dB'
     # iq_waveform copies the input, so the exact-input bound of iq_waveform is 0
     assert exact.on_peak.peak >= exact.on_peak.rms >= 0
 
-    perturbed = registered_tolerance(capture, spec, input_error=1e-4)
+    perturbed = registered_tolerance(
+        capture, spec, input_error=1e-4, radio=CONTRACT_RADIO
+    )
     assert perturbed.on_peak.rms > exact.on_peak.rms
     assert perturbed.on_peak.peak > exact.on_peak.peak
 
@@ -1647,3 +1650,121 @@ def test_register_decorators_write_to_the_default_registry(
 
     x = np.zeros((1, 100), dtype='complex64')
     assert np.array_equal(trigger(x, CAPTURE), toy(x, CAPTURE, as_xarray=False)[0])
+
+
+# %% remap
+
+
+class SymbolToySpec(sa.specs.Analysis):
+    strobes: int = 2
+
+
+class SymbolToyGroup(sa.specs.AnalysisGroup):
+    toy: Optional[SymbolToySpec] = None
+
+
+def toy_from_strobes(spec, radio):
+    # RADIO has a trigger strobe of 20 ms
+    return ToySpec(nfft=round(spec.strobes * radio.trigger_strobe * 1e3))
+
+
+def build_remap_registry(calls, validate=None, tolerance=None):
+    """register a `ToySpec` measurement, and `SymbolToySpec` as a remap of that
+    measurement, and return the wrapped measurement."""
+    _, toy = build_registry(validate, calls=calls, tolerance=tolerance)
+    remap = register.remap(SymbolToySpec, base=toy, radio_context=sa.specs.RadioContext)
+    assert remap(toy_from_strobes) is toy_from_strobes
+    return toy
+
+
+@pytest.mark.usefixtures('isolated_analysis_registry')
+def test_a_remapped_spec_is_evaluated_as_the_base_measurement_with_the_converted_spec():
+    calls = []
+    build_remap_registry(calls)
+    info = register.registry.measurements[SymbolToySpec]
+    x = np.zeros((1, 100), dtype='complex64')
+
+    delayed = info.evaluate(x, CAPTURE, SymbolToySpec(strobes=3), 'delayed', RADIO)
+
+    assert [kwargs for _, _, kwargs in calls] == [{'nfft': 60}]
+    assert delayed.spec == ToySpec(nfft=60)
+    assert delayed.info is register.registry.measurements[ToySpec]
+
+
+@pytest.mark.usefixtures('isolated_analysis_registry')
+def test_resolve_returns_the_base_registration_and_the_converted_spec():
+    build_remap_registry([])
+    measurements = register.registry.measurements
+    base = measurements[ToySpec]
+
+    resolved = register.resolve(measurements[SymbolToySpec], SymbolToySpec(), RADIO)
+
+    assert resolved == (base, ToySpec(nfft=40))
+    assert register.resolve(base, ToySpec(), RADIO) == (base, ToySpec())
+
+
+@pytest.mark.usefixtures('isolated_analysis_registry')
+def test_a_group_of_remapped_specs_is_validated_and_budgeted_with_the_converted_spec():
+    validated, budgeted = [], []
+    build_remap_registry(
+        [],
+        validate=lambda capture, spec: validated.append(spec),
+        tolerance=recording_tolerance(budgeted),
+    )
+    register.check_group_registered(SymbolToyGroup)
+    group = SymbolToyGroup(toy=SymbolToySpec(strobes=1))
+
+    register.validate_group(CAPTURE, group, RADIO)
+    tolerances = register.group_tolerances(CAPTURE, group, radio=RADIO)
+
+    assert validated == [ToySpec(nfft=20)]
+    assert [spec for _, spec, _ in budgeted] == [ToySpec(nfft=20)]
+    assert tolerances == {'toy': TOY_TOLERANCE}
+
+
+@pytest.mark.usefixtures('isolated_analysis_registry')
+def test_a_remap_leaves_the_name_of_the_base_measurement_with_the_base_spec_type():
+    build_remap_registry([])
+
+    assert (
+        register.measurements_by_name()['toy']
+        is (register.registry.measurements[ToySpec])
+    )
+
+
+@pytest.mark.usefixtures('isolated_analysis_registry')
+def test_remap_rejects_a_registered_spec_type_and_an_unregistered_base():
+    toy = build_remap_registry([])
+
+    with pytest.raises(ValueError):
+        register.remap(SymbolToySpec, base=toy, radio_context=sa.specs.RadioContext)
+    with pytest.raises(TypeError):
+        register.remap(
+            OtherToySpec, base=toy_from_strobes, radio_context=sa.specs.RadioContext
+        )
+
+
+@pytest.mark.usefixtures('isolated_analysis_registry')
+def test_the_tolerance_of_a_measurement_with_a_radio_context_receives_the_context():
+    seen = []
+
+    def tolerance(capture, spec, radio, **kwargs):
+        seen.append(radio)
+        return TOY_TOLERANCE
+
+    @register.measurement(
+        ToySpec,
+        dtype='float32',
+        standard_name='Toy',
+        long_name='Toy',
+        coord_factories=[toy_dimension()],
+        tolerance=tolerance,
+        radio_context=sa.specs.RadioContext,
+    )
+    def toy(x, capture, radio, **kwargs):
+        return np.zeros((1, 2), dtype='float32')
+
+    register.group_tolerances(CAPTURE, ToyGroup(toy=ToySpec()), radio=RADIO)
+    register.group_tolerances(CAPTURE, ToyGroup(toy=ToySpec(nfft=4)))
+
+    assert seen == [RADIO, sa.specs.RadioContext()]

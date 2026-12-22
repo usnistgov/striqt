@@ -315,7 +315,8 @@ def validate_sweep(
 
     * the `loops` entries: a `repeat` only outermost, and at most one loop per field;
     * a loop over a field that the `captures` entries set to different values;
-    * a measurement name that shadows a capture field;
+    * a measurement name, or a dimension or coordinate name of an enabled
+      measurement, that shadows a capture field;
     * a `sensor` with a field set: no sensor coordinate named like a capture field or
       a port coordinate;
     * `options.reuse_iq` together with a capture `burst` above 1, and a capture
@@ -421,12 +422,14 @@ def _validate_loop_capture_collisions(
 
 
 def _validate_measurement_names(sweep: structs.Sweep) -> None:
-    """reject a measurement named like a capture field.
+    """reject a measurement, dimension, or coordinate named like a capture field.
 
     A sweep with neither `captures` nor an action binding is not checked.
 
     Raises:
         SpecValidationError: if a measurement in `sweep.analysis` has the name of a
+            capture field, or if a measurement enabled in `sweep.analysis` is
+            registered with a dimension or a coordinate that has the name of a
             capture field
     """
     if len(sweep.captures) == 0 and sweep.implementation is None:
@@ -440,6 +443,18 @@ def _validate_measurement_names(sweep: structs.Sweep) -> None:
             'shadows a capture field of the same name',
             ('.analysis',),
         )
+
+    # each capture field is a coordinate along `capture` in the stored dataset
+    enabled = sa_register.enabled_measurements(sweep.analysis, registered_only=True)
+    for name, _, info in enabled:
+        coords = sa_register.registry.coordinates
+        names = {*info.dims, *(coords[func].name for func in info.coord_factories)}
+        if names & coord_fields:
+            raise SpecValidationError(
+                f'The measurement has a dimension or a coordinate named '
+                f'`{min(names & coord_fields)}`, which is also a capture field',
+                ('.analysis', f'.{name}'),
+            )
 
 
 def _validate_bursts(

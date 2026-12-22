@@ -81,7 +81,6 @@ captures:
   center_frequency: 3960000000.0
   gain: -10.0
 loops: []
-subcarrier_spacing: 30000.0
 analysis:
   cellular_5g_pss_sync:
     discovery_periodicity: 0.02

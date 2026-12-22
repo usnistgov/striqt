@@ -38,9 +38,7 @@ from striqt.sensor.lib import compute
 (CAPTURE,) = tone_captures((1e6,))
 SWEEP = preset_sweep('single_tone', (CAPTURE,), analysis=IQ_ONLY)
 
-PSS = ss.specs.BuiltinAnalyses.from_dict({
-    'cellular_5g_pss_sync': {'subcarrier_spacing': 30e3}
-})
+PSS = ss.specs.BuiltinAnalyses.from_dict({'cellular_5g_pss_sync': {}})
 PSS_BUNDLE = ss.specs.BuiltinTriggers(cellular_5g_pss_sync=PSS.cellular_5g_pss_sync)
 
 
@@ -117,7 +115,7 @@ PSS_SWEEP = as_sweep(
         source=SOURCE.replace(signal_trigger='cellular_5g_pss_sync'),
         analysis=sa.specs.Cellular5GNRAnalysis(
             iq_waveform=sa.specs.IQWaveform(),
-            cellular_5g_pss_sync=sa.specs.Cellular5GNRSSBSyncSettings(),
+            cellular_5g_pss_sync=sa.specs.Cellular5GNPSSSync(),
         ),
     )
 )

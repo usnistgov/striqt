@@ -2,6 +2,7 @@
 
 from __future__ import annotations as __
 
+import math
 import typing
 from math import inf
 from typing import Optional, Union
@@ -187,15 +188,70 @@ class RadioContext(SpecBase):
     trigger_strobe: Union[types.TriggerStrobe, None] = None
 
 
+def check_cell_channel(channel: CellChannelFields) -> None:
+    """check the `subcarrier_spacing`, `frame_slots`, and `special_symbols` of `channel`.
+
+    Raises:
+        SpecValidationError: at ``$.subcarrier_spacing``, if the spacing is not
+            15 kHz times a power of 2 (3GPP TS 38.211 §4.2); at ``$.frame_slots``,
+            if the value has a length other than 1 or the count of slots in a
+            10 ms radio frame at `subcarrier_spacing`, or has a character other
+            than ``'d'``, ``'u'``, or ``'s'`` in either case; at
+            ``$.special_symbols``, if `frame_slots` has an ``'s'`` slot and
+            `special_symbols` is None
+
+    References:
+        3GPP TS 38.211, "NR; Physical channels and modulation", §4.2
+        (Numerologies), https://www.3gpp.org/dynareport/38211.htm
+    """
+    spacing = channel.subcarrier_spacing
+    numerology = math.log2(spacing / 15e3) if spacing > 0 else -1.0
+    if numerology < 0 or numerology != round(numerology):
+        raise helpers.SpecValidationError(
+            f'Expected 15e3 Hz times a power of 2 (15e3, 30e3, 60e3, ...), got '
+            f'{spacing!r}',
+            ('.subcarrier_spacing',),
+        )
+
+    frame_slots = channel.frame_slots
+    if frame_slots is None:
+        return
+    slots = round(10 * spacing / 15e3)
+    if len(frame_slots) not in (1, slots):
+        raise helpers.SpecValidationError(
+            f'Expected 1 or {slots} slot characters for a 10 ms radio frame at '
+            f'a `subcarrier_spacing` of {spacing!r} Hz, got {len(frame_slots)}',
+            ('.frame_slots',),
+        )
+    unknown = sorted(set(frame_slots.lower()) - set('dus'))
+    if unknown:
+        raise helpers.SpecValidationError(
+            "Expected only 'd', 'u', or 's' slot characters in either case, got "
+            f'{"".join(unknown)!r}',
+            ('.frame_slots',),
+        )
+    if 's' in frame_slots.lower() and channel.special_symbols is None:
+        raise helpers.SpecValidationError(
+            "Expected `special_symbols`, since `frame_slots` has an 's' slot",
+            ('.special_symbols',),
+        )
+
+
 class CellChannelFields(SpecBase):
     """the fields that describe one 5G NR channel."""
 
+    subcarrier_spacing: types.CellularSubcarrierSpacing = 30e3
     ssb_frequency_offset: types.CellSSBFrequencyOffset = 0
     ssb_case: types.CellSSBCase = 'auto'
     guard_bandwidth_lower: types.CellGuardBandwidthLower = 0
     guard_bandwidth_upper: types.CellGuardBandwidthUpper = 0
     frame_slots: types.CellularFrame = None
     special_symbols: types.CellularSpecialSymbols = None
+
+    @model_validator(mode='after')
+    def _validate_cell_channel_fields(self) -> Self:
+        check_cell_channel(self)
+        return self
 
 
 class CellularContext(CellChannelFields, RadioContext):
@@ -371,32 +427,22 @@ class SpectrogramHistogramRatio(SpectrogramHistogram):
 
 
 # %% Cellular 5G NR synchronization
-class Cellular5GNRSSBSpectrogramSettings(Analysis):
-    """the fields of `Cellular5GNRSSBSpectrogram` other than `subcarrier_spacing` and
-    `sample_rate`.
-    """
-
-    discovery_periodicity: float = 20e-3
-    max_block_count: typing.Optional[int] = None
-    window: types.WindowType = 'blackmanharris'
-    lo_bandstop: Union[types.LOBandstop, None] = None
-
-
-class Cellular5GNRSSBSpectrogram(Cellular5GNRSSBSpectrogramSettings):
+class Cellular5GNRSSBSpectrogram(Analysis):
     """the keyword block of `cellular_5g_ssb_spectrogram`.
 
     The spectrogram is evaluated for one burst set per `discovery_periodicity` (in
     s) in the capture, across a band of width `sample_rate` (in Hz).
     """
 
-    subcarrier_spacing: types.CellularSubcarrierSpacing
+    discovery_periodicity: float = 20e-3
+    max_block_count: typing.Optional[int] = None
+    window: types.WindowType = 'blackmanharris'
+    lo_bandstop: Union[types.LOBandstop, None] = None
     sample_rate: float = 15.36e6 / 2
 
 
 class SSBCorrelationSettings(Analysis):
-    """the fields shared by the 5G NR PSS correlation and PSS sync keyword blocks,
-    other than `subcarrier_spacing`, `sample_rate`, and `max_lag_symbols`.
-    """
+    """the fields shared by the 5G NR PSS correlation and PSS sync keyword blocks."""
 
     discovery_periodicity: float = 20e-3
     shared_spectrum: bool = False
@@ -408,16 +454,8 @@ def _check_whole_sample_delay(delay: float, sample_rate: float) -> None:
         raise helpers.ValidationError('delay * sample_rate must be an integer')
 
 
-class Cellular5GNRSSBCorrelatorSettings(SSBCorrelationSettings):
-    """the fields of the PSS correlator other than `subcarrier_spacing`,
-    `sample_rate`, and `max_lag_symbols`.
-    """
-
+class _Cellular5GNRSSBBlockCorrelator(SSBCorrelationSettings):
     max_block_count: typing.Optional[int] = 1
-
-
-class _Cellular5GNRSSBBlockCorrelator(Cellular5GNRSSBCorrelatorSettings):
-    subcarrier_spacing: types.CellularSubcarrierSpacing
     sample_rate: float = 15.36e6 / 2
     max_lag_symbols: Union[types.MaxLagSymbols, None] = None
 
@@ -436,17 +474,9 @@ class Cellular5GNRPSSCorrelator(_Cellular5GNRSSBBlockCorrelator):
     """
 
 
-class Cellular5GNRSSBSyncSettings(SSBCorrelationSettings):
-    """the fields of the PSS sync other than `subcarrier_spacing`, `sample_rate`,
-    `max_lag_symbols`, and `window_fill`.
-    """
-
+class _Cellular5GNRSSBSync(SSBCorrelationSettings):
     per_port: types.PerPortSync = False
     max_beams: Union[types.MaxBeams, None] = None
-
-
-class _Cellular5GNRSSBSync(Cellular5GNRSSBSyncSettings):
-    subcarrier_spacing: types.CellularSubcarrierSpacing
     sample_rate: float = 15.36e6 / 2
     max_lag_symbols: Union[types.MaxLagSymbols, None] = None
     window_fill: types.WindowFill = 1
@@ -489,19 +519,12 @@ def _validate_range(
         )
 
 
-class CellularCyclicAutocorrelatorSettings(Analysis):
-    """the fields of `CellularCyclicAutocorrelator` other than `subcarrier_spacings` and
-    `generation`.
-    """
+class CellularCyclicAutocorrelator(Analysis):
+    """the keyword block of `cellular_cyclic_autocorrelation`."""
 
     frame_range: Union[int, tuple[int, int]] = (0, 1)
     symbol_range: Union[int, tuple[int, Union[int, None]]] = (0, None)
-
-
-class CellularCyclicAutocorrelator(CellularCyclicAutocorrelatorSettings):
-    """the keyword block of `cellular_cyclic_autocorrelation`."""
-
-    subcarrier_spacings: types.CellularSubcarrierSpacingTuple = (15e3, 30e3, 60e3)
+    subcarrier_spacings: Optional[types.CellularSubcarrierSpacingTuple] = None
     generation: typing.Literal['4G', '5G'] = '5G'
 
     @model_validator(mode='after')
@@ -511,8 +534,8 @@ class CellularCyclicAutocorrelator(CellularCyclicAutocorrelatorSettings):
         return self
 
 
-class CellularResourcePowerHistogramSettings(Analysis):
-    """the fields of `CellularResourcePowerHistogram` other than `subcarrier_spacing`."""
+class CellularResourcePowerHistogram(Analysis):
+    """the keyword block of `cellular_resource_power_histogram`."""
 
     window: types.WindowType
     power_low: types.PowerBinMin
@@ -522,12 +545,6 @@ class CellularResourcePowerHistogramSettings(Analysis):
     average_slots: types.CellularAverageSlots = False
     cyclic_prefix: types.CellularCyclicPrefix = 'normal'
     lo_bandstop: Union[types.LOBandstop, None] = None
-
-
-class CellularResourcePowerHistogram(CellularResourcePowerHistogramSettings):
-    """the keyword block of `cellular_resource_power_histogram`."""
-
-    subcarrier_spacing: types.CellularSubcarrierSpacing
 
 
 # %% Channel power
@@ -637,37 +654,82 @@ class BuiltinTriggers(AnalysisGroup):
 
 
 # %% Cellular sweeps
-class CellularChannelPowerTimeSeriesSettings(ChannelPowerTimeSeriesSettings):
-    """the `ChannelPowerTimeSeries` settings of a `Cellular5GNRAnalysis`."""
+class CellularSpectrogram(SpectrogramSettings, Analysis):
+    """the keyword block of `spectrogram` for a capture of a 5G NR channel.
 
-    detector_period: Optional[types.DetectorPeriod] = None
+    The fields are those of `Spectrogram` other than those of `STFTBase`. The
+    `STFTBase` fields are set from the `subcarrier_spacing` in the radio context of
+    the capture:
 
-
-class CellularChannelPowerHistogramSettings(ChannelPowerHistogramSettings):
-    """the `ChannelPowerHistogram` settings of a `Cellular5GNRAnalysis`."""
-
-    detector_period: Optional[types.DetectorPeriod] = None
-
-
-class Cellular5GNRAnalysis(SpecBase):
-    """the settings of each measurement in a sweep over 5G NR channels.
-
-    The measurement with the name of a field is disabled when the value of the field
-    is None.
+    - the frequency resolution is half of the subcarrier spacing;
+    - the hop period is one OFDM symbol period;
+    - the integration bandwidth is 12 subcarrier spacings, the width of one
+      resource block.
     """
 
-    spectrogram: Optional[SpectrogramSettings] = None
-    power_spectral_density: Optional[PowerSpectralDensitySettings] = None
-    cellular_resource_power_histogram: Optional[
-        CellularResourcePowerHistogramSettings
-    ] = None
-    cellular_5g_pss_correlation: Optional[Cellular5GNRSSBCorrelatorSettings] = None
-    cellular_5g_pss_sync: Optional[Cellular5GNRSSBSyncSettings] = None
-    cellular_5g_ssb_spectrogram: Optional[Cellular5GNRSSBSpectrogramSettings] = None
-    cyclic_channel_power: Optional[CyclicChannelPowerSettings] = None
-    channel_power_time_series: Optional[CellularChannelPowerTimeSeriesSettings] = None
-    channel_power_histogram: Optional[CellularChannelPowerHistogramSettings] = None
-    cellular_cyclic_autocorrelation: Optional[CellularCyclicAutocorrelatorSettings] = (
-        None
-    )
+
+class CellularPowerSpectralDensity(PowerSpectralDensitySettings, Analysis):
+    """the keyword block of `power_spectral_density` for a capture of a 5G NR channel.
+
+    The fields are those of `PowerSpectralDensity` other than those of `STFTBase`.
+    The `STFTBase` fields are set from the `subcarrier_spacing` in the radio context
+    of the capture:
+
+    - the frequency resolution is half of the subcarrier spacing;
+    - the hop period is one OFDM symbol period;
+    - the integration bandwidth is one subcarrier spacing.
+    """
+
+
+class CellularCyclicChannelPower(CyclicChannelPowerSettings):
+    """the keyword block of `cyclic_channel_power` for a capture of a 5G NR channel.
+
+    The fields are those of `CyclicChannelPower` other than `detector_period` and
+    `cyclic_period`. The detector period is one OFDM symbol period at the
+    `subcarrier_spacing` of the radio context of the capture, and the cyclic period
+    is one 10 ms radio frame.
+    """
+
+
+class CellularChannelPowerTimeSeries(ChannelPowerTimeSeriesSettings):
+    """the keyword block of `channel_power_time_series` for a capture of a 5G NR channel.
+
+    The fields are those of `ChannelPowerTimeSeries`. A `detector_period` of None
+    selects one OFDM symbol period at the `subcarrier_spacing` of the radio context
+    of the capture.
+    """
+
+    detector_period: Optional[types.DetectorPeriod] = None
+
+
+class CellularChannelPowerHistogram(ChannelPowerHistogramSettings):
+    """the keyword block of `channel_power_histogram` for a capture of a 5G NR channel.
+
+    The fields are those of `ChannelPowerHistogram`. A `detector_period` of None
+    selects one OFDM symbol period at the `subcarrier_spacing` of the radio context
+    of the capture.
+    """
+
+    detector_period: Optional[types.DetectorPeriod] = None
+
+
+class Cellular5GNRAnalysis(AnalysisGroup):
+    """the ``analysis:`` block of a sweep over 5G NR channels.
+
+    Each field is set to the spec of the measurement with the name of the field, or
+    to None when that measurement is not evaluated. A measurement with an output
+    that depends on the subcarrier spacing reads `subcarrier_spacing` from the radio
+    context of the capture under evaluation.
+    """
+
+    spectrogram: Optional[CellularSpectrogram] = None
+    power_spectral_density: Optional[CellularPowerSpectralDensity] = None
+    cellular_resource_power_histogram: Optional[CellularResourcePowerHistogram] = None
+    cellular_5g_pss_correlation: Optional[Cellular5GNRPSSCorrelator] = None
+    cellular_5g_pss_sync: Optional[Cellular5GNPSSSync] = None
+    cellular_5g_ssb_spectrogram: Optional[Cellular5GNRSSBSpectrogram] = None
+    cyclic_channel_power: Optional[CellularCyclicChannelPower] = None
+    channel_power_time_series: Optional[CellularChannelPowerTimeSeries] = None
+    channel_power_histogram: Optional[CellularChannelPowerHistogram] = None
+    cellular_cyclic_autocorrelation: Optional[CellularCyclicAutocorrelator] = None
     iq_waveform: Optional[IQWaveform] = None

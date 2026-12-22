@@ -124,6 +124,9 @@ def registry_probe() -> str:
         'def probe(iq: np.ndarray, cap: sa.specs.Capture) -> None:',
     ]
     for spec_type, info in analysis_registry.measurements.items():
+        if info.base is not None:
+            # a spec type registered with `remap` has no function of its own
+            continue
         func = f'{info.func.__module__}.{info.name}'
         fields = sa.specs.helpers.spec_fields(spec_type)
         required = [f.name for f in fields if f.required]

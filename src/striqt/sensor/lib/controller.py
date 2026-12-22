@@ -594,11 +594,11 @@ class Controller(Generic[SS, SP, SC, SA, PS, PC]):
 
         if self._capture is not None:
             mcr = self.source_spec.master_clock_rate
-            if self._config.reuse_iq and buffers.is_reusable(
-                self.capture_spec, spec, mcr
+            if not (
+                self._config.reuse_iq
+                and buffers.is_reusable(self.capture_spec, spec, mcr)
+                and self._acquired_overlaps_serve(spec)
             ):
-                pass
-            else:
                 self._prev_iq = None
 
         # a carryover belongs to the burst of the armed capture alone
@@ -610,6 +610,23 @@ class Controller(Generic[SS, SP, SC, SA, PS, PC]):
 
         self._overlaps = None
         self._capture = self.backend.arm(spec) or spec
+
+    def _acquired_overlaps_serve(self, spec: SC) -> bool:
+        """return whether the last acquisition has the lead and tail sample counts
+        that `get_correction_overlaps` returns for `spec`.
+
+        The return value is True when the instance holds no sample counts from an
+        acquisition.
+        """
+        # `buffers.is_reusable` ignores the channel fields, but the largest trigger
+        # lag is computed from the radio context of the capture, e.g., from
+        # `subcarrier_spacing`
+        if self._overlaps is None:
+            return True
+        overlaps = compute.get_correction_overlaps(
+            spec, self.source_spec, self._config.analysis
+        )
+        return overlaps == self._overlaps
 
     def is_open(self, wait: bool = True) -> bool:
         """return whether the backend of this instance is open.

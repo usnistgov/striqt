@@ -23,29 +23,20 @@ const NAV_GROUPS = [
     ['sweep', ['captures', 'loops', 'analysis', 'options']],
     ['output', ['sink', 'plot_hint']],
 ];
-// the name of the list item that shows every section of kind `field` in one grid
-const FIELDS_ITEM = 'fields';
-
 // The items of the section list as [{label, items: [{name, sections}]}]: the groups
-// of NAV_GROUPS, then `other` with the remaining sections in schema order and one
-// item for the sections of kind `field`.
+// of NAV_GROUPS, then `other` with the remaining sections in schema order.
 function navGroups(schema) {
     const byName = new Map(schema.sections.map((s) => [s.name, s]));
     const grouped = new Set();
     const groups = [];
     for (const [label, names] of NAV_GROUPS) {
-        const items = names.filter((n) => byName.has(n) && byName.get(n).kind !== 'field')
+        const items = names.filter((n) => byName.has(n))
             .map((n) => ({ name: n, sections: [byName.get(n)] }));
         items.forEach((item) => grouped.add(item.name));
         groups.push({ label, items });
     }
     const rest = schema.sections.filter((s) => !grouped.has(s.name));
-    const other = rest.filter((s) => s.kind !== 'field')
-        .map((s) => ({ name: s.name, sections: [s] }));
-    const fields = rest.filter((s) => s.kind === 'field');
-    if (fields.length) {
-        other.push({ name: FIELDS_ITEM, sections: fields });
-    }
+    const other = rest.map((s) => ({ name: s.name, sections: [s] }));
     groups.push({ label: 'other', items: other });
     return groups.filter((g) => g.items.length);
 }
@@ -171,9 +162,7 @@ export function init(app) {
             body.append(el('p', 'note warn', 'JSON specs are read-only in the page'));
         }
         const item = navGroups(schema).flatMap((g) => g.items).find((i) => i.name === selected);
-        if (item && item.name === FIELDS_ITEM) {
-            body.append(renderFields(item.sections, ctx));
-        } else if (item) {
+        if (item) {
             body.append(renderSection(item.sections[0], ctx));
         }
         [body.scrollTop, body.scrollLeft] = scroll;
@@ -361,26 +350,6 @@ function renderSection(section, ctx) {
         default:
             return renderOpaque(section, ctx);
     }
-}
-
-// the sections of kind `field` as the rows of one grid at the root of the spec
-function renderFields(sections, ctx) {
-    const wrap = el('section', 'spec-section');
-    const header = el('header', 'section-header');
-    header.append(el('h2', '', FIELDS_ITEM));
-    const changed = sections.map((s) => s.name).filter((name) => ctx.changed.has(name));
-    if (changed.length && ctx.editable) {
-        const revert = el('button', 'revert-button button outline', 'Revert');
-        revert.type = 'button';
-        revert.title = `discard the edits since the last apply to: ${changed.join(', ')}`;
-        revert.disabled = ctx.busy;
-        revert.addEventListener('click', () => changed.forEach((name) => ctx.revert(name)));
-        header.append(revert);
-    }
-    wrap.append(header);
-    const fields = sections.map((s) => s.field);
-    wrap.append(renderGrid(fields, [{ pointer: '' }], ctx, { single: true }));
-    return wrap;
 }
 
 function renderStructList(section, ctx) {

@@ -11,9 +11,11 @@ from __future__ import annotations
 
 import math
 from fractions import Fraction
+from typing import Any, Literal
 
 import numpy as np
 import pytest
+import xarray as xr
 from analysis_strategies import (
     CELL_FRAME,
     CELL_FS,
@@ -28,13 +30,14 @@ from numpy.testing import assert_array_equal
 import striqt.analysis as sa
 import striqt.waveform as sw
 from striqt.analysis import testing
+from striqt.analysis.lib import register
 from striqt.analysis.lib.register import registry as analysis_registry
 from striqt.analysis.measurements import cellular
 
 DURATION = 2 * CELL_FRAME / CELL_FS
 SCS = 30e3
-SSB = {'subcarrier_spacing': SCS, 'sample_rate': CELL_FS}
-SSB_RADIO = {'ssb_case': 'c'}
+SSB = {'sample_rate': CELL_FS}
+SSB_RADIO = {'subcarrier_spacing': SCS, 'ssb_case': 'c'}
 Context = sa.specs.CellularContext
 
 
@@ -107,8 +110,10 @@ def test_ssb_beam_index_count_follows_the_center_frequency_of_the_radio(
 ):
     """SSB case C has 4 candidate blocks at or below 1.88 GHz and 8 above (3GPP TS
     38.213 §4.1)."""
-    spec = sa.specs.Cellular5GNPSSSync(subcarrier_spacing=30e3)
-    radio = Context(center_frequency=center_frequency, ssb_case='c')
+    spec = sa.specs.Cellular5GNPSSSync()
+    radio = Context(
+        subcarrier_spacing=30e3, center_frequency=center_frequency, ssb_case='c'
+    )
     beams = cellular.cellular_ssb_beam_index(capture(), spec, radio)
     assert list(beams) == list(range(count))
 
@@ -183,10 +188,11 @@ def test_autocorrelation_index_out_of_the_capture_is_rejected(case: str) -> None
     all-uplink frame leaves the downlink correlation with no indices. The validator
     rejects each case at the measurement path and names the field."""
     kwargs, frame_slots, token = AUTOCORRELATION_REJECTED[case]
-    spec = sa.specs.CellularCyclicAutocorrelator(subcarrier_spacings=SCS, **kwargs)
+    spec = sa.specs.CellularCyclicAutocorrelator(**kwargs)
+    radio = Context(subcarrier_spacing=SCS, frame_slots=frame_slots)
 
     with pytest.raises(sa.specs.ValidationError, match=token):
-        measure(spec, capture(), Context(frame_slots=frame_slots))
+        measure(spec, capture(), radio)
 
 
 def test_autocorrelation_guards_a_waveform_shorter_than_its_capture():
@@ -194,13 +200,11 @@ def test_autocorrelation_guards_a_waveform_shorter_than_its_capture():
     with fewer samples than the capture declares raises before the kernel reads past
     the end."""
     body = sa.measurements.cellular_cyclic_autocorrelation.__wrapped__
-    spec = sa.specs.CellularCyclicAutocorrelator(
-        subcarrier_spacings=SCS, frame_range=(0, 2)
-    )
+    spec = sa.specs.CellularCyclicAutocorrelator(frame_range=(0, 2))
     short_iq = testing.circular_awgn(DURATION / 2, CELL_FS, power=1.0)
 
     with pytest.raises(ValueError, match='waveform'):
-        body(short_iq, capture(), Context(), **spec.to_dict())
+        body(short_iq, capture(), Context(subcarrier_spacing=SCS), **spec.to_dict())
 
 
 def test_autocorrelation_rejects_a_1_sample_cyclic_prefix():
@@ -248,7 +252,6 @@ SSB_SPECTROGRAM_FS = 420e3
 SSB_SPECTROGRAM_SAMPLE_RATE = 120e3
 SSB_SPECTROGRAM_PERIODICITY = 20e-3
 SSB_SPECTROGRAM_SPEC = sa.specs.Cellular5GNRSSBSpectrogram(
-    subcarrier_spacing=SSB_SPECTROGRAM_SCS,
     sample_rate=SSB_SPECTROGRAM_SAMPLE_RATE,
     discovery_periodicity=SSB_SPECTROGRAM_PERIODICITY,
     window='boxcar',
@@ -262,6 +265,10 @@ def ssb_spectrogram_capture(duration) -> sa.specs.Capture:
 SSB_SYMBOLS = round(28 * SSB_SPECTROGRAM_SCS / 15e3)
 
 
+def ssb_context(**fields: Any) -> sa.specs.CellularContext:
+    return Context(subcarrier_spacing=SSB_SPECTROGRAM_SCS, **fields)
+
+
 def ssb_of(duration, frequency=None, ssb_frequency_offset=0.0, **kwargs):
     if frequency is None:
         iq = testing.circular_awgn(duration, SSB_SPECTROGRAM_FS, power=1.0)
@@ -271,7 +278,10 @@ def ssb_of(duration, frequency=None, ssb_frequency_offset=0.0, **kwargs):
         iq,
         ssb_spectrogram_capture(duration),
         as_xarray=True,
-        radio=Context(ssb_frequency_offset=ssb_frequency_offset),
+        radio=Context(
+            subcarrier_spacing=SSB_SPECTROGRAM_SCS,
+            ssb_frequency_offset=ssb_frequency_offset,
+        ),
         **(SSB_SPECTROGRAM_SPEC.to_dict() | kwargs),
     )
 
@@ -354,12 +364,12 @@ class TestCellular5GSSBSpectrogram:
             cellular.cellular_ssb_baseband_frequency(
                 cap,
                 SSB_SPECTROGRAM_SPEC,
-                Context(center_frequency=fc, ssb_frequency_offset=offset),
+                ssb_context(center_frequency=fc, ssb_frequency_offset=offset),
             )
             for fc in (None, 1.9e9, 3.75e9)
         ]
         centered = cellular.cellular_ssb_baseband_frequency(
-            cap, SSB_SPECTROGRAM_SPEC, Context(center_frequency=1.9e9)
+            cap, SSB_SPECTROGRAM_SPEC, ssb_context(center_frequency=1.9e9)
         )
 
         # the axis does not depend on `center_frequency`, so the 3 calls return the
@@ -375,7 +385,9 @@ class TestCellular5GSSBSpectrogram:
         freqs = da.cellular_ssb_baseband_frequency.values
         index = int(np.argmin(np.abs(freqs - SSB_SPECTROGRAM_SCS)))
         tol = registered_tolerance(
-            ssb_spectrogram_capture(duration), SSB_SPECTROGRAM_SPEC
+            ssb_spectrogram_capture(duration),
+            SSB_SPECTROGRAM_SPEC,
+            radio=ssb_context(),
         )
         assert_close(
             levels(da)[..., index],
@@ -397,6 +409,7 @@ class TestCellular5GSSBSpectrogram:
         tol = registered_tolerance(
             ssb_spectrogram_capture(duration),
             SSB_SPECTROGRAM_SPEC.replace(window='hann'),
+            radio=ssb_context(),
         )
         assert_close(
             spg[..., index - 1], spg[..., index + 1], atol=2 * tol.on_peak.peak
@@ -461,9 +474,9 @@ class TestCellular5GSSBSpectrogram:
 
 
 def test_pss_correlation_noise_bandwidth_is_one_subcarrier():
-    """the unit-energy PSS template passes one subcarrier of white noise per lag, so
-    |R|^2 of white noise averages N0 * subcarrier_spacing. The `noise_bandwidth` attr
-    equals `subcarrier_spacing`."""
+    # the unit-energy PSS template passes one subcarrier of white noise per lag, so
+    # |R|^2 of white noise averages N0 * subcarrier_spacing. The `noise_bandwidth` attr
+    # equals the `subcarrier_spacing` of the radio context.
     cap = capture()
     spec = sa.specs.Cellular5GNRPSSCorrelator(**SSB)
     R, metadata = measure(spec, cap, Context(**SSB_RADIO))
@@ -525,9 +538,12 @@ RESOURCE_GRID_CAPTURE = sa.specs.Capture(
 )
 RESOURCE_GRID_KWS = {
     'window': 'hamming',
-    'subcarrier_spacing': RESOURCE_GRID_SCS,
     **POWER_BINS,
 }
+
+
+def resource_grid_context(**fields: Any) -> sa.specs.CellularContext:
+    return Context(subcarrier_spacing=RESOURCE_GRID_SCS, **fields)
 
 
 def resource_histogram(*, frame_slots, guard_bandwidths=(0, 0), **kwargs):
@@ -538,7 +554,7 @@ def resource_histogram(*, frame_slots, guard_bandwidths=(0, 0), **kwargs):
     return sa.measurements.cellular_resource_power_histogram(
         iq,
         RESOURCE_GRID_CAPTURE,
-        radio=Context(
+        radio=resource_grid_context(
             frame_slots=frame_slots,
             guard_bandwidth_lower=guard_bandwidths[0],
             guard_bandwidth_upper=guard_bandwidths[1],
@@ -554,7 +570,7 @@ def test_cellular_resource_power_histogram_leaves_the_cached_spectrogram_intact(
     same cache entry after the histogram, so that entry stays free of guard-band NaN."""
     x = sa.testing.tone(RESOURCE_GRID_DURATION, RESOURCE_GRID_FS)
     spec = sa.specs.CellularResourcePowerHistogram(**RESOURCE_GRID_KWS)
-    radio = Context(
+    radio = resource_grid_context(
         frame_slots='dddddddddd',
         guard_bandwidth_lower=RESOURCE_GRID_SCS,
         guard_bandwidth_upper=RESOURCE_GRID_SCS,
@@ -635,7 +651,7 @@ def test_cellular_resource_power_histogram_extended_prefix_slot_has_12_symbols()
     da = sa.measurements.cellular_resource_power_histogram(
         sa.testing.tone(RESOURCE_GRID_DURATION, fs),
         cap,
-        radio=Context(frame_slots='d' + 'u' * (RESOURCE_GRID_SLOTS - 1)),
+        radio=resource_grid_context(frame_slots='d' + 'u' * (RESOURCE_GRID_SLOTS - 1)),
         **(RESOURCE_GRID_KWS | {'cyclic_prefix': 'extended'}),
     )
 
@@ -714,7 +730,328 @@ def test_cellular_resource_power_histogram_rejects_undersized_grids(
         sa.measurements.cellular_resource_power_histogram(
             iq,
             capture,
-            radio=Context(frame_slots='d' * RESOURCE_GRID_SLOTS),
+            radio=resource_grid_context(frame_slots='d' * RESOURCE_GRID_SLOTS),
             **RESOURCE_GRID_KWS,
             **kwargs,
         )
+
+
+# %% the subcarrier spacing of the radio context
+
+SPACING_CAPTURE = sa.specs.Capture(duration=20e-3, sample_rate=420e3)
+BY_SPACING = {
+    'cellular_5g_pss_correlation': (
+        capture(CELL_FRAME),
+        sa.specs.Cellular5GNRPSSCorrelator(sample_rate=CELL_FS),
+    ),
+    'cellular_5g_pss_sync': (
+        capture(CELL_FRAME),
+        sa.specs.Cellular5GNPSSSync(sample_rate=CELL_FS),
+    ),
+    'cellular_5g_ssb_spectrogram': (
+        SPACING_CAPTURE,
+        sa.specs.Cellular5GNRSSBSpectrogram(sample_rate=120e3, window='boxcar'),
+    ),
+    'cellular_cyclic_autocorrelation': (
+        capture(CELL_FRAME),
+        sa.specs.CellularCyclicAutocorrelator(),
+    ),
+    'cellular_resource_power_histogram': (
+        SPACING_CAPTURE,
+        sa.specs.CellularResourcePowerHistogram(window='hamming', **POWER_BINS),
+    ),
+}
+
+
+def spacing_context(subcarrier_spacing: float) -> sa.specs.CellularContext:
+    return Context(subcarrier_spacing=subcarrier_spacing, center_frequency=3.5e9)
+
+
+@pytest.mark.parametrize('name', list(BY_SPACING))
+def test_contexts_that_differ_in_subcarrier_spacing_give_the_output_of_each_spacing(
+    name: str,
+) -> None:
+    cap, spec = BY_SPACING[name]
+    info = analysis_registry.measurements[type(spec)]
+    iq = testing.circular_awgn(cap.duration, cap.sample_rate, power=1.0)
+
+    alone = {}
+    for scs in (15e3, 30e3):
+        sw.util.clear_caches()
+        alone[scs] = info.evaluate(iq, cap, spec, True, spacing_context(scs))
+    # the `cellular_5g_pss_sync` output for white noise is 0 s at both spacings
+    if name != 'cellular_5g_pss_sync':
+        assert not alone[15e3].identical(alone[30e3])
+
+    sw.util.clear_caches()
+    with register.cache_context(cap):
+        for scs in (15e3, 30e3, 15e3, 30e3):
+            shared = info.evaluate(iq, cap, spec, True, spacing_context(scs))
+            xr.testing.assert_identical(shared, alone[scs])
+
+
+@pytest.mark.parametrize('scs', [15e3, 30e3], ids=['15kHz', '30kHz'])
+def test_ssb_spectrogram_grid_follows_the_spacing_of_the_context(scs: float) -> None:
+    cap, spec = BY_SPACING['cellular_5g_ssb_spectrogram']
+    iq = testing.circular_awgn(cap.duration, cap.sample_rate, power=1.0)
+
+    da = sa.measurements.cellular_5g_ssb_spectrogram(
+        iq, cap, radio=Context(subcarrier_spacing=scs), **spec.to_dict()
+    )
+
+    assert da.sizes['cellular_ssb_symbol_index'] == round(28 * scs / 15e3)
+    freqs = da.cellular_ssb_baseband_frequency.values
+    assert freqs.size == round(spec.sample_rate / scs)
+    assert_close(np.diff(freqs), scs, rtol=RTOL_FLOAT64)
+    assert da.attrs['noise_bandwidth'] == scs
+
+
+@pytest.mark.parametrize('scs', [15e3, 30e3], ids=['15kHz', '30kHz'])
+def test_autocorrelation_without_spacings_uses_the_spacing_of_the_context(
+    scs: float,
+) -> None:
+    cap, spec = BY_SPACING['cellular_cyclic_autocorrelation']
+    assert spec.subcarrier_spacings is None
+    iq = testing.circular_awgn(cap.duration, cap.sample_rate, power=1.0)
+    # the spacing of the context is not `scs` in the call with `subcarrier_spacings`
+    other = 45e3 - scs
+
+    da = sa.measurements.cellular_cyclic_autocorrelation(
+        iq, cap, radio=Context(subcarrier_spacing=scs), **spec.to_dict()
+    )
+    listed = sa.measurements.cellular_cyclic_autocorrelation(
+        iq,
+        cap,
+        radio=Context(subcarrier_spacing=other),
+        **spec.replace(subcarrier_spacings=(scs,)).to_dict(),
+    )
+
+    assert da.dims == (
+        'port',
+        'link_direction',
+        'candidate_subcarrier_spacing',
+        'cyclic_sample_lag',
+    )
+    assert_array_equal(da.candidate_subcarrier_spacing.values, [scs])
+    assert_array_equal(da.cyclic_sample_lag.values, listed.cyclic_sample_lag.values)
+    assert_array_equal(da.values, listed.values)
+
+
+# %% the general measurements registered for the cellular specs
+
+REMAP_CAPTURE = sa.specs.Capture(duration=10e-3, sample_rate=420e3)
+# a row is (cellular spec, measurement, a function that returns the keywords of the
+# measurement for a subcarrier spacing)
+REMAPPED = {
+    'spectrogram': (
+        sa.specs.CellularSpectrogram(window='hamming'),
+        sa.measurements.spectrogram,
+        lambda scs: {
+            'window': 'hamming',
+            **cellular.symbol_stft_fields(scs, 12 * scs),
+        },
+    ),
+    'power_spectral_density': (
+        sa.specs.CellularPowerSpectralDensity(window='hamming'),
+        sa.measurements.power_spectral_density,
+        lambda scs: {
+            'window': 'hamming',
+            **cellular.symbol_stft_fields(scs, scs),
+        },
+    ),
+    'cyclic_channel_power': (
+        sa.specs.CellularCyclicChannelPower(),
+        sa.measurements.cyclic_channel_power,
+        lambda scs: {
+            'cyclic_period': cellular.FRAME_PERIOD,
+            'detector_period': cellular.symbol_period(scs),
+        },
+    ),
+    'channel_power_time_series': (
+        sa.specs.CellularChannelPowerTimeSeries(),
+        sa.measurements.channel_power_time_series,
+        lambda scs: {'detector_period': cellular.symbol_period(scs)},
+    ),
+    'channel_power_histogram': (
+        sa.specs.CellularChannelPowerHistogram(**POWER_BINS),
+        sa.measurements.channel_power_histogram,
+        lambda scs: {
+            **POWER_BINS,
+            'detector_period': cellular.symbol_period(scs),
+        },
+    ),
+}
+
+
+@pytest.mark.parametrize('name', list(REMAPPED))
+def test_a_cellular_spec_is_evaluated_as_the_measurement_at_the_spacing_of_the_context(
+    name: str,
+) -> None:
+    spec, measurement, fields = REMAPPED[name]
+    info = analysis_registry.measurements[type(spec)]
+    iq = testing.circular_awgn(
+        REMAP_CAPTURE.duration, REMAP_CAPTURE.sample_rate, power=1.0
+    )
+
+    outputs = {}
+    for scs in (15e3, 30e3):
+        radio = Context(subcarrier_spacing=scs)
+        outputs[scs] = info.evaluate(iq, REMAP_CAPTURE, spec, True, radio)
+        expected = measurement(iq, REMAP_CAPTURE, **fields(scs))
+        xr.testing.assert_identical(outputs[scs], expected)
+
+    assert info.name == name
+    assert not outputs[15e3].identical(outputs[30e3])
+    # the histogram intervals do not depend on the detector period
+    if name != 'channel_power_histogram':
+        assert outputs[15e3].shape != outputs[30e3].shape
+
+
+# %% symbol_period
+
+# TS 38.211 §4.3.2: 14 symbols per slot with a normal cyclic prefix, 2**mu slots per
+# 1 ms subframe, so 280 symbols per 10 ms frame at 30 kHz (mu = 1)
+SYMBOL_30K = Fraction(1, 28000)
+
+
+@pytest.mark.parametrize(
+    'scs, period',
+    [(30e3, SYMBOL_30K), (15e3, Fraction(1, 14000))],
+    ids=['30kHz', '15kHz'],
+)
+def test_symbol_period_is_the_frame_over_its_symbol_count(
+    scs: float, period: Fraction
+) -> None:
+    assert cellular.symbol_period(scs) == period
+
+
+# %% symbol_stft_fields
+
+
+@pytest.mark.parametrize(
+    'cyclic_prefix, symbols_per_slot',
+    [('normal', 14), ('extended', 12)],
+    ids=['normal', 'extended'],
+)
+def test_symbol_stft_fields_hop_one_symbol_per_window(
+    cyclic_prefix: Literal['normal', 'extended'], symbols_per_slot: int
+) -> None:
+    # A slot at a subcarrier spacing of 30 kHz is 0.5 ms (3GPP TS 38.211 §4.3.2). A
+    # DFT window at a frequency resolution of 15 kHz is 1/15000 s. The hop is
+    # `window_fill` times the DFT window, so the hop equals the slot divided by the
+    # number of OFDM symbols in the slot.
+    fields = cellular.symbol_stft_fields(30e3, 360e3, cyclic_prefix)
+
+    assert fields['frequency_resolution'] == 15e3
+    assert fields['integration_bandwidth'] == 360e3
+    assert fields['window_fill'] * Fraction(1, 15000) == Fraction(
+        1, 2000 * symbols_per_slot
+    )
+    assert fields['fractional_overlap'] == 1 - fields['window_fill']
+
+
+# %% the convert functions of the remapped measurement specs
+
+SYMBOL_15K = Fraction(1, 14000)
+# A DFT window at a frequency resolution of half the subcarrier spacing spans 2
+# subcarrier periods. A hop of 15/28 of that DFT window is one OFDM symbol period with
+# a normal cyclic prefix.
+SYMBOL_GRID = {
+    'fractional_overlap': Fraction(13, 28),
+    'window_fill': Fraction(15, 28),
+}
+# a row is (convert function, cellular spec, the type of the return value, the fields
+# set from the subcarrier spacing at 15 kHz and at 30 kHz). A resource block is 12
+# subcarriers (TS 38.211 §4.4.4.1). A radio frame is 10 ms (TS 38.211 §4.3.1).
+CONVERTED = {
+    'spectrogram': (
+        cellular.cellular_spectrogram,
+        sa.specs.CellularSpectrogram(window='hann', time_aperture=1e-3),
+        sa.specs.Spectrogram,
+        {
+            15e3: {
+                **SYMBOL_GRID,
+                'frequency_resolution': 7.5e3,
+                'integration_bandwidth': 180e3,
+            },
+            30e3: {
+                **SYMBOL_GRID,
+                'frequency_resolution': 15e3,
+                'integration_bandwidth': 360e3,
+            },
+        },
+    ),
+    'power_spectral_density': (
+        cellular.cellular_power_spectral_density,
+        sa.specs.CellularPowerSpectralDensity(window='hann', time_statistic=('max',)),
+        sa.specs.PowerSpectralDensity,
+        {
+            15e3: {
+                **SYMBOL_GRID,
+                'frequency_resolution': 7.5e3,
+                'integration_bandwidth': 15e3,
+            },
+            30e3: {
+                **SYMBOL_GRID,
+                'frequency_resolution': 15e3,
+                'integration_bandwidth': 30e3,
+            },
+        },
+    ),
+    'cyclic_channel_power': (
+        cellular.cellular_cyclic_channel_power,
+        sa.specs.CellularCyclicChannelPower(cyclic_statistics=('mean',)),
+        sa.specs.CyclicChannelPower,
+        {
+            15e3: {'cyclic_period': 10e-3, 'detector_period': SYMBOL_15K},
+            30e3: {'cyclic_period': 10e-3, 'detector_period': SYMBOL_30K},
+        },
+    ),
+    'channel_power_time_series': (
+        cellular.cellular_channel_power_time_series,
+        sa.specs.CellularChannelPowerTimeSeries(power_detectors=('rms',)),
+        sa.specs.ChannelPowerTimeSeries,
+        {15e3: {'detector_period': SYMBOL_15K}, 30e3: {'detector_period': SYMBOL_30K}},
+    ),
+    'channel_power_time_series_with_a_detector_period': (
+        cellular.cellular_channel_power_time_series,
+        sa.specs.CellularChannelPowerTimeSeries(detector_period=1e-3),
+        sa.specs.ChannelPowerTimeSeries,
+        {
+            15e3: {'detector_period': Fraction(1, 1000)},
+            30e3: {'detector_period': Fraction(1, 1000)},
+        },
+    ),
+    'channel_power_histogram': (
+        cellular.cellular_channel_power_histogram,
+        sa.specs.CellularChannelPowerHistogram(**POWER_BINS),
+        sa.specs.ChannelPowerHistogram,
+        {15e3: {'detector_period': SYMBOL_15K}, 30e3: {'detector_period': SYMBOL_30K}},
+    ),
+    'channel_power_histogram_with_a_detector_period': (
+        cellular.cellular_channel_power_histogram,
+        sa.specs.CellularChannelPowerHistogram(detector_period=1e-3, **POWER_BINS),
+        sa.specs.ChannelPowerHistogram,
+        {
+            15e3: {'detector_period': Fraction(1, 1000)},
+            30e3: {'detector_period': Fraction(1, 1000)},
+        },
+    ),
+}
+
+
+@pytest.mark.parametrize('scs', [15e3, 30e3], ids=['15kHz', '30kHz'])
+@pytest.mark.parametrize('case', list(CONVERTED))
+def test_convert_sets_the_fields_that_follow_from_the_spacing_of_the_context(
+    case: str, scs: float
+) -> None:
+    convert, spec, converted_type, derived = CONVERTED[case]
+
+    converted = convert(spec, sa.specs.CellularContext(subcarrier_spacing=scs))
+
+    assert type(converted) is converted_type
+    assert {k: getattr(converted, k) for k in derived[scs]} == derived[scs]
+    kept = set(sa.specs.helpers.field_names(spec)) - set(derived[scs])
+    assert {k: getattr(converted, k) for k in kept} == {
+        k: getattr(spec, k) for k in kept
+    }

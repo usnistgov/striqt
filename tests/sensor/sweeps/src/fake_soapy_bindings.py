@@ -46,5 +46,6 @@ fake_soapy_cellular = bindings.bind_action(
         capture=specs.CellCapture,
         arm_like=specs.CellCapture,
         action=specs.Cellular5GNRSweep,
+        analysis=specs.Cellular5GNRAnalysis,
     ),
 )

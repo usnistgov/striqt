@@ -506,18 +506,21 @@ def test_build_capture_coords_carries_the_cell_fields_of_a_cell_capture():
         guard_bandwidth_lower=505e3,
         guard_bandwidth_upper=845e3,
         frame_slots='dddsuudddddddsuudddd',
+        special_symbols='ddddddfffffffu',
     )
     coords = datasets.build_capture_coords(capture, ss.specs.AcquisitionInfo())
     expected = {
+        'subcarrier_spacing': 30e3,
         'ssb_frequency_offset': -10.08e6,
         'ssb_case': 'auto',
         'guard_bandwidth_lower': 505e3,
         'guard_bandwidth_upper': 845e3,
         'frame_slots': 'dddsuudddddddsuudddd',
+        'special_symbols': 'ddddddfffffffu',
     }
     for name, value in expected.items():
         assert coords[name].values.tolist() == [value] * 2, name
-    for name in ('ssb_frequency_offset', 'guard_bandwidth_lower'):
+    for name in ('subcarrier_spacing', 'ssb_frequency_offset', 'guard_bandwidth_lower'):
         assert coords[name].attrs['units'] == 'Hz'
 
 
@@ -736,9 +739,7 @@ def test_measurement_grids_evaluate_coordinates_with_the_radio_context():
         ss.specs.CellCapture(center_frequency=fc, ssb_case='c', **kws)
         for fc in (1e9, 3.5e9)
     )
-    analysis = ss.specs.BuiltinAnalyses.from_dict({
-        'cellular_5g_pss_correlation': {'subcarrier_spacing': 30e3}
-    })
+    analysis = ss.specs.BuiltinAnalyses.from_dict({'cellular_5g_pss_correlation': {}})
     source = ss.specs.SoapySource(master_clock_rate=125e6)
     # `measurement_grids` reads only these 2 attributes of the sweep
     sweep = types.SimpleNamespace(analysis=analysis, source=source)

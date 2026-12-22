@@ -1,6 +1,7 @@
 from .. import specs
 from ..lib.register import (
     check_group_fields as _check_group_fields,
+    check_group_registered as _check_group_registered,
     registry as _registry,
 )
 from .cellular import (
@@ -25,8 +26,13 @@ from .waveforms import iq_waveform
 
 _check_group_fields(
     specs.BuiltinAnalyses,
-    {info.name: spec_type for spec_type, info in _registry.measurements.items()},
+    {
+        info.name: spec_type
+        for spec_type, info in _registry.measurements.items()
+        if info.base is None
+    },
 )
+_check_group_registered(specs.Cellular5GNRAnalysis)
 _check_group_fields(
     specs.BuiltinTriggers,
     {
