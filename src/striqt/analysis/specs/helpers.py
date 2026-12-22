@@ -163,6 +163,33 @@ class frozendict(Mapping[_K, _V]):
         )
 
 
+@overload
+def freeze(obj: dict[_K, _V]) -> frozendict[_K, _V]:
+    pass
+
+
+@overload
+def freeze(obj: tuple[_V, ...] | list[_V]) -> tuple[_V, ...]:
+    pass
+
+
+@overload
+def freeze(obj: _T) -> _T:
+    pass
+
+
+def freeze(
+    obj: Mapping[_K, _V] | tuple[_V, ...] | list[_V] | _T,
+) -> frozendict[_K, _V] | tuple[_V, ...] | _T:
+    """convert each list and dict in `obj`, including `obj`, to a tuple or `frozendict`."""
+    if isinstance(obj, (list, tuple)):
+        return tuple([freeze(v) for v in obj])
+    if isinstance(obj, (dict, frozendict)):
+        return frozendict({k: freeze(v) for k, v in obj.items()})
+    return cast('_T', obj)
+
+
+# %% field metadata
 def Meta(
     standard_name: str,
     units: str | None = None,
@@ -219,6 +246,23 @@ def meta_constraints(meta: FieldInfo) -> dict[str, Any]:
             if value is not None:
                 found.setdefault(key, value)
     return found
+
+
+def _decimal_fraction(value: Any) -> Any:
+    if isinstance(value, float):
+        # a YAML/JSON float is the author's decimal (.001), not its binary expansion
+        return fractions.Fraction(value).limit_denominator(10**10)
+    return value
+
+
+# ty reads the validator classes of pydantic 2.14 as `object` under the python 3.9
+# rules, so a type with a validator is declared to ty as the validated type
+if TYPE_CHECKING:
+    Fraction = fractions.Fraction
+else:
+    Fraction = Annotated[
+        fractions.Fraction, pydantic.BeforeValidator(_decimal_fraction)
+    ]
 
 
 # %% type hint introspection
@@ -374,6 +418,56 @@ def field_owners(cls: type) -> dict[str, type]:
     return owners
 
 
+_COORD_DEFAULTS: dict[Any, Any] = {
+    float: 0.0,
+    bool: False,
+    int: 0,
+    str: '',
+    dict: {},
+    frozendict: {},
+}
+
+
+def infer_coord_info(hint: Any) -> tuple[dict[str, Any], Any]:
+    """return the `Meta` attrs and a default coordinate value for a field type hint.
+
+    The attrs are the return value of `hint_attrs`. The value is
+    determined by the type under the `Meta`, ``Optional``, and `PerPort` wrappers,
+    in 3 cases:
+
+    - a float, bool, int, str, or dict type: 0.0, False, 0, ``''``, or ``{}``
+    - a `Literal` type: the Python type of the first value of the `Literal`
+    - `numpy.datetime64`: the epoch, with ns resolution
+
+    Returns:
+        an ``(attrs, value)`` tuple of the attrs dict and the default value
+
+    Raises:
+        TypeError: if the hint is a union with a member count other than 1 after
+            None and variable-length tuples are removed, or if the member is not
+            one of the types listed above
+    """
+    resolved = resolve_hint(hint)
+    attrs = hint_attrs(hint)
+
+    if len(resolved.members) != 1:
+        raise TypeError(
+            f'cannot determine xarray type for union of types {resolved.members!r}'
+        )
+
+    (member,) = resolved.members
+    origin = get_origin(member)
+    if origin is Literal:
+        return attrs, type(get_args(member)[0])
+    if origin is not None:
+        member = origin
+    if member in _COORD_DEFAULTS:
+        return attrs, _COORD_DEFAULTS[member]
+    if member is np.datetime64:
+        return attrs, np.datetime64(0, 'ns')
+    raise TypeError(f'unsupported field type {member!r}')
+
+
 # %% field access
 NODEFAULT: Any = PydanticUndefined
 
@@ -452,7 +546,28 @@ def tag_of(cls: type[structs.SpecBase]) -> tuple[str, str] | None:
     return (name, value) if isinstance(value, str) else None
 
 
-# %% validation of (capture, analysis spec) combinations
+@util.lru_cache()
+def get_capture_type_attrs(capture_cls: type[structs.SpecBase]) -> dict[str, Any]:
+    """return the `Meta` attrs (`standard_name`, `units`) of each field in `capture_cls`.
+
+    A key set by several `Meta` wrappers of one field takes the value of the
+    outermost wrapper. The returned dict is cached and shared between calls.
+    Callers must not mutate the dict.
+    """
+    return {name: hint_attrs(hint) for name, hint in field_types(capture_cls).items()}
+
+
+@util.lru_cache()
+def field_types(cls: type[structs.SpecBase]) -> dict[str, Any]:
+    """return the annotated type of each field in the spec class `cls`, keyed by field name.
+
+    The returned dict is cached and shared between calls. Callers must not mutate
+    the dict.
+    """
+    return {field.name: field.type for field in spec_fields(cls)}
+
+
+# %% validation errors
 class SpecValidationError(ValueError):
     """a failed validation of a spec, located by a field path."""
 
@@ -706,155 +821,7 @@ def validation_path(*parts: str) -> Generator[None, None, None]:
         raise SpecValidationError(str(ex), parts) from ex
 
 
-def enabled_specs(group: structs.AnalysisGroup) -> dict[str, structs.Analysis]:
-    """return the specs of the enabled measurements of `group`.
-
-    Returns:
-        the value of each field of `group` that is not None, keyed by field name
-        in declaration order
-    """
-    specs = {name: getattr(group, name) for name in field_names(group)}
-    return {name: spec for name, spec in specs.items() if spec is not None}
-
-
-def narrow_analysis_group(group: _G, names: Iterable[str]) -> _G:
-    """return a copy of `group` with only the measurements in `names` enabled.
-
-    Args:
-        group: sets the type of the return value and the values of the kept fields
-        names: the field names to keep; each must be an enabled field of `group`
-
-    Returns:
-        an instance of ``type(group)`` with the kept fields at the values of `group`
-        and every other field at the default None
-
-    Raises:
-        KeyError: if a name in `names` is not an enabled field of `group`
-    """
-    enabled = enabled_specs(group)
-    missing = [name for name in names if name not in enabled]
-    if missing:
-        raise KeyError(f'{missing!r} are not enabled fields of {type(group).__name__}')
-    return type(group)(**{name: enabled[name] for name in names})
-
-
-@util.lru_cache(4096)
-def convert_spec_cached(spec: structs.SpecBase, type: type[_S]) -> _S:
-    """return the spec `spec` converted to an instance of `type`, from a cache.
-
-    The return value is cached in a process-global `lru_cache` of 4096 entries,
-    keyed by `spec` and `type`. `striqt.waveform.util.clear_caches` empties the
-    cache.
-
-    Returns:
-        the return value of `convert_spec` for `spec` and `type`, which is `spec`
-        when ``type(spec)`` is `type`
-
-    Raises:
-        SpecValidationError: when `type` rejects the field values read from `spec`
-    """
-    return convert_spec(spec, type)
-
-
-@overload
-def lru_cache_on_converted(
-    spec_type: type[structs.SpecBase], /, *, maxsize: int | None = 128
-) -> Callable[
-    [Callable[Concatenate[Any, _P], _R]],
-    LRUWrapped[Concatenate[structs.SpecBase, _P], _R],
-]:
-    pass
-
-
-@overload
-def lru_cache_on_converted(
-    capture_type: type[structs.SpecBase],
-    spec_type: type[structs.SpecBase],
-    /,
-    *,
-    maxsize: int | None = 128,
-) -> Callable[
-    [Callable[Concatenate[Any, Any, _P], _R]],
-    LRUWrapped[Concatenate[structs.SpecBase, structs.SpecBase, _P], _R],
-]:
-    pass
-
-
-def lru_cache_on_converted(
-    *spec_types: type[structs.SpecBase], maxsize: int | None = 128
-) -> Callable[[Callable[..., _R]], LRUWrapped[..., _R]]:
-    """cache the decorated function after conversion of the leading arguments.
-
-    Each of the first ``len(spec_types)`` positional arguments is converted with
-    `convert_spec_cached` before the cache lookup. Calls that differ only in fields
-    not declared by the target types read the same cache entry. Each of those
-    arguments must be hashable and convertible by `convert_spec`. The wrapper of the
-    decorated function exposes `cache_clear` and `cache_info`.
-    `striqt.waveform.util.clear_caches` clears the cache of the wrapper.
-
-    Args:
-        spec_types: the target struct type of each leading positional argument, in
-            order
-        maxsize: the maximum count of entries in the cache of the wrapper; None
-            selects a cache without a bound
-
-    Returns:
-        a decorator that returns the caching wrapper of the decorated function
-
-    Raises:
-        TypeError: from the wrapper, when fewer than ``len(spec_types)`` arguments
-            are passed by position
-    """
-
-    def wrapper(func: Callable[..., _R]) -> LRUWrapped[..., _R]:
-        cached = util.lru_cache(maxsize)(func)
-
-        @functools.wraps(func)
-        def wrapped(*args: Any, **kwargs: Any) -> _R:
-            if len(args) < len(spec_types):
-                raise TypeError(
-                    f'{func.__name__} needs its first {len(spec_types)} argument(s) '  # ty: ignore[missing-attribute]
-                    'passed by position, since they are converted before the cache '
-                    'lookup'
-                )
-
-            converted = tuple(
-                convert_spec_cached(arg, spec_cls)
-                for spec_cls, arg in zip(spec_types, args)
-            )
-
-            return cached(*converted, *args[len(spec_types) :], **kwargs)
-
-        # functools.wraps does not copy these from the lru_cache wrapper
-        cast(Any, wrapped).cache_clear = cached.cache_clear
-        cast(Any, wrapped).cache_info = cached.cache_info
-
-        return cast('LRUWrapped[..., _R]', wrapped)
-
-    return wrapper
-
-
-@util.lru_cache()
-def get_capture_type_attrs(capture_cls: type[structs.SpecBase]) -> dict[str, Any]:
-    """return the `Meta` attrs (`standard_name`, `units`) of each field in `capture_cls`.
-
-    A key set by several `Meta` wrappers of one field takes the value of the
-    outermost wrapper. The returned dict is cached and shared between calls.
-    Callers must not mutate the dict.
-    """
-    return {name: hint_attrs(hint) for name, hint in field_types(capture_cls).items()}
-
-
-@util.lru_cache()
-def field_types(cls: type[structs.SpecBase]) -> dict[str, Any]:
-    """return the annotated type of each field in the spec class `cls`, keyed by field name.
-
-    The returned dict is cached and shared between calls. Callers must not mutate
-    the dict.
-    """
-    return {field.name: field.type for field in spec_fields(cls)}
-
-
+# %% conversion
 def to_jsonable(obj: Any, *, nonfinite: Literal['null', 'str'] = 'null') -> Any:
     """return `obj` with each tuple as a list and each non-finite float replaced.
 
@@ -952,49 +919,6 @@ def _to_builtins(obj: Any, frozen: bool, spec_base: type[structs.SpecBase]) -> A
     return obj
 
 
-def _decimal_fraction(value: Any) -> Any:
-    if isinstance(value, float):
-        # a YAML/JSON float is the author's decimal (.001), not its binary expansion
-        return fractions.Fraction(value).limit_denominator(10**10)
-    return value
-
-
-# ty reads the validator classes of pydantic 2.14 as `object` under the python 3.9
-# rules, so a type with a validator is declared to ty as the validated type
-if TYPE_CHECKING:
-    Fraction = fractions.Fraction
-else:
-    Fraction = Annotated[
-        fractions.Fraction, pydantic.BeforeValidator(_decimal_fraction)
-    ]
-
-
-@overload
-def freeze(obj: dict[_K, _V]) -> frozendict[_K, _V]:
-    pass
-
-
-@overload
-def freeze(obj: tuple[_V, ...] | list[_V]) -> tuple[_V, ...]:
-    pass
-
-
-@overload
-def freeze(obj: _T) -> _T:
-    pass
-
-
-def freeze(
-    obj: Mapping[_K, _V] | tuple[_V, ...] | list[_V] | _T,
-) -> frozendict[_K, _V] | tuple[_V, ...] | _T:
-    """convert each list and dict in `obj`, including `obj`, to a tuple or `frozendict`."""
-    if isinstance(obj, (list, tuple)):
-        return tuple([freeze(v) for v in obj])
-    if isinstance(obj, (dict, frozendict)):
-        return frozendict({k: freeze(v) for k, v in obj.items()})
-    return cast('_T', obj)
-
-
 @util.lru_cache()
 def _adapter(type_: Any) -> pydantic.TypeAdapter[Any]:
     return pydantic.TypeAdapter(type_)
@@ -1035,52 +959,131 @@ def convert_spec(other: structs.SpecBase, type: type[_S], **overrides: Any) -> _
     return type(**copied, **overrides)
 
 
-# %% field type introspection
-_COORD_DEFAULTS: dict[Any, Any] = {
-    float: 0.0,
-    bool: False,
-    int: 0,
-    str: '',
-    dict: {},
-    frozendict: {},
-}
-
-
-def infer_coord_info(hint: Any) -> tuple[dict[str, Any], Any]:
-    """return the `Meta` attrs and a default coordinate value for a field type hint.
-
-    The attrs are the return value of `hint_attrs`. The value is
-    determined by the type under the `Meta`, ``Optional``, and `PerPort` wrappers,
-    in 3 cases:
-
-    - a float, bool, int, str, or dict type: 0.0, False, 0, ``''``, or ``{}``
-    - a `Literal` type: the Python type of the first value of the `Literal`
-    - `numpy.datetime64`: the epoch, with ns resolution
+# %% analysis groups
+def enabled_specs(group: structs.AnalysisGroup) -> dict[str, structs.Analysis]:
+    """return the specs of the enabled measurements of `group`.
 
     Returns:
-        an ``(attrs, value)`` tuple of the attrs dict and the default value
+        the value of each field of `group` that is not None, keyed by field name
+        in declaration order
+    """
+    specs = {name: getattr(group, name) for name in field_names(group)}
+    return {name: spec for name, spec in specs.items() if spec is not None}
+
+
+def narrow_analysis_group(group: _G, names: Iterable[str]) -> _G:
+    """return a copy of `group` with only the measurements in `names` enabled.
+
+    Args:
+        group: sets the type of the return value and the values of the kept fields
+        names: the field names to keep; each must be an enabled field of `group`
+
+    Returns:
+        an instance of ``type(group)`` with the kept fields at the values of `group`
+        and every other field at the default None
 
     Raises:
-        TypeError: if the hint is a union with a member count other than 1 after
-            None and variable-length tuples are removed, or if the member is not
-            one of the types listed above
+        KeyError: if a name in `names` is not an enabled field of `group`
     """
-    resolved = resolve_hint(hint)
-    attrs = hint_attrs(hint)
+    enabled = enabled_specs(group)
+    missing = [name for name in names if name not in enabled]
+    if missing:
+        raise KeyError(f'{missing!r} are not enabled fields of {type(group).__name__}')
+    return type(group)(**{name: enabled[name] for name in names})
 
-    if len(resolved.members) != 1:
-        raise TypeError(
-            f'cannot determine xarray type for union of types {resolved.members!r}'
-        )
 
-    (member,) = resolved.members
-    origin = get_origin(member)
-    if origin is Literal:
-        return attrs, type(get_args(member)[0])
-    if origin is not None:
-        member = origin
-    if member in _COORD_DEFAULTS:
-        return attrs, _COORD_DEFAULTS[member]
-    if member is np.datetime64:
-        return attrs, np.datetime64(0, 'ns')
-    raise TypeError(f'unsupported field type {member!r}')
+# %% caches keyed on converted specs
+@util.lru_cache(4096)
+def convert_spec_cached(spec: structs.SpecBase, type: type[_S]) -> _S:
+    """return the spec `spec` converted to an instance of `type`, from a cache.
+
+    The return value is cached in a process-global `lru_cache` of 4096 entries,
+    keyed by `spec` and `type`. `striqt.waveform.util.clear_caches` empties the
+    cache.
+
+    Returns:
+        an instance of `type` with the matching fields of `spec`, or `spec` itself
+        when ``type(spec)`` is `type`
+
+    Raises:
+        SpecValidationError: when `type` rejects the field values read from `spec`
+    """
+    return convert_spec(spec, type)
+
+
+@overload
+def lru_cache_on_converted(
+    spec_type: type[structs.SpecBase], /, *, maxsize: int | None = 128
+) -> Callable[
+    [Callable[Concatenate[Any, _P], _R]],
+    LRUWrapped[Concatenate[structs.SpecBase, _P], _R],
+]:
+    pass
+
+
+@overload
+def lru_cache_on_converted(
+    capture_type: type[structs.SpecBase],
+    spec_type: type[structs.SpecBase],
+    /,
+    *,
+    maxsize: int | None = 128,
+) -> Callable[
+    [Callable[Concatenate[Any, Any, _P], _R]],
+    LRUWrapped[Concatenate[structs.SpecBase, structs.SpecBase, _P], _R],
+]:
+    pass
+
+
+def lru_cache_on_converted(
+    *spec_types: type[structs.SpecBase], maxsize: int | None = 128
+) -> Callable[[Callable[..., _R]], LRUWrapped[..., _R]]:
+    """cache the decorated function after conversion of the leading arguments.
+
+    Each of the first ``len(spec_types)`` positional arguments is converted with
+    `convert_spec_cached` before the cache lookup. Calls that differ only in fields
+    not declared by the target types read the same cache entry. Each of those
+    arguments must be hashable and convertible by `convert_spec`. The wrapper of the
+    decorated function exposes `cache_clear` and `cache_info`.
+    `striqt.waveform.util.clear_caches` clears the cache of the wrapper.
+
+    Args:
+        spec_types: the target struct type of each leading positional argument, in
+            order
+        maxsize: the maximum count of entries in the cache of the wrapper; None
+            selects a cache without a bound
+
+    Returns:
+        a decorator that returns the caching wrapper of the decorated function
+
+    Raises:
+        TypeError: from the wrapper, when fewer than ``len(spec_types)`` arguments
+            are passed by position
+    """
+
+    def wrapper(func: Callable[..., _R]) -> LRUWrapped[..., _R]:
+        cached = util.lru_cache(maxsize)(func)
+
+        @functools.wraps(func)
+        def wrapped(*args: Any, **kwargs: Any) -> _R:
+            if len(args) < len(spec_types):
+                raise TypeError(
+                    f'{func.__name__} needs its first {len(spec_types)} argument(s) '  # ty: ignore[missing-attribute]
+                    'passed by position, since they are converted before the cache '
+                    'lookup'
+                )
+
+            converted = tuple(
+                convert_spec_cached(arg, spec_cls)
+                for spec_cls, arg in zip(spec_types, args)
+            )
+
+            return cached(*converted, *args[len(spec_types) :], **kwargs)
+
+        # functools.wraps does not copy these from the lru_cache wrapper
+        cast(Any, wrapped).cache_clear = cached.cache_clear
+        cast(Any, wrapped).cache_info = cached.cache_info
+
+        return cast('LRUWrapped[..., _R]', wrapped)
+
+    return wrapper
