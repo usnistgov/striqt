@@ -855,9 +855,6 @@ def field_types(cls: type[structs.SpecBase]) -> dict[str, Any]:
     return {field.name: field.type for field in spec_fields(cls)}
 
 
-get_capture_field_types = field_types
-
-
 def to_jsonable(obj: Any, *, nonfinite: Literal['null', 'str'] = 'null') -> Any:
     """return `obj` with each tuple as a list and each non-finite float replaced.
 
@@ -1001,32 +998,6 @@ def freeze(
     if isinstance(obj, (dict, frozendict)):
         return frozendict({k: freeze(v) for k, v in obj.items()})
     return cast('_T', obj)
-
-
-@overload
-def unfreeze(obj: Mapping[_K, _V]) -> dict[_K, _V]:
-    pass
-
-
-@overload
-def unfreeze(obj: tuple[_V, ...] | list[_V]) -> list[_V]:
-    pass
-
-
-@overload
-def unfreeze(obj: _V) -> _V:
-    pass
-
-
-def unfreeze(
-    obj: Mapping[_K, _V] | tuple[_V, ...] | list[_V] | _V,
-) -> dict[_K, _V] | list[_V] | _V:
-    """convert each tuple and `frozendict` in `obj`, including `obj`, to a list or dict."""
-    if isinstance(obj, (list, tuple)):
-        return [unfreeze(v) for v in obj]
-    if isinstance(obj, (dict, frozendict)):
-        return {k: unfreeze(v) for k, v in obj.items()}
-    return cast('_V', obj)
 
 
 @util.lru_cache()

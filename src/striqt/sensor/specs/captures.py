@@ -47,7 +47,7 @@ def _declared_capture_type(
 ) -> type[structs.SensorCapture]:
     if plan_cls.implementation is not None:
         return plan_cls.schema.capture
-    hints = sa.specs.helpers.get_capture_field_types(plan_cls)
+    hints = sa.specs.helpers.field_types(plan_cls)
     return get_args(hints['captures'])[0]
 
 
@@ -212,7 +212,7 @@ def sensor_info_values(sensor: structs.SensorInfo) -> dict[str, Any]:
 @sa.util.lru_cache()
 def _per_port_fields(capture_cls: type[structs.SensorCapture]) -> tuple[str, ...]:
     """return the names of the `PerPort` fields of `capture_cls` other than `port`."""
-    hints = sa.specs.helpers.get_capture_field_types(capture_cls)
+    hints = sa.specs.helpers.field_types(capture_cls)
     return tuple(
         name
         for name, hint in hints.items()

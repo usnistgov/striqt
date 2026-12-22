@@ -38,8 +38,8 @@ from striqt.analysis.specs.helpers import (
     lru_cache_on_converted,
     narrow_analysis_group,
     resolve_hint,
+    to_builtins,
     to_jsonable,
-    unfreeze,
     validation_path,
 )
 from striqt.analysis.specs.types import PerPort
@@ -123,7 +123,7 @@ class TestFrozendict:
         assert copied is not fd
 
 
-# %% freeze and unfreeze
+# %% freeze
 
 
 class TestFreeze:
@@ -139,14 +139,13 @@ class TestFreeze:
     @given(x=scalars)
     def test_scalars_pass_through_by_identity(self, x):
         assert freeze(x) is x
-        assert unfreeze(x) is x
 
 
-class TestUnfreeze:
+class TestToBuiltinsOfAFrozenTree:
     @JSON_TREE_EXAMPLES
     @given(tree=json_trees())
     def test_roundtrip(self, tree):
-        thawed = unfreeze(freeze(tree))
+        thawed = to_builtins(freeze(tree))
         assert thawed == listify(tree)
         assert not has_frozen_below(thawed)
 

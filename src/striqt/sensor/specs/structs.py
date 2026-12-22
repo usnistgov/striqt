@@ -854,8 +854,8 @@ def _require_group_fields(
         TypeError: if `group` lacks one of `names`, or declares the field with a spec
             type other than that of the `BuiltinAnalyses` field
     """
-    fields = sa.specs.helpers.get_capture_field_types(group)
-    builtin = sa.specs.helpers.get_capture_field_types(BuiltinAnalyses)
+    fields = sa.specs.helpers.field_types(group)
+    builtin = sa.specs.helpers.field_types(BuiltinAnalyses)
     for name in names:
         if name not in fields:
             raise TypeError(

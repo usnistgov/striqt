@@ -424,7 +424,7 @@ def _build_loop_points_dict(
             name: points for name, points in loop_points.items() if name in only_fields
         }
 
-    field_types = sa.specs.helpers.get_capture_field_types(capture_cls)
+    field_types = sa.specs.helpers.field_types(capture_cls)
 
     extra = set(loop_points) - set(field_types)
     if len(extra) > 0:
