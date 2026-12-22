@@ -370,7 +370,7 @@ def test_sweep_sink_is_a_zarr_sink():
     cls = type(direct)
     revalidated = (
         direct.replace(loops=()),
-        cls.from_dict(direct.to_dict(unfreeze=True)),
+        cls.from_dict(direct.to_dict(frozen=False)),
     )
     for spec in revalidated:
         assert spec.sink == ZarrSink(path='x')
@@ -400,9 +400,12 @@ class TestSites:
 
         assert {k: entry.captures for k, entry in direct.by_source.items()} == deployed
         assert all(entry.ports == () for entry in direct.by_source.values())
-        assert type(direct).from_dict(direct.to_dict(True)) == direct
+        assert type(direct).from_dict(direct.to_dict(frozen=False)) == direct
         assert (
-            direct.to_dict(True)['by_source'][SOURCE_NAME]['captures'][0]['port'] == 1
+            direct.to_dict(frozen=False)['by_source'][SOURCE_NAME]['captures'][0][
+                'port'
+            ]
+            == 1
         )
 
     @pytest.mark.parametrize(
@@ -618,9 +621,9 @@ class TestPortInfo:
         )
         assert sweep.ports == PORT_INFO
         assert SweepCls(**kws, ports=PORT_INFO) == sweep
-        stored = sweep.to_dict(True)['ports']
+        stored = sweep.to_dict(frozen=False)['ports']
         assert [e and e['kind'] for e in stored] == ['antenna', None, 'noise_diode']
-        assert SweepCls.from_dict(sweep.to_dict(True)) == sweep
+        assert SweepCls.from_dict(sweep.to_dict(frozen=False)) == sweep
 
     @pytest.mark.parametrize(
         ('entry', 'path'),

@@ -874,24 +874,42 @@ def to_jsonable(obj: Any, *, nonfinite: Literal['null', 'str'] = 'null') -> Any:
     return obj
 
 
-def to_builtins(obj: Any) -> Any:
-    """return `obj` with each spec as a dict and each `frozendict` as a dict.
+def to_builtins(obj: Any, frozen: bool | None = None) -> Any:
+    """return `obj` with each spec, mapping, and sequence as a builtin container.
+
+    A spec is converted to a mapping of its field values, keyed by field name. The
+    field named by the `__tag_field__` of the spec class is the first key. The
+    mapping has no key for a field value of None when the `__omit_none__` of the spec
+    class is true. The container types are selected by `frozen`:
+
+    - None: a dict for each spec, dict, and `frozendict`, and a tuple for each tuple
+      and list
+    - False: a dict for each spec, dict, and `frozendict`, and a list for each tuple
+      and list
+    - True: a `frozendict` for each spec, dict, and `frozendict`, and a tuple for
+      each tuple and list
 
     A `fractions.Fraction` is returned as a string. Any other object that is not an
     int or a bool is returned as a float when the object has a `__float__` method.
-    A tuple stays a tuple.
     """
     if obj is None or isinstance(obj, (str, bool, int, float)):
         return obj
     if isinstance(obj, pydantic.BaseModel):
-        to_dict = getattr(obj, 'to_dict', None)
-        if to_dict is not None:
-            return to_dict()
-        return to_builtins(obj.__dict__)
+        cls = obj.__class__
+        items = obj.__dict__
+        tag = getattr(cls, '__tag_field__', None)
+        if tag is not None and tag in items:
+            items = {tag: items[tag], **items}
+        if getattr(cls, '__omit_none__', False):
+            items = {key: value for key, value in items.items() if value is not None}
+        obj = items
     if isinstance(obj, (dict, frozendict)):
-        return {key: to_builtins(value) for key, value in obj.items()}
+        converted = {key: to_builtins(value, frozen) for key, value in obj.items()}
+        return frozendict(converted) if frozen else converted
     if isinstance(obj, (tuple, list)):
-        return tuple(to_builtins(v) for v in obj)
+        if frozen is False:
+            return [to_builtins(v, frozen) for v in obj]
+        return tuple([to_builtins(v, frozen) for v in obj])
     if isinstance(obj, fractions.Fraction):
         return str(obj)
     if hasattr(obj, '__float__'):

@@ -376,7 +376,7 @@ def iterate_captures(
 
     compute_opts = compute.EvaluationOptions(
         sweep_spec=spec,
-        extra_attrs=resources['action_spec'].to_dict(True),
+        extra_attrs=resources['action_spec'].to_dict(frozen=False),
         cache_callback=cache_callback,
         select_analysis=select_analysis,
         as_xarray='delayed',

@@ -42,7 +42,7 @@ def run(path: str, yaml: bool) -> 'Path':
 
     from striqt.cli._spec import read_spec_or_exit
 
-    tree = read_spec_or_exit(path).to_dict(unfreeze=True)
+    tree = read_spec_or_exit(path).to_dict(frozen=False)
 
     if yaml:
         out_path = Path(path).with_suffix('.yaml')

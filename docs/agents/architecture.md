@@ -90,7 +90,10 @@ uses, because a validator with the name of a base class validator replaces it.
 A mapping field is annotated `frozendict[K, V]` (`analysis/specs/helpers.py`), and
 a sequence field `tuple[T, ...]`. A dict input validates against `K` and `V` and is
 stored as a `frozendict`, and a list input is stored as a tuple, so an instance is
-hashable. A container in a value annotated `Any` is frozen at every depth. `to_dict` returns builtin values without calling the pydantic serializer.
+hashable. A container in a value annotated `Any` is frozen at every depth. `to_dict` returns builtin values without calling the pydantic serializer:
+`helpers.to_builtins` walks the spec, and `frozen` selects a dict with tuples
+(None), a dict with lists (False), or a hashable `frozendict` that the instance
+builds once (True).
 
 ### Measurement specs with 2 parts
 
@@ -239,8 +242,8 @@ reuses the blocks after that.
 one `Optional` field per registered measurement, named for the measurement.
 `specs.BuiltinTriggers` is the same struct for the two triggers.
 `striqt.sensor.specs.BundledAnalysis` and `BundledTriggers` are aliases of the two.
-`AnalysisGroup.to_dict` drops each field with the value None, so `to_dict` and the
-saved attrs name only the enabled measurements.
+`AnalysisGroup` sets `__omit_none__`, so `to_dict` drops each field with the value
+None, and the saved attrs name only the enabled measurements.
 
 The `analysis:` block of a sweep YAML validates against the analysis group of the
 binding, `Schema.analysis`, which defaults to `BuiltinAnalyses`. A binding can

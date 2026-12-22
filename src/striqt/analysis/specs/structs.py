@@ -37,8 +37,13 @@ class SpecBase(pydantic.BaseModel):
     )
 
     __tag_field__: typing.ClassVar[Optional[str]] = None
+    __omit_none__: typing.ClassVar[bool] = False
+    """whether `to_dict` leaves out each field with a value of None"""
 
     _hash: Optional[int] = pydantic.PrivateAttr(None)
+    _frozen_dict: Optional[helpers.frozendict[str, typing.Any]] = pydantic.PrivateAttr(
+        None
+    )
 
     def __init__(self, **data: typing.Any) -> None:
         try:
@@ -103,10 +108,11 @@ class SpecBase(pydantic.BaseModel):
     def __getstate__(self) -> dict[typing.Any, typing.Any]:
         state = super().__getstate__()
         private = state.get('__pydantic_private__')
-        if private and private.get('_hash') is not None:
+        if private:
             # the hash of a `str` field value differs in a process with another
             # hash seed, so the cached hash is not valid there
-            state = {**state, '__pydantic_private__': {**private, '_hash': None}}
+            private = {**private, '_hash': None, '_frozen_dict': None}
+            state = {**state, '__pydantic_private__': private}
         return state
 
     def replace(self, **attrs: typing.Any) -> Self:
@@ -126,24 +132,38 @@ class SpecBase(pydantic.BaseModel):
             return self
         return self.__class__(**{**self.__dict__, **attrs})
 
-    def to_dict(self, unfreeze: bool = False) -> dict:
-        """return the field values of `self` as a dict of builtin values.
+    @typing.overload
+    def to_dict(
+        self, *, frozen: typing.Literal[True]
+    ) -> helpers.frozendict[str, typing.Any]: ...
 
-        Args:
-            unfreeze: True converts nested tuple values to list
+    @typing.overload
+    def to_dict(self, *, frozen: Optional[bool] = None) -> dict[str, typing.Any]: ...
 
-        Returns:
-            a dict keyed by field name; `fractions.Fraction` values are strings and
-            `frozendict` values are dicts
+    def to_dict(
+        self, *, frozen: Optional[bool] = None
+    ) -> typing.Union[dict[str, typing.Any], helpers.frozendict[str, typing.Any]]:
+        """return the field values of `self` as a mapping of builtin values.
+
+        The mapping is keyed by field name. A `fractions.Fraction` value is
+        converted to a string. A nested spec is converted to a mapping. The container
+        types are selected by `frozen`:
+
+        - None: a dict, with nested dicts and tuples
+        - False: a dict, with nested dicts and lists
+        - True: a `frozendict`, with nested `frozendict` and tuple values, built at
+          the first call and returned by each later call
         """
-        values = self.__dict__
-        tag = self.__tag_field__
-        if tag is not None and tag in values:
-            values = {tag: values[tag], **values}
-        map = helpers.to_builtins(values)
-        if unfreeze:
-            map = helpers.unfreeze(map)
-        return map
+        if not frozen:
+            return helpers.to_builtins(self, frozen)
+        private = self.__pydantic_private__
+        if private is None:
+            return helpers.to_builtins(self, True)
+        cached = private['_frozen_dict']
+        if cached is None:
+            cached = helpers.to_builtins(self, True)
+            private['_frozen_dict'] = cached
+        return cached
 
     @classmethod
     def from_dict(cls, d: dict | helpers.frozendict) -> Self:
@@ -333,10 +353,7 @@ class Tolerance(SpecBase):
 class AnalysisGroup(SpecBase):
     """base class for a defining set of Analysis specs"""
 
-    def to_dict(self, unfreeze: bool = False) -> dict:
-        """return the specs of the enabled measurements as dicts, keyed by field name."""
-        map = super().to_dict(unfreeze)
-        return {name: spec for name, spec in map.items() if spec is not None}
+    __omit_none__: typing.ClassVar[bool] = True
 
 
 # %% Spectral analysis

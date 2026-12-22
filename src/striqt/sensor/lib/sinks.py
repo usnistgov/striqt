@@ -451,7 +451,7 @@ class ZarrCaptureSink(ZarrSinkBase):
                 self._sweep,
                 self._source_id,
                 self._acquisition_info_cls(),
-                attrs=self._action_spec.to_dict(True),
+                attrs=self._action_spec.to_dict(frozen=False),
                 power_units=self._power_units,
                 source_name=self._source_name,
             )

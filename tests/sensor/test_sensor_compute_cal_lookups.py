@@ -363,7 +363,7 @@ def _capture_dataset(runner, capture, index, start, diode_on, layout=None):
         yfactor.DIODE_FIELD: xr.DataArray(diode_on, dims=[]).expand_dims({'capture': 1})
     }
     ds = ds.assign(runner_data)
-    ds.attrs.update(runner.spec.to_dict(True))
+    ds.attrs.update(runner.spec.to_dict(frozen=False))
     return ds
 
 

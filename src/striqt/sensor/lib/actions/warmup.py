@@ -66,17 +66,19 @@ def warmup_binding(
 _NOT_SHAPE_FIELDS = ('center_frequency', 'gain', 'external_lo_frequency', 'burst')
 
 
-def _shape_key(capture: specs.SensorCapture) -> tuple[tuple[str, str], ...]:
+def _shape_key(capture: specs.SensorCapture) -> sa.specs.helpers.frozendict[str, Any]:
     """return a key that is equal for 2 captures with the same warmup.
 
     The key has the port count and each field of `capture` other than `port` and
     the 4 fields of `_NOT_SHAPE_FIELDS`.
     """
-    fields = capture.to_dict()
-    for name in _NOT_SHAPE_FIELDS:
-        fields.pop(name, None)
+    fields = {
+        name: value
+        for name, value in capture.to_dict(frozen=True).items()
+        if name not in _NOT_SHAPE_FIELDS
+    }
     fields['port'] = specs.captures.port_count(capture)
-    return tuple(sorted((name, repr(value)) for name, value in fields.items()))
+    return sa.specs.helpers.frozendict(fields)
 
 
 def derive_warmup_sweep(
@@ -146,8 +148,8 @@ def derive_warmup_sweep(
         options=sweep_spec.options.replace(skip_warmup=True),
     )
 
-    shapes: dict[tuple[tuple[str, str], ...], SC] = {}
-    largest_burst: dict[tuple[tuple[str, str], ...], int] = {}
+    shapes: dict[sa.specs.helpers.frozendict[str, Any], SC] = {}
+    largest_burst: dict[sa.specs.helpers.frozendict[str, Any], int] = {}
     for capture in specs.sequencing.loop_captures(looped):
         key = _shape_key(capture)
         shapes.setdefault(key, capture)

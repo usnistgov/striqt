@@ -10,6 +10,7 @@ import subprocess
 import sys
 import typing
 
+import pydantic
 import pytest
 from analysis_strategies import (
     POWER_BINS,
@@ -24,6 +25,7 @@ from analysis_strategies import (
 from hypothesis import example, given
 
 import striqt.analysis as sa
+from striqt.analysis.specs.helpers import frozendict
 
 S = sa.specs
 Capture = S.Capture
@@ -63,6 +65,85 @@ def test_a_hashed_spec_unpickled_in_another_process_hashes_as_an_equal_spec(
         check=False,
     )
     assert result.returncode == 0, result.stderr.decode()
+
+
+class _Leaf(S.SpecBase):
+    ratio: sa.specs.helpers.Fraction = fractions.Fraction(1, 3)  # ty: ignore[invalid-assignment]
+    points: tuple[int, ...] = (1, 2)
+
+
+class _Tagged(S.SpecBase):
+    __tag_field__: typing.ClassVar[typing.Optional[str]] = 'kind'
+
+    leaf: _Leaf = _Leaf()
+    lookup: frozendict[str, tuple[int, ...]] = pydantic.Field(
+        default_factory=frozendict
+    )
+    kind: str = 'tagged'
+
+
+TAGGED = _Tagged(lookup={'a': (3,)})
+TO_DICT_CASES = {
+    None: {
+        'kind': 'tagged',
+        'leaf': {'ratio': '1/3', 'points': (1, 2)},
+        'lookup': {'a': (3,)},
+    },
+    False: {
+        'kind': 'tagged',
+        'leaf': {'ratio': '1/3', 'points': [1, 2]},
+        'lookup': {'a': [3]},
+    },
+    True: frozendict(
+        kind='tagged',
+        leaf=frozendict(ratio='1/3', points=(1, 2)),
+        lookup=frozendict(a=(3,)),
+    ),
+}
+
+
+def _container_types(tree: typing.Any) -> typing.Any:
+    if isinstance(tree, (dict, frozendict)):
+        return type(tree), {k: _container_types(v) for k, v in tree.items()}
+    if isinstance(tree, (tuple, list)):
+        return type(tree), [_container_types(v) for v in tree]
+    return None
+
+
+@pytest.mark.parametrize('frozen', TO_DICT_CASES)
+def test_to_dict_returns_the_containers_selected_by_frozen(frozen) -> None:
+    expected = TO_DICT_CASES[frozen]
+    result = TAGGED.to_dict(frozen=frozen)
+
+    assert result == expected
+    assert _container_types(result) == _container_types(expected)
+    assert next(iter(result)) == 'kind'
+    assert _Tagged.from_dict(result) == TAGGED
+
+
+def test_a_frozen_to_dict_is_hashable_and_built_once() -> None:
+    spec = _Tagged(lookup={'a': (3,)})
+    unpickled_size = len(pickle.dumps(spec))
+
+    result = spec.to_dict(frozen=True)
+
+    assert hash(result) == hash(sa.specs.helpers.freeze(spec.to_dict()))
+    assert spec.to_dict(frozen=True) is result
+    assert spec.to_dict() is not spec.to_dict()
+    assert len(pickle.dumps(spec)) == unpickled_size
+
+
+def test_to_dict_rejects_a_positional_argument() -> None:
+    with pytest.raises(TypeError):
+        TAGGED.to_dict(True)  # ty: ignore[too-many-positional-arguments]
+
+
+@pytest.mark.parametrize('frozen', [None, False, True])
+def test_an_analysis_group_to_dict_omits_the_disabled_measurements(frozen) -> None:
+    group = S.BuiltinAnalyses(iq_waveform=S.IQWaveform())
+
+    assert set(group.to_dict(frozen=frozen)) == {'iq_waveform'}
+    assert S.BuiltinAnalyses.from_dict(group.to_dict(frozen=frozen)) == group
 
 
 def test_default_field_value_is_converted_to_the_field_type():
