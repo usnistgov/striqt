@@ -592,7 +592,9 @@ where the capture is an expanded capture. The context is selected by 2 rules:
   that `specs.structs.cellular_context` builds from the channel fields of a capture
   that is a `CellChannelFields`, and otherwise a `sa.specs.RadioContext`. The
   `center_frequency` is the field of a `SoapyCapture`, and None for another capture
-  type. Both contexts have the `trigger_strobe` of the source.
+  type. Both contexts have the `trigger_strobe` of the source and the `timebase`
+  returned by `specs.structs.source_timebase(source)` (see "The timebase of a
+  source").
 - `FileSource.radio_context`, for `MATSource`, `TDMSSource`, and `ZarrIQSource`: the
   base context with the `center_frequency` field of the source. The field is
   required on `ZarrIQSource` and defaults to None on the other 2 specs. The zarr
@@ -977,6 +979,68 @@ of a burst continue the clock without a re-arm, so segment k reads the generator
 records after segment 0. `ZarrIQSource.read` stamps segment k with the store's
 `start_time` less the lead, advanced by k records, so `start_time` of segment 0 stays the
 time of file index 0.
+
+### The timebase of a source
+
+The timebase of a source states the reference of the sample timestamps. The value is
+a `sa.specs.types.Timebase`, computed from the source spec with no device open by
+`specs.structs.source_timebase(source)`, and has 4 values:
+
+| Timebase | Second boundary | Label |
+|---|---|---|
+| `elapsed` | not aligned to a reference | time from a clock reset to 0 |
+| `pps_elapsed` | PPS edge | time from a clock reset to 0 on a PPS edge |
+| `host_utc` | host clock, within 0.2 s | UTC from the host clock |
+| `pps_utc` | PPS edge | UTC, with the second from the host clock |
+
+Three `SoapySource` fields set the device clock:
+
+- `time_source` (`internal`, `external`, `gps`) selects the hardware PPS source. The
+  device name of a value is `tweaks.time_source_names[value]`, or the value when the
+  mapping has no entry, and likewise for `clock_source` and
+  `tweaks.clock_source_names`.
+- `time_epoch` (`host`, `elapsed`) selects the value set on the device clock: the
+  time of the host clock, or 0.
+- `time_sync_at` (`open`, `acquire`) selects when the clock is set: once in `setup`,
+  or before each stream activation, which also restarts the stream.
+
+`soapy_timebase(source)` returns `elapsed` or `pps_elapsed` for a `time_epoch` of
+`elapsed`, and `host_utc` or `pps_utc` for `host`, where the `pps_` value is returned
+for a `time_source` of `external` or `gps`. `sources/soapy.py:HardwareTimeSync`
+dispatches on the same 2 fields:
+
+- `host` with `internal`: `to_host_os` sets the device clock from the host clock when
+  the 2 clocks differ by 0.2 s or more.
+- `host` with a PPS source: `to_external_pps` waits for a PPS edge, then sets the next
+  whole second of the host clock on the following edge.
+- `elapsed` with `internal`: `to_zero` sets the device clock to 0.
+- `elapsed` with a PPS source: `to_zero_on_pps` waits for a PPS edge, then sets 0 on
+  the following edge.
+
+Every UTC timebase takes the label of the second from the host clock, and no GNSS
+lock state is read. After a reset to 0, `validate_stream_read` cannot reject a stamp
+from before the reset, because that stamp is later than a valid stamp.
+
+The other source classes declare the timebase as `default_timebase`: `elapsed` on
+`FunctionSource`, and None (not known) on the file sources. `NoSource` has a
+`timebase` field, `host_utc` by default, and the warmup sweep sets the field to the
+timebase of the source of the sweep that follows.
+
+Validation uses the timebase in 3 places:
+
+- Spec construction rejects a `time_source` or a `clock_source` outside
+  `tweaks.time_sources` or `tweaks.clock_sources`, when the tweak is not None.
+- Spec construction rejects a `trigger_strobe` with a `time_epoch` of `elapsed` and a
+  `time_sync_at` of `acquire`, because a clock reset before each capture restarts
+  the strobe grid.
+- `SoapySource.setup` rejects a device name that a non-empty `listTimeSources()` or
+  `listClockSources()` does not include, at `.source.time_source` or
+  `.source.clock_source`, and `check-sweep` reports the error.
+
+The `start_time` and `sweep_start_time` coordinates of a dataset have a `timebase`
+attr when the timebase is known. `compute/datasets.py:_info_values` reads the 2
+timestamps as `numpy.datetime64` values, because `to_dict` returns a timestamp as a
+float with a spacing of 256 ns.
 
 ### The per-capture signal path
 
