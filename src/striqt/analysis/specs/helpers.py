@@ -47,6 +47,7 @@ from striqt.waveform.lib import util
 
 _T = TypeVar('_T')
 _G = TypeVar('_G', bound='structs.AnalysisGroup')
+_S = TypeVar('_S', bound='structs.SpecBase')
 _K = TypeVar('_K')
 _V = TypeVar('_V')
 
@@ -730,7 +731,7 @@ def narrow_analysis_group(group: _G, names: Iterable[str]) -> _G:
 
 
 @util.lru_cache(4096)
-def convert_spec_cached(spec_cls: type[_T], spec: Any) -> _T:
+def convert_spec_cached(spec_cls: type[_S], spec: structs.SpecBase) -> _S:
     """project `spec` onto the fields declared by `spec_cls`.
 
     The return value is cached in a process-global `lru_cache` of 4096 entries,
@@ -749,7 +750,7 @@ def convert_spec_cached(spec_cls: type[_T], spec: Any) -> _T:
 
 @overload
 def lru_cache_on_converted(
-    spec_type: type, /, *, maxsize: int | None = 128
+    spec_type: type[structs.SpecBase], /, *, maxsize: int | None = 128
 ) -> Callable[
     [Callable[Concatenate[Any, _P], _R]], LRUWrapped[Concatenate[Any, _P], _R]
 ]:
@@ -758,8 +759,8 @@ def lru_cache_on_converted(
 
 @overload
 def lru_cache_on_converted(
-    capture_type: type,
-    spec_type: type,
+    capture_type: type[structs.SpecBase],
+    spec_type: type[structs.SpecBase],
     /,
     *,
     maxsize: int | None = 128,
@@ -771,7 +772,7 @@ def lru_cache_on_converted(
 
 
 def lru_cache_on_converted(
-    *spec_types: type, maxsize: int | None = 128
+    *spec_types: type[structs.SpecBase], maxsize: int | None = 128
 ) -> Callable[[Callable[..., _R]], LRUWrapped[..., _R]]:
     """cache the decorated function after conversion of the leading arguments.
 
@@ -989,31 +990,27 @@ def convert(obj: Any, type_: Any) -> Any:
         raise from_pydantic(ex, obj) from None
 
 
-def convert_spec(other: Any, type: type[_T], **overrides: Any) -> _T:
-    """return `other` converted to an instance of `type`.
+def convert_spec(other: structs.SpecBase, type: type[_S], **overrides: Any) -> _S:
+    """return the spec `other` converted to an instance of `type`.
 
-    The return value is selected by 3 cases:
-
-    - ``type(other)`` is `type` and `overrides` is empty: `other`
-    - `other` is a mapping: `type` constructed from the items of `other`
-    - any other object: `type` constructed from the attributes of `other` with the
-      names of the fields of `type`
+    The return value is `other` when ``type(other)`` is `type` and `overrides` is
+    empty. Otherwise the return value is constructed from the attributes of `other`
+    with the names of the fields of `type`.
 
     Args:
-        other: the spec or the mapping with the values to convert
+        other: the spec with the values to convert
         type: the spec class of the return value
         **overrides: values of the fields of `type`, keyed by field name; a field
             named in both `other` and `overrides` is set to the value in `overrides`
     """
     if other.__class__ is type and not overrides:
-        return other
-    if isinstance(other, Mapping):
-        return cast(Any, type)(**{**other, **overrides})
-    fields = cast(Any, type).model_fields
+        return cast('_S', other)
     copied = {
-        k: getattr(other, k) for k in fields if k not in overrides and hasattr(other, k)
+        k: getattr(other, k)
+        for k in type.model_fields
+        if k not in overrides and hasattr(other, k)
     }
-    return cast(Any, type)(**copied, **overrides)
+    return type(**copied, **overrides)
 
 
 # %% field type introspection

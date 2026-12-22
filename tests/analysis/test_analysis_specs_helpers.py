@@ -543,10 +543,6 @@ def test_convert_spec_sets_an_override_in_place_of_the_copied_value() -> None:
     )
     projected = sa.specs.helpers.convert_spec(capture, sa.specs.Capture, duration=2e-3)
     assert projected == sa.specs.Capture(duration=2e-3, sample_rate=1e6)
-    from_map = sa.specs.helpers.convert_spec(
-        {'duration': 1e-3, 'sample_rate': 1e6}, sa.specs.Capture, duration=2e-3
-    )
-    assert from_map == projected
 
 
 def test_convert_spec_with_an_override_copies_a_spec_of_the_same_type() -> None:
