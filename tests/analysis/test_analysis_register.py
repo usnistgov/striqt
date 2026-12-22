@@ -1704,6 +1704,23 @@ def test_resolve_returns_the_base_registration_and_the_converted_spec():
 
 
 @pytest.mark.usefixtures('isolated_analysis_registry')
+def test_a_remap_converter_runs_once_for_a_repeated_spec_and_radio():
+    build_remap_registry([])
+    info = register.registry.measurements[SymbolToySpec]
+
+    _, first = register.resolve(info, SymbolToySpec(strobes=3), RADIO)
+    _, repeated = register.resolve(info, SymbolToySpec(strobes=3), RADIO)
+    _, other = register.resolve(info, SymbolToySpec(strobes=4), RADIO)
+    sw.util.clear_caches()
+    _, rebuilt = register.resolve(info, SymbolToySpec(strobes=3), RADIO)
+
+    assert repeated is first
+    assert other == ToySpec(nfft=80)
+    assert rebuilt == first
+    assert rebuilt is not first
+
+
+@pytest.mark.usefixtures('isolated_analysis_registry')
 def test_a_group_of_remapped_specs_is_validated_and_budgeted_with_the_converted_spec():
     validated, budgeted = [], []
     build_remap_registry(

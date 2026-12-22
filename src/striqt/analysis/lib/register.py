@@ -924,6 +924,9 @@ def measurement(
     return wrapper
 
 
+_REMAP_CACHE_SIZE = 1024
+
+
 def remap(
     spec_type: type[TM],
     *,
@@ -937,6 +940,10 @@ def remap(
     `base` with that return value, so the output has the name, the dtype, the
     dimensions, the coordinates, and the attrs of `base` for that spec. The field
     for `spec_type` in an analysis group has the function name of `base`.
+
+    The return value of the decorated function is cached for the last 1024 pairs of
+    spec and radio context, so the function must return the same spec for equal
+    arguments. `striqt.waveform.util.clear_caches` empties the cache.
 
     Args:
         spec_type: the `specs.Analysis` subclass that the decorated function takes
@@ -969,6 +976,8 @@ def remap(
         )
 
     def wrapper(convert: SpecConverter[TM, TR]) -> SpecConverter[TM, TR]:
+        cached = sw.util.lru_cache(_REMAP_CACHE_SIZE)(convert)
+
         def evaluate(
             iq: Array | AcquiredIQ,
             capture: specs.Capture,
@@ -978,14 +987,14 @@ def remap(
             *args: Any,
         ) -> Any:
             context = as_radio_context(radio, radio_context)
-            base_spec = convert(cast('TM', spec), context)
+            base_spec = cached(cast('TM', spec), context)
             return base_info.evaluate(iq, capture, base_spec, as_xarray, context, *args)
 
         def validate(
             capture: specs.Capture, spec: specs.Analysis, radio: specs.RadioContext
         ) -> None:
             context = as_radio_context(radio, radio_context)
-            base_spec = convert(cast('TM', spec), context)
+            base_spec = cached(cast('TM', spec), context)
             _call_validator(base_info, capture, base_spec, context)
 
         registry.measurements[spec_type] = dataclasses.replace(
@@ -994,7 +1003,7 @@ def remap(
             validate=validate,
             radio_context=radio_context,
             base=base_info,
-            convert=convert,
+            convert=cached,
         )
         return convert
 
