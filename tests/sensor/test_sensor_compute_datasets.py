@@ -8,6 +8,7 @@ import dataclasses
 import functools
 import types
 from concurrent.futures import Future
+from typing import ClassVar, Optional
 
 import numpy as np
 import pytest
@@ -492,6 +493,70 @@ def test_build_capture_coords_carries_burst_and_burst_index():
     (meta,) = ss.specs.types.BurstCount.__metadata__
     assert coords['burst'].attrs == {'standard_name': meta.description}
     assert coords['burst_index'].attrs == {}
+
+
+TIME_COORDS = ('start_time', 'sweep_start_time')
+# a float64 has a spacing of 256 ns at these times, so the odd nanosecond counts are
+# stored only when the timestamps are not converted to float
+SOAPY_INFO = ss.specs.SoapyAcquisitionInfo(
+    start_time=np.datetime64(1_700_000_003_123_456_789, 'ns'),
+    sweep_start_time=np.datetime64(1_700_000_000_000_000_001, 'ns'),
+    backend_sample_rate=125e6,
+)
+
+
+@pytest.mark.parametrize(
+    'layout',
+    [None, datasets.PortLayout((0, 1), frozenset({'external_lo_frequency'}))],
+    ids=['capture_rows', 'port_dim'],
+)
+@pytest.mark.parametrize('timebase', ['elapsed', 'pps_utc'])
+def test_build_capture_coords_sets_the_timebase_attr_on_the_time_coords(
+    layout, timebase
+):
+    capture = two_port_captures()[0]
+    coords = datasets.build_capture_coords(
+        capture, SOAPY_INFO, layout=layout, timebase=timebase
+    )
+    for name in TIME_COORDS:
+        assert coords[name].attrs['timebase'] == timebase
+        assert coords[name].dtype == np.dtype('datetime64[ns]')
+        assert set(coords[name].values.ravel()) == {getattr(SOAPY_INFO, name)}
+    assert [n for n, c in coords.items() if 'timebase' in c.attrs] == [
+        n for n in coords if n in TIME_COORDS
+    ]
+
+
+def test_build_capture_coords_omits_the_timebase_attr_for_an_unknown_timebase():
+    capture = two_port_captures()[0]
+    datasets.build_capture_coords(capture, SOAPY_INFO, timebase='elapsed')
+    coords = datasets.build_capture_coords(capture, SOAPY_INFO)
+    assert not [n for n, c in coords.items() if 'timebase' in c.attrs]
+
+
+class _UntimedSource(ss.specs.FunctionSource):
+    default_timebase: ClassVar[Optional[str]] = None
+
+
+@pytest.mark.parametrize(
+    ('source', 'timebase'),
+    [(SOURCE, 'elapsed'), (_UntimedSource.from_spec(SOURCE), None)],
+    ids=['function', 'unknown'],
+)
+def test_sweep_template_time_coords_follow_the_timebase_of_the_source(source, timebase):
+    capture = preset_capture('single_tone', **SCALE_ONLY)
+    sweep = preset_sweep('single_tone', [capture], analysis=IQ_ONLY).replace(
+        source=source
+    )
+    assert ss.specs.structs.source_timebase(sweep.source) == timebase
+
+    template, _, encoding, _ = datasets.sweep_template(
+        sweep, 'x', ss.specs.SoapyAcquisitionInfo, attrs={}, power_units='mW'
+    )
+    for name in TIME_COORDS:
+        assert template[name].attrs.get('timebase') == timebase
+        assert template[name].dtype == np.dtype('datetime64[ns]')
+        assert encoding[name] == datasets.TIME_ENCODING
 
 
 def test_build_capture_coords_carries_the_cell_fields_of_a_cell_capture():

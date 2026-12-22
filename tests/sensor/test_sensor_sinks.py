@@ -375,6 +375,39 @@ def test_zarr_capture_sink_template_units_follow_the_source(fake_soapy_ext, tmp_
     assert {name: results[0][name].attrs['units'] for name in names} == template_units
 
 
+def test_zarr_capture_sink_time_coords_carry_the_timebase_of_the_source(
+    fake_soapy_ext, tmp_path
+):
+    spec = ss.read_yaml_spec(FAKE_SOAPY_SPEC)
+    sweep = spec.replace(
+        source=spec.source.replace(time_source='internal', time_epoch='host'),
+        captures=(spec.captures[1].replace(duration=1e-3),),
+        analysis=type(spec.analysis).from_dict({'iq_waveform': {}}),
+        sink=spec.sink.replace(path=str(tmp_path / 'fake_soapy.zarr')),
+    )
+    names = ('start_time', 'sweep_start_time')
+
+    with ss.open_resources(sweep, FAKE_SOAPY_SPEC, test_only=True) as res:
+        template = sa.load(sweep.sink.path, consolidated=False)
+        results = materialize(dd for dd in ss.iterate_sweep(res) if dd is not None)
+
+    stored = sa.load(sweep.sink.path)
+    for data in (template, results[0], stored):
+        for name in names:
+            assert data[name].attrs['timebase'] == 'host_utc'
+            assert data[name].dtype == np.dtype('datetime64[ns]')
+    for name in names:
+        assert np.array_equal(stored[name].values, results[0][name].values)
+
+
+def test_zarr_capture_sink_omits_the_timebase_attr_without_time_coords(tmp_path):
+    sweep = zarr_sweep(tmp_path / 'out.zarr', (1e6,))
+    results = materialize(run_to_store(sweep))
+    stored = sa.load(sweep.sink.path)
+    for data in (results[0], stored):
+        assert not [n for n, v in data.variables.items() if 'timebase' in v.attrs]
+
+
 @pytest.mark.parametrize('store', ['directory', 'zip'], ids=['directory', 'zip'])
 def test_zarr_capture_sink_writes_each_key_once(tmp_path, caplog, store):
     """every chunk and metadata key of the store is written one time"""

@@ -89,9 +89,10 @@ def derive_warmup_sweep(
     """return the warmup `Sweep` for `sweep_spec`.
 
     The source is a `NoSource`. Each field of `specs.Source` and the
-    `transport_dtype` are copied from `sweep_spec.source`, other than 2 fields:
+    `transport_dtype` are copied from `sweep_spec.source`, other than 3 fields:
 
     - `trigger_strobe`: None
+    - `timebase`: the timebase of `sweep_spec.source`
     - `bursts`: `buffers` is the sum of `burst` over the warmup captures or the
       `buffers` of `sweep_spec.source`, whichever is larger
 
@@ -131,6 +132,7 @@ def derive_warmup_sweep(
         transport_dtype=origin.transport_dtype,
         # a strobe would only add a wait for the next strobe edge
         trigger_strobe=None,
+        timebase=specs.structs.source_timebase(origin),
     )
     source = binding.schema.source(**fields)
 

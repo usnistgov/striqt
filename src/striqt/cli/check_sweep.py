@@ -23,9 +23,10 @@ def run(path: str) -> None:
     """print the report of the sweep in the yaml or json file at `path`.
 
     Raises:
-        click.ClickException: if the suffix of `path` is none of ``.yaml``, ``.yml``,
-            or ``.json``
+        click.ClickException: if `read_spec_or_exit` rejects `path`, or if a
+            `SpecValidationError` is raised while the resources are opened
     """
+    import contextlib
     from pathlib import Path
     from pprint import pformat
 
@@ -51,7 +52,11 @@ def run(path: str) -> None:
 
     manager = ss.open_resources(run_spec, path, test_only=True)
 
-    with manager as res:
+    with contextlib.ExitStack() as stack:
+        try:
+            res = stack.enter_context(manager)
+        except ss.specs.ValidationError as ex:
+            raise click.ClickException(str(ex)) from ex
         assert isinstance(spec.implementation, ss.lib.bindings.BoundImplementation)
         source_id = res['source'].backend.get_id()
         # the resources are opened with a null sink, but the sink path printed below

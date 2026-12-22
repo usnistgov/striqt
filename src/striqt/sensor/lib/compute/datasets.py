@@ -152,8 +152,8 @@ def from_delayed(dd: DelayedDataset) -> xr.Dataset:
     - one ``capture`` entry per port of `dd.capture`, or one ``capture`` entry and
       a ``port`` dimension when `port_layout` returns a layout for
       ``dd.config.sweep_spec``;
-    - the coordinates returned by `build_capture_coords` for the `ports` field and
-      the layout of ``dd.config.sweep_spec``;
+    - the coordinates returned by `build_capture_coords` for the `ports` field, the
+      layout, and the timebase of the source of ``dd.config.sweep_spec``;
     - the coordinates returned by `sensor_coords` for ``dd.config.sweep_spec``;
     - one variable per measurement and per key of the dict returned by
       `resolve_extra_data`;
@@ -180,7 +180,11 @@ def from_delayed(dd: DelayedDataset) -> xr.Dataset:
 
     with sa.util.stage('build coords'):
         coords = build_capture_coords(
-            dd.capture, dd.extra_coords, dd.config.sweep_spec.ports, layout
+            dd.capture,
+            dd.extra_coords,
+            dd.config.sweep_spec.ports,
+            layout,
+            timebase=specs.structs.source_timebase(dd.config.sweep_spec.source),
         )
 
         analysis = analysis.assign_coords(coords)
@@ -283,7 +287,7 @@ def _acquisition_arrays(
     }
 
     if coords is not None:
-        for name, value in dd.extra_coords.to_dict().items():
+        for name, value in _info_values(dd.extra_coords).items():
             if name not in coords or name == PORT_DIM:
                 continue
             data = coords.variables[name].values.copy()
@@ -412,6 +416,7 @@ def _capture_coords_template(
     """return the ``capture`` coordinates of `dd` filled with defaults, or None for a
     capture without ports."""
     port_info = dd.config.sweep_spec.ports
+    timebase = specs.structs.source_timebase(dd.config.sweep_spec.source)
     ports = specs.captures.ensure_tuple(dd.capture.port)
     if layout is not None:
         return _coords_template(
@@ -420,12 +425,17 @@ def _capture_coords_template(
             port_info,
             port_count=len(ports),
             layout=layout,
+            timebase=timebase,
         )
     captures = specs.captures.split_capture_ports(dd.capture)
     if len(captures) == 0:
         return None
     return _coords_template(
-        type(captures[0]), type(dd.extra_coords), port_info, port_count=len(captures)
+        type(captures[0]),
+        type(dd.extra_coords),
+        port_info,
+        port_count=len(captures),
+        timebase=timebase,
     )
 
 
@@ -535,12 +545,14 @@ def build_capture_coords(
     extras: specs.AcquisitionInfo,
     port_info: tuple[specs.PortInfoBase | None, ...] = (),
     layout: PortLayout | None = None,
+    *,
+    timebase: specs.types.Timebase | None = None,
 ) -> xr.Coordinates | None:
     """return the ``capture`` coordinates of one acquisition of `capture`.
 
-    The coordinates have one entry per port of `capture`, in the order of
-    `capture.port`. Where `capture` and `extras` have a field with the same name,
-    the coordinate is set to the value from `extras`.
+    Without a `layout`, the coordinates have one entry per port of `capture`, in the
+    order of `capture.port`. Where `capture` and `extras` have a field with the same
+    name, the coordinate is set to the value from `extras`.
 
     With a `layout`, the coordinates have one ``capture`` entry. The ``port``
     coordinate and the `port_info` coordinates have the dim ``port``. A field in
@@ -553,8 +565,10 @@ def build_capture_coords(
         port_info: the description of each receiver port, by port index; selects
             the coordinates returned by `specs.captures.port_info_coords`, with the
             values returned by `specs.captures.port_info_values` for `capture.port`
-        layout: the ``port`` dimension of the dataset; None selects one entry per
-            port along ``capture``
+        layout: the `PortLayout` of the dataset; None selects one entry per port
+            along ``capture``
+        timebase: the ``timebase`` attr of each coordinate in `TIMEBASE_COORDS`;
+            None omits the attr
 
     Returns:
         one coordinate per field of `capture` and of `extras`, and per `port_info`
@@ -567,7 +581,7 @@ def build_capture_coords(
             count
     """
     if layout is not None:
-        return _build_port_coords(capture, extras, port_info, layout)
+        return _build_port_coords(capture, extras, port_info, layout, timebase)
 
     captures = specs.captures.split_capture_ports(capture)
 
@@ -575,12 +589,16 @@ def build_capture_coords(
         return None
 
     coords = _coords_template(
-        type(captures[0]), type(extras), port_info, port_count=len(captures)
+        type(captures[0]),
+        type(extras),
+        port_info,
+        port_count=len(captures),
+        timebase=timebase,
     )
     coords = coords.copy(deep=True)
     changes = defaultdict(list)
 
-    extra_coords = extras.to_dict()
+    extra_coords = _info_values(extras)
 
     for c in captures:
         capture_entries = c.to_dict() | extra_coords
@@ -606,6 +624,7 @@ def _build_port_coords(
     extras: specs.AcquisitionInfo,
     port_info: tuple[specs.PortInfoBase | None, ...],
     layout: PortLayout,
+    timebase: specs.types.Timebase | None = None,
 ) -> xr.Coordinates:
     """return the coordinates of one acquisition in a dataset with a ``port`` dimension."""
     ports = specs.captures.ensure_tuple(capture.port)
@@ -616,11 +635,16 @@ def _build_port_coords(
         )
 
     coords = _coords_template(
-        type(capture), type(extras), port_info, port_count=len(ports), layout=layout
+        type(capture),
+        type(extras),
+        port_info,
+        port_count=len(ports),
+        layout=layout,
+        timebase=timebase,
     )
     coords = coords.copy(deep=True)
 
-    for name, value in (capture.to_dict() | extras.to_dict()).items():
+    for name, value in (capture.to_dict() | _info_values(extras)).items():
         if name not in coords or name == PORT_DIM:
             continue
         if PORT_DIM in coords[name].dims:
@@ -757,6 +781,24 @@ def unstack_dataset(
     return unstacked
 
 
+TIMEBASE_COORDS = ('start_time', 'sweep_start_time')
+
+
+def _info_values(extras: specs.AcquisitionInfo) -> dict[str, Any]:
+    """return the field values of `extras`, keyed by field name.
+
+    A field named in `TIMEBASE_COORDS` has the `numpy.datetime64` value of the
+    field. Any other field has the value from ``extras.to_dict()``.
+    """
+    values = dict(extras.to_dict())
+    for name in TIMEBASE_COORDS:
+        if name in values:
+            # `to_dict` returns a timestamp as a float, with a spacing of 256 ns
+            # at a time of 1.7e18 ns
+            values[name] = getattr(extras, name)
+    return values
+
+
 @sa.util.lru_cache()
 def _coords_template(
     capture_cls: type[specs.SensorCapture],
@@ -765,6 +807,7 @@ def _coords_template(
     *,
     port_count: int,
     layout: PortLayout | None = None,
+    timebase: specs.types.Timebase | None = None,
 ) -> xr.Coordinates:
     """return `port_count` rows of ``capture`` coordinates filled with defaults.
 
@@ -777,6 +820,9 @@ def _coords_template(
     coordinates, ``(capture, port)`` for a field in ``layout.per_port_fields`` and
     for a field of `info_cls` with a `PerPort` type, and ``(capture,)`` for every
     other field.
+
+    The ``timebase`` attr of each coordinate in `TIMEBASE_COORDS` is `timebase`, and
+    is omitted when `timebase` is None.
     """
 
     coord_vars = {}
@@ -811,8 +857,12 @@ def _coords_template(
         for field in sa.specs.helpers.spec_fields(spec_cls):
             if field.name.startswith('_'):
                 continue
+            attrs, default = sa.specs.helpers.infer_coord_info(field.type)
+            if timebase is not None and field.name in TIMEBASE_COORDS:
+                attrs = {**attrs, 'timebase': timebase}
             coord_vars[field.name] = make_var(
-                *sa.specs.helpers.infer_coord_info(field.type),
+                attrs,
+                default,
                 field_dims(field.name, field.type, spec_cls is info_cls),
             )
 
@@ -1175,12 +1225,13 @@ def capture_coords_template(
     layout: PortLayout | None = None,
     *,
     source_name: str = '',
+    timebase: specs.types.Timebase | None = None,
 ) -> tuple[xr.Coordinates, dict[str, dict[str, Any]], dict[str, Callable]]:
     """return the zero-row per-capture coordinates, xarray encodings, and row encoders for `captures`.
 
     The coordinates are those returned by `build_capture_coords` for a capture of
     the type of ``captures[0]``, an acquisition info of the type `info_cls`,
-    `port_info`, and `layout`. The width of each string coordinate is at least the
+    `port_info`, `layout`, and `timebase`. The width of each string coordinate is at least the
     length of the longest value of that coordinate in `captures`, `source_id`,
     `source_name`, and `port_info`. With a `layout`, a coordinate without the ``capture`` dim has the
     values for ``layout.ports`` and no row encoder.
@@ -1192,7 +1243,12 @@ def capture_coords_template(
     """
     port_count = 1 if layout is None else len(layout.ports)
     template = _coords_template(
-        type(captures[0]), info_cls, port_info, port_count=port_count, layout=layout
+        type(captures[0]),
+        info_cls,
+        port_info,
+        port_count=port_count,
+        layout=layout,
+        timebase=timebase,
     )
     known: dict[str, list[Any]] = defaultdict(list)
     all_ports = tuple(range(len(port_info)))
@@ -1268,7 +1324,7 @@ def sweep_template(
     `measurement_grids`. When `port_layout` returns a layout for `sweep`, a ``port``
     axis follows the ``capture`` axis. A dim without a coordinate in the grids has no coordinate
     variable. The dataset has the per-capture coordinates returned by
-    `capture_coords_template` for `sweep.ports`, and the coordinates returned by
+    `capture_coords_template` for `sweep.ports` and the timebase of `sweep.source`, and the coordinates returned by
     `sensor_coords` for `sweep`. The returned encodings are the entries returned by
     `capture_coords_template` and `rounded_output_encoding`. The dataset attrs are
     `attrs` and the capture fields that are equal on every capture and are not
@@ -1328,7 +1384,13 @@ def sweep_template(
             grid.attrs,
         )
     capture_coords, encoding, encoders = capture_coords_template(
-        captures, source_id, info_cls, sweep.ports, layout, source_name=source_name
+        captures,
+        source_id,
+        info_cls,
+        sweep.ports,
+        layout,
+        source_name=source_name,
+        timebase=specs.structs.source_timebase(sweep.source),
     )
     encoding.update(rounded_output_encoding(sweep))
 

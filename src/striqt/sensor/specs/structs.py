@@ -6,6 +6,8 @@ pydantic resolves the field annotations when each class is created.
 from __future__ import annotations as __
 
 import math
+import typing
+from pathlib import Path
 from typing import (
     TYPE_CHECKING,
     Annotated,
@@ -177,12 +179,20 @@ class SoapyTweaks(SourceTweaks):
     rx_enable_delay: types.RxEnableDelay = 0.0
     shared_internal_rx_lo: types.SharedRxLO = False
     share_stream_across_ports: types.ShareStreamAcrossPorts = False
+    time_source_names: types.TimeSourceNames = Field(default_factory=frozendict)
+    clock_source_names: types.ClockSourceNames = Field(default_factory=frozendict)
+    time_sources: types.TimeSources = None
+    clock_sources: types.ClockSources = None
+    pps_time_key: types.PPSTimeKey = 'pps'
 
 
 class Source(SpecBase):
     """run-time characteristics of the radio that are left invariant during a sweep"""
 
     tweaks: ClassVar[SourceTweaks] = SourceTweaks()
+    default_timebase: ClassVar[Optional[types.Timebase]] = None
+    """the timebase of the sample timestamps from an instance of the class; None
+    when the timebase is not known or depends on the fields of the instance"""
 
     # acquisition
     master_clock_rate: types.MasterClockRate
@@ -234,7 +244,8 @@ class Source(SpecBase):
         The `trigger_strobe` of the context is the `trigger_strobe` of this source,
         with None in place of 0. The `center_frequency` of the context is
         `capture.center_frequency` when `capture` is a `SoapyCapture`, and None
-        otherwise.
+        otherwise. The `timebase` of the context is the return value of
+        `source_timebase` for this source.
 
         Args:
             capture: an expanded capture of a sweep with this source as `source`
@@ -247,10 +258,13 @@ class Source(SpecBase):
         center_frequency = None
         if isinstance(capture, SoapyCapture):
             center_frequency = capture.center_frequency
+        timebase = source_timebase(self)
         if isinstance(capture, CellChannelFields):
-            return cellular_context(capture, center_frequency, trigger_strobe)
+            return cellular_context(capture, center_frequency, trigger_strobe, timebase)
         return RadioContext(
-            center_frequency=center_frequency, trigger_strobe=trigger_strobe
+            center_frequency=center_frequency,
+            trigger_strobe=trigger_strobe,
+            timebase=timebase,
         )
 
     def __init_subclass__(cls, **kwargs: Any) -> None:
@@ -268,10 +282,17 @@ class Source(SpecBase):
 class SoapySource(Source):
     """the ``source`` block of a sweep for a SoapySDR device.
 
+    The device clock is set at the time selected by `time_sync_at`, to the value
+    selected by `time_epoch`.
+
     Raises:
         ValueError: if `signal_trigger` is a string other than the name of a
             registered trigger, or a `BuiltinTriggers` that does not enable exactly
             1 trigger
+        SpecValidationError: if `tweaks.time_sources` is not None and does not
+            include `time_source`, if `tweaks.clock_sources` is not None and does
+            not include `clock_source`, or if `trigger_strobe` is set with a
+            `time_epoch` of ``'elapsed'`` and a `time_sync_at` of ``'acquire'``
     """
 
     # `SoapyTweaks` is a subclass of the `SourceTweaks` declared on `Source`
@@ -279,7 +300,8 @@ class SoapySource(Source):
 
     calibration: Optional[str] = None
     transport_dtype: types.SoapyTransportDType = 'float32'
-    time_source: types.TimeSource = 'host'
+    time_source: types.TimeSource = 'internal'
+    time_epoch: types.TimeEpoch = 'host'
     time_sync_at: types.TimeSyncOn = 'acquire'
     clock_source: types.ClockSource = 'internal'
     receive_retries: types.ReceiveRetries = 0
@@ -299,6 +321,31 @@ class SoapySource(Source):
         elif trigger not in registry.signal_trigger:
             registered = {k for k in registry.signal_trigger if isinstance(k, str)}
             raise ValueError(f'signal_trigger must be one of {registered!r}')
+        return self
+
+    @model_validator(mode='after')
+    def _validate_soapy_timing(self) -> Self:
+        tweaks = type(self).tweaks
+        for name, supported in (
+            ('time_source', tweaks.time_sources),
+            ('clock_source', tweaks.clock_sources),
+        ):
+            value = getattr(self, name)
+            if supported is not None and value not in supported:
+                raise error_at(
+                    f'Expected one of {supported!r} for {type(self).__name__}, '
+                    f'got {value!r}',
+                    (name,),
+                )
+        # the strobe grid is whole multiples of `trigger_strobe` in device time, so
+        # a device clock that is set to 0 before each capture restarts the grid
+        restarts = self.time_epoch == 'elapsed' and self.time_sync_at == 'acquire'
+        if self.trigger_strobe and restarts:
+            raise error_at(
+                'Expected `time_sync_at: open` or `time_epoch: host` with a '
+                'trigger strobe',
+                ('trigger_strobe',),
+            )
         return self
 
     def check_sweep(
@@ -322,26 +369,105 @@ class SoapySource(Source):
         action.check_soapy_sweep(sweep, info)
 
 
+def soapy_timebase(source: SoapySource) -> types.Timebase:
+    """return the timebase of the sample timestamps from a SoapySDR device.
+
+    The timebase is selected by `source.time_epoch` and `source.time_source`:
+
+    - ``'elapsed'`` and ``'internal'``: ``'elapsed'``
+    - ``'elapsed'`` and ``'external'`` or ``'gps'``: ``'pps_elapsed'``
+    - ``'host'`` and ``'internal'``: ``'host_utc'``
+    - ``'host'`` and ``'external'`` or ``'gps'``: ``'pps_utc'``
+    """
+    on_pps = source.time_source != 'internal'
+    if source.time_epoch == 'elapsed':
+        return 'pps_elapsed' if on_pps else 'elapsed'
+    return 'pps_utc' if on_pps else 'host_utc'
+
+
+_TIMEBASES = typing.get_args(typing.get_args(types.Timebase)[0])
+
+
+@sa.util.lru_cache()
+def _read_timebase(path: str, modified_ns: int) -> Optional[types.Timebase]:
+    # `modified_ns` is part of the cache key, so a store that is written again is
+    # read again
+    data = sa.io.load(path)
+    try:
+        if 'start_time' not in data.variables:
+            return None
+        timebase = data['start_time'].attrs.get('timebase')
+    finally:
+        data.close()
+    return timebase if timebase in _TIMEBASES else None
+
+
+def stored_timebase(path: Union[str, Path]) -> Optional[types.Timebase]:
+    """return the ``timebase`` attr of the ``start_time`` coordinate in a zarr store.
+
+    A relative `path` is resolved from the current working directory. The return
+    value is cached in the process, keyed by the resolved path and the modification
+    time of the store.
+
+    Returns:
+        a `types.Timebase`; None when `path` does not exist, when the store has no
+        ``start_time`` coordinate, or when the ``timebase`` attr is absent or is not
+        a `types.Timebase` value
+    """
+    resolved = Path(path).resolve()
+    if not resolved.exists():
+        return None
+    return _read_timebase(str(resolved), resolved.stat().st_mtime_ns)
+
+
+def source_timebase(source: Source) -> Optional[types.Timebase]:
+    """return the timebase of the sample timestamps from `source`.
+
+    The return value is selected by the class of `source`:
+
+    - `SoapySource`: the return value of `soapy_timebase`
+    - `NoSource`: the `timebase` field
+    - `ZarrIQSource`: the return value of `stored_timebase` for the `path` field
+    - any other class: the `default_timebase` of the class
+
+    Returns:
+        a `types.Timebase`, or None when the timebase is not known
+    """
+    if isinstance(source, SoapySource):
+        return soapy_timebase(source)
+    if isinstance(source, NoSource):
+        return source.timebase
+    if isinstance(source, ZarrIQSource):
+        return stored_timebase(source.path)
+    return type(source).default_timebase
+
+
 def cellular_context(
     capture: CellChannelFields,
     center_frequency: Optional[types.CenterFrequency] = None,
     trigger_strobe: Optional[float] = None,
+    timebase: Optional[types.Timebase] = None,
 ) -> CellularContext:
     """return the radio context built from the channel fields of `capture`.
 
     Args:
-        capture: sets the 6 channel fields of the context
+        capture: sets the channel fields of the context
         center_frequency: the carrier frequency (in Hz); None when the frequency
             is unknown
         trigger_strobe: the period (in s) of the trigger strobe of the source; None
             when the source has no strobe
+        timebase: the timebase of the sample timestamps; None when the timebase is
+            not known
     """
     channel = {
         name: getattr(capture, name)
         for name in sa.specs.helpers.field_names(CellChannelFields)
     }
     return CellularContext(
-        center_frequency=center_frequency, trigger_strobe=trigger_strobe, **channel
+        center_frequency=center_frequency,
+        trigger_strobe=trigger_strobe,
+        timebase=timebase,
+        **channel,
     )
 
 
@@ -355,6 +481,9 @@ class FunctionSource(Source):
     # make these configurable, to support matching hardware for warmup sweeps
     num_rx_ports: int
     default_transport_dtype: ClassVar[types.TransportDType] = 'complex64'
+    # the clock of `sources/base.py:VirtualSource` is 0 at corrected sample 0 of the
+    # first armed capture
+    default_timebase: ClassVar[Optional[types.Timebase]] = 'elapsed'
 
 
 class NoSource(Source):
@@ -367,6 +496,7 @@ class NoSource(Source):
     # make these configurable, to support matching hardware for warmup sweeps
     num_rx_ports: int
     transport_dtype: types.TransportDType = 'float32'
+    timebase: Optional[types.Timebase] = 'host_utc'
 
 
 class FileSource(Source):

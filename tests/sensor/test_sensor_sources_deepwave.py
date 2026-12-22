@@ -113,10 +113,20 @@ class TestAirstack1Source:
             'clk_src': 'external',
         }
 
-    def test_host_time_source_maps_to_internal(self, fake_soapy):
-        spec = deepwave.Air7101BSourceSpec(array_backend='numpy', time_source='host')
+    def test_opens_with_the_source_names_of_the_class(self, fake_soapy):
+        @ss.specs.tweak_soapy(
+            time_source_names={'gps': 'GPS'}, clock_source_names={'external': 'EXT'}
+        )
+        class NamedSourceSpec(deepwave.Air7101BSourceSpec):
+            pass
+
+        spec = NamedSourceSpec(
+            array_backend='numpy', time_source='gps', clock_source='external'
+        )
         source = deepwave.Airstack1Source(spec)
-        assert source.device.kwargs['time_src'] == 'internal'
+
+        assert source.device.kwargs['time_src'] == 'GPS'
+        assert source.device.kwargs['clk_src'] == 'EXT'
 
     def test_open_clears_the_sysref_delay_field(self, fake_soapy):
         spec = deepwave.Air7101BSourceSpec(array_backend='numpy')
@@ -197,7 +207,7 @@ class TestAirstackHardware:
             assert 10 < temperature < 90
 
     def test_host_time_sync_lands_near_the_host_clock(self, airstack_source_spec):
-        spec = airstack_source_spec.replace(time_source='host')
+        spec = airstack_source_spec.replace(time_source='internal', time_epoch='host')
         with ss.bindings.air7101b.from_source_spec(spec) as ctrl:
             device = ctrl.backend.device
             ctrl.backend.sync_time(device)

@@ -270,6 +270,35 @@ class TestCellChannelFields:
         assert channel.to_dict() == {**S.CellChannelFields().to_dict(), **fields}
 
 
+# %% RadioContext
+
+CONTEXT_TYPES = pytest.mark.parametrize(
+    'cls', (S.RadioContext, S.CellularContext), ids=lambda c: c.__name__
+)
+
+
+@CONTEXT_TYPES
+@pytest.mark.parametrize(
+    'timebase', [None, *typing.get_args(typing.get_args(S.types.Timebase)[0])]
+)
+def test_a_radio_context_accepts_each_timebase_and_none(cls, timebase) -> None:
+    assert cls().timebase is None
+    assert cls(timebase=timebase).timebase == timebase
+
+
+def test_the_timebase_values_are_the_4_references() -> None:
+    values = typing.get_args(typing.get_args(S.types.Timebase)[0])
+    assert set(values) == {'elapsed', 'pps_elapsed', 'host_utc', 'pps_utc'}
+
+
+@CONTEXT_TYPES
+@pytest.mark.parametrize('timebase', ['utc', 'host', 'ELAPSED', '', 0])
+def test_a_radio_context_rejects_another_timebase(cls, timebase) -> None:
+    with pytest.raises(sa.specs.ValidationError) as excinfo:
+        cls(timebase=timebase)
+    assert error_locs(excinfo) == [('timebase',)]
+
+
 # %% Cellular 5G NR SSB correlators
 
 

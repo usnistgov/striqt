@@ -9,6 +9,8 @@ was written to the file, read back independently of the source under test.
 from __future__ import annotations
 
 import math
+import os
+import shutil
 from types import SimpleNamespace
 
 import numpy as np
@@ -380,6 +382,103 @@ def test_zarr_cellular_sweep_counts_the_candidate_ssbs_at_the_store_frequency(
     (ds,) = run_in_memory(spec)
     assert ds.cellular_5g_pss_correlation.sizes['cellular_ssb_beam_index'] == 4
     assert ds.center_frequency.item() == CELL_STORE_FREQUENCY
+
+
+def timebase_store(store, path, timebase):
+    """write a copy of the zarr store at `store` to `path`, with `timebase` as the
+    ``timebase`` attr of ``start_time``; None omits the attr."""
+    ds = sa.load(store).load()
+    ds['start_time'].attrs.pop('timebase', None)
+    if timebase is not None:
+        ds['start_time'].attrs['timebase'] = timebase
+    sa.dump(sa.open_store(path, mode='w'), ds)
+    return path
+
+
+@pytest.mark.parametrize(
+    'stored, expected',
+    [('pps_utc', 'pps_utc'), ('elapsed', 'elapsed'), (None, None), ('utc', None)],
+    ids=['pps_utc', 'elapsed', 'no_attr', 'unknown_value'],
+)
+def test_zarr_radio_context_has_the_timebase_attr_of_the_store(
+    zarr_iq_file, tmp_path, stored, expected
+):
+    path = timebase_store(zarr_iq_file.path, tmp_path / 'timebase.zarr', stored)
+    spec = zarr_spec(zarr_iq_file, capture_index=0).replace(path=str(path))
+
+    assert ss.specs.structs.stored_timebase(path) == expected
+    assert spec.radio_context(zarr_iq_file.captures[0]).timebase == expected
+
+
+def test_zarr_radio_context_has_no_timebase_for_a_missing_store(zarr_iq_file, tmp_path):
+    spec = zarr_spec(zarr_iq_file).replace(path=str(tmp_path / 'missing.zarr'))
+
+    assert spec.radio_context(zarr_iq_file.captures[0]).timebase is None
+
+
+def test_zarr_timebase_of_a_relative_path_is_read_from_the_working_directory(
+    zarr_iq_file, tmp_path, monkeypatch
+):
+    store_dir = tmp_path / 'stores'
+    store_dir.mkdir()
+    timebase_store(zarr_iq_file.path, store_dir / 'iq.zarr', 'pps_elapsed')
+    spec = zarr_spec(zarr_iq_file, capture_index=0).replace(path='iq.zarr')
+    capture = zarr_iq_file.captures[0]
+
+    monkeypatch.chdir(tmp_path)
+    assert spec.radio_context(capture).timebase is None
+    monkeypatch.chdir(store_dir)
+    assert spec.radio_context(capture).timebase == 'pps_elapsed'
+
+
+def test_zarr_timebase_is_read_again_from_a_store_that_is_written_again(
+    zarr_iq_file, tmp_path
+):
+    path = timebase_store(zarr_iq_file.path, tmp_path / 'iq.zarr', 'host_utc')
+    assert ss.specs.structs.stored_timebase(path) == 'host_utc'
+    modified = path.stat().st_mtime_ns
+
+    shutil.rmtree(path)
+    timebase_store(zarr_iq_file.path, path, 'pps_utc')
+    # the modification time of `path` is set 1 ns after the first write, because
+    # the 2 writes may have the same modification time
+    os.utime(path, ns=(modified + 1, modified + 1))
+
+    assert ss.specs.structs.stored_timebase(path) == 'pps_utc'
+
+
+def test_zarr_cellular_sweep_evaluates_with_the_timebase_of_the_store(
+    cell_store, tmp_path
+):
+    path = timebase_store(cell_store, tmp_path / 'iq.zarr', 'pps_utc')
+    source = ss.specs.ZarrIQSource(
+        path=str(path),
+        center_frequency=CELL_STORE_FREQUENCY,
+        master_clock_rate=CELL_STORE_RATE,
+    )
+    capture = ss.specs.CellFileCapture(
+        port=0,
+        sample_rate=CELL_STORE_RATE,
+        duration=10e-3,
+        analysis_bandwidth=5e6,
+        ssb_case='c',
+    )
+    analysis = sa.specs.Cellular5GNRAnalysis(
+        cellular_5g_pss_correlation=sa.specs.Cellular5GNRPSSCorrelator()
+    )
+    spec = ss.bindings.zarr_iq_cellular.implementation.action_cls(
+        source=source,
+        captures=(capture,),
+        analysis=analysis,
+        sink=ss.specs.ZarrSink(path=None),
+    )
+
+    context = spec.source.radio_context(spec.captures[0])
+    (dd,) = run_in_memory(spec, delayed=True)
+
+    assert isinstance(context, sa.specs.CellularContext)
+    assert context.timebase == 'pps_utc'
+    assert dd.delayed['cellular_5g_pss_correlation'].radio == context
 
 
 @pytest.mark.parametrize(

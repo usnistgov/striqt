@@ -171,6 +171,10 @@ class FakeDevice:
         self.clock_offset_ns = -time.time_ns()
         self.pps_count = 0
         self.pps_time_set_ns = None
+        self.pps_time_key = 'pps'
+        self._pps_pending_ns = None
+        self.time_sources = ['internal', 'external', 'gps']
+        self.clock_sources = ['internal', 'external']
 
         self.registers = {}
         self.channel_sensors: dict[str, str] = {}
@@ -206,10 +210,10 @@ class FakeDevice:
         return True
 
     def listClockSources(self):
-        return ['internal', 'external']
+        return list(self.clock_sources)
 
     def listTimeSources(self):
-        return ['internal', 'external', 'gps']
+        return list(self.time_sources)
 
     def listRegisterInterfaces(self):
         return ['FPGA']
@@ -326,17 +330,25 @@ class FakeDevice:
         self.master_clock_rate = rate
 
     # %% hardware time
+    def pps_edge(self):
+        """apply one PPS edge to the clock."""
+        self.pps_count += 1
+        if self._pps_pending_ns is not None:
+            self.clock_offset_ns = self._pps_pending_ns - time.time_ns()
+            self._pps_pending_ns = None
+
     def getHardwareTime(self, what=''):
-        if what == 'pps':
+        if what == self.pps_time_key:
             if self.model.pps_present:
-                self.pps_count += 1
+                self.pps_edge()
             return self.pps_count * 1_000_000_000
         return time.time_ns() + self.clock_offset_ns
 
     def setHardwareTime(self, time_ns, what=''):
         self._record('setHardwareTime', time_ns, what)
-        if what == 'pps':
+        if what == self.pps_time_key:
             self.pps_time_set_ns = time_ns
+            self._pps_pending_ns = time_ns
         else:
             self.clock_offset_ns = time_ns - time.time_ns()
 
