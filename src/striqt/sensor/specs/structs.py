@@ -36,7 +36,7 @@ from striqt.analysis.specs import (
     SpecBase,
     frozendict,
 )
-from striqt.analysis.specs.helpers import Meta, SpecValidationError
+from striqt.analysis.specs.helpers import Meta, error_at
 
 from ..lib.typing import SA, SC, SP, SS, TypeVar, hint_signature
 from . import types
@@ -127,7 +127,10 @@ class FileCapture(SensorCapture):
     @model_validator(mode='after')
     def _validate_file_capture(self) -> Self:
         if self.backend_sample_rate is not None:
-            raise TypeError('backend_sample_rate is fixed by the file source')
+            raise error_at(
+                'backend_sample_rate is fixed by the file source',
+                ('backend_sample_rate',),
+            )
         return self
 
 
@@ -854,8 +857,8 @@ def _require_group_fields(
         TypeError: if `group` lacks one of `names`, or declares the field with a spec
             type other than that of the `BuiltinAnalyses` field
     """
-    fields = sa.specs.helpers.get_capture_field_types(group)
-    builtin = sa.specs.helpers.get_capture_field_types(BuiltinAnalyses)
+    fields = sa.specs.helpers.field_types(group)
+    builtin = sa.specs.helpers.field_types(BuiltinAnalyses)
     for name in names:
         if name not in fields:
             raise TypeError(
@@ -1031,10 +1034,10 @@ class Sweep(CapturePlan[SS, SP, SC, SA]):
 
         group = action.analysis_group_type(self)
         if not isinstance(self.analysis, group):
-            raise SpecValidationError(
+            raise error_at(
                 f'Expected an instance of {group.__name__}, not '
                 f'{type(self.analysis).__name__}',
-                ('.analysis',),
+                ('analysis',),
             )
         action.validate_sweep(self)
         action.validate_action(self)
@@ -1058,22 +1061,22 @@ class ManualYFactorCalibration(CapturePlan[SS, SP, SC, SA]):
         from . import action
 
         if len(self.captures) > 1 and not self.calibration.implied_loops:
-            raise SpecValidationError(
+            raise error_at(
                 'Expected at most one capture in a calibration sweep, unless the '
                 'calibration peripheral declares `implied_loops`',
-                ('.captures',),
+                ('captures',),
             )
         for i, capture in enumerate(self.captures):
             if capture.burst != 1:
-                raise SpecValidationError(
+                raise error_at(
                     'Expected 1, since a calibration indexes one acquisition per '
                     'capture',
-                    ('.captures', f'[{i}]', '.burst'),
+                    ('captures', i, 'burst'),
                 )
         if self.source.calibration is not None:
-            raise SpecValidationError(
+            raise error_at(
                 'Expected `null`, since a calibration sweep cannot itself be calibrated',
-                ('.source', '.calibration'),
+                ('source', 'calibration'),
             )
         action.validate_action(self)
         return self
@@ -1154,7 +1157,9 @@ class AcquisitionInfo(SpecBase):
         object.__setattr__(self, '__dict__', values)
         object.__setattr__(self, '__pydantic_fields_set__', set(data))
         object.__setattr__(self, '__pydantic_extra__', None)
-        object.__setattr__(self, '__pydantic_private__', {'_hash': None})
+        object.__setattr__(
+            self, '__pydantic_private__', {'_hash': None, '_frozen_dict': None}
+        )
 
 
 class SoapyAcquisitionInfo(AcquisitionInfo):

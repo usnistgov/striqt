@@ -535,7 +535,7 @@ def design_resampler(
         capture.analysis_bandwidth != float('inf')
         and capture.analysis_bandwidth > capture.sample_rate
     ):
-        projected = sa.specs.helpers.convert_spec_cached(specs.SensorCapture, capture)
+        projected = sa.specs.helpers.convert_spec_cached(capture, specs.SensorCapture)
         raise ValueError(
             f'analysis bandwidth must be smaller than sample rate in {projected}'
         )

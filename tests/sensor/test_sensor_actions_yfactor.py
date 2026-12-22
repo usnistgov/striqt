@@ -14,6 +14,7 @@ from typing import ClassVar
 import numpy as np
 import pytest
 import xarray as xr
+from conftest import error_locs
 from sweep_strategies import (
     GAIN_LOOP,
     INF,
@@ -171,7 +172,7 @@ def test_default_detector_period_needs_one_duration():
     `detector_period` error is raised at construction of the spec"""
     with pytest.raises(ss.specs.ValidationError) as info:
         make_calibration_sweep(loops=(DURATION_LOOP,))
-    assert info.value.path == ('.calibration', '.detector_period')
+    assert error_locs(info) == [('calibration', 'detector_period')]
 
 
 # %% build_calibration_sweep and validate

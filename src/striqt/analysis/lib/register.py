@@ -10,6 +10,7 @@ import functools
 import inspect
 import threading
 import typing
+from collections.abc import Mapping
 from fractions import Fraction
 from typing import TYPE_CHECKING, Any, Callable, Literal, cast, overload
 
@@ -834,8 +835,8 @@ def measurement(
 
             info = registry.measurements[spec_type]
             if validate is not None:
-                projected = specs.helpers.convert_spec_cached(specs.Capture, capture)
-                with specs.helpers.validation_path(f'.{info.name}'):
+                projected = specs.helpers.convert_spec_cached(capture, specs.Capture)
+                with specs.helpers.error_prefix(info.name):
                     _call_validator(info, projected, spec, context)
 
             ret = _call_with_context(
@@ -923,6 +924,9 @@ def measurement(
     return wrapper
 
 
+_REMAP_CACHE_SIZE = 1024
+
+
 def remap(
     spec_type: type[TM],
     *,
@@ -936,6 +940,10 @@ def remap(
     `base` with that return value, so the output has the name, the dtype, the
     dimensions, the coordinates, and the attrs of `base` for that spec. The field
     for `spec_type` in an analysis group has the function name of `base`.
+
+    The return value of the decorated function is cached for the last 1024 pairs of
+    spec and radio context, so the function must return the same spec for equal
+    arguments. `striqt.waveform.util.clear_caches` empties the cache.
 
     Args:
         spec_type: the `specs.Analysis` subclass that the decorated function takes
@@ -968,6 +976,8 @@ def remap(
         )
 
     def wrapper(convert: SpecConverter[TM, TR]) -> SpecConverter[TM, TR]:
+        cached = sw.util.lru_cache(_REMAP_CACHE_SIZE)(convert)
+
         def evaluate(
             iq: Array | AcquiredIQ,
             capture: specs.Capture,
@@ -977,14 +987,14 @@ def remap(
             *args: Any,
         ) -> Any:
             context = as_radio_context(radio, radio_context)
-            base_spec = convert(cast('TM', spec), context)
+            base_spec = cached(cast('TM', spec), context)
             return base_info.evaluate(iq, capture, base_spec, as_xarray, context, *args)
 
         def validate(
             capture: specs.Capture, spec: specs.Analysis, radio: specs.RadioContext
         ) -> None:
             context = as_radio_context(radio, radio_context)
-            base_spec = convert(cast('TM', spec), context)
+            base_spec = cached(cast('TM', spec), context)
             _call_validator(base_info, capture, base_spec, context)
 
         registry.measurements[spec_type] = dataclasses.replace(
@@ -993,7 +1003,7 @@ def remap(
             validate=validate,
             radio_context=radio_context,
             base=base_info,
-            convert=convert,
+            convert=cached,
         )
         return convert
 
@@ -1037,12 +1047,13 @@ def validate_group(
     fields, and those registered without a `validate=` function are skipped.
 
     Args:
-        radio: the radio context passed through `as_radio_context` to the
-            `validate` of each measurement registered with a `radio_context`
+        radio: the radio context of `capture`, for each measurement registered
+            with a `radio_context`; None selects the context type of the
+            measurement with each field at the default
 
     Raises:
         specs.helpers.SpecValidationError: on the first invalid combination,
-            with a field path rooted at ``$.analysis``
+            with a `loc` that starts with ``'analysis'``
     """
     _validate_analysis_group(capture, analysis, radio)
 
@@ -1141,7 +1152,7 @@ def _validate_analysis_group(
     radio: specs.RadioContext | None,
 ) -> None:
     for name, spec, info in enabled_measurements(analysis):
-        with specs.helpers.validation_path('.analysis', f'.{name}'):
+        with specs.helpers.error_prefix('analysis', name):
             context = radio
             if info.radio_context is not None:
                 context = as_radio_context(radio, info.radio_context)
@@ -1372,7 +1383,7 @@ def normalize_factory_return(ret, name: str) -> tuple[Array, dict[str, Any]]:
             f'tuple returned by {name!r} coordinate factory must have length 2, not {len(ret)}. return a list or array if this was meant as data.'
         )
 
-    if not isinstance(attrs, dict):
+    if not isinstance(attrs, Mapping):
         raise TypeError(
             f'second item of {name!r} coordinate factory return tuple must be dict.return an array or list if this was meant as data.'
         )

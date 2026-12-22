@@ -134,7 +134,7 @@ def test_port_layout_follows_a_loop_over_port():
 def test_from_delayed_attrs_hold_the_sweep_but_not_the_coordinates():
     ds = compute.from_delayed(two_port_run()[0])
     assert ds.attrs['binding'] == 'single_tone'
-    assert ds.attrs['loops'] == [loop.to_dict(unfreeze=True) for loop in LOOPS]
+    assert ds.attrs['loops'] == [loop.to_dict(frozen=False) for loop in LOOPS]
     assert set(ds.attrs).isdisjoint(ds.coords)
 
 
@@ -778,7 +778,7 @@ def test_sweep_template_attrs_hold_the_shared_capture_fields_and_the_given_attrs
     are not coordinates, as the production concat leaves them, plus the given attrs"""
     sweep = mixed_rate_sweep()
     ref = mixed_rate_reference()
-    sweep_level = set(sweep.to_dict(True))
+    sweep_level = set(sweep.to_dict(frozen=False))
     capture_level = {k: v for k, v in ref.attrs.items() if k not in sweep_level}
 
     template, *_ = datasets.sweep_template(

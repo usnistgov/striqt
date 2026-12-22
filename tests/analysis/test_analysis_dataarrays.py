@@ -19,6 +19,7 @@ import numpy as np
 import pytest
 import xarray as xr
 from analysis_strategies import POWER_BINS, RecordingIQ
+from conftest import error_locs
 
 import striqt.analysis as sa
 from striqt.analysis.lib.dataarrays import DelayedDataArray
@@ -237,7 +238,7 @@ def test_evaluate_by_spec_builds_no_spec_of_the_measurement_type() -> None:
 
 
 @pytest.mark.usefixtures('isolated_analysis_registry')
-def test_evaluate_by_spec_raises_the_validation_path_of_the_wrapper() -> None:
+def test_evaluate_by_spec_raises_the_error_loc_of_the_wrapper() -> None:
     def validate(capture: sa.specs.Capture, spec: ToySpec) -> None:
         raise ValueError('nfft too large')
 
@@ -264,7 +265,7 @@ def test_evaluate_by_spec_raises_the_validation_path_of_the_wrapper() -> None:
             x, ToyGroup(toy=ToySpec()), CAPTURE, sa.EvaluationOptions(as_xarray=False)
         )
 
-    assert from_group.value.path == from_wrapper.value.path == ('.toy',)
+    assert error_locs(from_group) == error_locs(from_wrapper) == [('toy',)]
 
 
 @pytest.mark.parametrize(

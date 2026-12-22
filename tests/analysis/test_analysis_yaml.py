@@ -195,7 +195,7 @@ def test_provenance_tree_equals_the_pyyaml_decode(name):
     """the merged tree resolves includes, merge keys, and scalars (``3750e6`` as a
     string, ``1/8000`` as a string) as `decode_from_yaml_file` does."""
     path = SWEEP_DIR / name
-    assert load_provenance(path).tree == sa.specs.helpers.unfreeze(load(path))
+    assert load_provenance(path).tree == sa.specs.helpers.to_builtins(load(path))
 
 
 def test_provenance_origin_names_the_file_that_set_each_key(sweeps_copy):

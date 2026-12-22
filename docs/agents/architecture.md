@@ -77,12 +77,35 @@ as before.
 ### Validation
 
 `SpecBase` validates the field values on direct construction, in `from_dict`, and
-in `replace`. A value that does not validate raises `SpecValidationError`
-(`analysis/specs/helpers.py`), exported as `specs.ValidationError`.
-`helpers.from_pydantic` builds the error from the error list of pydantic: `path` is
-the field path of the first failure, rendered as `$.captures[0].gain`, and `others`
-holds the further failures of the same validation. A rule across 2 or more fields is
-a method decorated with `pydantic.model_validator(mode='after')` that returns `self`.
+in `replace`. A value that does not validate raises `pydantic.ValidationError`,
+and `specs.ValidationError` and `specs.SpecValidationError` are aliases of that
+class. `ex.errors()` lists every failure of the validation as a line error with a
+`type`, a message, and a `loc`: the field names, mapping keys, and sequence indexes
+from the validated object to the failure, e.g., `('captures', 0, 'gain')`. For a
+failure in a union, pydantic writes the name of the union member or the tag in the
+`loc`, e.g., `('loops', 2, 'range', 'step')`.
+
+A rule across 2 or more fields is a method decorated with
+`pydantic.model_validator(mode='after')` that returns `self`. A validator reports a
+failure in one of 2 ways:
+
+- `raise ValueError(message)` reports the object under validation.
+- `raise helpers.error_at(message, *locs)` reports each `loc` in `locs`, relative to
+  the object under validation, so one failure at 2 places has 2 line errors.
+  pydantic merges the error into the error of the outer validation and writes the
+  location of the validator before each `loc`.
+
+A `TypeError` raised in a validator is not converted. `helpers.error_prefix(*loc)`
+is a context manager for a check that runs in a plain function: a `ValidationError`
+raised in the block gets `loc` before the `loc` of each line error, and a
+`ValueError` or a `TypeError` becomes one line error at `loc`.
+`helpers.relocated(error, move)` copies an error with each `loc` replaced.
+
+The command line prints `str(ex)`, the report of pydantic, with
+`PYDANTIC_ERRORS_INCLUDE_URL=0` set by `cli/_spec.py`. striqt-studio sends one entry
+per line error with the JSON pointer returned by `session.error_pointer(loc, tree)`,
+which drops the parts of the `loc` that are not a key or an index in the spec tree.
+
 The validators of a class run after the validators of its bases, and run only when
 every field of the instance validates. A validator has a name that no base class
 uses, because a validator with the name of a base class validator replaces it.
@@ -90,7 +113,19 @@ uses, because a validator with the name of a base class validator replaces it.
 A mapping field is annotated `frozendict[K, V]` (`analysis/specs/helpers.py`), and
 a sequence field `tuple[T, ...]`. A dict input validates against `K` and `V` and is
 stored as a `frozendict`, and a list input is stored as a tuple, so an instance is
-hashable. A container in a value annotated `Any` is frozen at every depth. `to_dict` returns builtin values without calling the pydantic serializer.
+hashable. A container in a value annotated `Any` is frozen at every depth.
+
+`to_dict` returns builtin values without calling the pydantic serializer, because
+`helpers.to_builtins` walks the spec. `to_dict` has 2 forms:
+
+- `to_dict()` returns a hashable `frozendict` with nested `frozendict` and tuple
+  values. The instance builds the mapping at the first call and returns the same
+  object at each later call, so a call in the capture loop costs a dict lookup.
+- `to_dict(frozen=False)` returns a new dict with nested dicts and lists, for a
+  JSON or YAML encoder and for the attrs written to a store.
+
+Both forms have the tag field as the first key. A caller that needs a mutable
+copy of the default form writes `dict(spec.to_dict())`.
 
 ### Measurement specs with 2 parts
 
@@ -151,6 +186,13 @@ A registration made by `remap` shares the name of the base measurement, so
 `register.resolve(info, spec, radio)` returns the base registration and the converted
 spec. The registry calls `resolve` for the tolerance of a group, and
 `measurement_grids` in the sensor calls `resolve` for the coordinates of each capture.
+
+`remap` registers each convert function under an `lru_cache` of 1024 entries keyed
+by the spec and the radio context, so a convert function returns the same spec for
+equal arguments. A capture that repeats in a sweep is evaluated with the same
+converted spec instance, and that instance keeps its hash and its `to_dict` mapping.
+The controller reads the radio context of a repeated capture from a cache for the
+same reason. `sw.util.clear_caches` empties both caches.
 
 ## The measurement registry
 
@@ -239,8 +281,8 @@ reuses the blocks after that.
 one `Optional` field per registered measurement, named for the measurement.
 `specs.BuiltinTriggers` is the same struct for the two triggers.
 `striqt.sensor.specs.BundledAnalysis` and `BundledTriggers` are aliases of the two.
-`AnalysisGroup.to_dict` drops each field with the value None, so `to_dict` and the
-saved attrs name only the enabled measurements.
+`AnalysisGroup` sets `__omit_none__`, so `to_dict` drops each field with the value
+None, and the saved attrs name only the enabled measurements.
 
 The `analysis:` block of a sweep YAML validates against the analysis group of the
 binding, `Schema.analysis`, which defaults to `BuiltinAnalyses`. A binding can
@@ -369,7 +411,7 @@ field set. The spec in that field then wins over the sweep analysis.
   and `dataarrays.measurement_coords`. `_call_with_context` and `_call_validator`
   pass the converted context as the last positional argument of a function
   registered with a type, and omit the context otherwise. `validate_group` reports
-  the `TypeError` as a `SpecValidationError` at `$.analysis.<name>`.
+  the `TypeError` as a `ValidationError` at `('analysis', name)`.
 
   Every measurement wrapper takes `radio=`. `EvaluationOptions.radio` defaults to
   None and is the context that `analyze_by_spec` passes to each wrapper, and

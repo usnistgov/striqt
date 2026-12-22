@@ -37,14 +37,13 @@ class SpecBase(pydantic.BaseModel):
     )
 
     __tag_field__: typing.ClassVar[Optional[str]] = None
+    __omit_none__: typing.ClassVar[bool] = False
+    """whether `to_dict` leaves out each field with a value of None"""
 
     _hash: Optional[int] = pydantic.PrivateAttr(None)
-
-    def __init__(self, **data: typing.Any) -> None:
-        try:
-            super().__init__(**data)
-        except pydantic.ValidationError as ex:
-            raise helpers.from_pydantic(ex, data) from None
+    _frozen_dict: Optional[helpers.frozendict[str, typing.Any]] = pydantic.PrivateAttr(
+        None
+    )
 
     @classmethod
     def model_rebuild(
@@ -103,10 +102,11 @@ class SpecBase(pydantic.BaseModel):
     def __getstate__(self) -> dict[typing.Any, typing.Any]:
         state = super().__getstate__()
         private = state.get('__pydantic_private__')
-        if private and private.get('_hash') is not None:
+        if private:
             # the hash of a `str` field value differs in a process with another
             # hash seed, so the cached hash is not valid there
-            state = {**state, '__pydantic_private__': {**private, '_hash': None}}
+            private = {**private, '_hash': None, '_frozen_dict': None}
+            state = {**state, '__pydantic_private__': private}
         return state
 
     def replace(self, **attrs: typing.Any) -> Self:
@@ -126,24 +126,38 @@ class SpecBase(pydantic.BaseModel):
             return self
         return self.__class__(**{**self.__dict__, **attrs})
 
-    def to_dict(self, unfreeze: bool = False) -> dict:
-        """return the field values of `self` as a dict of builtin values.
+    @typing.overload
+    def to_dict(self, *, frozen: typing.Literal[False]) -> dict[str, typing.Any]: ...
+
+    @typing.overload
+    def to_dict(
+        self, *, frozen: typing.Literal[True] = True
+    ) -> helpers.frozendict[str, typing.Any]: ...
+
+    def to_dict(
+        self, *, frozen: bool = True
+    ) -> typing.Union[dict[str, typing.Any], helpers.frozendict[str, typing.Any]]:
+        """return the field values of `self` as a mapping of builtin values.
+
+        The mapping is keyed by field name. A `fractions.Fraction` value is
+        converted to a string. A nested spec is converted to a mapping.
 
         Args:
-            unfreeze: True converts nested tuple values to list
-
-        Returns:
-            a dict keyed by field name; `fractions.Fraction` values are strings and
-            `frozendict` values are dicts
+            frozen: True selects a `frozendict` with nested `frozendict` and tuple
+                values, built at the first call and returned by each later call;
+                False selects a new dict with nested dicts and lists, for a JSON
+                or YAML encoder
         """
-        values = self.__dict__
-        tag = self.__tag_field__
-        if tag is not None and tag in values:
-            values = {tag: values[tag], **values}
-        map = helpers.to_builtins(values)
-        if unfreeze:
-            map = helpers.unfreeze(map)
-        return map
+        if not frozen:
+            return helpers.to_builtins(self, False)
+        private = self.__pydantic_private__
+        if private is None:
+            return helpers.to_builtins(self, True)
+        cached = private['_frozen_dict']
+        if cached is None:
+            cached = helpers.to_builtins(self, True)
+            private['_frozen_dict'] = cached
+        return cached
 
     @classmethod
     def from_dict(cls, d: dict | helpers.frozendict) -> Self:
@@ -192,12 +206,12 @@ def check_cell_channel(channel: CellChannelFields) -> None:
     """check the `subcarrier_spacing`, `frame_slots`, and `special_symbols` of `channel`.
 
     Raises:
-        SpecValidationError: at ``$.subcarrier_spacing``, if the spacing is not
-            15 kHz times a power of 2 (3GPP TS 38.211 §4.2); at ``$.frame_slots``,
+        SpecValidationError: at ``('subcarrier_spacing',)``, if the spacing is not
+            15 kHz times a power of 2 (3GPP TS 38.211 §4.2); at ``('frame_slots',)``,
             if the value has a length other than 1 or the count of slots in a
             10 ms radio frame at `subcarrier_spacing`, or has a character other
-            than ``'d'``, ``'u'``, or ``'s'`` in either case; at
-            ``$.special_symbols``, if `frame_slots` has an ``'s'`` slot and
+            than ``'d'``, ``'u'``, or ``'s'``, in upper or lower case; at
+            ``('special_symbols',)``, if `frame_slots` has an ``'s'`` slot and
             `special_symbols` is None
 
     References:
@@ -207,10 +221,10 @@ def check_cell_channel(channel: CellChannelFields) -> None:
     spacing = channel.subcarrier_spacing
     numerology = math.log2(spacing / 15e3) if spacing > 0 else -1.0
     if numerology < 0 or numerology != round(numerology):
-        raise helpers.SpecValidationError(
+        raise helpers.error_at(
             f'Expected 15e3 Hz times a power of 2 (15e3, 30e3, 60e3, ...), got '
             f'{spacing!r}',
-            ('.subcarrier_spacing',),
+            ('subcarrier_spacing',),
         )
 
     frame_slots = channel.frame_slots
@@ -218,22 +232,22 @@ def check_cell_channel(channel: CellChannelFields) -> None:
         return
     slots = round(10 * spacing / 15e3)
     if len(frame_slots) not in (1, slots):
-        raise helpers.SpecValidationError(
+        raise helpers.error_at(
             f'Expected 1 or {slots} slot characters for a 10 ms radio frame at '
             f'a `subcarrier_spacing` of {spacing!r} Hz, got {len(frame_slots)}',
-            ('.frame_slots',),
+            ('frame_slots',),
         )
     unknown = sorted(set(frame_slots.lower()) - set('dus'))
     if unknown:
-        raise helpers.SpecValidationError(
+        raise helpers.error_at(
             "Expected only 'd', 'u', or 's' slot characters in either case, got "
             f'{"".join(unknown)!r}',
-            ('.frame_slots',),
+            ('frame_slots',),
         )
     if 's' in frame_slots.lower() and channel.special_symbols is None:
-        raise helpers.SpecValidationError(
+        raise helpers.error_at(
             "Expected `special_symbols`, since `frame_slots` has an 's' slot",
-            ('.special_symbols',),
+            ('special_symbols',),
         )
 
 
@@ -333,10 +347,7 @@ class Tolerance(SpecBase):
 class AnalysisGroup(SpecBase):
     """base class for a defining set of Analysis specs"""
 
-    def to_dict(self, unfreeze: bool = False) -> dict:
-        """return the specs of the enabled measurements as dicts, keyed by field name."""
-        map = super().to_dict(unfreeze)
-        return {name: spec for name, spec in map.items() if spec is not None}
+    __omit_none__: typing.ClassVar[bool] = True
 
 
 # %% Spectral analysis
@@ -451,7 +462,7 @@ class SSBCorrelationSettings(Analysis):
 
 def _check_whole_sample_delay(delay: float, sample_rate: float) -> None:
     if not sw.arrays.isroundmod(delay * sample_rate, 1):
-        raise helpers.ValidationError('delay * sample_rate must be an integer')
+        raise ValueError('delay * sample_rate must be an integer')
 
 
 class _Cellular5GNRSSBBlockCorrelator(SSBCorrelationSettings):
@@ -508,14 +519,14 @@ def _validate_range(
     start, stop = value
     if stop is None:
         if start > 0:
-            raise helpers.SpecValidationError(
+            raise helpers.error_at(
                 'Expected an end value, since `start` is greater than 0',
-                path + (f'.{name}',),
+                (*path, name),
             )
         return
     if stop < start:
-        raise helpers.SpecValidationError(
-            'Expected an end value at or after `start`', path + (f'.{name}',)
+        raise helpers.error_at(
+            'Expected an end value at or after `start`', (*path, name)
         )
 
 

@@ -2,10 +2,10 @@ from __future__ import annotations
 
 import fractions
 import pickle
-from collections.abc import Callable
 from typing import Annotated, Any, Literal, Optional, TypeVar, Union, get_args
 
 import numpy as np
+import pydantic
 import pytest
 from analysis_strategies import (
     frozendict_dicts,
@@ -15,6 +15,7 @@ from analysis_strategies import (
     listify,
     scalars,
 )
+from conftest import error_locs
 from hypothesis import given, settings, strategies as st
 from pydantic import Field, model_validator
 from typing_extensions import Self
@@ -24,9 +25,10 @@ import striqt.sensor as ss
 import striqt.waveform as sw
 from striqt.analysis.specs.helpers import (
     Meta,
-    SpecValidationError,
     convert,
     convert_spec_cached,
+    error_at,
+    error_prefix,
     field_owners,
     field_types,
     freeze,
@@ -34,13 +36,12 @@ from striqt.analysis.specs.helpers import (
     get_capture_type_attrs,
     hint_attrs,
     infer_coord_info,
-    json_schema,
     lru_cache_on_converted,
     narrow_analysis_group,
+    relocated,
     resolve_hint,
+    to_builtins,
     to_jsonable,
-    unfreeze,
-    validation_path,
 )
 from striqt.analysis.specs.types import PerPort
 
@@ -123,7 +124,7 @@ class TestFrozendict:
         assert copied is not fd
 
 
-# %% freeze and unfreeze
+# %% freeze
 
 
 class TestFreeze:
@@ -139,14 +140,13 @@ class TestFreeze:
     @given(x=scalars)
     def test_scalars_pass_through_by_identity(self, x):
         assert freeze(x) is x
-        assert unfreeze(x) is x
 
 
-class TestUnfreeze:
+class TestToBuiltinsOfAFrozenTree:
     @JSON_TREE_EXAMPLES
     @given(tree=json_trees())
     def test_roundtrip(self, tree):
-        thawed = unfreeze(freeze(tree))
+        thawed = to_builtins(freeze(tree))
         assert thawed == listify(tree)
         assert not has_frozen_below(thawed)
 
@@ -362,11 +362,11 @@ def test_to_jsonable_of_a_finite_tree_only_converts_tuples(tree):
     assert not has_frozen_below(result)
 
 
-# %% json_schema
+# %% the JSON schema of a spec class
 
 
 def test_json_schema_of_bound_sweep(synthetic_sweep):
-    schema = json_schema(type(synthetic_sweep))
+    schema = type(synthetic_sweep).model_json_schema()
     name = schema['title']
     assert schema['properties']['binding']['const'] == name
 
@@ -424,27 +424,27 @@ def test_a_frozendict_field_converts_the_values_and_is_frozen():
 
 
 @pytest.mark.parametrize(
-    ('kws', 'path'),
+    ('kws', 'loc'),
     [
-        ({'gains': [1, 2]}, ('.gains',)),
-        ({'gains': {'a': 'x'}}, ('.gains', '.a')),
-        # a key that is not an identifier cannot follow a `.`, so the key is quoted
-        ({'gains': {'radio-03': 'x'}}, ('.gains', "['radio-03']")),
+        ({'gains': [1, 2]}, ('gains',)),
+        ({'gains': {'a': 'x'}}, ('gains', 'a')),
+        ({'gains': {'radio-03': 'x'}}, ('gains', 'radio-03')),
+        ({'gains': {'a/b~c': 'x'}}, ('gains', 'a/b~c')),
     ],
-    ids=['not_a_mapping', 'bad_value', 'key_with_a_hyphen'],
+    ids=['not_a_mapping', 'bad_value', 'key_with_a_hyphen', 'key_with_a_slash'],
 )
-def test_a_frozendict_field_rejects_a_value_at_its_path(
-    kws: dict[str, Any], path: tuple[str, ...]
+def test_a_frozendict_field_rejects_a_value_at_its_loc(
+    kws: dict[str, Any], loc: tuple[str, ...]
 ) -> None:
     with pytest.raises(sa.specs.ValidationError) as excinfo:
         FrozendictField(**kws)
-    assert excinfo.value.path == path
+    assert error_locs(excinfo) == [loc]
 
 
-def test_an_unknown_field_that_is_no_identifier_is_located_at_its_object() -> None:
+def test_an_unknown_field_is_located_by_its_name() -> None:
     with pytest.raises(sa.specs.ValidationError) as excinfo:
         FrozendictField(**{'radio-03': 1})
-    assert excinfo.value.path == ()
+    assert error_locs(excinfo) == [('radio-03',)]
 
 
 # %% infer_coord_info
@@ -515,14 +515,14 @@ def test_convert_spec_cached_hands_back_an_exact_match_unchanged():
     type returns the same object. A second conversion then cannot add a second cache
     entry for one value."""
     capture = sa.specs.Capture(duration=1e-3, sample_rate=1e6)
-    assert convert_spec_cached(sa.specs.Capture, capture) is capture
+    assert convert_spec_cached(capture, sa.specs.Capture) is capture
 
 
 def test_convert_spec_cached_drops_sensor_only_fields():
     capture = ss.specs.SoapyCapture(
         port=0, center_frequency=3.5e9, gain=10.0, duration=1e-3, sample_rate=1e6
     )
-    projected = convert_spec_cached(sa.specs.Capture, capture)
+    projected = convert_spec_cached(capture, sa.specs.Capture)
 
     assert type(projected) is sa.specs.Capture
     assert set(projected.to_dict()) == {
@@ -543,10 +543,6 @@ def test_convert_spec_sets_an_override_in_place_of_the_copied_value() -> None:
     )
     projected = sa.specs.helpers.convert_spec(capture, sa.specs.Capture, duration=2e-3)
     assert projected == sa.specs.Capture(duration=2e-3, sample_rate=1e6)
-    from_map = sa.specs.helpers.convert_spec(
-        {'duration': 1e-3, 'sample_rate': 1e6}, sa.specs.Capture, duration=2e-3
-    )
-    assert from_map == projected
 
 
 def test_convert_spec_with_an_override_copies_a_spec_of_the_same_type() -> None:
@@ -653,133 +649,146 @@ def test_the_cache_is_reachable_through_the_wrapper(clear):
     assert len(calls) == 2
 
 
-# %% SpecValidationError and validation_path
+# %% validation errors
 
 
-def derived_without_touching_the_original():
-    exc = SpecValidationError('bad value', ('.spectrogram',), ('.captures[0]',))
-    exc.at(".loops: {'repeat': 0}")
-    exc.prepend('.analysis')
-    return exc
+def line_types(error: pydantic.ValidationError) -> list[str]:
+    return [line['type'] for line in error.errors(include_url=False)]
 
 
-LOOPS = ".loops: {'azimuth': 43}"
+class _CheckedSpec(sa.specs.SpecBase):
+    nfft: int = 8
 
-# a row is (function that builds the error, expected path, expected locations)
-VALIDATION_ERROR_CASES = {
-    'constructor_arguments': (
-        lambda: SpecValidationError(
-            'bad value', ('.analysis', '.spectrogram'), (LOOPS, '.captures[0]')
-        ),
-        ('.analysis', '.spectrogram'),
-        (LOOPS, '.captures[0]'),
-    ),
-    'at_with_path': (
-        lambda: SpecValidationError('bad value', ('.spectrogram',)).at('a', 'b'),
-        ('.spectrogram',),
-        ('a', 'b'),
-    ),
-    'prepend_outermost_last': (
-        lambda: SpecValidationError('bad value', ('.spectrogram',)).prepend(
-            '.captures[4]', '.analysis'
-        ),
-        ('.captures[4]', '.analysis', '.spectrogram'),
-        (),
-    ),
-    'at_outermost_last': (
-        lambda: SpecValidationError('bad value').at(LOOPS).at('.captures[0]'),
-        (),
-        ('.captures[0]', LOOPS),
-    ),
-    'prepend_keeps_locations': (
-        lambda: SpecValidationError(
-            'bad value', ('.spectrogram',), ('.captures[0]',)
-        ).prepend('.analysis'),
-        ('.analysis', '.spectrogram'),
-        ('.captures[0]',),
-    ),
-    'original_unchanged': (
-        derived_without_touching_the_original,
-        ('.spectrogram',),
-        ('.captures[0]',),
-    ),
-}
+    @model_validator(mode='after')
+    def _validate_checked_spec(self) -> Self:
+        if self.nfft != 8:
+            raise error_at('nfft must be 8', ('nfft',))
+        return self
+
+
+class _CheckedItems(sa.specs.SpecBase):
+    items: tuple[_CheckedSpec, ...] = ()
+
+
+def test_the_spec_error_names_are_the_pydantic_error() -> None:
+    assert sa.specs.ValidationError is pydantic.ValidationError
+    assert sa.specs.SpecValidationError is pydantic.ValidationError
 
 
 @pytest.mark.parametrize(
-    'case', list(VALIDATION_ERROR_CASES), ids=list(VALIDATION_ERROR_CASES)
+    ('locs', 'expected'),
+    [
+        ((), [()]),
+        ((('nfft',),), [('nfft',)]),
+        (
+            (('captures', 1, 'duration'), ('loops', 0)),
+            [
+                ('captures', 1, 'duration'),
+                ('loops', 0),
+            ],
+        ),
+    ],
+    ids=['no_loc', 'one_loc', 'two_locs'],
 )
-def test_spec_validation_error_path_and_locations_follow_at_and_prepend(
-    case: str,
+def test_error_at_has_one_spec_check_line_per_loc(
+    locs: tuple[tuple[Any, ...], ...], expected: list[tuple[Any, ...]]
 ) -> None:
-    build, path, locations = VALIDATION_ERROR_CASES[case]
-    exc = build()
-    assert (exc.path, exc.locations) == (path, locations)
+    error = error_at('bad value', *locs)
+    assert isinstance(error, sa.specs.ValidationError)
+    assert error_locs(error) == expected
+    assert line_types(error) == ['spec_check'] * len(expected)
 
 
-def test_validation_path_prepends_to_a_spec_validation_error() -> None:
+@pytest.mark.parametrize(
+    'decode',
+    [
+        lambda: _CheckedSpec(nfft=9),
+        lambda: _CheckedSpec.from_dict({'nfft': 9}),
+        lambda: convert({'nfft': 9}, _CheckedSpec),
+    ],
+    ids=['constructor', 'from_dict', 'convert'],
+)
+def test_error_at_raised_in_a_model_validator_is_located_from_the_model(
+    decode: Any,
+) -> None:
+    with pytest.raises(sa.specs.ValidationError) as excinfo:
+        decode()
+    assert error_locs(excinfo) == [('nfft',)]
+    assert line_types(excinfo.value) == ['spec_check']
+
+
+def test_error_at_raised_in_a_nested_model_validator_follows_the_outer_loc() -> None:
+    with pytest.raises(sa.specs.ValidationError) as excinfo:
+        _CheckedItems(items=[{}, {'nfft': 9}])
+    assert error_locs(excinfo) == [('items', 1, 'nfft')]
+
+
+def test_relocated_applies_move_to_the_loc_of_each_line_error() -> None:
+    with pytest.raises(sa.specs.ValidationError) as excinfo:
+        _CheckedItems(items=[{'nfft': 'x'}, {'nfft': 9}])
+    original = excinfo.value
+    assert error_locs(original) == [('items', 0, 'nfft'), ('items', 1, 'nfft')]
+
+    moved = relocated(original, lambda loc: ('sweep', *loc[1:]))
+
+    assert error_locs(moved) == [('sweep', 0, 'nfft'), ('sweep', 1, 'nfft')]
+    assert error_locs(original) == [('items', 0, 'nfft'), ('items', 1, 'nfft')]
+    assert moved.title == original.title
+
+
+def test_relocated_keeps_the_type_and_the_message_of_each_line_error() -> None:
+    with pytest.raises(sa.specs.ValidationError) as excinfo:
+        _CheckedItems(items=[{'nfft': 'x'}, {'nfft': 9}])
+    original = excinfo.value.errors(include_url=False)
+    assert [line['type'] for line in original] == ['int_parsing', 'spec_check']
+
+    moved = relocated(excinfo.value, lambda loc: ('sweep', *loc)).errors(
+        include_url=False
+    )
+
+    for key in ('type', 'msg', 'input'):
+        assert [line[key] for line in moved] == [line[key] for line in original], key
+
+
+def test_relocated_keeps_the_context_of_a_builtin_line_error() -> None:
+    with pytest.raises(sa.specs.ValidationError) as excinfo:
+        sa.specs.Capture(duration=1e-3, sample_rate=-1e6)
+    (original,) = excinfo.value.errors(include_url=False)
+    assert original['type'] == 'greater_than'
+
+    (moved,) = relocated(excinfo.value, lambda loc: loc).errors(include_url=False)
+
+    assert moved['ctx'] == original['ctx']
+    assert moved['msg'] == original['msg']
+
+
+def test_error_prefix_writes_the_loc_before_each_line_error() -> None:
     with (
-        pytest.raises(SpecValidationError) as excinfo,
-        validation_path('.captures[2]'),
+        pytest.raises(sa.specs.ValidationError) as excinfo,
+        error_prefix('captures', 2),
     ):
-        raise SpecValidationError('too large', ('.nfft',))
-    assert excinfo.value.path == ('.captures[2]', '.nfft')
+        _CheckedItems(items=[{'nfft': 'x'}, {'nfft': 9}])
+    assert error_locs(excinfo) == [
+        ('captures', 2, 'items', 0, 'nfft'),
+        ('captures', 2, 'items', 1, 'nfft'),
+    ]
+    assert line_types(excinfo.value) == ['int_parsing', 'spec_check']
 
 
 @pytest.mark.parametrize(
     'exc_type', [ValueError, TypeError], ids=['ValueError', 'TypeError']
 )
-def test_validation_path_wraps_the_validation_exception_types(
+def test_error_prefix_wraps_the_validation_exception_types(
     exc_type: type[Exception],
 ) -> None:
-    with pytest.raises(SpecValidationError) as excinfo, validation_path('.x'):
+    with pytest.raises(sa.specs.ValidationError) as excinfo, error_prefix('x', 3):
         raise exc_type('too large')
-    assert excinfo.value.path == ('.x',)
+    assert error_locs(excinfo) == [('x', 3)]
 
 
-def test_validation_path_passes_through_other_exceptions():
-    with pytest.raises(KeyError), validation_path('.x'):
+def test_error_prefix_passes_through_other_exceptions() -> None:
+    with pytest.raises(KeyError), error_prefix('x'):
         raise KeyError('nope')
-
-
-class _RaisingSpec(sa.specs.SpecBase):
-    nfft: int = 8
-
-    @model_validator(mode='after')
-    def _validate_raising_spec(self) -> Self:
-        if self.nfft != 8:
-            raise SpecValidationError('nfft must be 8', ('.nfft',))
-        return self
-
-
-class _RaisingLocatedSpec(sa.specs.SpecBase):
-    nfft: int = 8
-
-    @model_validator(mode='after')
-    def _validate_raising_located_spec(self) -> Self:
-        if self.nfft != 8:
-            raise SpecValidationError('nfft must be 8', ('.nfft',), ('.captures[3]',))
-        return self
-
-
-@pytest.mark.parametrize(
-    ('decode', 'expected_locations'),
-    [
-        (lambda: _RaisingSpec.from_dict({'nfft': 9}), ()),
-        (lambda: convert({'nfft': 9}, _RaisingLocatedSpec), ('.captures[3]',)),
-    ],
-    ids=['from_dict', 'convert_located'],
-)
-def test_spec_validation_error_survives_pydantic_validation(
-    decode: Callable[[], Any], expected_locations: tuple[str, ...]
-) -> None:
-    """pydantic wraps a `SpecValidationError` raised by a validator in its own error.
-    `from_pydantic` restores the path and the locations assembled by the validator."""
-    with pytest.raises(SpecValidationError) as excinfo:
-        decode()
-
-    assert excinfo.value.path == ('.nfft',)
-    assert excinfo.value.locations == expected_locations
 
 
 # %% narrow_analysis_group
@@ -831,50 +840,3 @@ def test_narrow_analysis_group_rejects_a_name_that_is_not_enabled(
 ) -> None:
     with pytest.raises(KeyError):
         narrow_analysis_group(THREE_MEASUREMENTS, names)
-
-
-# %% pointers_of
-
-
-@pytest.mark.parametrize(
-    ('path', 'pointer'),
-    [
-        ('.captures[0].gain', '/captures/0/gain'),
-        (".loops: {'repeat': 0, 'snr': 60.0}", '/loops'),
-        ('', ''),
-        (
-            ".by_source['48b02d17a587'].captures[0].gain",
-            '/by_source/48b02d17a587/captures/0/gain',
-        ),
-        # RFC 6901 section 3: `~` is written `~0` and `/` is written `~1`
-        (".paths['a/b~c'][1]", '/paths/a~1b~0c/1'),
-        ('.d["it\'s"].x', "/d/it's/x"),
-        (".d['unterminated[0]", '/d'),
-    ],
-    ids=[
-        'fields_and_index',
-        'trailing_text',
-        'empty',
-        'quoted_key',
-        'escaped_key',
-        'double_quoted_key',
-        'unterminated_quote',
-    ],
-)
-def test_json_pointer_of_path_reads_the_leading_tokens(path: str, pointer: str) -> None:
-    assert sa.specs.helpers.json_pointer_of_path(path) == pointer
-
-
-@pytest.mark.parametrize(
-    'key',
-    ['radio', '48b02d17a587', 'a/b~c', "it's"],
-    ids=['identifier', 'leading_digit', 'pointer_escapes', 'quote'],
-)
-def test_the_pointer_of_a_failure_under_a_mapping_key_ends_with_the_key(
-    key: str,
-) -> None:
-    with pytest.raises(sa.specs.ValidationError) as excinfo:
-        FrozendictField.from_dict({'gains': {key: 'x'}})
-    path, _ = sa.specs.helpers.pointers_of(excinfo.value)
-    escaped = key.replace('~', '~0').replace('/', '~1')
-    assert path == f'/gains/{escaped}'

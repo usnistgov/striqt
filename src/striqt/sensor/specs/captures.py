@@ -8,7 +8,7 @@ import numbers
 from typing import TYPE_CHECKING, Any, get_args
 
 import striqt.analysis as sa
-from striqt.analysis.specs.helpers import SpecValidationError
+from striqt.analysis.specs.helpers import SpecValidationError, error_at
 
 from . import structs
 
@@ -47,7 +47,7 @@ def _declared_capture_type(
 ) -> type[structs.SensorCapture]:
     if plan_cls.implementation is not None:
         return plan_cls.schema.capture
-    hints = sa.specs.helpers.get_capture_field_types(plan_cls)
+    hints = sa.specs.helpers.field_types(plan_cls)
     return get_args(hints['captures'])[0]
 
 
@@ -212,7 +212,7 @@ def sensor_info_values(sensor: structs.SensorInfo) -> dict[str, Any]:
 @sa.util.lru_cache()
 def _per_port_fields(capture_cls: type[structs.SensorCapture]) -> tuple[str, ...]:
     """return the names of the `PerPort` fields of `capture_cls` other than `port`."""
-    hints = sa.specs.helpers.get_capture_field_types(capture_cls)
+    hints = sa.specs.helpers.field_types(capture_cls)
     return tuple(
         name
         for name, hint in hints.items()
@@ -229,27 +229,27 @@ def validate_ports(capture: structs.SensorCapture) -> None:
     marker is not checked.
 
     Raises:
-        SpecValidationError: at ``$.port`` if `port` is a tuple with a repeated
+        SpecValidationError: at ``('port',)`` if `port` is a tuple with a repeated
             index, or at the `PerPort` field that is a tuple when `port` is a
             scalar or has a length other than the port count
     """
     port = capture.port
     if isinstance(port, tuple) and len(set(port)) != len(port):
-        raise SpecValidationError('port indices must be unique', ('.port',))
+        raise error_at('port indices must be unique', ('port',))
 
     for name in _per_port_fields(type(capture)):
         value = getattr(capture, name)
         if not isinstance(value, tuple):
             continue
         if not isinstance(port, tuple):
-            raise SpecValidationError(
+            raise error_at(
                 f'{name} must be a single value unless multiple ports are specified',
-                (f'.{name}',),
+                (name,),
             )
         if len(value) != len(port):
-            raise SpecValidationError(
+            raise error_at(
                 f'{name}, when specified as a tuple, must match port count',
-                (f'.{name}',),
+                (name,),
             )
 
 

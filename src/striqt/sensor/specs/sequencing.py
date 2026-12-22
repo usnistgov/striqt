@@ -2,18 +2,15 @@
 
 from __future__ import annotations as __
 
+import contextlib
 import dataclasses
-import functools
 import itertools
 import math
-from collections.abc import Iterable, Iterator, Mapping
-from typing import TYPE_CHECKING, Any, Callable, Optional, cast
+from collections.abc import Generator, Iterator, Mapping
+from typing import TYPE_CHECKING, Any, Optional, cast
 
 import striqt.analysis as sa
-from striqt.analysis.specs.helpers import (
-    SpecValidationError,
-    frozendict,
-)
+from striqt.analysis.specs.helpers import Loc, error_at, frozendict
 
 from . import captures, structs, types
 
@@ -187,24 +184,21 @@ def max_by_frequency(
 
 def located_captures(
     plan: structs.CapturePlan[Any, Any, SC, Any],
-) -> Iterator[tuple[SC, Callable[[], tuple[str, ...]]]]:
+) -> Iterator[tuple[SC, CaptureLocation]]:
     """iterate the expanded captures of `plan` with the location of each.
 
     The `loop_only_nyquist` filter is applied only to a plan with an `options` field.
 
     Yields:
-        ``(capture, locate)`` in expansion order, where ``locate()`` returns the
-        locations that `describe_capture_origin` gives for `capture`; iteration
-        ends when the captures are exhausted
+        ``(capture, where)`` in expansion order, where `where` is the return value
+        of `locate_capture` for `capture`; iteration ends when the captures are
+        exhausted
 
     Raises:
         ValidationError: as `loop_captures`
     """
     for capture, origin in zip(*_expand_plan(plan)):
-        yield (
-            capture,
-            functools.partial(describe_capture_origin, plan.loops, capture, origin),
-        )
+        yield capture, locate_capture(plan.loops, capture, origin)
 
 
 def field_values(
@@ -275,10 +269,10 @@ def _expand_plan(
         SpecValidationError: if `plan` has neither captures nor an action binding
     """
     if len(plan.captures) == 0 and plan.implementation is None:
-        raise SpecValidationError(
+        raise error_at(
             'Expected a non-empty `captures` list, unless the sweep is bound to a '
             'sensor with striqt.sensor.bind_action',
-            ('.captures',),
+            ('captures',),
         )
 
     # a `CapturePlan` other than a `Sweep` may have no `options`
@@ -333,7 +327,9 @@ def _expand_capture_loops_with_origins(
     defaults = {k: v[0] for k, v in loop_points.items() if len(v) > 0}
     loop_combos = itertools.product(*loop_points.values())
 
-    cdicts = cast(tuple[dict, ...], sa.specs.helpers.to_builtins(captures))
+    cdicts = cast(
+        'tuple[Mapping[str, Any], ...]', sa.specs.helpers.to_builtins(captures, True)
+    )
     spec_indexes: list[int | None] = (
         list(range(len(cdicts))) if len(cdicts) > 0 else [None]
     )
@@ -369,7 +365,12 @@ def _expand_capture_loops_with_origins(
                 for loop in loops
                 if loop.field is None or loop.field in loop_points
             )
-            raise _expanded_capture_error(kept, result, origins, cls, ex) from ex
+            # the first part of the `loc` is the index of the expanded capture
+            first = ex.errors(include_url=False)[0]
+            index, *parts = first['loc']
+            index = int(index)
+            where = locate_capture(kept, result[index], origins[index])
+            raise capture_error(first['msg'], where, *parts) from ex
 
     if loop_only_nyquist:
         keep = [
@@ -404,8 +405,8 @@ def _build_loop_points_dict(
         `loop.field`; `repeat` loops are omitted
 
     Raises:
-        SpecValidationError: at ``$.loops`` for a loop over a field not declared by
-            `capture_cls`, or at ``$.loops[i]`` for a point that does not convert to
+        SpecValidationError: at ``('loops',)`` for a loop over a field not declared by
+            `capture_cls`, or at ``('loops', i)`` for a point that does not convert to
             the type of the field
     """
     loop_points: _LoopPointsDict = {}
@@ -422,14 +423,14 @@ def _build_loop_points_dict(
             name: points for name, points in loop_points.items() if name in only_fields
         }
 
-    field_types = sa.specs.helpers.get_capture_field_types(capture_cls)
+    field_types = sa.specs.helpers.field_types(capture_cls)
 
     extra = set(loop_points) - set(field_types)
     if len(extra) > 0:
-        raise SpecValidationError(
+        raise error_at(
             f'Object contains unknown field `{min(extra)}` for capture type '
             f'`{sa.util.qualified_name(capture_cls)}`',
-            ('.loops',),
+            ('loops',),
         )
 
     for name, points in loop_points.items():
@@ -438,84 +439,13 @@ def _build_loop_points_dict(
                 points, list[field_types[name]]
             )
         except sa.specs.ValidationError as ex:
-            raise _loop_point_error(
-                loop_indexes[name], name, points, field_types[name], ex
+            first = ex.errors(include_url=False)[0]
+            raise error_at(
+                f'{first["msg"]} for loop point {first["input"]!r} over field `{name}`',
+                ('loops', loop_indexes[name]),
             ) from ex
 
     return loop_points
-
-
-def _locate_conversion_failure(
-    values: Iterable[Any], element_type: Any
-) -> tuple[int, sa.specs.ValidationError] | None:
-    """return the first element of `values` not convertible to `element_type` alone.
-
-    Returns:
-        ``(index, error)`` of the first element that does not convert, or None when
-        no single element reproduces the failure of the bulk conversion
-    """
-    for index, value in enumerate(values):
-        try:
-            sa.specs.helpers.convert(value, element_type)
-        except sa.specs.ValidationError as element_ex:
-            return index, element_ex
-
-    return None
-
-
-def _loop_point_error(
-    index: int,
-    name: str,
-    points: list,
-    field_type: Any,
-    ex: sa.specs.ValidationError,
-) -> SpecValidationError:
-    """build the error for the loop at ``$.loops[index]`` with unconvertible points.
-
-    Returns:
-        a `SpecValidationError` naming the first point that does not convert alone
-        and the field `name`, or one with the message of `ex` when no single point
-        reproduces the failure
-    """
-    path = ('.loops', f'[{index}]')
-    located = _locate_conversion_failure(points, field_type)
-
-    if located is None:
-        return SpecValidationError(str(ex), path)
-
-    point_index, point_ex = located
-    point = points[point_index]
-    return SpecValidationError(
-        f'{point_ex} for loop point {point!r} over field `{name}`', path
-    )
-
-
-def _expanded_capture_error(
-    loops: tuple[structs.LoopBase, ...],
-    captures: list[dict],
-    origins: list[CaptureOrigin],
-    capture_cls: type[SC],
-    ex: sa.specs.ValidationError,
-) -> sa.specs.ValidationError:
-    """build the error for an invalid expanded capture, located in the sweep.
-
-    Returns:
-        a `SpecValidationError` at the locations `describe_capture_origin` gives for
-        the first capture that does not convert alone, or `ex` unchanged when no
-        single capture reproduces the failure
-    """
-    located = _locate_conversion_failure(captures, capture_cls)
-
-    if located is None:
-        return ex
-
-    index, capture_ex = located
-    locations = describe_capture_origin(loops, captures[index], origins[index])
-
-    if isinstance(capture_ex, SpecValidationError):
-        return capture_ex.at(*locations)
-
-    return SpecValidationError(str(capture_ex), locations=locations)
 
 
 # %% describing captures
@@ -635,32 +565,29 @@ def select_plan(
     return tuple(c for c, o in origins.items() if matches(c, o))
 
 
-def describe_capture_origin(
+@dataclasses.dataclass(frozen=True)
+class CaptureLocation:
+    """the entry and the loop point of a sweep spec that expand into one capture."""
+
+    spec_index: Optional[int]
+    """index into `sweep.captures`, or None when the sweep lists no captures"""
+    loop_point: Mapping[str, Any]
+    """the value of each looped field in the capture, keyed by field name in loop
+    order; a `Repeat` loop has the loop tag as the key and 0 as the value"""
+
+
+def locate_capture(
     loops: tuple[structs.LoopBase, ...],
     capture: structs.SensorCapture | Mapping[str, Any],
     origin: CaptureOrigin,
-) -> tuple[str, ...]:
-    """return the locations of an expanded capture in the sweep spec.
-
-    The return value has up to 2 location strings, in this order:
-
-    - ``'.loops: {...}'`` with the repr of the loop point dict, when the dict is not
-      empty;
-    - ``'.captures[i]'``, when `origin.spec_index` is the integer ``i``.
-
-    When `loops` holds a `Repeat`, the loop point dict has 1 entry with the loop tag
-    as the key and 0 as the value. The dict has 1 entry per loop with a `field`, with
-    the field name as the key and the value of the field in `capture` as the value.
-    The entries are in `loops` order.
+) -> CaptureLocation:
+    """return the location of an expanded capture in the sweep spec.
 
     Args:
         loops: the loops expanded into `capture`, in declaration order
         capture: the expanded capture, or the mapping assembled by the expansion
             for a capture that failed to convert to the capture class
         origin: the `CaptureOrigin` at the position of `capture` in the expansion
-
-    Returns:
-        a tuple of 0, 1, or 2 location strings
     """
     points = {}
 
@@ -672,15 +599,61 @@ def describe_capture_origin(
             # the capture value is the coerced value
             points[loop.field] = _read_capture_field(capture, loop.field)
 
-    locations = []
+    return CaptureLocation(origin.spec_index, points)
 
-    if len(points) > 0:
-        locations.append(f'.loops: {points!r}')
 
-    if origin.spec_index is not None:
-        locations.append(f'.captures[{origin.spec_index}]')
+def capture_error(
+    message: str, where: CaptureLocation, *parts: str | int, also: tuple[Loc, ...] = ()
+) -> sa.specs.ValidationError:
+    """return a validation error located at an expanded capture.
 
-    return tuple(locations)
+    The message of the error is `message`, followed by the loop point of `where`
+    when the loop point is not empty.
+
+    Args:
+        message: the text of the failure
+        where: the location of the expanded capture
+        parts: the `loc` of the failure in the capture, e.g., a field name; not
+            written for a capture built from loops only
+        also: further locations of the same failure, from the root of the sweep
+
+    Returns:
+        an error with one line error at each location in `also`, then one line
+        error at ``('captures', i, *parts)`` for the entry ``i`` of `where`, or at
+        ``('loops',)`` for a capture built from loops only
+    """
+    if where.loop_point:
+        message = f'{message} (loop point {dict(where.loop_point)!r})'
+    if where.spec_index is None:
+        loc: Loc = ('loops',)
+    else:
+        loc = ('captures', where.spec_index, *parts)
+    return error_at(message, *also, loc)
+
+
+@contextlib.contextmanager
+def capture_errors(
+    where: CaptureLocation, *parts: str | int
+) -> Generator[None, None, None]:
+    """locate a validation failure raised in the block at an expanded capture.
+
+    Yields:
+        None, once, for the body of the ``with`` block
+
+    Raises:
+        ValidationError: the return value of `capture_error` for `where` and
+            `parts`, in place of a `ValueError` or a `TypeError` raised in the
+            block; for a `ValidationError`, the message is the message of the
+            first line error, and `also` is the `loc` of each line error
+    """
+    try:
+        yield
+    except sa.specs.ValidationError as ex:
+        lines = ex.errors(include_url=False)
+        also = tuple(tuple(line['loc']) for line in lines)
+        raise capture_error(lines[0]['msg'], where, *parts, also=also) from ex
+    except (ValueError, TypeError) as ex:
+        raise capture_error(str(ex), where, *parts) from ex
 
 
 def _read_capture_field(

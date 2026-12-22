@@ -553,7 +553,7 @@ def power_spectral_density(
     """
 
     spec = specs.PowerSpectralDensity.from_dict(kwargs)
-    spg_spec = specs.helpers.convert_spec_cached(specs.Spectrogram, spec)
+    spg_spec = specs.helpers.convert_spec_cached(spec, specs.Spectrogram)
 
     from striqt.waveform.lib.power import stat_ufunc_from_shorthand
 
@@ -665,7 +665,7 @@ def spectrogram_histogram(
     {args}
     """
     spec = specs.SpectrogramHistogram.from_dict(kwargs)
-    spg_spec = specs.helpers.convert_spec_cached(specs.Spectrogram, spec)
+    spg_spec = specs.helpers.convert_spec_cached(spec, specs.Spectrogram)
 
     spg, metadata = evaluate_spectrogram(
         x,
@@ -749,7 +749,7 @@ def spectrogram_ratio_histogram(
     {args}
     """
     spec = specs.SpectrogramHistogramRatio.from_dict(kwargs)
-    spg_spec = specs.helpers.convert_spec_cached(specs.Spectrogram, spec)
+    spg_spec = specs.helpers.convert_spec_cached(spec, specs.Spectrogram)
 
     spg, metadata = evaluate_spectrogram(
         x,

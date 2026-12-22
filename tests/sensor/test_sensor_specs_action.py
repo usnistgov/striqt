@@ -6,7 +6,7 @@ import math
 from pathlib import Path
 
 import pytest
-from conftest import SWEEP_DIR
+from conftest import SWEEP_DIR, error_locs
 from soapy_factories import MCR, soapy_capture
 from sweep_strategies import (
     AIR,
@@ -23,6 +23,7 @@ from sweep_strategies import (
     make_cellular_capture,
     make_cellular_sweep,
     make_deployed_sweep,
+    make_plan,
     make_sweep,
     make_sweep_kws,
     site_entries,
@@ -79,7 +80,7 @@ def test_fir_band_errors_name_the_analysis_bandwidth():
     capture = make_capture(sample_rate=1e6, analysis_bandwidth=0.9e6)
     with pytest.raises(SpecValidationError) as info:
         make_sweep(captures=(capture,))
-    assert info.value.path == ('.captures', '[0]', '.analysis_bandwidth')
+    assert error_locs(info) == [('captures', 0, 'analysis_bandwidth')]
 
 
 def test_a_cellular_measurement_is_rejected_for_a_capture_that_is_no_cell_capture():
@@ -88,8 +89,10 @@ def test_a_cellular_measurement_is_rejected_for_a_capture_that_is_no_cell_captur
     assert not isinstance(capture, ss.specs.CellCapture)
     with pytest.raises(SpecValidationError) as info:
         make_sweep(captures=(capture,), analysis=analysis)
-    assert info.value.path == ('.analysis', '.cellular_5g_pss_sync')
-    assert info.value.locations == ('.captures[0]',)
+    assert error_locs(info) == [
+        ('analysis', 'cellular_5g_pss_sync'),
+        ('captures', 0),
+    ]
 
 
 def function_sweep_above_the_clock_rate():
@@ -114,22 +117,29 @@ def shared_lo_sweep_above_the_clock_rate():
 def test_design_resampler_errors_name_the_sample_rate(build):
     with pytest.raises(SpecValidationError) as info:
         build()
-    assert info.value.path == ('.captures', '[0]', '.sample_rate')
+    assert error_locs(info) == [('captures', 0, 'sample_rate')]
 
 
 def test_design_resampler_errors_from_an_lo_shift_name_the_lo_shift():
     capture = make_capture(analysis_bandwidth=math.inf, lo_shift='left')
     with pytest.raises(SpecValidationError) as info:
         make_sweep(captures=(capture,))
-    assert info.value.path == ('.captures', '[0]', '.lo_shift')
+    assert error_locs(info) == [('captures', 0, 'lo_shift')]
 
 
-def test_a_looped_capture_is_located_by_its_loop_point():
+def test_a_looped_capture_is_located_at_its_entry_and_its_loop_point():
     loops = (ss.specs.List(field='lo_shift', values=('none', 'left')),)
     capture = make_capture(analysis_bandwidth=math.inf)
     with pytest.raises(SpecValidationError) as info:
         make_sweep(captures=(capture,), loops=loops)
-    assert info.value.locations == (".loops: {'lo_shift': 'left'}", '.captures[0]')
+    assert error_locs(info) == [('captures', 0, 'lo_shift')]
+
+    plan = make_plan(captures=(capture,), loops=loops)
+    _, rejected = ss.specs.sequencing.located_captures(plan)
+    assert rejected == (
+        capture.replace(lo_shift='left'),
+        ss.specs.sequencing.CaptureLocation(0, {'lo_shift': 'left'}),
+    )
 
 
 def test_reuse_iq_rejects_a_capture_burst():
@@ -142,8 +152,7 @@ def test_reuse_iq_rejects_a_capture_burst():
             loops=loops,
             options=ss.specs.SweepOptions(reuse_iq=True),
         )
-    assert info.value.path == ('.options', '.reuse_iq')
-    assert info.value.locations == (".loops: {'burst': 3}", '.captures[0]')
+    assert error_locs(info) == [('options', 'reuse_iq'), ('captures', 0, 'burst')]
     assert make_sweep(captures=(make_capture(),), loops=loops)
 
 
@@ -183,8 +192,7 @@ def test_shared_internal_rx_lo_requires_one_radio_frequency(
     else:
         with pytest.raises(SpecValidationError) as info:
             build()
-        assert info.value.path == ('.center_frequency',)
-        assert info.value.locations == ('.captures[0]',)
+        assert error_locs(info) == [('captures', 0, 'center_frequency')]
 
 
 def test_shared_internal_rx_lo_skips_a_capture_without_a_center_frequency():
@@ -202,16 +210,14 @@ ACCEPTED_PORTS = [
     pytest.param((0,), (PORT_LOOP,), id='port_loop_over_scalars'),
 ]
 REJECTED_PORTS = [
-    pytest.param(((0, 1), 0), (), ('.captures[1]',), id='tuple_then_single'),
-    pytest.param((0, (0, 1)), (), ('.captures[1]',), id='single_then_tuple'),
-    pytest.param(((0, 1), (1, 0)), (), ('.captures[1]',), id='2_different_tuples'),
-    pytest.param(
-        (0, 1, (0, 1)), (), ('.captures[2]',), id='tuple_after_cycling_single_ports'
-    ),
+    pytest.param(((0, 1), 0), (), 1, id='tuple_then_single'),
+    pytest.param((0, (0, 1)), (), 1, id='single_then_tuple'),
+    pytest.param(((0, 1), (1, 0)), (), 1, id='2_different_tuples'),
+    pytest.param((0, 1, (0, 1)), (), 2, id='tuple_after_cycling_single_ports'),
     pytest.param(
         (0,),
         (ss.specs.List(field='port', values=(0, (0, 1))),),
-        (".loops: {'port': (0, 1)}", '.captures[0]'),
+        0,
         id='port_loop_over_a_single_and_a_tuple',
     ),
 ]
@@ -229,12 +235,11 @@ def test_single_ports_or_one_port_tuple_are_accepted(ports, loops):
     assert len(expanded) == len(ports) * (2 if loops else 1)
 
 
-@pytest.mark.parametrize(('ports', 'loops', 'locations'), REJECTED_PORTS)
-def test_a_change_of_port_count_or_port_tuple_is_rejected(ports, loops, locations):
+@pytest.mark.parametrize(('ports', 'loops', 'entry'), REJECTED_PORTS)
+def test_a_change_of_port_count_or_port_tuple_is_rejected(ports, loops, entry):
     with pytest.raises(SpecValidationError) as info:
         port_sweep(ports, loops)
-    assert info.value.path == ('.port',)
-    assert info.value.locations == locations
+    assert error_locs(info) == [('captures', entry, 'port')]
 
 
 def test_validate_sweep_calls_the_source_hook_last_with_its_arguments():
@@ -252,7 +257,7 @@ def test_validate_sweep_calls_the_source_hook_last_with_its_arguments():
             captures=(make_capture(port=(0, 1)), make_capture()),
             source=RECORDING_SOURCE,
         )
-    assert info.value.path == ('.port',)
+    assert error_locs(info) == [('captures', 1, 'port')]
     assert RecordingSource.calls == []
 
 
@@ -269,8 +274,7 @@ def test_a_burst_capture_duration_is_a_whole_number_of_strobe_periods(strobe, ac
         return
     with pytest.raises(SpecValidationError) as info:
         make_sweep(captures=(burst,), source=source)
-    assert info.value.path == ('.duration',)
-    assert info.value.locations == ('.captures[0]',)
+    assert error_locs(info) == [('captures', 0, 'duration')]
     assert make_sweep(captures=(make_capture(),), source=source)
 
 
@@ -278,7 +282,7 @@ def test_a_trigger_without_its_measurement_is_rejected_at_the_source():
     source = SOURCE.replace(signal_trigger='cellular_5g_pss_sync')
     with pytest.raises(SpecValidationError) as info:
         make_sweep(captures=(make_capture(),), source=source)
-    assert info.value.path == ('.source', '.signal_trigger')
+    assert error_locs(info) == [('source', 'signal_trigger')]
 
 
 def test_file_sources_skip_the_resampler_design_but_not_the_filter():
@@ -297,7 +301,7 @@ def test_file_sources_skip_the_resampler_design_but_not_the_filter():
     filtered = capture.replace(analysis_bandwidth=capture.sample_rate - 1e3)
     with pytest.raises(SpecValidationError) as info:
         cls(source=source, captures=(filtered,))
-    assert info.value.path == ('.captures', '[0]', '.analysis_bandwidth')
+    assert error_locs(info) == [('captures', 0, 'analysis_bandwidth')]
 
 
 @pytest.mark.parametrize('path', IN_TREE_SWEEPS, ids=lambda p: p.name)
@@ -366,7 +370,7 @@ def test_a_source_without_an_entry_is_rejected_at_sites(source_id, source_name):
     with pytest.raises(SpecValidationError) as info:
         ss.specs.action.resolve_source_entry(sweep, source_id, source_name)
 
-    assert info.value.path == ('.by_source',)
+    assert error_locs(info) == [('by_source',)]
 
 
 def test_a_spec_without_sites_is_returned_unchanged():
@@ -438,34 +442,68 @@ def test_deployed_rejects_a_class_that_is_not_a_capture_plan(cls):
         ss.specs.deployed(cls)
 
 
-# %% _at_source_entry
+# %% _replace_source_entry
+
+
+def rejected_burst_entries() -> dict:
+    """return 2 `by_source` entries with a capture burst at `SOURCE_NAME`."""
+    return site_entries({
+        SOURCE_ID: BY_ID,
+        SOURCE_NAME: (make_capture(), make_capture(burst=3, frequency_offset=1.0)),
+    })
+
+
+REUSE_IQ = ss.specs.SweepOptions(reuse_iq=True)
+REJECTED_BURST_LOCS = [
+    ('options', 'reuse_iq'),
+    ('by_source', SOURCE_NAME, 'captures', 1, 'burst'),
+]
+
+
+def test_a_failure_in_a_capture_of_an_entry_is_located_in_the_entry():
+    with pytest.raises(SpecValidationError) as info:
+        make_deployed_sweep(rejected_burst_entries(), options=REUSE_IQ)
+    assert error_locs(info) == REJECTED_BURST_LOCS
 
 
 @pytest.mark.parametrize(
-    ('error', 'path', 'locations'),
+    'resolve',
     [
-        (
-            SpecValidationError('m', ('.ports',), ('.ports[1]',)),
-            ('.ports',),
-            ('.ports[1]',),
-        ),
-        (
-            SpecValidationError('m', ('.captures_extra',), ('.captures_extra[0]',)),
-            ('.captures_extra',),
-            ('.captures_extra[0]',),
-        ),
+        lambda spec: ss.specs.action.resolve_source_entry(spec, None, SOURCE_NAME),
+        ss.specs.action.source_entry_specs,
     ],
-    ids=['field_unset_in_the_entry', 'longer_name'],
+    ids=['resolve_source_entry', 'source_entry_specs'],
 )
-def test_a_failure_under_captures_is_relocated_to_the_source_entry(
-    error, path, locations
-):
-    wrapped = SpecValidationError('first', (), (), (error,))
-    relocated = ss.specs.action._at_source_entry(wrapped, 'radio-03', ('captures',))
+def test_a_rejected_entry_is_located_in_the_entry_when_resolved(resolve):
+    accepted = make_deployed_sweep(rejected_burst_entries())
+    # `model_construct` skips the validation of the entries
+    spec = type(accepted).model_construct(**{
+        **{name: getattr(accepted, name) for name in type(accepted).model_fields},
+        'options': REUSE_IQ,
+    })
+    with pytest.raises(SpecValidationError) as info:
+        resolve(spec)
+    assert error_locs(info) == REJECTED_BURST_LOCS
 
-    assert (relocated.message, relocated.path) == ('first', ())
-    (other,) = relocated.others
-    assert (other.message, other.path, other.locations) == ('m', path, locations)
+
+def test_a_failure_at_the_ports_of_an_entry_is_located_in_the_entry():
+    entries = site_entries(
+        {SOURCE_ID: BY_ID, SOURCE_NAME: BY_NAME},
+        {SOURCE_ID: ANTENNAS, SOURCE_NAME: ANTENNAS[:1]},
+    )
+    with pytest.raises(SpecValidationError) as info:
+        make_deployed_sweep(entries)
+    assert error_locs(info) == [
+        ('by_source', SOURCE_NAME, 'ports'),
+        ('by_source', SOURCE_NAME, 'captures', 0, 'port'),
+    ]
+
+
+def test_a_failure_outside_the_entry_fields_keeps_its_location():
+    loops = (Repeat(count=2), SNR_LOOP, Repeat(count=3))
+    with pytest.raises(SpecValidationError) as info:
+        make_deployed_sweep(site_entries({SOURCE_ID: BY_ID}), loops=loops)
+    assert error_locs(info) == [('loops', 2)]
 
 
 # %% null_sink
@@ -527,16 +565,14 @@ def test_port_info_has_an_entry_at_each_port_index_of_the_captures(
         return
     with pytest.raises(SpecValidationError) as info:
         make_sweep(**kws)
-    assert info.value.path == ('.ports',)
-    assert info.value.locations == ('.captures[0]',)
+    assert error_locs(info) == [('ports',), ('captures', 0, 'port')]
 
 
 def test_port_info_is_checked_at_the_ports_of_a_loop():
     loops = (ss.specs.List(field='port', values=(0, 2)),)
     with pytest.raises(SpecValidationError) as info:
         make_sweep(captures=(make_capture(),), loops=loops, ports=ANTENNAS)
-    assert info.value.path == ('.ports',)
-    assert info.value.locations == (".loops: {'port': 2}", '.captures[0]')
+    assert error_locs(info) == [('ports',), ('captures', 0, 'port')]
 
 
 class _AntennaCapture(type(make_capture())):
@@ -547,7 +583,7 @@ def test_a_port_coordinate_named_like_a_capture_field_is_rejected():
     captures = (_AntennaCapture(**make_capture_kws()),)
     with pytest.raises(SpecValidationError) as info:
         ss.specs.Sweep(source=SOURCE, captures=captures, ports=ANTENNAS)
-    assert info.value.path == ('.ports',)
+    assert error_locs(info) == [('ports',)]
     diode = ss.specs.NoiseDiodeInfo(enr=15.0, ambient_temperature=290.0)
     ss.specs.Sweep(source=SOURCE, captures=captures, ports=(diode,))
 
@@ -566,7 +602,7 @@ def test_a_sensor_coordinate_named_like_a_capture_field_is_rejected():
         ss.specs.Sweep(
             source=SOURCE, captures=captures, sensor=ss.specs.SensorInfo(latitude=40.0)
         )
-    assert info.value.path == ('.sensor',)
+    assert error_locs(info) == [('sensor',)]
 
 
 # %% resolve_source_entry with ports in the entries
@@ -638,27 +674,28 @@ class TestSweepLoops:
         kws = make_sweep_kws(captures=(make_capture(),), loops=loops)
         with pytest.raises(SpecValidationError) as info:
             SweepCls(**kws)
-        assert info.value.path == ('.loops', f'[{index}]')
+        assert error_locs(info) == [('loops', index)]
 
     @pytest.mark.parametrize(
-        'loops, second',
+        'loops, first, second',
         [
-            ((SNR_LOOP, List(field='snr', values=(2.0, 3.0))), 1),
-            ((SNR_LOOP, DURATION_LOOP, List(field='snr', values=(2.0, 3.0))), 2),
-            ((Repeat(count=1), SNR_LOOP, List(field='snr', values=(2.0,))), 2),
+            ((SNR_LOOP, List(field='snr', values=(2.0, 3.0))), 0, 1),
+            ((SNR_LOOP, DURATION_LOOP, List(field='snr', values=(2.0, 3.0))), 0, 2),
+            ((Repeat(count=1), SNR_LOOP, List(field='snr', values=(2.0,))), 1, 2),
             (
                 (OFFSET_LOOP, SNR_LOOP, List(field='frequency_offset', values=(5.0,))),
+                0,
                 2,
             ),
         ],
         ids=['adjacent', 'after_another_loop', 'after_a_repeat', 'other_field'],
     )
-    def test_duplicate_loop_field_is_rejected_at_the_second_occurrence(
-        self, loops, second
+    def test_duplicate_loop_field_is_rejected_at_the_second_and_first_occurrence(
+        self, loops, first, second
     ):
         with pytest.raises(SpecValidationError) as info:
             SweepCls(**make_sweep_kws(loops=loops))
-        assert info.value.path == ('.loops', f'[{second}]')
+        assert error_locs(info) == [('loops', second), ('loops', first)]
 
     @pytest.mark.parametrize('lead_repeat', [False, True])
     def test_loop_over_a_field_that_captures_disagree_on_rejected(self, lead_repeat):
@@ -673,8 +710,11 @@ class TestSweepLoops:
         kws = make_sweep_kws(captures=captures, loops=tuple(loops))
         with pytest.raises(SpecValidationError) as info:
             SweepCls(**kws)
-        assert info.value.path == ('.loops', f'[{index}]')
-        assert info.value.locations == ('.captures[0]', '.captures[1]')
+        assert error_locs(info) == [
+            ('loops', index),
+            ('captures', 0, 'frequency_offset'),
+            ('captures', 1, 'frequency_offset'),
+        ]
 
     @pytest.mark.parametrize(
         'captures, loops',
@@ -706,7 +746,7 @@ class TestSweepCaptures:
         capture = _ConflictingCapture(port=0, sample_rate=1e6, duration=1e-3)
         with pytest.raises(SpecValidationError) as info:
             make_sweep(captures=(capture,))
-        assert info.value.path == ('.analysis',)
+        assert error_locs(info) == [('analysis', 'spectrogram')]
 
     @pytest.mark.parametrize('cls', [_TimeElapsedCapture, _PowerDetectorCapture])
     def test_capture_field_conflicting_with_a_dimension_of_a_measurement(self, cls):
@@ -718,7 +758,7 @@ class TestSweepCaptures:
         })
         with pytest.raises(SpecValidationError) as info:
             make_sweep(captures=(capture,), analysis=analysis)
-        assert info.value.path == ('.analysis', '.channel_power_time_series')
+        assert error_locs(info) == [('analysis', 'channel_power_time_series')]
         other = ss.specs.BuiltinAnalyses.from_dict({'iq_waveform': {}})
         assert make_sweep(captures=(capture,), analysis=other).captures == (capture,)
 
@@ -729,17 +769,17 @@ INVALID_RESOLUTION_ORIGINS = {
     'looped_capture': (
         (make_capture(),),
         (List(field='sample_rate', values=(1e6, 1.005e6)),),
-        (".loops: {'sample_rate': 1005000.0}", '.captures[0]'),
+        0,
     ),
     'capture_entry': (
         (make_capture(sample_rate=1.005e6),),
         (),
-        ('.captures[0]',),
+        0,
     ),
     'second_entry_under_a_loop': (
         (make_capture(), make_capture(sample_rate=1.005e6)),
         (List(field='snr', values=(10.0, 20.0)),),
-        (".loops: {'snr': 10.0}", '.captures[1]'),
+        1,
     ),
 }
 
@@ -749,12 +789,11 @@ class TestSweepAnalysisValidation:
         'origin', list(INVALID_RESOLUTION_ORIGINS), ids=list(INVALID_RESOLUTION_ORIGINS)
     )
     def test_an_invalid_combination_names_its_origin(self, origin):
-        captures, loops, locations = INVALID_RESOLUTION_ORIGINS[origin]
+        captures, loops, entry = INVALID_RESOLUTION_ORIGINS[origin]
         kws = make_sweep_kws(captures=captures, loops=loops, analysis=SPG)
         with pytest.raises(SpecValidationError) as info:
             SweepCls(**kws)
-        assert info.value.path == ('.analysis', '.spectrogram')
-        assert info.value.locations == locations
+        assert error_locs(info) == [('analysis', 'spectrogram'), ('captures', entry)]
 
 
 # %% resolve_source_entry with peripherals and site in the entries
@@ -802,4 +841,6 @@ def test_an_unknown_peripherals_field_in_an_entry_is_located_in_the_entry():
     deployed_cls = ss.specs.deployed(SiteSweepCls)
     with pytest.raises(SpecValidationError) as info:
         deployed_cls.from_dict({'source': SOURCE.to_dict(), 'by_source': entries})
-    assert info.value.path[:3] == ('.by_source', f'[{SOURCE_ID!r}]', '.peripherals')
+    assert error_locs(info) == [
+        ('by_source', SOURCE_ID, 'peripherals', 'control_orientation')
+    ]

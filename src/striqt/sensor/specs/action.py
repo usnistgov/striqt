@@ -2,21 +2,23 @@
 
 from __future__ import annotations as __
 
-import contextlib
 import copy
-import functools
 import math
-import re
 from collections import Counter
-from collections.abc import Generator
-from typing import TYPE_CHECKING, Annotated, Any, Callable, cast
+from typing import TYPE_CHECKING, Annotated, Any, cast
 
 import pydantic
 
 import striqt.analysis as sa
 import striqt.waveform as sw
 from striqt.analysis.lib import register as sa_register
-from striqt.analysis.specs.helpers import SpecValidationError, validation_path
+from striqt.analysis.specs.helpers import (
+    Loc,
+    SpecValidationError,
+    error_at,
+    error_prefix,
+    relocated,
+)
 
 from . import captures, sequencing, structs, types
 
@@ -153,9 +155,9 @@ def _validate_source_entries(plan: structs.DeployedCapturePlan[Any, Any]) -> Non
             key is rejected
     """
     if len(plan.by_source) == 0:
-        raise SpecValidationError(
+        raise error_at(
             'Expected at least 1 entry, keyed by a source id or a source name',
-            ('.by_source',),
+            ('by_source',),
         )
     if type(plan).plan_cls is None:
         return
@@ -196,9 +198,8 @@ def _replace_source_entry(
         `spec`
 
     Raises:
-        ValidationError: if the plan is rejected; the path of a failure in one of
-            those 4 fields starts with ``.by_source[k]``, where ``k`` is the repr of
-            `key`
+        ValidationError: if the plan is rejected; the `loc` of a failure in one of
+            those 4 fields starts with ``('by_source', key)``
     """
     plan_cls = type(spec).plan_cls
     entry = spec.by_source[key]
@@ -208,36 +209,17 @@ def _replace_source_entry(
         if name != 'by_source' and name in plan_cls.model_fields
     }
     values.update({field: getattr(entry, field) for field in _ENTRY_FIELDS})
+
+    def move(loc: Loc) -> Loc:
+        # a failure in a field copied from the entry is located in the entry
+        if loc[:1] and loc[0] in _ENTRY_FIELDS:
+            return ('by_source', key, *loc)
+        return loc
+
     try:
         return plan_cls(**values)
     except SpecValidationError as ex:
-        raise _at_source_entry(ex, key, _ENTRY_FIELDS) from None
-
-
-def _at_source_entry(
-    error: SpecValidationError, key: str, fields: tuple[str, ...]
-) -> SpecValidationError:
-    """return a copy of `error` located in the `by_source` entry at `key`.
-
-    `_at_source_entry` writes ``.by_source[k]`` before each path and each location that
-    starts with a field name in `fields`, where ``k`` is the repr of `key`. For
-    example, ``.captures[2]`` becomes ``.by_source['radio-03'].captures[2]``. The same
-    rule applies to each error in `error.others`. Any other path or location is
-    copied from `error`.
-    """
-    path = error.path
-    if path[:1] in {(f'.{field}',) for field in fields}:
-        path = ('.by_source', f'[{key!r}]', *path)
-    # `(?!\w)` rejects a longer field name that starts with a name in `fields`,
-    # e.g., ``.captures_extra``
-    names = '|'.join(re.escape(field) for field in fields)
-    token = re.compile(rf'^\.({names})(?!\w)')
-    locations = tuple(
-        token.sub(lambda m: f'.by_source[{key!r}]{m.group()}', location, count=1)
-        for location in error.locations
-    )
-    others = tuple(_at_source_entry(other, key, fields) for other in error.others)
-    return type(error)(error.message, path, locations, others)
+        raise relocated(ex, move) from None
 
 
 def resolve_source_entry(
@@ -271,10 +253,10 @@ def resolve_source_entry(
     for key in (source_id, source_name):
         if key is not None and key in spec.by_source:
             return _replace_source_entry(spec, key)
-    raise SpecValidationError(
+    raise error_at(
         f'Expected a key equal to the source id {source_id!r} or the source '
         f'name {source_name!r}, got {sorted(spec.by_source)!r}',
-        ('.by_source',),
+        ('by_source',),
     )
 
 
@@ -367,9 +349,9 @@ def _validate_loops(loops: tuple[structs.LoopSpec, ...]) -> None:
 
     if None in counts:
         index = offset + fields.index(None)
-        raise SpecValidationError(
+        raise error_at(
             'Expected a `repeat` loop only as the outermost (first) entry',
-            ('.loops', f'[{index}]'),
+            ('loops', index),
         )
 
     common = counts.most_common(1)
@@ -380,10 +362,10 @@ def _validate_loops(loops: tuple[structs.LoopSpec, ...]) -> None:
     (which, howmany), *_ = common
     if howmany > 1:
         repeated = [offset + i for i, f in enumerate(fields) if f == which]
-        raise SpecValidationError(
-            f'Expected at most one loop over field `{which}`, which is already '
-            f'looped at $.loops[{repeated[0]}]',
-            ('.loops', f'[{repeated[1]}]'),
+        raise error_at(
+            f'Expected at most one loop over field `{which}`',
+            ('loops', repeated[1]),
+            ('loops', repeated[0]),
         )
 
 
@@ -413,11 +395,12 @@ def _validate_loop_capture_collisions(
 
         for j, value in enumerate(values[1:], start=1):
             if value != values[0]:
-                raise SpecValidationError(
+                raise error_at(
                     f'Expected field `{loop.field}` to be looped or set per '
                     'capture, not both',
-                    ('.loops', f'[{index}]'),
-                    ('.captures[0]', f'.captures[{j}]'),
+                    ('loops', index),
+                    ('captures', 0, loop.field),
+                    ('captures', j, loop.field),
                 )
 
 
@@ -438,10 +421,10 @@ def _validate_measurement_names(sweep: structs.Sweep) -> None:
 
     invalid = set(sa.specs.helpers.field_names(sweep.analysis)) & coord_fields
     if len(invalid) > 0:
-        raise SpecValidationError(
+        raise error_at(
             f'Object contains measurement `{min(invalid)}`, which '
             'shadows a capture field of the same name',
-            ('.analysis',),
+            ('analysis', min(invalid)),
         )
 
     # each capture field is a coordinate along `capture` in the stored dataset
@@ -450,10 +433,10 @@ def _validate_measurement_names(sweep: structs.Sweep) -> None:
         coords = sa_register.registry.coordinates
         names = {*info.dims, *(coords[func].name for func in info.coord_factories)}
         if names & coord_fields:
-            raise SpecValidationError(
+            raise error_at(
                 f'The measurement has a dimension or a coordinate named '
                 f'`{min(names & coord_fields)}`, which is also a capture field',
-                ('.analysis', f'.{name}'),
+                ('analysis', name),
             )
 
 
@@ -462,33 +445,33 @@ def _validate_bursts(
 ) -> None:
     """check each expanded capture with `burst` above 1 against the sweep.
 
-    The rules, each located at the first capture that violates the rule:
+    A capture with a burst is rejected in 2 cases:
 
-    * `options.reuse_iq` must be false;
-    * with a `source.trigger_strobe`, `duration` must be a whole number of strobe
-      periods.
+    * `options.reuse_iq` is true;
+    * `source.trigger_strobe` is set, and `duration` is not a whole number of
+      strobe periods.
 
     Raises:
-        SpecValidationError: at ``$.options.reuse_iq`` or at the `duration` of the
-            capture
+        SpecValidationError: for the first capture in one of the 2 cases
     """
     strobe = sweep.source.trigger_strobe or 0
-    for capture, locate in sequencing.located_captures(sweep):
+    for capture, where in sequencing.located_captures(sweep):
         if capture.burst == 1:
             continue
         if sweep.options.reuse_iq:
-            raise SpecValidationError(
+            raise sequencing.capture_error(
                 'Expected false, since the reuse cache holds one acquisition and a '
                 'capture burst produces several',
-                ('.options', '.reuse_iq'),
-                locate(),
+                where,
+                'burst',
+                also=(('options', 'reuse_iq'),),
             )
         if strobe and not sw.isroundmod(capture.duration, strobe):
-            raise SpecValidationError(
+            raise sequencing.capture_error(
                 'Expected a whole number of `trigger_strobe` periods, since the '
                 'segments of a burst start on the strobe grid',
-                ('.duration',),
-                locate(),
+                where,
+                'duration',
             )
 
 
@@ -506,7 +489,7 @@ def _validate_port_sequence(
             the pattern
     """
     first: tuple[int, ...] | None = None
-    for capture, locate in sequencing.located_captures(sweep):
+    for capture, where in sequencing.located_captures(sweep):
         ports = captures.ensure_tuple(capture.port)
         if first is None:
             first = ports
@@ -519,11 +502,11 @@ def _validate_port_sequence(
             expected = 'one port, as in the first capture'
         else:
             expected = f'the ports {first!r} of the first capture'
-        raise SpecValidationError(
+        raise sequencing.capture_error(
             f'Expected {expected}, since a sweep cycles between single ports or '
             f'acquires the same ports in every capture',
-            ('.port',),
-            locate(),
+            where,
+            'port',
         )
 
 
@@ -533,7 +516,7 @@ def _validate_ports(
     """check a non-empty `sweep.ports` against the expanded captures of `sweep`.
 
     Raises:
-        SpecValidationError: at ``$.ports``, if a port coordinate returned by
+        SpecValidationError: at ``('ports',)``, if a port coordinate returned by
             `captures.port_info_coords` has the name of a capture field, or if
             `ports` has no entry at a port index of a capture
     """
@@ -542,19 +525,20 @@ def _validate_ports(
     capture_fields = set(sa.specs.helpers.field_names(captures.get_capture_type(sweep)))
     shadowed = capture_fields & {c.name for c in captures.port_info_coords(sweep.ports)}
     if shadowed:
-        raise SpecValidationError(
+        raise error_at(
             f'Object sets the port coordinate `{min(shadowed)}`, which shadows a '
             'capture field of the same name',
-            ('.ports',),
+            ('ports',),
         )
-    for capture, locate in sequencing.located_captures(sweep):
+    for capture, where in sequencing.located_captures(sweep):
         largest = max(captures.ensure_tuple(capture.port))
         if largest >= len(sweep.ports):
-            raise SpecValidationError(
+            raise sequencing.capture_error(
                 f'Expected at least {largest + 1} entries, one for each port index '
                 f'through {largest}; write `null` for a port without a description',
-                ('.ports',),
-                locate(),
+                where,
+                'port',
+                also=(('ports',),),
             )
 
 
@@ -566,7 +550,7 @@ def _validate_sensor(
     A `sensor` with every field at the default is not checked.
 
     Raises:
-        SpecValidationError: at ``$.sensor``, if a coordinate returned by
+        SpecValidationError: at ``('sensor',)``, if a coordinate returned by
             `captures.sensor_info_values` has the name of a capture field or of a
             port coordinate
     """
@@ -577,10 +561,10 @@ def _validate_sensor(
     taken |= {c.name for c in captures.port_info_coords(sweep.ports)}
     shadowed = taken & names
     if shadowed:
-        raise SpecValidationError(
+        raise error_at(
             f'Object sets the sensor coordinate `{min(shadowed)}`, which shadows a '
             'capture field or a port coordinate of the same name',
-            ('.sensor',),
+            ('sensor',),
         )
 
 
@@ -607,18 +591,18 @@ def check_soapy_sweep(
     if not sweep.source.tweaks.shared_internal_rx_lo:
         return
     mcr = sweep.source.master_clock_rate
-    for capture, locate in sequencing.located_captures(sweep):
+    for capture, where in sequencing.located_captures(sweep):
         if not isinstance(capture, structs.SoapyCapture):
             continue
         frequencies = compute.radio_frequencies(capture, mcr)
         if len({round(f, 3) for f in frequencies}) <= 1:
             continue
-        raise SpecValidationError(
+        raise sequencing.capture_error(
             f'Expected one frequency requested from the radio for all ports, after '
             f'`external_lo_frequency`, since one internal local oscillator tunes '
             f'every receiver port of the source; got {frequencies!r} Hz',
-            ('.center_frequency',),
-            locate(),
+            where,
+            'center_frequency',
         )
 
 
@@ -638,70 +622,58 @@ def _validate_sweep_analysis(
         return
 
     seen = set()
-    for capture, locate in sequencing.located_captures(sweep):
+    for capture, where in sequencing.located_captures(sweep):
         radio = sweep.source.radio_context(capture)
-        projected = sa.specs.helpers.convert_spec_cached(sa.specs.Capture, capture)
+        projected = sa.specs.helpers.convert_spec_cached(capture, sa.specs.Capture)
         if (projected, radio) in seen:
             continue
         seen.add((projected, radio))
-        with _located_in_sweep(locate):
+        with sequencing.capture_errors(where):
             sa_register.validate_group(capture, sweep.analysis, radio)
 
 
 def _validate_sweep_corrections(
     sweep: structs.Sweep[Any, Any, SC, Any],
 ) -> None:
-    """reject each unique capture of `sweep` that conditioning cannot process.
-
-    The checks are the trigger lookup, the analysis filter band of each capture
-    with a finite `analysis_bandwidth`, the resampler design, and the LO shift of
-    the overlap-add resampler when `USE_OARESAMPLE` is set. The resampler and LO
-    shift checks are not run on a `FileCapture`.
+    """check the signal conditioning of each unique capture of `sweep`.
 
     Raises:
-        SpecValidationError: at ``$.source.signal_trigger`` when `sweep.analysis`
-            lacks the measurement that the trigger runs, or otherwise at the
-            `analysis_bandwidth`, `sample_rate`, or `lo_shift` field of the first
-            rejected capture, located by the `sweep.captures` entry and the loop
-            point that produced the capture
+        SpecValidationError: if `sweep.analysis` lacks the measurement run by the
+            signal trigger, or if a check rejects the `analysis_bandwidth`, the
+            `sample_rate`, or the `lo_shift` of a capture
     """
     from ..lib import compute
     from ..lib.compute import corrections
 
     if sweep.source.signal_trigger is not None:
-        with validation_path('.source', '.signal_trigger'):
+        with error_prefix('source', 'signal_trigger'):
             compute.get_trigger_from_spec(sweep.source, sweep.analysis)
 
     seen = set()
     for capture, origin in sequencing.loop_capture_origins(sweep).items():
-        projected = sa.specs.helpers.convert_spec_cached(structs.SensorCapture, capture)
+        projected = sa.specs.helpers.convert_spec_cached(capture, structs.SensorCapture)
         if projected in seen:
             continue
         seen.add(projected)
-        locate = functools.partial(
-            sequencing.describe_capture_origin, sweep.loops, capture, origin
-        )
-        with _located_in_sweep(locate):
-            if math.isfinite(capture.analysis_bandwidth):
-                with validation_path(
-                    *_capture_field_path(origin, 'analysis_bandwidth')
-                ):
-                    corrections.validate_fir_band(capture)
+        where = sequencing.locate_capture(sweep.loops, capture, origin)
+        if math.isfinite(capture.analysis_bandwidth):
+            with sequencing.capture_errors(where, 'analysis_bandwidth'):
+                corrections.validate_fir_band(capture)
 
-            if isinstance(capture, structs.FileCapture):
-                continue
+        if isinstance(capture, structs.FileCapture):
+            continue
 
-            mcr = sweep.source.master_clock_rate
-            try:
-                design = compute.design_resampler(capture, mcr)
-            except (ValueError, TypeError):
-                field = _rejected_resampler_field(capture, mcr)
-                with validation_path(*_capture_field_path(origin, field)):
-                    raise
+        mcr = sweep.source.master_clock_rate
+        try:
+            design = compute.design_resampler(capture, mcr)
+        except (ValueError, TypeError):
+            field = _rejected_resampler_field(capture, mcr)
+            with sequencing.capture_errors(where, field):
+                raise
 
-            if compute.needs_resample(design, capture) and corrections.USE_OARESAMPLE:
-                with validation_path(*_capture_field_path(origin, 'lo_shift')):
-                    corrections.validate_oaresample_shift(design)
+        if compute.needs_resample(design, capture) and corrections.USE_OARESAMPLE:
+            with sequencing.capture_errors(where, 'lo_shift'):
+                corrections.validate_oaresample_shift(design)
 
 
 def _rejected_resampler_field(
@@ -717,26 +689,3 @@ def _rejected_resampler_field(
     except (ValueError, TypeError):
         return 'sample_rate'
     return 'lo_shift'
-
-
-@contextlib.contextmanager
-def _located_in_sweep(
-    locate: Callable[[], tuple[str, ...]],
-) -> Generator[None, None, None]:
-    """re-raise a `SpecValidationError` at the locations returned by `locate`."""
-    try:
-        yield
-    except SpecValidationError as ex:
-        raise ex.at(*locate()) from ex.__cause__
-
-
-def _capture_field_path(
-    origin: sequencing.CaptureOrigin, field: str
-) -> tuple[str, ...]:
-    """locate `field` in the `captures:` entry of `origin`, as path parts.
-
-    The path is empty for a capture built from loops alone.
-    """
-    if origin.spec_index is None:
-        return ()
-    return ('.captures', f'[{origin.spec_index}]', f'.{field}')

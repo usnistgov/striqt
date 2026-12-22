@@ -6,6 +6,7 @@ import math
 from typing import Optional, Union
 
 import pytest
+from conftest import error_locs
 from hypothesis import given
 from sweep_strategies import (
     SweepCls,
@@ -80,18 +81,18 @@ SOAPY_KWS = {'center_frequency': 1e9, 'duration': 1e-3, 'sample_rate': 1e6}
 
 
 @pytest.mark.parametrize(
-    ('kws', 'path'),
+    ('kws', 'loc'),
     [
-        ({'port': (0, 0), 'gain': 0.0}, ('.port',)),
-        ({'port': (0, 1), 'gain': (1.0,)}, ('.gain',)),
-        ({'port': 0, 'gain': (1.0, 2.0)}, ('.gain',)),
+        ({'port': (0, 0), 'gain': 0.0}, ('port',)),
+        ({'port': (0, 1), 'gain': (1.0,)}, ('gain',)),
+        ({'port': 0, 'gain': (1.0, 2.0)}, ('gain',)),
         (
             {'port': (0, 1), 'gain': 0.0, 'external_lo_frequency': (1e9,)},
-            ('.external_lo_frequency',),
+            ('external_lo_frequency',),
         ),
         (
             {'port': (0, 1), 'gain': 0.0, 'center_frequency': (1e9, 2e9, 3e9)},
-            ('.center_frequency',),
+            ('center_frequency',),
         ),
     ],
     ids=[
@@ -102,17 +103,17 @@ SOAPY_KWS = {'center_frequency': 1e9, 'duration': 1e-3, 'sample_rate': 1e6}
         'long_center_frequency',
     ],
 )
-def test_a_per_port_failure_is_located_at_the_field(kws, path):
+def test_a_per_port_failure_is_located_at_the_field(kws, loc):
     with pytest.raises(ss.specs.ValidationError) as info:
         ss.specs.SoapyCapture(**{**SOAPY_KWS, **kws})
-    assert info.value.path == path
+    assert error_locs(info) == [loc]
 
 
 def test_a_per_port_failure_in_a_sweep_is_located_at_the_capture_field():
     bad = make_capture_kws(port=(0, 1), external_lo_frequency=(1e9,))
     with pytest.raises(ss.specs.ValidationError) as info:
         SweepCls.from_dict(make_sweep_kws(captures=[make_capture_kws(), bad]))
-    assert info.value.path == ('.captures', '[1]', '.external_lo_frequency')
+    assert error_locs(info) == [('captures', 1, 'external_lo_frequency')]
 
 
 # %% port_count

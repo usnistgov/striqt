@@ -13,6 +13,7 @@ from .helpers import (
     meta_constraints,
     meta_extra,
 )
+from .structs import SpecBase
 
 
 def format_type_hint(hint) -> str:
@@ -117,7 +118,7 @@ def parse_type_and_meta(hint):
 
 
 @sw.util.lru_cache(maxsize=None)
-def describe_spec_fields(obj: type):
+def describe_spec_fields(obj: type) -> tuple[dict[str, str], dict[str, str]]:
     """return the ``(descriptions, types)`` dicts of the fields of `obj`, keyed by name.
 
     A description is the first `Meta.description` of the field, followed by the
@@ -125,13 +126,12 @@ def describe_spec_fields(obj: type):
     annotation. Both dicts are empty when `obj` is not a spec class.
     The return value is cached for each `obj`.
     """
-    descriptions = {}
-    types = {}
+    descriptions: dict[str, str] = {}
+    types: dict[str, str] = {}
 
-    try:
-        hints = field_types(obj)
-    except Exception:
+    if not issubclass(obj, SpecBase):
         return {}, {}
+    hints = field_types(obj)
 
     symbols = {
         'gt': '> {}',

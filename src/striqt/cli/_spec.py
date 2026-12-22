@@ -1,5 +1,6 @@
 from __future__ import annotations as __
 
+import os
 from typing import TYPE_CHECKING
 
 import click
@@ -27,6 +28,10 @@ def read_spec_or_exit(
             exist, or the extension module cannot be imported or raises a
             `TypeError`
     """
+    # `PYDANTIC_ERRORS_INCLUDE_URL=0` removes the documentation link under each
+    # failure in the text of a `pydantic.ValidationError`
+    os.environ.setdefault('PYDANTIC_ERRORS_INCLUDE_URL', '0')
+
     import striqt.sensor as ss
 
     try:

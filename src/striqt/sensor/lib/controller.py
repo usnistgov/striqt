@@ -400,6 +400,15 @@ def _parameters_doc(spec_cls: type) -> str:
     return '\n\n' + '\n'.join(['Parameters:'] + arg_descs)
 
 
+@sw.util.lru_cache(4096)
+def _radio_context(
+    source: specs.Source, capture: specs.SensorCapture
+) -> sa.specs.RadioContext:
+    # `lru_cache` returns the same context instance for an equal source and capture,
+    # so the caches keyed by the radio context read the hash stored on that instance
+    return source.radio_context(capture)
+
+
 def _close_backend(backend: SourceBackend[Any, Any]) -> None:
     backend.close()
 
@@ -960,7 +969,7 @@ class Controller(Generic[SS, SP, SC, SA, PS, PC]):
             OverflowError: on a stream overflow once the retries are exhausted
         """
 
-        radio = self.source_spec.radio_context(self.capture_spec)
+        radio = _radio_context(self.source_spec, self.capture_spec)
         first = burst_index == 0 or resume
 
         if isinstance(overlaps, tuple):
