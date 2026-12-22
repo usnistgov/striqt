@@ -361,7 +361,7 @@ def choose_sync_offsets(
         integer offsets (in IQ samples at `spec.sample_rate`) with shape ``(port,)``,
         of length 1 when `spec.per_port` is False; the array namespace follows `iq`
     """
-    corr_spec = specs.helpers.convert_spec_cached(specs.Cellular5GNRPSSCorrelator, spec)
+    corr_spec = specs.helpers.convert_spec_cached(spec, specs.Cellular5GNRPSSCorrelator)
 
     r = correlate_5g_sync(iq, capture=capture, spec=corr_spec, radio=radio)
     params = sync_params(spec, 'pss', radio)

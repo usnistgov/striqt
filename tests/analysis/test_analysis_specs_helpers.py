@@ -515,14 +515,14 @@ def test_convert_spec_cached_hands_back_an_exact_match_unchanged():
     type returns the same object. A second conversion then cannot add a second cache
     entry for one value."""
     capture = sa.specs.Capture(duration=1e-3, sample_rate=1e6)
-    assert convert_spec_cached(sa.specs.Capture, capture) is capture
+    assert convert_spec_cached(capture, sa.specs.Capture) is capture
 
 
 def test_convert_spec_cached_drops_sensor_only_fields():
     capture = ss.specs.SoapyCapture(
         port=0, center_frequency=3.5e9, gain=10.0, duration=1e-3, sample_rate=1e6
     )
-    projected = convert_spec_cached(sa.specs.Capture, capture)
+    projected = convert_spec_cached(capture, sa.specs.Capture)
 
     assert type(projected) is sa.specs.Capture
     assert set(projected.to_dict()) == {

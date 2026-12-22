@@ -739,21 +739,21 @@ def narrow_analysis_group(group: _G, names: Iterable[str]) -> _G:
 
 
 @util.lru_cache(4096)
-def convert_spec_cached(spec_cls: type[_S], spec: structs.SpecBase) -> _S:
-    """project `spec` onto the fields declared by `spec_cls`.
+def convert_spec_cached(spec: structs.SpecBase, type: type[_S]) -> _S:
+    """return the spec `spec` converted to an instance of `type`, from a cache.
 
     The return value is cached in a process-global `lru_cache` of 4096 entries,
-    keyed by `spec_cls` and `spec`.
-    `clear_caches` empties the cache.
+    keyed by `spec` and `type`. `striqt.waveform.util.clear_caches` empties the
+    cache.
 
     Returns:
-        an instance of `spec_cls` with the matching fields of `spec`, or `spec`
-        itself when ``type(spec)`` is `spec_cls`
+        the return value of `convert_spec` for `spec` and `type`, which is `spec`
+        when ``type(spec)`` is `type`
 
     Raises:
-        ValidationError: when `spec_cls` rejects the field values read from `spec`
+        SpecValidationError: when `type` rejects the field values read from `spec`
     """
-    return convert_spec(spec, type=spec_cls)
+    return convert_spec(spec, type)
 
 
 @overload
@@ -789,8 +789,8 @@ def lru_cache_on_converted(
     `convert_spec_cached` before the cache lookup. Calls that differ only in fields
     not declared by the target types read the same cache entry. Each of those
     arguments must be hashable and convertible by `convert_spec`. The wrapper of the
-    decorated function exposes `cache_clear` and `cache_info`. `clear_caches` clears
-    the cache of the wrapper.
+    decorated function exposes `cache_clear` and `cache_info`.
+    `striqt.waveform.util.clear_caches` clears the cache of the wrapper.
 
     Args:
         spec_types: the target struct type of each leading positional argument, in
@@ -819,7 +819,7 @@ def lru_cache_on_converted(
                 )
 
             converted = tuple(
-                convert_spec_cached(spec_cls, arg)
+                convert_spec_cached(arg, spec_cls)
                 for spec_cls, arg in zip(spec_types, args)
             )
 

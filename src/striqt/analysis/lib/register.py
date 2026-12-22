@@ -835,7 +835,7 @@ def measurement(
 
             info = registry.measurements[spec_type]
             if validate is not None:
-                projected = specs.helpers.convert_spec_cached(specs.Capture, capture)
+                projected = specs.helpers.convert_spec_cached(capture, specs.Capture)
                 with specs.helpers.validation_path(f'.{info.name}'):
                     _call_validator(info, projected, spec, context)
 

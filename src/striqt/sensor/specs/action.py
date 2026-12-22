@@ -640,7 +640,7 @@ def _validate_sweep_analysis(
     seen = set()
     for capture, locate in sequencing.located_captures(sweep):
         radio = sweep.source.radio_context(capture)
-        projected = sa.specs.helpers.convert_spec_cached(sa.specs.Capture, capture)
+        projected = sa.specs.helpers.convert_spec_cached(capture, sa.specs.Capture)
         if (projected, radio) in seen:
             continue
         seen.add((projected, radio))
@@ -674,7 +674,7 @@ def _validate_sweep_corrections(
 
     seen = set()
     for capture, origin in sequencing.loop_capture_origins(sweep).items():
-        projected = sa.specs.helpers.convert_spec_cached(structs.SensorCapture, capture)
+        projected = sa.specs.helpers.convert_spec_cached(capture, structs.SensorCapture)
         if projected in seen:
             continue
         seen.add(projected)

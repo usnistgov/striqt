@@ -355,7 +355,7 @@ def channel_power_histogram(
 
     bin_edges = spec_power_histogram_bin_edges(spec, xp=xp)
 
-    pvt_spec = specs.helpers.convert_spec_cached(specs.ChannelPowerTimeSeries, spec)
+    pvt_spec = specs.helpers.convert_spec_cached(spec, specs.ChannelPowerTimeSeries)
     power_dB = evaluate_channel_power_time_series(
         x,
         capture=capture,
