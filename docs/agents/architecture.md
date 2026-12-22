@@ -77,12 +77,35 @@ as before.
 ### Validation
 
 `SpecBase` validates the field values on direct construction, in `from_dict`, and
-in `replace`. A value that does not validate raises `SpecValidationError`
-(`analysis/specs/helpers.py`), exported as `specs.ValidationError`.
-`helpers.from_pydantic` builds the error from the error list of pydantic: `path` is
-the field path of the first failure, rendered as `$.captures[0].gain`, and `others`
-holds the further failures of the same validation. A rule across 2 or more fields is
-a method decorated with `pydantic.model_validator(mode='after')` that returns `self`.
+in `replace`. A value that does not validate raises `pydantic.ValidationError`,
+and `specs.ValidationError` and `specs.SpecValidationError` are aliases of that
+class. `ex.errors()` lists every failure of the validation as a line error with a
+`type`, a message, and a `loc`: the field names, mapping keys, and sequence indexes
+from the validated object to the failure, e.g., `('captures', 0, 'gain')`. For a
+failure in a union, pydantic writes the name of the union member or the tag in the
+`loc`, e.g., `('loops', 2, 'range', 'step')`.
+
+A rule across 2 or more fields is a method decorated with
+`pydantic.model_validator(mode='after')` that returns `self`. A validator reports a
+failure in one of 2 ways:
+
+- `raise ValueError(message)` reports the object under validation.
+- `raise helpers.error_at(message, *locs)` reports each `loc` in `locs`, relative to
+  the object under validation, so one failure at 2 places has 2 line errors.
+  pydantic merges the error into the error of the outer validation and writes the
+  location of the validator before each `loc`.
+
+A `TypeError` raised in a validator is not converted. `helpers.error_prefix(*loc)`
+is a context manager for a check that runs in a plain function: a `ValidationError`
+raised in the block gets `loc` before the `loc` of each line error, and a
+`ValueError` or a `TypeError` becomes one line error at `loc`.
+`helpers.relocated(error, move)` copies an error with each `loc` replaced.
+
+The command line prints `str(ex)`, the report of pydantic, with
+`PYDANTIC_ERRORS_INCLUDE_URL=0` set by `cli/_spec.py`. striqt-studio sends one entry
+per line error with the JSON pointer returned by `session.error_pointer(loc, tree)`,
+which drops the parts of the `loc` that are not a key or an index in the spec tree.
+
 The validators of a class run after the validators of its bases, and run only when
 every field of the instance validates. A validator has a name that no base class
 uses, because a validator with the name of a base class validator replaces it.
@@ -388,7 +411,7 @@ field set. The spec in that field then wins over the sweep analysis.
   and `dataarrays.measurement_coords`. `_call_with_context` and `_call_validator`
   pass the converted context as the last positional argument of a function
   registered with a type, and omit the context otherwise. `validate_group` reports
-  the `TypeError` as a `SpecValidationError` at `$.analysis.<name>`.
+  the `TypeError` as a `ValidationError` at `('analysis', name)`.
 
   Every measurement wrapper takes `radio=`. `EvaluationOptions.radio` defaults to
   None and is the context that `analyze_by_spec` passes to each wrapper, and
