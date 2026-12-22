@@ -83,7 +83,7 @@ def test_warmup_sweep_keeps_at_most_max_shapes_captures(caplog):
 
 
 # the fields of `specs.Source` not copied by `derive_warmup_sweep`
-WARMUP_SOURCE_OVERRIDES = {'trigger_strobe', 'bursts'}
+WARMUP_SOURCE_OVERRIDES = {'trigger_strobe'}
 
 
 def test_warmup_source_copies_the_fields_of_the_source():
@@ -109,19 +109,14 @@ def test_warmup_source_copies_the_fields_of_the_source():
         assert getattr(warm.source, name) == getattr(sweep.source, name), name
     assert warm.source.transport_dtype == sweep.source.transport_dtype == 'complex64'
     assert warm.source.trigger_strobe is None
-    assert warm.source.bursts == sweep.source.bursts
     assert warm.sink == ss.specs.ZarrSink(path=None, log_path='log.json')
     assert warm.options == sweep.options.replace(skip_warmup=True)
 
 
-@pytest.mark.parametrize(
-    'burst, buffers, expected', [(1, 1, (1, 1)), (5, 1, (2, 2)), (5, 10, (2, 10))]
-)
-def test_warmup_capture_has_at_most_2_burst_segments(burst, buffers, expected):
-    source = CUPY_SOURCE.replace(bursts=ss.specs.BurstOptions(buffers=buffers))
-    sweep = cupy_sweep((scale_only(burst=burst),)).replace(source=source)
-    warm = warmup.derive_warmup_sweep(sweep)
-    assert (warm.captures[0].burst, warm.source.bursts.buffers) == expected
+@pytest.mark.parametrize('burst, expected', [(1, 1), (5, 2)])
+def test_warmup_capture_has_at_most_2_burst_segments(burst, expected):
+    warm = warmup.derive_warmup_sweep(cupy_sweep((scale_only(burst=burst),)))
+    assert warm.captures[0].burst == expected
 
 
 def test_warmup_capture_has_the_largest_burst_of_its_shape():

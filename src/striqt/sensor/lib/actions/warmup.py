@@ -88,14 +88,9 @@ def derive_warmup_sweep(
 ) -> specs.Sweep[specs.NoSource, specs.NoPeripherals, SC, SA]:
     """return the warmup `Sweep` for `sweep_spec`.
 
-    The source is a `NoSource`. Each field of `specs.Source` and the
-    `transport_dtype` are copied from `sweep_spec.source`, other than 2 fields:
-
-    - `trigger_strobe`: None
-    - `bursts`: `buffers` is the sum of `burst` over the warmup captures or the
-      `buffers` of `sweep_spec.source`, whichever is larger
-
-    The `num_rx_ports` is ``max(port) + 1`` over the ports returned by
+    The source is a `NoSource`. Each field of `specs.Source` other than
+    `trigger_strobe` is copied from `sweep_spec.source`, and the `transport_dtype`
+    is copied. The `trigger_strobe` is None. The `num_rx_ports` is ``max(port) + 1`` over the ports returned by
     `specs.sequencing.sweep_ports`.
 
     The captures are selected from the captures expanded from `sweep_spec`. A
@@ -103,8 +98,10 @@ def derive_warmup_sweep(
     value of each field other than `port`, `center_frequency`, `gain`,
     `external_lo_frequency`, and `burst`. The `burst` of a kept capture is the
     largest `burst` over the captures with those same values, limited to
-    `burst_limit`. The loops are empty. `analysis` is copied. `sink` is copied with
-    `path` None, and `options` with `skip_warmup` True.
+    `burst_limit`. The loops are empty.
+
+    The `analysis`, `sink`, and `options` blocks are copied from `sweep_spec` with 2
+    changes: the `path` of `sink` is None, and the `skip_warmup` of `options` is True.
 
     Logs on the ``sweep`` logger at INFO when more than `max_shapes` captures
     qualify.
@@ -165,15 +162,7 @@ def derive_warmup_sweep(
         for key, c in list(shapes.items())[:max_shapes]
     )
 
-    # `Controller.acquire_burst` drops or rejects a burst segment when each of the
-    # `bursts.buffers` slots of the acquisition queue is full. A `NoSource` read
-    # returns at once, so the queue has a slot for each segment of the warmup.
-    segments = sum(c.burst for c in captures)
-    bursts = origin.bursts.replace(buffers=max(origin.bursts.buffers, segments))
-
-    return looped.replace(
-        source=source.replace(bursts=bursts), captures=captures, loops=()
-    )
+    return looped.replace(captures=captures, loops=())
 
 
 def warmup_sweep_for(
