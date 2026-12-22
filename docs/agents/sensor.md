@@ -1025,7 +1025,15 @@ lock state is read. After a reset to 0, `validate_stream_read` cannot reject a s
 from before the reset, because that stamp is later than a valid stamp.
 
 The other source classes declare the timebase as `default_timebase`: `elapsed` on
-`FunctionSource`, and None (not known) on the file sources. `NoSource` has a
+`FunctionSource`, and None (not known) on `MATSource` and `TDMSSource`. For a
+`ZarrIQSource`, `source_timebase` returns `stored_timebase(source.path)`, the
+`timebase` attr of the `start_time` coordinate of the store, so a replay has the
+timebase of the recording. `stored_timebase` resolves a relative path from the
+working directory and returns None for a path that does not exist.
+`open_resources` changes to the directory of the spec file before a runner derives
+the sweep, so a store at a path relative to the spec file is read from the open
+onward, and the timebase is None when the spec is constructed from another
+directory. `NoSource` has a
 `timebase` field, `host_utc` by default, and the warmup sweep sets the field to the
 timebase of the source of the sweep that follows.
 

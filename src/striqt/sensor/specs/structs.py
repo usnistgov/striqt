@@ -6,6 +6,8 @@ pydantic resolves the field annotations when each class is created.
 from __future__ import annotations as __
 
 import math
+import typing
+from pathlib import Path
 from typing import (
     TYPE_CHECKING,
     Annotated,
@@ -383,6 +385,41 @@ def soapy_timebase(source: SoapySource) -> types.Timebase:
     return 'pps_utc' if on_pps else 'host_utc'
 
 
+_TIMEBASES = typing.get_args(typing.get_args(types.Timebase)[0])
+
+
+@sa.util.lru_cache()
+def _read_timebase(path: str, modified_ns: int) -> Optional[types.Timebase]:
+    # `modified_ns` is part of the cache key, so a store that is written again is
+    # read again
+    data = sa.io.load(path)
+    try:
+        if 'start_time' not in data.variables:
+            return None
+        timebase = data['start_time'].attrs.get('timebase')
+    finally:
+        data.close()
+    return timebase if timebase in _TIMEBASES else None
+
+
+def stored_timebase(path: Union[str, Path]) -> Optional[types.Timebase]:
+    """return the ``timebase`` attr of the ``start_time`` coordinate in a zarr store.
+
+    A relative `path` is resolved from the current working directory. The return
+    value is cached in the process, keyed by the resolved path and the modification
+    time of the store.
+
+    Returns:
+        a `types.Timebase`; None when `path` does not exist, when the store has no
+        ``start_time`` coordinate, or when the ``timebase`` attr is absent or is not
+        a `types.Timebase` value
+    """
+    resolved = Path(path).resolve()
+    if not resolved.exists():
+        return None
+    return _read_timebase(str(resolved), resolved.stat().st_mtime_ns)
+
+
 def source_timebase(source: Source) -> Optional[types.Timebase]:
     """return the timebase of the sample timestamps from `source`.
 
@@ -390,6 +427,7 @@ def source_timebase(source: Source) -> Optional[types.Timebase]:
 
     - `SoapySource`: the return value of `soapy_timebase`
     - `NoSource`: the `timebase` field
+    - `ZarrIQSource`: the return value of `stored_timebase` for the `path` field
     - any other class: the `default_timebase` of the class
 
     Returns:
@@ -399,6 +437,8 @@ def source_timebase(source: Source) -> Optional[types.Timebase]:
         return soapy_timebase(source)
     if isinstance(source, NoSource):
         return source.timebase
+    if isinstance(source, ZarrIQSource):
+        return stored_timebase(source.path)
     return type(source).default_timebase
 
 
