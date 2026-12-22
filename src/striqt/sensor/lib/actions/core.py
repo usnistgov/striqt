@@ -701,15 +701,18 @@ class AcquisitionIndexer:
         to the `start_time` of the first segment of the first capture of the current
         sweep. The call is not thread-safe and must run once per acquisition, in order.
         """
-        result = info.replace(
-            sweep_index=self.sweep_index, capture_index=self.capture_index
-        )
+        fields: dict[str, Any] = {
+            'sweep_index': self.sweep_index,
+            'capture_index': self.capture_index,
+        }
 
         if isinstance(info, specs.SoapyAcquisitionInfo):
             if self.capture_index == 0 and info.burst_index == 0:
                 self.sweep_start_time = info.start_time
 
-            result = result.replace(sweep_start_time=self.sweep_start_time)
+            fields['sweep_start_time'] = self.sweep_start_time
+
+        result = info.replace(**fields)
 
         if info.burst_index != capture.burst - 1:
             return result
