@@ -2,9 +2,9 @@
 
 from __future__ import annotations
 
+import dataclasses
+import json
 from typing import Optional
-
-import msgspec
 
 import striqt.analysis as sa
 import striqt.sensor as ss
@@ -21,13 +21,14 @@ def sections(spec_cls: type) -> dict:
     return {s.name: s for s in schema.spec_schema(spec_cls).sections}
 
 
-class SiteCapture(ss.specs.SingleToneCapture, frozen=True, kw_only=True):
+class SiteCapture(ss.specs.SingleToneCapture):
     antenna_model: Optional[PerPort[str]] = None
 
 
-class FieldProbe(msgspec.Struct, frozen=True):
+class FieldProbe(sa.specs.SpecBase):
     average_rbs: sa.specs.types.CellularAverageRBs = False
     window: sa.specs.types.WindowType = 'hamming'
+    offsets: sa.specs.frozendict[str, float] = sa.specs.frozendict()
 
 
 # %% struct_schema
@@ -67,9 +68,6 @@ def test_soapy_capture_field_kinds():
     assert fields['external_lo_frequency'].optional
     assert fields['external_lo_frequency'].kind == 'number'
 
-    assert fields['adjust_analysis'].kind == 'opaque'
-    assert fields['adjust_analysis'].read_only
-
     assert fields['port'].kind == 'integer'
     assert fields['port'].ge == 0
     assert fields['host_resample'].kind == 'boolean'
@@ -83,9 +81,9 @@ def test_description_is_set_only_when_it_differs_from_standard_name():
     assert capture['host_resample'].standard_name is None
     assert capture['host_resample'].description is None
 
-    cal = by_name(schema.struct_schema(ss.specs.ManualYFactorSpec).fields)
-    assert cal['enr'].standard_name == 'Excess noise ratio'
-    assert cal['enr'].description.startswith('Excess noise ratio, referred to')
+    diode = by_name(schema.struct_schema(ss.specs.NoiseDiodeInfo).fields)
+    assert diode['enr'].standard_name == 'Excess noise ratio'
+    assert diode['enr'].description.startswith('Excess noise ratio: ')
 
 
 def test_downstream_optional_per_port_string():
@@ -102,7 +100,11 @@ def test_struct_schema_of_a_tagged_loop():
     s = schema.struct_schema(ss.specs.Range)
     assert s.cls == qualname(ss.specs.Range)
     assert s.tag_value == 'range'
-    assert [f.name for f in s.fields] == ['field', 'isin', 'start', 'stop', 'step']
+    assert [f.name for f in s.fields] == ['field', 'start', 'stop', 'step']
+
+
+class _GuardBands(ss.specs.SpecBase):
+    guard_bandwidths: tuple[float, float] = (0.0, 0.0)
 
 
 def test_struct_schema_of_a_fraction_and_fixed_tuple():
@@ -113,8 +115,7 @@ def test_struct_schema_of_a_fraction_and_fixed_tuple():
     assert cal['implied_loops'].item.kind == 'string'
     assert cal['implied_loops'].length is None
 
-    cell = by_name(schema.struct_schema(ss.specs.CellChannel).fields)
-    guard = cell['channel_guard_bandwidths']
+    guard = by_name(schema.struct_schema(_GuardBands).fields)['guard_bandwidths']
     assert guard.kind == 'list'
     assert guard.length == 2
     assert guard.item.kind == 'number'
@@ -152,12 +153,19 @@ def test_struct_schema_of_a_window_union_is_opaque():
     assert f.read_only
 
 
+def test_struct_schema_of_a_frozendict_field():
+    f = by_name(schema.struct_schema(FieldProbe).fields)['offsets']
+    assert f.kind == 'dict'
+    assert f.item.kind == 'number'
+    assert f.default == {}
+
+
 # %% spec_schema
 
 
 def test_sweep_sections():
     secs = sections(ss.specs.Sweep)
-    assert list(secs) == list(ss.specs.Sweep.__struct_fields__)
+    assert list(secs) == list(sa.specs.helpers.field_names(ss.specs.Sweep))
 
     assert secs['captures'].kind == 'struct_list'
     assert secs['captures'].schema.cls == qualname(ss.specs.SensorCapture)
@@ -176,7 +184,7 @@ def test_sweep_sections():
     assert analysis.kind == 'optional_struct_dict'
     assert analysis.schema.cls == qualname(sa.specs.BuiltinAnalyses)
     names = [f.name for f in analysis.schema.fields]
-    assert names == list(sa.specs.BuiltinAnalyses.__struct_fields__)
+    assert names == list(sa.specs.helpers.field_names(sa.specs.BuiltinAnalyses))
     for f in analysis.schema.fields:
         assert f.kind == 'struct'
         assert f.optional
@@ -188,24 +196,83 @@ def test_sweep_sections():
     assert store.kind == 'literal'
     assert store.choices == ('zip', 'directory')
 
-    for name in ('adjust_captures', 'plot_hint'):
-        assert secs[name].kind == 'opaque'
-        assert secs[name].read_only
+    plot_hint = secs['plot_hint']
+    assert (plot_hint.kind, plot_hint.read_only) == ('struct', False)
+    hint_fields = by_name(plot_hint.schema.fields)
+    assert hint_fields['data'].read_only
+    assert not hint_fields['plotter'].read_only
+    assert by_name(hint_fields['plotter'].fields)['col'].kind == 'string'
 
     for name in ('source', 'peripherals', 'description', 'extensions', 'options'):
         assert secs[name].kind == 'struct'
 
 
+ENTRY_FIELDS = ('captures', 'ports', 'peripherals', 'sensor')
+
+
+def test_a_plain_class_has_no_per_source_section():
+    secs = sections(ss.specs.Sweep)
+    assert 'by_source' not in secs
+    assert not any(s.per_source for s in secs.values())
+    kinds = {name: (secs[name].kind, secs[name].read_only) for name in ENTRY_FIELDS}
+    assert kinds == {
+        'captures': ('struct_list', False),
+        'ports': ('tagged_list', False),
+        'peripherals': ('struct', False),
+        'sensor': ('struct', False),
+    }
+
+
+def test_a_deployed_class_has_the_plain_sections_of_the_entry_fields_per_source():
+    plan_cls = ss.bindings.air7101b_cellular.implementation.action_cls
+    deployed = schema.spec_schema(ss.specs.deployed(plan_cls))
+    plain = schema.spec_schema(plan_cls)
+    assert deployed.action_cls == qualname(ss.specs.deployed(plan_cls))
+    assert deployed.binding == plain.binding == 'air7101b_cellular'
+
+    secs = {s.name: s for s in deployed.sections}
+    assert 'by_source' not in secs
+    assert list(secs) == [s.name for s in plain.sections]
+    assert {name for name, s in secs.items() if s.per_source} == set(ENTRY_FIELDS)
+    for section in plain.sections:
+        per_source = section.name in ENTRY_FIELDS
+        expected = dataclasses.replace(section, per_source=per_source)
+        assert secs[section.name] == expected
+    assert secs['captures'].schema.cls == qualname(ss.specs.CellCapture)
+
+
+def test_an_unbound_deployed_class_has_the_sections_of_the_plan_class():
+    secs = sections(ss.specs.deployed(ss.specs.Sweep))
+    plain = sections(ss.specs.Sweep)
+    assert list(secs) == list(plain)
+    assert [name for name, s in secs.items() if s.per_source] == [
+        name for name in plain if name in ENTRY_FIELDS
+    ]
+
+
+class _ScalarFields(ss.specs.Sweep):
+    label: str = ''
+    labels: tuple[str, ...] = ()
+
+
+def test_a_top_level_scalar_is_a_read_only_section():
+    secs = sections(_ScalarFields)
+    for name in ('label', 'labels', 'mock_source'):
+        if name in secs:
+            assert (secs[name].kind, secs[name].read_only) == ('opaque', True)
+    assert {'label', 'labels'} <= set(secs)
+
+
 def test_unbound_sweep_has_no_binding():
     s = schema.spec_schema(ss.specs.Sweep)
-    assert s.sensor_binding is None
+    assert s.binding is None
     assert s.action_cls == qualname(ss.specs.Sweep)
 
 
 def test_bound_calibration_sections():
-    spec_cls = ss.bindings.air7101b_calibration.sensor.sweep_spec_cls
+    spec_cls = ss.bindings.air7101b_calibration.implementation.action_cls
     s = schema.spec_schema(spec_cls)
-    assert s.sensor_binding == 'air7101b_calibration'
+    assert s.binding == 'air7101b_calibration'
     secs = {sec.name: sec for sec in s.sections}
     assert 'plot_hint' not in secs
     assert secs['calibration'].kind == 'struct'
@@ -213,19 +280,23 @@ def test_bound_calibration_sections():
     assert secs['captures'].schema.cls == qualname(
         ss.specs.captures.get_capture_type(spec_cls)
     )
-    assert secs['analysis'].kind == 'opaque'
+    assert 'analysis' not in secs
     assert secs['mock_source'].kind == 'opaque'
 
 
 def test_bound_cellular_sections():
-    spec_cls = ss.bindings.air7101b_cellular.sensor.sweep_spec_cls
+    spec_cls = ss.bindings.air7101b_cellular.implementation.action_cls
     secs = sections(spec_cls)
-    channels = secs['cell_channels']
-    assert channels.kind == 'dict'
-    assert channels.schema.kind == 'struct'
-    assert by_name(channels.schema.fields)['subcarrier_spacing'].units == 'Hz'
+    assert secs['captures'].schema.cls == qualname(ss.specs.CellCapture)
+    capture = by_name(secs['captures'].schema.fields)
+    assert capture['ssb_frequency_offset'].units == 'Hz'
+    owner = ss.specs.CellCapture.__mro__[1]
+    assert owner.__name__.endswith('CellChannelFields')
+    assert capture['ssb_frequency_offset'].owner == qualname(owner)
+    assert capture['subcarrier_spacing'].units == 'Hz'
+    assert 'subcarrier_spacing' not in secs
     assert secs['analysis'].kind == 'optional_struct_dict'
-    assert secs['analysis'].schema.cls == qualname(ss.specs.Cellular5GNRAnalysis)
+    assert secs['analysis'].schema.cls == qualname(sa.specs.Cellular5GNRAnalysis)
 
 
 # %% schema_json
@@ -233,6 +304,22 @@ def test_bound_cellular_sections():
 
 def test_schema_json_round_trips():
     j = schema.schema_json(ss.specs.Sweep)
-    assert msgspec.json.decode(msgspec.json.encode(j)) == j
+    assert json.loads(json.dumps(j)) == j
+    assert not any(s['per_source'] for s in j['sections'])
     assert j['action_cls'] == qualname(ss.specs.Sweep)
-    assert [s['name'] for s in j['sections']] == list(ss.specs.Sweep.__struct_fields__)
+    assert [s['name'] for s in j['sections']] == list(
+        sa.specs.helpers.field_names(ss.specs.Sweep)
+    )
+
+
+def test_schema_json_of_a_deployed_class_marks_the_per_source_sections():
+    j = schema.schema_json(ss.specs.deployed(ss.specs.Sweep))
+    assert json.loads(json.dumps(j)) == j
+    per_source = [s['name'] for s in j['sections'] if s['per_source']]
+    assert sorted(per_source) == sorted(ENTRY_FIELDS)
+
+
+def test_ports_is_a_tagged_list():
+    secs = sections(ss.specs.Sweep)
+    assert secs['ports'].kind == 'tagged_list'
+    assert not secs['ports'].read_only

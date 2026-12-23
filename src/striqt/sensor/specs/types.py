@@ -1,53 +1,26 @@
 from __future__ import annotations as __
 
-from collections.abc import Mapping
 from typing import Annotated, Any, Literal, Optional, Union
 
 import striqt.waveform as sw
-from striqt.analysis.lib.util import pd
+from striqt.analysis.lib.util import np
+from striqt.analysis.specs.helpers import frozendict
 from striqt.analysis.specs.types import *
 
-AliasCandidateMatches = Annotated[
-    tuple[Mapping[str, Any], ...],
-    Meta('one or more dictionaries of valid match sets to "or"'),
-]
-AliasMatch = Annotated[
-    Mapping[str, AliasCandidateMatches],
-    Meta('key: alias field value, value: a list of match conditions for that value'),
-]
 AmbientTemperature = Annotated[
-    float, Meta(standard_name='Ambient temperature', units='K')
-]
-AnalysisAdjustments = Annotated[
-    dict[str, Any],
-    Meta('changes to apply across each analysis for any matching parameter'),
-]
-AnalysisBandwidth = Annotated[
-    float, Meta('Bandwidth of the analysis filter (or inf to disable)', 'Hz', gt=0)
+    float,
+    Meta(
+        standard_name='Ambient temperature',
+        units='K',
+        description='Physical temperature of the noise source during the calibration',
+        gt=0,
+    ),
 ]
 ArrayBackend = Annotated[
     Literal['numpy', 'cupy'],
     Meta('array module to use to set compute device: numpy = cpu, cupy = gpu'),
 ]
 BackendSampleRate = Annotated[float, Meta('Source sample rate', 'S/s', gt=0)]
-ChannelBandwidth = Annotated[
-    float, Meta('nominal 5G NR channel bandwidth (3GPP TS 38.104 §5.3)', 'Hz', gt=0)
-]
-ChannelGuardBandwidths = Annotated[
-    tuple[float, float],
-    Meta('guard bandwidths excluded at the (low, high) edges of the channel', 'Hz'),
-]
-SSBFrequencyOffset = Annotated[
-    float, Meta('offset of the SSB center from the channel center frequency', 'Hz')
-]
-MinSampleRate = Annotated[
-    float,
-    Meta(
-        'lower bound on the sample rate derived for the channel, or None for no bound',
-        'S/s',
-        gt=0,
-    ),
-]
 MasterClockRate = Annotated[
     float, Meta('Base sample rate used inside the source', 'Hz', gt=0)
 ]
@@ -55,17 +28,15 @@ ClockSource = Annotated[
     Literal['internal', 'external', 'gps'],
     Meta('Hardware source for the frequency reference'),
 ]
-ContinuousTrigger = Annotated[
-    bool,
-    Meta('Whether to trigger immediately after each call to acquire() when armed'),
-]
-StartDelay = Annotated[float, Meta('Delay in acquisition start time', 's', gt=0)]
 ENR = Annotated[
     float,
     Meta(
         'Excess noise ratio',
         'dB',
-        description='Excess noise ratio, referred to a diode-off source temperature of 290 K',
+        description=(
+            'Excess noise ratio: the diode-on minus the diode-off noise temperature '
+            'of the noise source, over 290 K'
+        ),
     ),
 ]
 ImpliedLoops = Annotated[
@@ -80,7 +51,7 @@ ExtensionPath = Annotated[
     Meta('path to append to sys.path before extension imports'),
 ]
 FileMetadata = Annotated[
-    dict[str, Any], Meta('any capture fields not included in the file')
+    frozendict[str, Any], Meta('any capture fields not included in the file')
 ]
 FileLoop = Annotated[
     bool, Meta('whether to loop the file to create longer IQ waveforms')
@@ -92,15 +63,7 @@ Format = Annotated[
 FrequencyOffset = Annotated[float, Meta('Baseband frequency offset', 'Hz')]
 GainScalar = Annotated[float, Meta('Gain setting', 'dB')]
 Gain = Annotated[PerPort[GainScalar], Meta('Gain setting for each channel', 'dB')]
-ImpliedLoops = Annotated[
-    tuple[str, ...],
-    Meta(standard_name='List of looped fields embedded in the capture list'),
-]
 
-IsIn = Annotated[
-    Literal['capture', 'analysis'],
-    Meta('selects whether to loop a capture or analysis parameters'),
-]
 LOFrequencyScalar = Annotated[
     Union[float, None],
     Meta('LO frequency of external frequency converter'),
@@ -109,13 +72,9 @@ LOFrequency = Annotated[
     PerPort[LOFrequencyScalar], Meta('LO frequency of external frequency converter')
 ]
 LOShift = Annotated[Literal['left', 'right', 'none'], Meta('LO shift direction')]
-MockSource = Annotated[
-    Optional[str],
-    Meta('replace the bound sensor with one from this binding name'),
-]
 ModuleName = Annotated[
     Union[str, None],
-    Meta('name of the extension module that calls bind_sensor'),
+    Meta('name of the extension module that calls bind_action'),
 ]
 OnOverflow = Literal['ignore', 'except', 'log']
 PortScalar = Annotated[int, Meta('Input port index', ge=0)]
@@ -134,12 +93,16 @@ ReceiveRetries = Annotated[
     int, Meta('number of acquisition retry attempts on stream error', ge=0)
 ]
 SNR = Annotated[
-    float, Meta('Add circular white gaussian noise to achieve this SNR', 'dB')
+    float,
+    Meta(
+        'ratio of the tone power to the power of the added circular white Gaussian '
+        'noise; None adds no noise',
+        'dB',
+    ),
 ]
 SourceID = Annotated[str, Meta('Source UUID string')]
-StartTime = Annotated[
-    'pd.Timestamp', Meta('Acquisition start time of the first capture')
-]
+SourceName = Annotated[str, Meta('Source name')]
+StartTime = Annotated[np.datetime64, Meta('Capture acquisition start time')]
 StoreFormat = Annotated[
     Literal['zip', 'directory'], Meta('serialization output format of the sink')
 ]
@@ -153,7 +116,6 @@ ChunkBytes = Annotated[
         'Upper bound on the uncompressed size of one chunk of each variable', 'B', gt=0
     ),
 ]
-BatchedWriteCount = Annotated[int, Meta('ignored, with no effect on the sink')]
 BurstCount = Annotated[
     int,
     Meta(
@@ -170,7 +132,9 @@ OnGap = Annotated[
     Meta(
         "the response to a timing gap in a burst: 'skip' drops a segment when the "
         "queue is full and resumes after a stream overflow; 'except' raises on a "
-        'full queue and restarts the burst after a stream overflow'
+        'full queue and restarts the burst after a stream overflow; with a function '
+        'or file source, the acquisition thread waits for a free queue slot under '
+        'either value'
     ),
 ]
 TriggerOn = Annotated[
@@ -180,23 +144,90 @@ TriggerOn = Annotated[
         "and applies that lag to the rest; 'all' runs the trigger on every segment"
     ),
 ]
-SweepStartTime = Annotated['pd.Timestamp', Meta('Capture acquisition start time')]
-SyncSource = Annotated[
-    str,
-    Meta('name of a registered waveform alignment function'),
+SweepStartTime = Annotated[
+    np.datetime64, Meta('Acquisition start time of the first capture')
 ]
 TimeOffset = Annotated[float, Meta('start time offset', 's')]
 TimeSource = Annotated[
-    Literal['host', 'internal', 'external', 'gps'],
-    Meta('Hardware source for timestamps'),
+    Literal['internal', 'external', 'gps'],
+    Meta('Hardware source for the pulse per second (PPS) that starts each second'),
+]
+TimeEpoch = Annotated[
+    Literal['host', 'elapsed'],
+    Meta(
+        'Value set on the device clock at each sync: the time of the host clock '
+        '(host), or 0 (elapsed)'
+    ),
+]
+TimeSourceNames = Annotated[
+    frozendict[str, str],
+    Meta('the device name of each `time_source` value that differs from the value'),
+]
+ClockSourceNames = Annotated[
+    frozendict[str, str],
+    Meta('the device name of each `clock_source` value that differs from the value'),
+]
+TimeSources = Annotated[
+    Optional[tuple[str, ...]],
+    Meta('the `time_source` values that the device supports; None for every value'),
+]
+ClockSources = Annotated[
+    Optional[tuple[str, ...]],
+    Meta('the `clock_source` values that the device supports; None for every value'),
+]
+PPSTimeKey = Annotated[
+    str,
+    Meta('the device name of the hardware time that is set on the next PPS edge'),
 ]
 TimeSyncOn = Annotated[
     Literal['open', 'acquire'],
-    Meta('when to sync the hardware clock: on connection, or before each capture'),
+    Meta('when to set the device clock: on connection, or before each capture'),
 ]
 TransportDType = Annotated[
     Literal['int16', 'float32', 'complex64'],
     Meta('data transfer type to use inside the source'),
+]
+SoapyTransportDType = Annotated[
+    Literal['int16', 'float32'],
+    Meta('sample format requested from the device: CS16 or CF32'),
+]
+TransientHoldoffTime = Annotated[
+    float,
+    Meta('time discarded at the start of a stream while the receiver settles', 's'),
+]
+DynamicRange = Annotated[
+    Optional[float],
+    Meta(
+        'ratio of full-scale power to noise power in `dynamic_range_bandwidth`; '
+        'None when not known',
+        'dB',
+    ),
+]
+DynamicRangeBandwidth = Annotated[
+    Optional[float],
+    Meta('bandwidth of the noise power in `dynamic_range`; None when not known', 'Hz'),
+]
+RxEnableDelay = Annotated[
+    Optional[float],
+    Meta(
+        'delay from the stream activation request to the first sample; None '
+        'activates the stream without a start time',
+        's',
+    ),
+]
+ShareStreamAcrossPorts = Annotated[
+    bool,
+    Meta(
+        'True opens one stream on every receiver port used by the captures of a '
+        'sweep; False opens the stream on the receiver ports of each capture'
+    ),
+]
+SharedRxLO = Annotated[
+    bool,
+    Meta(
+        'True when one internal local oscillator tunes every receiver port of the '
+        'device'
+    ),
 ]
 ADCOverloadLimit = Optional[
     Annotated[
@@ -217,9 +248,25 @@ IFOverloadLimit = Optional[
         ),
     ]
 ]
+ReuseIQ = Annotated[
+    bool,
+    Meta(
+        'if True, a capture with the radio settings of the previous acquisition '
+        'is analyzed from the IQ of that acquisition'
+    ),
+]
+LoopOnlyNyquist = Annotated[
+    bool,
+    Meta(
+        'if True, the loop expansion drops each capture with a finite analysis '
+        'bandwidth above the sample rate of the capture'
+    ),
+]
 SkipWarmup = Annotated[
     bool,
-    Meta('if True, suppress empty buffer runs for GPU backends'),
+    Meta('if True, skip the warmup run on empty buffers before a sweep on a GPU'),
 ]
 WaveformInputPath = Annotated[str, Meta('path to the waveform data file')]
-ZarrSelect = Annotated[dict, Meta('dictionary to select in the data as .sel(**select)')]
+ZarrSelect = Annotated[
+    frozendict[str, Any], Meta('dictionary to select in the data as .sel(**select)')
+]

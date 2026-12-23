@@ -1,9 +1,3 @@
-"""an unknown keyword through `**kwargs: Unpack[TypedDict]` must be rejected.
-
-ty 0.0.81 lowers the unpacked TypedDict to ``**kwargs: object``, so these lines pass
-unflagged and the ignores below are reported unused.
-"""
-
 from __future__ import annotations
 
 import striqt.sensor as ss
@@ -13,5 +7,9 @@ from striqt.sensor.lib.compute import corrections
 
 
 def probe(cap: ss.specs.SensorCapture, res: resources.Resources) -> None:
+    corrections.design_resampler(cap, 1e6, bw_lo='x')  # ty: ignore[invalid-argument-type]
+    corrections.design_resampler(cap, 'x')  # ty: ignore[invalid-argument-type]
+    core.iterate_sweep(res, sink=3)  # ty: ignore[invalid-argument-type]
+    core.iterate_sweep(res, always_yield='x')  # ty: ignore[invalid-argument-type]
     corrections.design_resampler(cap, 1e6, bogus=1)  # ty: ignore[unknown-argument]
     core.iterate_sweep(res, bogus=1)  # ty: ignore[unknown-argument]

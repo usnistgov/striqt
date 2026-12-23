@@ -10,7 +10,7 @@ if typing.TYPE_CHECKING:
 @click.command()
 @click.argument('path', type=click.Path(exists=True, dir_okay=False))
 @click.option(
-    '--yaml/',
+    '--yaml',
     '-y',
     is_flag=True,
     show_default=True,
@@ -40,29 +40,22 @@ def run(path: str, yaml: bool) -> 'Path':
     """
     from pathlib import Path
 
-    import msgspec
+    from striqt.cli._spec import read_spec_or_exit
 
-    import striqt.analysis as sa
-    import striqt.sensor as ss
-
-    try:
-        spec = ss.read_spec(path)
-    except ValueError as ex:
-        raise click.ClickException(str(ex)) from ex
+    tree = read_spec_or_exit(path).to_dict(frozen=False)
 
     if yaml:
         out_path = Path(path).with_suffix('.yaml')
         if out_path == Path(path):
             out_path = out_path.with_stem(out_path.stem + '-flat')
-        s = msgspec.yaml.encode(spec, enc_hook=sa.specs.helpers._enc_hook)
-        with open(out_path, 'wb') as stream:
-            stream.write(s)
+        import yaml as pyyaml
+
+        with open(out_path, 'w') as stream:
+            pyyaml.safe_dump(tree, stream, sort_keys=False, allow_unicode=True)
     else:
         out_path = Path(path).with_suffix('.json')
-        s = msgspec.json.encode(spec, enc_hook=sa.specs.helpers._enc_hook_no_tuple_keys)
-        d = json.loads(s)
         with open(out_path, 'w') as stream:
-            stream.write(_custom_indent(d))
+            stream.write(_custom_indent(tree))
 
     return out_path
 

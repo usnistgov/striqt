@@ -1,7 +1,5 @@
 """striqt.waveform.lib.comms.cp: the cyclic-prefix correlation against a float64
 numpy reference and on a synthetic OFDM waveform, on numpy and cupy.
-
-The cupy cases skip when cupy is not available.
 """
 
 from __future__ import annotations
@@ -11,9 +9,38 @@ import pytest
 from conftest import as_xp, gaussian_iq, iq_waveforms
 from hypothesis import example, given, strategies as st
 from numeric_checks import assert_close, reference_power
-from waveform_strategies import corr_atol_for, cp_case
+from waveform_strategies import FS, SCS_5G, khz_id, phy_5g, standard_cp_sizes
 
 from striqt.waveform.lib.comms import cp
+from striqt.waveform.lib.comms.phy_3gpp import Phy3GPP
+
+
+def corr_atol_for(x: np.ndarray, n_inds: int, norm: bool) -> float:
+    """return `cp.corr_atol` for `n_inds` index pairs with the dtype and peak power
+    scale of `x`."""
+    scale = float(np.abs(x).max() ** 2)
+    return cp.corr_atol(x.dtype, n_inds, norm, scale=scale)
+
+
+def ofdm_frame(scs: float, fs: float) -> np.ndarray:
+    """return one 10 ms radio frame of unit-power QPSK OFDM symbols, with the cyclic
+    prefix sizes from `standard_cp_sizes` in each subframe."""
+    rng = np.random.default_rng(0)
+    nfft = round(fs / scs)
+    qpsk = np.array([1 + 1j, 1 - 1j, -1 + 1j, -1 - 1j]) / np.sqrt(2)
+
+    parts = []
+    for ncp in np.tile(standard_cp_sizes(scs, fs), 10):
+        body = np.fft.ifft(rng.choice(qpsk, size=nfft)) * np.sqrt(nfft)
+        parts += [body[-int(ncp) :], body]
+    return np.concatenate(parts).astype(np.complex64)
+
+
+def cp_case(scs: float = 30e3) -> tuple[Phy3GPP, np.ndarray, np.ndarray]:
+    """return the phy, the waveform of one radio frame, and the cyclic prefix indexes
+    of every slot, at the subcarrier spacing `scs` (Hz) and the sample rate `FS`."""
+    phy = phy_5g(scs)
+    return phy, ofdm_frame(scs, FS), phy.index_cyclic_prefix(slots='all')
 
 
 def corr_reference(inds, x, nfft, ncp, norm):
@@ -40,35 +67,25 @@ def corr_reference(inds, x, nfft, ncp, norm):
     return out
 
 
-def corr_cases(min_inds=1, max_inds=8, dtype=None, ncp_from_inds=False):
+@st.composite
+def corr_cases(draw: st.DrawFn) -> tuple[np.ndarray, np.ndarray, int, int, bool]:
     """draw (inds, x, nfft, ncp, norm) arguments with arbitrary index sets.
 
-    The waveform length ranges from one at which only the smallest index keeps every
-    pair inside `x` to one at which every index does. The indices are in arbitrary
-    order. With `ncp_from_inds`, `ncp` is the index count.
+    The indices are in arbitrary order. `ncp` is the index count.
     """
-
-    @st.composite
-    def _case(draw):
-        nfft = draw(st.sampled_from([32, 64, 128]))
-        n_inds = draw(st.integers(min_value=min_inds, max_value=max_inds))
-        if ncp_from_inds:
-            ncp = n_inds
-        else:
-            ncp = draw(st.integers(min_value=4, max_value=nfft // 4))
-        positions = st.integers(min_value=0, max_value=2 * nfft)
-        inds = draw(st.lists(positions, min_size=n_inds, max_size=n_inds, unique=True))
-        inds = np.asarray(inds, dtype=np.int64)
-        # every lag keeps at least one valid pair (from the smallest index) so the
-        # correlation is defined. Larger indexes may still run past the end of x
-        min_size = int(inds.min()) + 2 * nfft + ncp
-        full_size = int(inds.max()) + 2 * nfft + ncp
-        size = draw(st.integers(min_value=min_size, max_value=full_size))
-        x = draw(iq_waveforms(min_size=size, max_size=size, dtype=dtype))
-        norm = draw(st.booleans())
-        return inds, x, nfft, ncp, norm
-
-    return _case()
+    nfft = draw(st.sampled_from([32, 64, 128]))
+    ncp = draw(st.integers(min_value=1, max_value=8))
+    positions = st.integers(min_value=0, max_value=2 * nfft)
+    inds = draw(st.lists(positions, min_size=ncp, max_size=ncp, unique=True))
+    inds = np.asarray(inds, dtype=np.int64)
+    # every lag keeps at least one valid pair (from the smallest index) so the
+    # correlation is defined. Larger indexes may still run past the end of x
+    min_size = int(inds.min()) + 2 * nfft + ncp
+    full_size = int(inds.max()) + 2 * nfft + ncp
+    size = draw(st.integers(min_value=min_size, max_value=full_size))
+    x = draw(iq_waveforms(min_size=size, max_size=size))
+    norm = draw(st.booleans())
+    return inds, x, nfft, ncp, norm
 
 
 def runs_cases():
@@ -114,16 +131,11 @@ def assert_matches_reference(out, inds, x, nfft, ncp, norm):
     assert_close(out, expected, atol=corr_atol_for(x, inds.size, norm))
 
 
-class TestCorrelateCyclicShiftDispatcher:
-    """cp.correlate_cyclic_shift on each array namespace against the numpy reference."""
-
+class TestCorrelateCyclicShiftAgainstReference:
     @example(case=out_of_range_before_valid(norm=False))
     @example(case=out_of_range_before_valid(norm=True))
-    @given(case=corr_cases(ncp_from_inds=True))
+    @given(case=corr_cases())
     def test_arbitrary_index_order(self, xp, case):
-        """the correlation over indices in any order, some past the end of `x`, has
-        ``nfft + ncp`` lags of the input dtype, matches the reference, and is written
-        into `out` when given"""
         inds, x, nfft, ncp, norm = case
         inds_xp, x_xp = as_xp(xp, inds[np.newaxis, :], x)
 
@@ -151,14 +163,17 @@ class TestCorrelateCyclicShift:
     """cyclic prefix correlation on a synthetic OFDM waveform at the 3GPP cyclic
     prefix indexes"""
 
-    def test_normalized_correlation_peaks_at_zero_lag(self):
-        phy, x, inds = cp_case()
-        ncp = int(phy.cp_sizes[1])
+    @pytest.mark.parametrize('scs', SCS_5G, ids=khz_id)
+    def test_normalized_correlation_peaks_at_zero_lag(self, scs):
+        phy, x, inds = cp_case(scs)
+        ncp = int(phy.cp_sizes.min())
 
         R = np.abs(cp.correlate_cyclic_shift(inds, x, phy.nfft, norm=True))
         assert R.shape == (phy.nfft + ncp,)
 
-        # the cyclic prefix is an exact copy of the symbol tail
+        # each cyclic prefix sample equals the sample `nfft` later in the radio frame
+        # with the layout of 3GPP TS 38.211 §5.3.1, so the normalized correlation at
+        # lag 0 is 1
         assert R[0] == pytest.approx(1, abs=corr_atol_for(x, inds.size, norm=True))
 
         # partial overlap decays linearly over the prefix length. The remaining

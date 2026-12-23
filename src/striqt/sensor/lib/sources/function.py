@@ -46,11 +46,9 @@ class TestSourceBase(base.VirtualSource[SS, SC]):
     ) -> dict[str, Any]:
         """return the `striqt.analysis.testing` generator keywords for one read.
 
-        ``sample_rate`` is the source rate from the resampler design of the armed
-        capture, and ``duration`` is None.
-
         Returns:
-            a dict with keys ``duration``, ``sample_rate`` (in S/s), ``start_index``,
+            a dict with keys ``duration`` (None), ``sample_rate`` (in S/s, the source
+            rate from the resampler design of the armed capture), ``start_index``,
             ``count``, ``xp``, and ``dtype`` (the `transport_dtype` of the source)
         """
         return {

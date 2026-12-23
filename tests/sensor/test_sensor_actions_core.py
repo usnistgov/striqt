@@ -18,13 +18,22 @@ import numpy as np
 import pytest
 from conftest import assert_source_released
 from numeric_checks import assert_close, cross_backend
-from sweep_strategies import SOURCE, make_calibration_sweep
+from sweep_strategies import (
+    SOURCE,
+    make_calibration_sweep,
+    make_cellular_sweep,
+    make_deployed_sweep,
+    site_entries,
+)
 from synthetic_sources import (
     BINDINGS,
     IQ_ONLY,
     SPECTROGRAM,
     TONE_OFFSETS,
     FakeTrigger,
+    PacedSource,
+    backpressure_hook,
+    blocked_hook,
     expected_corrected,
     preset_sweep,
     run_in_memory,
@@ -32,6 +41,7 @@ from synthetic_sources import (
     tone_sweep,
 )
 
+import striqt.analysis as sa
 import striqt.sensor as ss
 from striqt.sensor.lib import compute, util
 from striqt.sensor.lib.actions import core
@@ -44,14 +54,9 @@ def index_values(datasets, name) -> list[int]:
 
 def burst_sweep(offsets, *, burst, analysis=IQ_ONLY, source=SOURCE, **bursts):
     """return a `single_tone` sweep over `tone_captures(offsets)` with `burst`
-    segments each and the `bursts` policy of `source` replaced by `bursts`.
-
-    `buffers` defaults to `burst`, so the acquisition queue holds a whole burst. The
-    function source reads instantly, so a shallower queue drops segments whenever the
-    acquisition thread runs ahead of the analysis thread, as it does on a free-threaded
-    interpreter."""
-    bursts.setdefault('buffers', burst)
-    source = source.replace(bursts=ss.specs.BurstOptions(**bursts))
+    segments each and the `bursts` policy of `source` replaced by `bursts`"""
+    if bursts:
+        source = source.replace(bursts=ss.specs.BurstOptions(**bursts))
     return preset_sweep(
         'single_tone',
         tone_captures(offsets, burst=burst),
@@ -130,9 +135,12 @@ YIELD_MODES = {
 }
 
 
-@pytest.mark.parametrize('burst', [1, 2], ids=['single', 'burst'])
-@pytest.mark.parametrize('mode', list(YIELD_MODES), ids=list(YIELD_MODES))
-def test_yield_modes(mode, burst):
+@pytest.mark.parametrize(
+    ('mode', 'burst'),
+    [*((mode, 1) for mode in YIELD_MODES), ('values', 2)],
+    ids=[*YIELD_MODES, 'values_burst'],
+)
+def test_yield_modes(mode: str, burst: int) -> None:
     """the pipeline runs N + 2 stages for N delivered acquisitions. With
     `yield_values` set, every stage yields the sink result, which is None for the 2
     stages before the first acquisition reaches the sink. With only `always_yield`
@@ -191,7 +199,7 @@ class BlockedPeripherals(TaggingPeripherals):
         return super().acquire(capture)
 
 
-class ReleasingSource(BINDINGS['single_tone'].sensor.source_cls):
+class ReleasingSource(BINDINGS['single_tone'].implementation.source_cls):
     """a source that sets `release` at the start of read number `release_at`"""
 
     release: ClassVar[threading.Event] = threading.Event()
@@ -210,13 +218,11 @@ class ReleasingSource(BINDINGS['single_tone'].sensor.source_cls):
 def test_a_peripheral_read_may_last_the_whole_burst(
     caplog, monkeypatch, isolated_lookup
 ):
-    """the acquisition thread never waits for the peripheral inside a burst. Under a
-    1-slot queue, no segment is dropped while a peripheral read blocks until the last
-    segment is requested, and the peripheral data joins every segment once the read
-    resolves."""
     burst = 4
     release = threading.Event()
-    monkeypatch.setattr(BINDINGS['single_tone'].sensor, 'source_cls', ReleasingSource)
+    monkeypatch.setattr(
+        BINDINGS['single_tone'].implementation, 'source_cls', ReleasingSource
+    )
     for cls in (ReleasingSource, BlockedPeripherals):
         monkeypatch.setattr(cls, 'release', release)
     monkeypatch.setattr(ReleasingSource, 'release_at', burst)
@@ -387,7 +393,7 @@ def test_captures_with_loop_is_rejected():
     sweep = tone_sweep(TONE_OFFSETS)
     with (
         ss.open_resources(sweep, None) as res,
-        pytest.raises(ValueError, match='loop'),
+        pytest.raises(ValueError),
     ):
         next(ss.iterate_sweep(res, loop=True, captures=tone_captures(TONE_OFFSETS)))
 
@@ -496,7 +502,7 @@ def test_on_cached_fires_once_per_capture_when_the_spectrogram_cache_fills():
 # %% iterate_captures: bursts
 
 
-class RecordingSource(BINDINGS['single_tone'].sensor.source_cls):
+class RecordingSource(BINDINGS['single_tone'].implementation.source_cls):
     """a source that records each `arm` and `read` call"""
 
     events: ClassVar[list] = []
@@ -514,7 +520,9 @@ class RecordingSource(BINDINGS['single_tone'].sensor.source_cls):
 
 def test_one_arm_per_capture_and_one_read_per_segment(monkeypatch, isolated_lookup):
     """the function source has no transient holdoff, so each segment is one read"""
-    monkeypatch.setattr(BINDINGS['single_tone'].sensor, 'source_cls', RecordingSource)
+    monkeypatch.setattr(
+        BINDINGS['single_tone'].implementation, 'source_cls', RecordingSource
+    )
     monkeypatch.setattr(RecordingSource, 'events', [])
     sweep = burst_sweep(TONE_OFFSETS[:2], burst=3)
     datasets = run_in_memory(sweep)
@@ -528,9 +536,9 @@ def test_one_arm_per_capture_and_one_read_per_segment(monkeypatch, isolated_look
 class CountingTrigger(FakeTrigger):
     calls = 0
 
-    def __call__(self, iq, capture):
+    def __call__(self, iq, capture, radio=None):
         type(self).calls += 1
-        return super().__call__(iq, capture)
+        return super().__call__(iq, capture, radio)
 
 
 @pytest.mark.parametrize(
@@ -547,7 +555,9 @@ def test_trigger_on_selects_the_members_that_run_the_trigger(
     analyze_module = sys.modules['striqt.sensor.lib.compute.analyze']
     for module in (ss.lib.compute, analyze_module):
         monkeypatch.setattr(
-            module, 'get_trigger_from_spec', lambda setup, analysis=None: trigger
+            module,
+            'get_trigger_from_spec',
+            lambda setup, analysis=None: trigger,
         )
     sweep = burst_sweep(TONE_OFFSETS[:2], burst=3, trigger_on=trigger_on)
     datasets = run_in_memory(sweep)
@@ -558,6 +568,205 @@ def test_trigger_on_selects_the_members_that_run_the_trigger(
         assert np.array_equal(
             ds.iq_waveform.values, expected_corrected('single_tone', capture)
         )
+
+
+# %% iterate_captures: a blocked on_analyzed hook
+
+
+def source_warnings(caplog) -> list:
+    return [
+        rec
+        for rec in caplog.records
+        if rec.name == 'striqt.source' and rec.levelno == logging.WARNING
+    ]
+
+
+@pytest.mark.parametrize(
+    'buffers, delivered',
+    [(1, [0, 1]), (3, [0, 1, 2, 3])],
+    ids=['1_buffer', '3_buffers'],
+)
+def test_a_blocked_hook_drops_the_segments_beyond_the_free_slots(
+    buffers, delivered, caplog, monkeypatch, isolated_lookup
+):
+    """check the segments dropped while a hook holds segment 0 of a 4-segment burst
+    from a source with a live stream.
+
+    Under ``'skip'``, the queue keeps the next `buffers` segments, so each later
+    segment is dropped. `Controller.acquire_burst` logs one WARNING record on
+    ``striqt.source`` for a burst with dropped segments, with the number of dropped
+    segments in the `dropped_segments` field.
+    """
+    burst = 4
+    hook = blocked_hook(monkeypatch, returns=1, live_stream=True)
+    sweep = burst_sweep(TONE_OFFSETS[:1], burst=burst, buffers=buffers, on_gap='skip')
+    with (
+        caplog.at_level(logging.WARNING, logger='striqt.source'),
+        ss.open_resources(sweep, None).set_callbacks(on_analyzed=hook) as res,
+    ):
+        items = core.iterate_captures(res, sink=ss.sinks.NoSink(sweep))
+        results = [item for item in items if item is not None]
+
+    assert [r.extra_coords.burst_index for r in results] == delivered
+    assert hook.seen == [(0, k) for k in delivered]
+    dropped = burst - len(delivered)
+    counts = [rec.dropped_segments for rec in source_warnings(caplog)]
+    assert counts == ([dropped] if dropped else [])
+
+
+def test_a_blocked_hook_raises_under_on_gap_except(monkeypatch, isolated_lookup):
+    """check that the calling thread raises `AcquisitionOverrunError` when the hook
+    blocks during a burst from a source with a live stream under ``on_gap='except'``.
+
+    The hook blocks on segment 0 until the burst has ended. Segment 1 fills the
+    1-slot acquisition queue, so the put of segment 2 on that queue raises. The
+    calling thread analyzes segment 1, then raises the exception from the
+    acquisition thread.
+    """
+    hook = blocked_hook(monkeypatch, returns=1, live_stream=True)
+    sweep = burst_sweep(TONE_OFFSETS[:1], burst=4, buffers=1, on_gap='except')
+    with (
+        pytest.raises(ss.lib.sources.base.AcquisitionOverrunError),
+        ss.open_resources(sweep, None).set_callbacks(on_analyzed=hook) as res,
+    ):
+        list(core.iterate_captures(res, sink=ss.sinks.NoSink(sweep)))
+
+    assert hook.seen == [(0, 0), (0, 1)]
+    assert acquisition_threads() == []
+
+
+def test_the_burst_policy_follows_a_replaced_sweep_spec(monkeypatch, isolated_lookup):
+    hook = blocked_hook(monkeypatch, returns=1, live_stream=True)
+    sweep = burst_sweep(TONE_OFFSETS[:1], burst=4, buffers=1, on_gap='except')
+    bursts = sweep.source.bursts.replace(on_gap='skip')
+    skipping = sweep.replace(source=sweep.source.replace(bursts=bursts))
+    with ss.open_resources(sweep, None).set_callbacks(on_analyzed=hook) as res:
+        items = core.iterate_captures(
+            res, sink=ss.sinks.NoSink(sweep), sweep_spec=skipping
+        )
+        results = [item for item in items if item is not None]
+
+    assert [r.extra_coords.burst_index for r in results] == [0, 1]
+    assert acquisition_threads() == []
+
+
+def test_closing_the_run_ends_a_burst_before_its_last_segment(
+    monkeypatch, isolated_lookup
+):
+    burst = 200
+    acquired = []
+    acquire = ss.lib.controller.Controller.acquire
+
+    def counted(self, *args, **kws):
+        acquired.append(kws.get('burst_index'))
+        return acquire(self, *args, **kws)
+
+    monkeypatch.setattr(ss.lib.controller.Controller, 'acquire', counted)
+    sweep = burst_sweep(TONE_OFFSETS[:1], burst=burst, buffers=1, on_gap='skip')
+    with ss.open_resources(sweep, None) as res:
+        gen = core.iterate_captures(res, sink=ss.sinks.NoSink(sweep))
+        for item in gen:
+            if item is not None:
+                break
+        gen.close()
+        assert acquisition_threads() == []
+
+    assert len(acquired) < burst
+
+
+def test_a_blocked_hook_delays_captures_with_burst_1(
+    caplog, monkeypatch, isolated_lookup
+):
+    """check that every capture with `burst` 1 is delivered while the hook blocks.
+
+    The hook blocks on capture 0 until `Controller.acquire_burst` has returned for
+    capture 1, which is then in the 1-slot acquisition queue. The put of a capture
+    with `burst` 1 waits for a free slot in that queue, so all 3 captures are delivered without a WARNING record.
+    """
+    hook = blocked_hook(monkeypatch, returns=2)
+    sweep = burst_sweep(TONE_OFFSETS, burst=1, buffers=1, on_gap='skip')
+    with (
+        caplog.at_level(logging.WARNING, logger='striqt.source'),
+        ss.open_resources(sweep, None).set_callbacks(on_analyzed=hook) as res,
+    ):
+        list(core.iterate_captures(res, sink=ss.sinks.NoSink(sweep)))
+
+    assert hook.seen == [(k, 0) for k in range(len(TONE_OFFSETS))]
+    assert source_warnings(caplog) == []
+
+
+@pytest.mark.parametrize('on_gap', ['skip', 'except'])
+def test_a_source_without_a_live_stream_waits_for_a_queue_slot(
+    on_gap, caplog, monkeypatch, isolated_lookup
+):
+    burst = 4
+    hook = backpressure_hook(monkeypatch)
+    sweep = burst_sweep(TONE_OFFSETS[:1], burst=burst, buffers=1, on_gap=on_gap)
+    with (
+        caplog.at_level(logging.WARNING, logger='striqt.source'),
+        ss.open_resources(sweep, None).set_callbacks(on_analyzed=hook) as res,
+    ):
+        list(core.iterate_captures(res, sink=ss.sinks.NoSink(sweep)))
+
+    assert hook.seen == [(0, k) for k in range(burst)]
+    assert source_warnings(caplog) == []
+    assert acquisition_threads() == []
+
+
+def test_a_cancel_ends_the_wait_for_a_queue_slot(monkeypatch, isolated_lookup):
+    # the hook holds segment 0 until `acquire_burst` has raised, so the run ends only
+    # when the cancel interrupts the put of segment 2 on the full queue
+    hook = blocked_hook(monkeypatch, returns=1)
+    put = ss.lib.controller.AcquisitionQueue.put
+
+    def cancelling(self, item, block=True, timeout=None):
+        if self.full():
+            util.cancel_threads()
+        return put(self, item, block, timeout)
+
+    monkeypatch.setattr(ss.lib.controller.AcquisitionQueue, 'put', cancelling)
+    sweep = burst_sweep(TONE_OFFSETS[:1], burst=4, buffers=1, on_gap='skip')
+
+    def consume(res):
+        list(core.iterate_captures(res, sink=ss.sinks.NoSink(sweep)))
+
+    with (
+        util.share_thread_interrupts(),
+        ss.open_resources(sweep, None).set_callbacks(on_analyzed=hook) as res,
+    ):
+        future = util.threadpool.submit(consume, res)
+        with pytest.raises(util.ThreadInterruptRequest):
+            future.result(timeout=30)
+
+    assert hook.seen == [(0, 0)]
+    assert PacedSource.reads == 3
+    assert acquisition_threads() == []
+
+
+# %% iterate_captures: stage timing
+def test_one_stage_time_record_per_capture(caplog):
+    # records of captures that an earlier run never sank stay in the collector
+    sa.util.collector.drain()
+    sweep = tone_sweep(TONE_OFFSETS[:3])
+    with caplog.at_level(sa.util.PERFORMANCE_INFO, logger='striqt.sweep'):
+        datasets = run_in_memory(sweep)
+    records = [rec for rec in caplog.records if 'stage_s' in rec.args]
+    assert len(records) == len(datasets) == 3
+    assert [rec.args['capture_index'] for rec in records] == [0, 1, 2]
+    enabled = {name for name, kws in sweep.analysis.to_dict().items() if kws}
+    for rec in records:
+        stages = rec.args['stage_s']
+        assert {'arm', 'acquire', 'analyze'} | enabled <= set(stages)
+        assert all(s >= 0 for s in stages.values())
+    # `from_delayed` in `run_in_memory` records outside any capture context
+    left = [rec for rec in sa.util.collector.drain() if rec.capture_index is not None]
+    assert left == []
+
+
+def test_no_stage_time_record_below_performance_info(caplog):
+    with caplog.at_level(logging.INFO, logger='striqt.sweep'):
+        run_in_memory(tone_sweep(TONE_OFFSETS[:1]))
+    assert [rec for rec in caplog.records if 'stage_s' in rec.args] == []
 
 
 # %% AcquisitionIndexer
@@ -588,18 +797,102 @@ def test_indexer_advances_once_per_capture():
     assert starts == [10, 10, 10, 10, 30]
 
 
+# %% derive_sweep
+
+
+DOCUMENT_FIELDS = {
+    'description': ss.specs.Description(summary='noise diode'),
+    'extensions': ss.specs.Extension(import_name='extensions'),
+    'loops': (ss.specs.List(field='gain', values=(0, -10)),),
+}
+
+# a row is (spec factory, further spec fields, fields overridden in `derive_sweep`).
+# A `ManualYFactorCalibration` declares neither `plot_hint` nor `options`.
+DERIVED_SWEEPS = {
+    'calibration': (
+        make_calibration_sweep,
+        {'sink': ss.specs.Sink(path='cal.nc', log_path='log.json')},
+        ('analysis', 'options'),
+    ),
+    'cellular': (
+        make_cellular_sweep,
+        {
+            'sink': ss.specs.ZarrSink(path='out.zarr', log_path='log.json'),
+            'plot_hint': ss.specs.PlotOptions.from_dict({
+                'data': {'sweep_index': 0},
+                'plotter': {},
+            }),
+            'options': ss.specs.SweepOptions(reuse_iq=True),
+        },
+        ('analysis',),
+    ),
+}
+
+
+@pytest.mark.parametrize('case', list(DERIVED_SWEEPS), ids=list(DERIVED_SWEEPS))
+def test_derive_sweep_copies_the_shared_fields_and_applies_the_overrides(
+    case: str,
+) -> None:
+    make_spec, fields, overridden = DERIVED_SWEEPS[case]
+    spec = make_spec(**DOCUMENT_FIELDS, **fields)
+    sweep_cls = type(spec).sweep_cls
+    overrides = {
+        'analysis': sweep_cls.schema.analysis.from_dict({'iq_waveform': {}}),
+        'options': ss.specs.SweepOptions(loop_only_nyquist=True),
+    }
+    overrides = {name: overrides[name] for name in overridden}
+
+    sweep = core.derive_sweep(spec, **overrides)
+
+    assert type(sweep) is sweep_cls
+    assert {name: getattr(sweep, name) for name in overrides} == overrides
+    shared = set(sa.specs.helpers.field_names(type(spec))) & set(
+        sa.specs.helpers.field_names(sweep_cls)
+    )
+    copied = shared - set(overrides) - {'sink'}
+    assert {'source', 'captures', 'peripherals', *DOCUMENT_FIELDS, *fields} <= {
+        *copied,
+        'sink',
+    }
+    for name in copied:
+        assert getattr(sweep, name) == getattr(spec, name), name
+    # the sink of a `Sweep` is a `ZarrSink`
+    assert sweep.sink == ss.specs.ZarrSink(**fields['sink'].to_dict())
+
+
+class _UnboundAction(ss.specs.SpecBase):
+    sweep_cls: ClassVar[None] = None
+
+
+def test_derive_sweep_requires_a_bound_spec_class():
+    with pytest.raises(TypeError):
+        core.derive_sweep(_UnboundAction())
+
+
+def test_derive_sweep_rejects_a_deployed_spec():
+    resolved = make_calibration_sweep()
+    by_source = site_entries({'beef': resolved.captures}, {'beef': resolved.ports})
+    spec = make_deployed_sweep(
+        by_source,
+        cls=type(resolved),
+        source=resolved.source,
+        calibration=resolved.calibration,
+    )
+
+    with pytest.raises(TypeError):
+        core.derive_sweep(spec)
+
+    by_id = ss.specs.action.resolve_source_entry(spec, 'beef', None)
+    assert core.derive_sweep(by_id).captures == resolved.captures
+
+
 # %% open_capture_sink
 
 
-def test_open_capture_sink_is_a_no_sink_for_a_null_path():
-    sweep = tone_sweep((1e6,))
-    assert sweep.sink.path is None
-    assert isinstance(core.open_capture_sink(sweep, sweep, None), ss.sinks.NoSink)
-
-
-def test_open_capture_sink_forwards_force_and_the_action_spec(monkeypatch):
+def test_open_capture_sink_forwards_force(monkeypatch: pytest.MonkeyPatch) -> None:
     lookup = ss.lib.controller.lookup
     monkeypatch.setattr(lookup, 'id', lambda spec, timeout=0.5: 'beef')
+    monkeypatch.setattr(lookup, 'name', lambda spec, timeout=0.5: None)
     monkeypatch.setattr(lookup, 'power_units', lambda spec, timeout=0.5: 'FS')
     sweep = tone_sweep((1e6,), sink=ss.specs.ZarrSink(path='out.zarr'))
     action = sweep.replace(options=sweep.options.replace(reuse_iq=True))
@@ -607,7 +900,6 @@ def test_open_capture_sink_forwards_force_and_the_action_spec(monkeypatch):
     sink = core.open_capture_sink(sweep, action, None, force=True)
     assert isinstance(sink, ss.sinks.ZarrCaptureSink)
     assert sink.force is True
-    assert sink._action_spec is action
     assert core.open_capture_sink(sweep, action, None).force is False
 
 

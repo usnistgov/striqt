@@ -14,6 +14,7 @@ from pathlib import Path
 from typing import TYPE_CHECKING, Any, Generic, cast
 
 import striqt.analysis as sa
+import striqt.waveform as sw
 from striqt.analysis.lib.util import np, xr
 
 from .. import specs as specs
@@ -30,26 +31,6 @@ else:
     shutil = sa.util.lazy_import('shutil')
     zipfile = sa.util.lazy_import('zipfile')
     zarr = sa.util.lazy_import('zarr')
-
-
-class _BatchTracker:
-    """the write batch sizes of a time-append sink, one entry of `captures` per append"""
-
-    size: int
-    total_size: int
-
-    def __init__(self, captures: tuple[specs.SensorCapture, ...], min_size: int):
-        sizes = specs.captures.concat_group_sizes(captures, min_size=min_size)
-        self.total_size = sum(sizes)
-
-        self._cycler = itertools.cycle(sizes)
-        if len(sizes) > 0 and sizes[0] > 0:
-            self.next()
-
-    def next(self) -> int:
-        """step to the next batch size in the cycle"""
-        self.size = next(self._cycler)
-        return self.size
 
 
 class Zipper:
@@ -105,14 +86,16 @@ class Zipper:
         if not Path(self.temp_dir).exists():
             return
 
-        stopwatch = sa.util.stopwatch(f'zip {self.temp_dir!r}', 'sink')
+        zip_stage = sa.util.stage(
+            'zip store', log_level=sa.util.PERFORMANCE_INFO, logger_suffix='sink'
+        )
 
         stream = open(self.zip_path, 'wb', self.BUFFER_SIZE)  # noqa: SIM115
         zf = zipfile.ZipFile(
             stream, 'w', compression=zipfile.ZIP_STORED, allowZip64=True
         )
 
-        with stopwatch, stream, zf:
+        with zip_stage, stream, zf:
             for root, _, files in os.walk(self.temp_dir):
                 for file in files:
                     file_path = os.path.join(root, file)
@@ -209,12 +192,7 @@ class SinkBase(Generic[specs.SC]):
 
 
 class NoSink(SinkBase):
-    """a sink that discards the analyzed dataset of each acquisition.
-
-    `append` counts the acquisition and returns `capture_result` unchanged, and
-    nothing is written. `flush` logs the acquisition count on the ``sink`` logger at
-    INFO.
-    """
+    """a sink that discards the dataset analyzed from each acquisition"""
 
     def open(self):
         pass
@@ -223,6 +201,7 @@ class NoSink(SinkBase):
         pass
 
     def flush(self):
+        """log the acquisition count on the ``sink`` logger at INFO"""
         count = self.acquisitions_elapsed
         with util.log_capture_context(
             'sink', capture_index=count - 1, capture_count=count
@@ -230,6 +209,7 @@ class NoSink(SinkBase):
             sa.util.get_logger('sink').info('done')
 
     def append(self, capture_result) -> compute.DelayedDataset:
+        """count the acquisition and return `capture_result` unchanged"""
         self.acquisitions_elapsed += 1
         return capture_result
 
@@ -312,7 +292,7 @@ def chunk_shape(
 ) -> tuple[int, ...]:
     """return a chunk shape of at most `budget` bytes for an array of `rows` rows.
 
-    A row is one port of one acquisition with shape `row_shape`. When a row fits in
+    A row is one entry along ``capture`` with shape `row_shape`. When a row fits in
     `budget`, the chunk is as many whole rows as fit, and at least 1. Otherwise the
     chunk is one row, cut along the leading axes until the trailing block fits.
     """
@@ -374,20 +354,26 @@ def _json_value(value: Any) -> Any:
     return value
 
 
+def _body_attrs(delayed: sa.dataarrays.DelayedDataArray) -> dict[str, Any]:
+    """return the attrs from the measurement body, with power-form `units` resolved."""
+    attrs = dict(delayed.attrs)
+    units = attrs.get('units')
+    if isinstance(units, str) and sw.units.has_power_form(units):
+        attrs['units'] = sw.units.resolve_power_units(units, delayed.power_units)
+    return attrs
+
+
 class ZarrCaptureSink(ZarrSinkBase):
     """write the dataset of each acquisition into a zarr store allocated for the whole sweep.
 
     `open` allocates every data variable and coordinate of the store from the sweep
-    spec, with one row per port per burst segment of every expanded capture along
+    spec, with the `compute.datasets.sweep_row_count` rows of the sweep along
     ``capture``, and keeps the metadata in memory until each `append` for a
     directory store or until `close` for a zip store. The power `units` attrs of the
     allocated variables and coordinates are in the power family of the source.
-    `append` places the arrays of a `DelayedDataset` on the union grid of the sweep
-    and writes every chunk that the acquisition completes. Each chunk is written
-    once. A burst segment re-acquired after a stream overflow is a further row:
-    ``(capture_index, burst_index)`` may repeat, with a later ``start_time``. `close`
-    writes the partial chunks, trims the store to the rows written, and consolidates
-    the metadata.
+    `append` queues the arrays of a `DelayedDataset` for writing on the union grid
+    of the sweep. Each chunk is written once. `close` writes the partial chunks,
+    trims the store to the rows written, and consolidates the metadata.
     """
 
     def __init__(
@@ -409,10 +395,10 @@ class ZarrCaptureSink(ZarrSinkBase):
         _ = (pd.__version__, xr.__version__)
 
         self._source_id = controller.lookup.id(sweep_spec.source)
+        self._source_name = controller.lookup.name(sweep_spec.source) or ''
         self._power_units = controller.lookup.power_units(sweep_spec.source)
-        self._planned_rows = compute.datasets.sweep_row_count(
-            sweep_spec, self._source_id
-        )
+        self._layout = compute.datasets.port_layout(sweep_spec)
+        self._planned_rows = compute.datasets.sweep_row_count(sweep_spec)
         self._rows_total = 0
         self._row = 0
         self._grids: dict[str, compute.datasets.VariableGrid] = {}
@@ -423,6 +409,7 @@ class ZarrCaptureSink(ZarrSinkBase):
         self._regions: dict[str, list[tuple[slice, ...]]] = {}
         self._queues: dict[str, _RowQueue] = {}
         self._next_row: dict[str, int] = {}
+        self._extra_fill: dict[str, np.ndarray] = {}
         self._dropped_attrs: dict[str, set[str]] = {}
         self._root_attrs: dict[str, Any] = {}
         self._flush_each = True
@@ -436,10 +423,12 @@ class ZarrCaptureSink(ZarrSinkBase):
     def _acquisition_info_cls(self) -> type[specs.AcquisitionInfo]:
         from .sources.base import acquisition_info_cls
 
-        sensor = getattr(type(self._sweep), 'sensor', None)
-        if sensor is None:
-            sensor = controller.lookup.instance(self._sweep.source).sensor
-        return acquisition_info_cls(sensor.source_cls)
+        implementation = getattr(type(self._sweep), 'implementation', None)
+        if implementation is None:
+            implementation = controller.lookup.instance(
+                self._sweep.source
+            ).implementation
+        return acquisition_info_cls(implementation.source_cls)
 
     def open(self):
         from striqt.analysis.lib import stores
@@ -455,13 +444,16 @@ class ZarrCaptureSink(ZarrSinkBase):
 
             numcodecs.blosc.set_nthreads(self._spec.max_threads)
 
-        with sa.util.stopwatch('allocate store', 'sink', threshold=0.25):
+        with sa.util.stage(
+            'allocate store', log_level=sa.util.PERFORMANCE_INFO, logger_suffix='sink'
+        ):
             template, grids, encoding, encoders = compute.datasets.sweep_template(
                 self._sweep,
                 self._source_id,
                 self._acquisition_info_cls(),
-                attrs=self._action_spec.to_dict(True, allow_tuple_keys=False),
+                attrs=self._action_spec.to_dict(frozen=False),
                 power_units=self._power_units,
+                source_name=self._source_name,
             )
             self._grids = grids
             self._encoders = encoders
@@ -533,11 +525,11 @@ class ZarrCaptureSink(ZarrSinkBase):
                 )
             self._next_row[name] += n
 
-    def _update_attrs(self, name: str, incoming: dict[str, Any]):
-        """merge the attrs of one capture into the attrs of the array `name`.
+    def _update_attrs(self, name: str, incoming: dict[str, Any]) -> None:
+        """merge the attrs returned by a measurement body into the attrs of the array `name`.
 
-        A key with a value that differs between captures is removed and not added
-        again.
+        A key is removed and not added again when the value differs between 2
+        captures or from the value written at open.
         """
         array = self._arrays[name]
         dropped = self._dropped_attrs.setdefault(name, set())
@@ -561,11 +553,16 @@ class ZarrCaptureSink(ZarrSinkBase):
             array.attrs.update(changes)
 
     def _add_extra_data(self, extra: dict[str, xr.DataArray]):
-        """allocate the `extra_data` variables not yet in the store."""
+        """allocate the `extra_data` variables not yet in the store.
+
+        An allocated variable has the fill value in each row that precedes the
+        allocation: NaN (float and complex), NaT (datetime), an empty string, or 0.
+        """
         new = {k: v for k, v in extra.items() if k not in self._arrays}
         if not new:
             return
-        # xarray replaces the root attrs on every write, so the template holds them
+        # xarray replaces the root attrs of the store on every write, so the template
+        # is built with `_root_attrs`
         template = xr.Dataset(attrs=self._root_attrs)
         encoding: dict[str, dict[str, Any]] = {}
         for name, var in new.items():
@@ -574,7 +571,40 @@ class ZarrCaptureSink(ZarrSinkBase):
             if enc:
                 encoding[name] = enc
             template[name] = var.isel({compute.CAPTURE_DIM: slice(0, 0)}).astype(dtype)
+            fill = '' if dtype.kind in 'US' else compute.datasets._fill_value(dtype)
+            self._extra_fill[name] = encoder(
+                np.full((1, *var.shape[1:]), fill, dtype=dtype)
+            )
         self._allocate(template, encoding)
+        if self._row > 0:
+            for name in new:
+                self._push(name, np.repeat(self._extra_fill[name], self._row, axis=0))
+
+    def _push_extra_data(self, extra: dict[str, xr.DataArray], rows: int) -> None:
+        """queue `rows` rows of each `extra_data` variable in the store.
+
+        The fill value is queued for a variable that is not in `extra`, and for a
+        variable without an entry along ``capture``. A variable with 1 entry along
+        ``capture`` is repeated for each row.
+
+        Raises:
+            ValueError: if a variable in `extra` has a number of entries along
+                ``capture`` other than 0, 1, or `rows`
+        """
+        for name, fill in self._extra_fill.items():
+            var = extra.get(name)
+            if var is None or var.sizes[compute.CAPTURE_DIM] == 0:
+                self._push(name, np.repeat(fill, rows, axis=0))
+                continue
+            values = self._encoders[name](var.values)
+            if values.shape[0] == 1:
+                values = np.repeat(values, rows, axis=0)
+            elif values.shape[0] != rows:
+                raise ValueError(
+                    f'extra data {name!r} has {values.shape[0]} entries along '
+                    f'`capture` for {rows} rows'
+                )
+            self._push(name, values)
 
     def _flush(self):
         if self._flush_each:
@@ -620,45 +650,42 @@ class ZarrCaptureSink(ZarrSinkBase):
     def _write_rows(
         self, dd: compute.DelayedDataset, extra_data: dict[str, Any]
     ) -> None:
-        ports = len(specs.captures.split_capture_ports(dd.capture))
+        ports = specs.captures.port_count(dd.capture)
+        # one acquisition is one ``capture`` entry in a store with a ``port`` dimension
+        rows = ports if self._layout is None else 1
         missing = sorted(self._grids.keys() - dd.delayed.keys())
         if missing:
             raise ValueError(
                 f'the dataset lacks the variables {missing!r} that the store allocated'
             )
-        if self._row + ports > self._rows_total:
-            self._grow(self._row + ports)
+        if self._row + rows > self._rows_total:
+            self._grow(self._row + rows)
 
         for name, grid in self._grids.items():
             delayed = dd.delayed[name]
             result = np.asarray(delayed.result)
             if grid.mixed:
-                index = compute.datasets.row_index(grid, dd.capture, delayed.spec)
+                index = compute.datasets.row_index(
+                    grid, dd.capture, delayed.spec, delayed.radio
+                )
                 result = compute.datasets.scatter_rows(grid, result, index)
+            if self._layout is not None:
+                result = result[np.newaxis]
             self._push(name, result)
-            # a `units` attr from the measurement body is in a power form, and
-            # `measurement_attrs` resolves the form into `power_units`
-            self._update_attrs(
-                name,
-                sa.dataarrays.measurement_attrs(
-                    delayed.info, delayed.spec, delayed.attrs, delayed.power_units
-                ),
-            )
+            self._update_attrs(name, _body_attrs(delayed))
 
         coords = compute.datasets.build_capture_coords(
-            dd.capture, dd.extra_coords, self._sweep.loops
+            dd.capture, dd.extra_coords, self._sweep.ports, self._layout
         )
         if coords is not None:
             for name in self._coord_names:
                 self._push(name, self._encoders[name](coords[name].values))
 
-        if extra_data:
-            extra = compute.datasets.extra_data_arrays(extra_data, ports)
-            self._add_extra_data(extra)
-            for name, var in extra.items():
-                self._push(name, self._encoders[name](var.values))
+        extra = compute.datasets.extra_data_arrays(extra_data, ports, self._layout)
+        self._add_extra_data(extra)
+        self._push_extra_data(extra, rows)
 
-        self._row += ports
+        self._row += rows
         self.acquisitions_elapsed += 1
         self._flush()
 
@@ -676,82 +703,3 @@ class ZarrCaptureSink(ZarrSinkBase):
             zarr.consolidate_metadata(self.store)
             cast('StagedMetadataStore', self.store).flush_metadata()
         super().close(*exc_info)
-
-
-class ZarrTimeAppendSink(ZarrSinkBase):
-    """append the spectrogram of each acquisition along the spectrogram time axis.
-
-    The acquisitions of one write batch share one `capture` index, and each batch is
-    appended along `capture`. A batch holds at least `batch_size` acquisitions,
-    counting each burst segment. The store is written without compression.
-
-    Raises:
-        ValueError: if `sweep_spec.analysis` has no `spectrogram`, or if the sink
-            writes a ``.zarr.zip`` file
-    """
-
-    _batch: _BatchTracker
-
-    def __init__(
-        self,
-        sweep_spec: specs.Sweep,
-        format_path: specs.paths.PathFormatter | None = None,
-        *,
-        force: bool = False,
-        batch_size: int | None = None,
-    ):
-        if getattr(sweep_spec.analysis, 'spectrogram', None) is None:
-            raise ValueError(
-                '"analysis" spec must include "spectrogram" to append on spectrogram time axis'
-            )
-        if sa.lib.io.is_zip_store(io.resolve_store_path(sweep_spec.sink).name):
-            raise ValueError('ZarrTimeAppendSink writes directory stores only')
-
-        super().__init__(sweep_spec, format_path, force=force)
-
-        if batch_size is None:
-            batch_size = sweep_spec.sink.batched_write_count
-        source_id = controller.lookup.id(sweep_spec.source)
-        captures = specs.sequencing.repeat_captures(sweep_spec, source_id)
-        acquisitions = specs.sequencing.expand_bursts(captures)
-        self._batch = _BatchTracker(acquisitions, min_size=batch_size)
-
-    def append(self, capture_result):
-        ret = super().append(capture_result)
-
-        if len(self._pending_data) == self._batch.size:
-            self.flush()
-            self._batch.next()
-        return ret
-
-    def flush(self):
-        self.wait()
-        data_list = self.pop()
-
-        if len(data_list) == 0:
-            return
-
-        self.submit(self._flush_thread, data_list)
-
-    def _flush_thread(self, data_list):
-        with sa.util.stopwatch('build dataset', 'sink', threshold=0.5):
-            by_spectrogram = compute.concat_time_dim(data_list, 'spectrogram_time')
-
-        path = self.get_root_path()
-        count = self.acquisitions_elapsed
-        logger = sa.util.get_logger('sink')
-
-        with (
-            util.log_capture_context('sink', capture_index=count - 1),
-            sa.util.stopwatch(f'sync {path}', 'sink', threshold=0.5),
-        ):
-            sa.dump(
-                self.store,
-                by_spectrogram,
-                compression=False,
-                max_threads=self._spec.max_threads,
-            )
-
-            for i in range(count - len(data_list), count):
-                with util.log_capture_context('sink', capture_index=i):
-                    logger.info('💾')

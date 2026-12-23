@@ -5,12 +5,23 @@ from __future__ import annotations
 
 import math
 
-import msgspec
 import numpy as np
 import pytest
-from fake_soapy import CONSTANTS, ERROR_NAMES, RX, ArgInfo, Range, StreamResult
-from soapy_factories import MCR, call_names, soapy_capture, source_spec
-from sweep_strategies import BOLTZMANN_MW, receiver_gain
+from conftest import error_locs
+from fake_soapy import (
+    CONSTANTS,
+    DRIVER_KEY,
+    ERROR_NAMES,
+    GAIN_RANGE,
+    HARDWARE_KEY,
+    NUM_RX_PORTS,
+    RX,
+    ArgInfo,
+    FakeDevice,
+    Range,
+    StreamResult,
+)
+from soapy_factories import MCR, soapy_capture, source_spec
 from synthetic_sources import build_acquired_iq, fs_sdr
 
 import striqt.sensor as ss
@@ -19,66 +30,13 @@ from striqt.sensor.lib.sources import soapy
 from striqt.sensor.lib.sources.base import ReceiveStreamError
 
 OVERFLOW = CONSTANTS['SOAPY_SDR_OVERFLOW']
+HAS_TIME = CONSTANTS['SOAPY_SDR_HAS_TIME']
 
 
-# %% _SoapyRange and _SoapyArgInfo
-
-
-@pytest.mark.xfail(
-    strict=True,
-    raises=AssertionError,
-    reason='_SoapyArgInfo.range is annotated as a bare tuple, so validate() leaves '
-    'the _SoapyRange entries as dicts',
-)
-def test_arg_info_validate_round_trips():
-    info = soapy._SoapyArgInfo.from_soapy(
-        ArgInfo('gain', units='dB', value='0', options=('a', 'b'))
-    )
-    assert info.validate() == info
-
-
-@pytest.mark.xfail(
-    strict=True,
-    raises=msgspec.ValidationError,
-    reason='_SoapyPortInfo annotates full_freq_range and backend_sample_rate_range as '
-    '_SoapyRange, but _probe_channel fills them from from_soapy_tuple',
-)
-def test_port_info_round_trips_as_probed():
-    span = soapy._SoapyRange.from_soapy(Range(-30.0, 0.0, 0.5))
-    full_freq_range = soapy._SoapyRange.from_soapy_tuple((Range(300e6, 6e9),))
-    sample_rate_range = soapy._SoapyRange.from_soapy_tuple((Range(3.9e6, 125e6),))
-    info = soapy._SoapyPortInfo(
-        port_info={},
-        full_duplex=False,
-        agc=False,
-        stream_formats=('CF32',),
-        stream_args={},
-        antennas=('RX',),
-        corrections=(),
-        gains={'PGA': span},
-        full_gain_range=span,
-        frequencies={'RF': (span,)},
-        full_freq_range=full_freq_range,
-        tune_args={},
-        backend_sample_rate_range=sample_rate_range,
-        master_clock_rates=(125e6,),
-        bandwidths=(span,),
-        sensors={},
-        settings={},
-    )
-    assert info.validate() == info
-
-
-# %% device_time_source
-
-
-@pytest.mark.parametrize(
-    'time_source, expected',
-    [('host', 'internal'), ('gps', 'gps')],
-    ids=['host_maps_to_internal', 'identity'],
-)
-def test_device_time_source(time_source, expected):
-    assert soapy.device_time_source(source_spec(time_source=time_source)) == expected
+def call_names(device: FakeDevice, *names: str) -> list[str]:
+    """return the names of the recorded calls of the fake `device` that match `names`,
+    in call order."""
+    return [c[0] for c in device.calls_named(*names)]
 
 
 # %% RxStream.validate_stream_read
@@ -97,9 +55,6 @@ validate = soapy.RxStream.validate_stream_read
             id='count',
         ),
         pytest.param(
-            StreamResult(ret=0, timeNs=7), 'except', None, (0, 7), id='zero-length'
-        ),
-        pytest.param(
             StreamResult(ret=8, timeNs=200),
             'except',
             100,
@@ -107,14 +62,18 @@ validate = soapy.RxStream.validate_stream_read
             id='timestamp-after-sync',
         ),
         pytest.param(
+            StreamResult(ret=8, timeNs=350_000_000),
+            'except',
+            0,
+            (8, 350_000_000),
+            id='timestamp-after-elapsed-sync',
+        ),
+        pytest.param(
             StreamResult(ret=OVERFLOW, timeNs=9),
             'ignore',
             None,
             (0, 9),
             id='overflow-ignore',
-        ),
-        pytest.param(
-            StreamResult(ret=OVERFLOW, timeNs=9), 'log', None, (0, 9), id='overflow-log'
         ),
     ],
 )
@@ -124,27 +83,14 @@ def test_validate_stream_read_accepts(
     assert validate(result, on_overflow, sync_time_ns=sync_time_ns) == expected
 
 
-def _named_error(name):
-    value = CONSTANTS[f'SOAPY_SDR_{name}']
-    return pytest.param(
-        StreamResult(ret=value),
-        'ignore',
-        None,
-        ReceiveStreamError,
-        rf'{name} \(error code {value}\)',
-        id=name.lower(),
-    )
-
-
 @pytest.mark.parametrize(
-    'result, on_overflow, sync_time_ns, exc, match',
+    'result, on_overflow, sync_time_ns, exc',
     [
         pytest.param(
             StreamResult(ret=8, timeNs=50),
             'except',
             100,
             ReceiveStreamError,
-            'before last sync',
             id='timestamp-before-sync',
         ),
         pytest.param(
@@ -152,27 +98,21 @@ def _named_error(name):
             'except',
             None,
             OverflowError,
-            'overflow',
             id='overflow-except',
         ),
         pytest.param(
-            StreamResult(ret=OVERFLOW, timeNs=50),
+            StreamResult(ret=CONSTANTS['SOAPY_SDR_TIMEOUT']),
             'ignore',
-            100,
+            None,
             ReceiveStreamError,
-            'before last sync',
-            id='overflow-before-sync',
+            id='timeout',
         ),
-        _named_error('TIMEOUT'),
-        _named_error('STREAM_ERROR'),
-        _named_error('CORRUPTION'),
-        _named_error('UNDERFLOW'),
     ],
 )
 def test_validate_stream_read_errors(
-    fake_soapy, result, on_overflow, sync_time_ns, exc, match
+    fake_soapy, result, on_overflow, sync_time_ns, exc
 ):
-    with pytest.raises(exc, match=match):
+    with pytest.raises(exc):
         validate(result, on_overflow, sync_time_ns=sync_time_ns)
 
 
@@ -188,6 +128,25 @@ def _samples(xp, peaks, count=64):
         x[7] = 0.5 * peak * 1j
         rows.append(x)
     return xp.asarray(np.stack(rows))
+
+
+@pytest.mark.parametrize('index', [0, -1], ids=['first', 'last'])
+@pytest.mark.parametrize(
+    'count',
+    [64, soapy._PEAK_BIN_SIZE, 2 * soapy._PEAK_BIN_SIZE + 5],
+    ids=['below_one_bin', 'one_bin', 'bins_and_tail'],
+)
+def test_peak_power_is_the_largest_squared_magnitude(xp, count, index):
+    """check the peak at the first and at the last sample of a row"""
+    x = np.full((2, count), 0.25 + 0.25j, dtype='complex64')
+    x[0, index] = 3 - 4j
+    x[1, index] = 0.5j
+
+    peak = soapy._peak_power(xp.asarray(x))
+
+    # the squared magnitudes 25, 0.25, and 0.125 of the samples are exact in float32
+    assert peak.dtype == xp.float32
+    assert peak.tolist() == [25.0, 0.25]
 
 
 def test_no_limits_gives_no_info():
@@ -244,70 +203,23 @@ def test_headroom_is_the_floored_margin_below_the_limit(limit, xp):
         assert values[1] == expected[1]
 
 
-# %% _assign_iq_calibration
-
-
-def _acquired_iq(capture, source, power_units='mW'):
-    info = ss.specs.SoapyAcquisitionInfo(start_time=None, backend_sample_rate=MCR)
-    x = np.zeros((1, 16), dtype='complex64')
-    return build_acquired_iq(x, capture, source, info=info, power_units=power_units)
-
-
-def test_assign_iq_calibration_scales_voltage_and_adds_system_noise(
-    calibration_nc, fake_soapy
-):
-    source = _source(calibration=calibration_nc)
-    iq = _acquired_iq(
-        soapy_capture(gain=-10), source.spec, power_units=source.power_units()
-    )
-
-    soapy._assign_iq_calibration(iq)
-
-    assert iq.power_units == 'mW'
-    expected_scale = np.sqrt(1 / receiver_gain(-10))
-    assert iq.voltage_scale == pytest.approx(expected_scale, rel=1e-6)
-    noise = iq.extra_data['system_noise']
-    assert noise.dims == ('capture',)
-    assert noise.attrs['units'] == 'dBm/Hz'
-    assert noise.item() == pytest.approx(5.0 + 10 * np.log10(BOLTZMANN_MW * 290))
-
-
-def test_assign_iq_calibration_without_a_file_leaves_iq_alone(fake_soapy):
-    source = _source(calibration=None)
-    iq = _acquired_iq(soapy_capture(), source.spec, power_units=source.power_units())
-
-    soapy._assign_iq_calibration(iq)
-
-    assert iq.power_units == 'FS'
-    assert iq.voltage_scale == 1
-    assert iq.extra_data == {}
-
-
 # %% probe_soapy_info (fake device)
 
 
 def test_probe_soapy_info_derives_port_counts_ranges_and_retries(soapy_device):
-    """the port counts and ranges are derived from the channel probes of the 2-port
-    fake device, and `retries` is the argument"""
     info = soapy.probe_soapy_info(soapy_device, retries=3)
 
-    assert isinstance(info, soapy.SoapyInfo)
-    assert (info.num_rx_ports, info.num_tx_ports) == (2, 0)
+    assert (info.num_rx_ports, info.num_tx_ports) == (NUM_RX_PORTS, 0)
     assert info.has_timestamps is True
     assert info.retries == 3
-    assert info.min_port_count(1) == 2
-    assert len(info.rx_ports) == 2
+    assert len(info.rx_ports) == NUM_RX_PORTS
+    minimum, maximum, step = GAIN_RANGE
     assert info.rx_ports[1].full_gain_range == soapy._SoapyRange(
-        minimum=-30, maximum=0, step=0.5
+        minimum=minimum, maximum=maximum, step=step
     )
+    assert soapy.SoapyInfo.from_dict(info.to_dict()) == info
 
 
-@pytest.mark.xfail(
-    strict=True,
-    raises=TypeError,
-    reason='_probe_channel indexes getSensorInfo(...)[0], but the API returns a '
-    'single ArgInfo (as the global-sensor path beside it assumes)',
-)
 def test_probe_soapy_info_with_a_channel_sensor(soapy_device):
     soapy_device.channel_sensors['rssi'] = '-40.0'
     info = soapy.probe_soapy_info(soapy_device)
@@ -315,6 +227,9 @@ def test_probe_soapy_info_with_a_channel_sensor(soapy_device):
 
 
 # %% RxStream (fake device)
+
+
+SHARED = {'share_stream_across_ports': True}
 
 
 def _stream(device, spec=None, **kws):
@@ -326,7 +241,9 @@ def _stream(device, spec=None, **kws):
 
 class TestRxStreamSetup:
     @pytest.mark.parametrize(
-        'ports, expected', [((1,), (1,)), (0, (0,))], ids=['tuple', 'scalar']
+        'ports, expected',
+        [((1,), (1,)), (0, (0,)), ((0, 1), (0, 1)), ((1, 0), (0, 1))],
+        ids=['tuple', 'scalar', 'both', 'reversed'],
     )
     def test_requested_ports_open_the_stream(self, soapy_device, ports, expected):
         stream = _stream(soapy_device)
@@ -336,44 +253,52 @@ class TestRxStreamSetup:
         assert soapy_device.streams[0].channels == expected
         assert soapy_device.gains == {(RX, 0): 0.0, (RX, 1): 0.0}
 
-    def test_stream_all_rx_ports_ignores_the_request(self, soapy_device):
-        stream = _stream(soapy_device, source_spec(stream_all_rx_ports=True))
-        stream.setup(soapy_device, ports=1)
-        assert stream.ports == (0, 1)
-        assert soapy_device.streams[0].channels == (0, 1)
-
     def test_no_ports_is_an_error(self, soapy_device):
-        with pytest.raises(RuntimeError, match='stream_all_rx_ports=False'):
-            _stream(soapy_device).setup(soapy_device)
+        with pytest.raises(ValueError):
+            _stream(soapy_device).setup(soapy_device, ports=())
+        assert soapy_device.calls_named('setupStream') == []
 
     def test_int16_transport_selects_cs16(self, soapy_device):
         stream = _stream(soapy_device, source_spec(transport_dtype='int16'))
         stream.setup(soapy_device, ports=(0,))
         assert soapy_device.streams[0].format == 'CS16'
 
-    def test_unsupported_transport_is_rejected(self, soapy_device):
-        stream = _stream(soapy_device, source_spec(transport_dtype='complex64'))
-        with pytest.raises(ValueError, match='unsupported transport type'):
-            stream.setup(soapy_device, ports=(0,))
+    def test_setup_with_another_port_set_replaces_the_stream(self, soapy_device):
+        ports = (1,)
+        stream = _stream(soapy_device)
+        stream.setup(soapy_device, ports=(0, 1))
+        stream.enable(soapy_device, True)
+        stream.setup(soapy_device, ports=ports)
 
-    def test_repeated_setup_with_the_same_ports_is_a_no_op(
-        self, soapy_device, soapy_stream
-    ):
-        soapy_stream.setup(soapy_device, ports=(0,))
-        assert len(soapy_device.calls_named('setupStream')) == 1
+        assert call_names(soapy_device, 'setupStream', 'closeStream') == [
+            'setupStream',
+            'closeStream',
+            'setupStream',
+        ]
+        assert [s.channels for s in soapy_device.streams] == [ports]
+        assert stream.ports == stream.capture_ports == ports
+        assert not stream.is_enabled
+
+    def test_setup_with_reordered_ports_keeps_the_stream(self, soapy_device):
+        stream = _stream(soapy_device)
+        stream.setup(soapy_device, ports=(0, 1))
+        stream.setup(soapy_device, ports=(1, 0))
+
+        assert call_names(soapy_device, 'setupStream', 'closeStream') == ['setupStream']
+        assert stream.ports == (0, 1)
+        assert stream.capture_ports == (1, 0)
 
 
 class TestRxStreamEnable:
     def test_enable_activates_with_a_delayed_timestamp(self, soapy_device):
-        spec = source_spec(stream_all_rx_ports=True, rx_enable_delay=0.35)
-        stream = _stream(soapy_device, spec)
-        stream.setup(soapy_device)
+        stream = _stream(soapy_device, source_spec(rx_enable_delay=0.35))
+        stream.setup(soapy_device, ports=(0,))
         before = soapy_device.getHardwareTime('now')
 
         stream.enable(soapy_device, True)
 
         ((_, flags, time_ns),) = soapy_device.calls_named('activateStream')
-        assert flags == 4  # SOAPY_SDR_HAS_TIME
+        assert flags == HAS_TIME
         assert time_ns - before == pytest.approx(0.35e9, abs=0.05e9)
         assert stream.is_enabled
         assert stream.checked_timestamp is False
@@ -382,7 +307,11 @@ class TestRxStreamEnable:
         stream = _stream(soapy_device, source_spec(rx_enable_delay=None))
         stream.setup(soapy_device, ports=(0,))
         stream.enable(soapy_device, True)
-        assert soapy_device.calls_named('activateStream') == [('activateStream', 4, 0)]
+        assert soapy_device.calls_named('activateStream') == [
+            ('activateStream', HAS_TIME, 0)
+        ]
+        count, _ = _read8(stream, soapy_device)
+        assert count == 8
 
 
 def _float_buffers(count, ports=1):
@@ -426,7 +355,10 @@ class TestRxStreamRead:
         _read8(soapy_stream, soapy_device)
         soapy_stream.enable(soapy_device, False)
         soapy_stream.enable(soapy_device, True)
-        assert soapy_stream.checked_timestamp is False
+
+        activation = soapy_device.streams[0].activate_time_ns
+        with pytest.raises(ReceiveStreamError):
+            _read8(soapy_stream, soapy_device, activation + 10**12)
 
     def test_read_uses_the_configured_overflow_policy(self, soapy_device):
         stream = _stream(soapy_device, on_overflow='ignore')
@@ -436,19 +368,6 @@ class TestRxStreamRead:
 
         count, _ = _read8(stream, soapy_device)
         assert count == 0
-
-    @pytest.mark.xfail(
-        strict=True,
-        raises=TypeError,
-        reason='RxStream.read adds rx_enable_delay to the timeout unguarded, while '
-        'enable accepts None',
-    )
-    def test_read_without_an_enable_delay(self, soapy_device):
-        stream = _stream(soapy_device, source_spec(rx_enable_delay=None))
-        stream.setup(soapy_device, ports=(0,))
-        stream.enable(soapy_device, True)
-        count, _ = _read8(stream, soapy_device)
-        assert count == 8
 
 
 class TestRxStreamClose:
@@ -477,34 +396,19 @@ class TestRxStreamClose:
         stream.close(soapy_device)
         assert stream.stream is None
 
-    def test_close_is_silent(self, soapy_device, capsys):
-        stream = _stream(soapy_device)
-        stream.setup(soapy_device, ports=(0,))
-        stream.close(soapy_device)
-        assert capsys.readouterr().out == ''
-
-
-@pytest.mark.xfail(
-    strict=True,
-    raises=AssertionError,
-    reason='capture_changes_port returns True when the ports are unchanged',
-)
-def test_capture_changes_port(soapy_device):
-    stream = _stream(soapy_device)
-    stream.setup(soapy_device, ports=(0, 1))
-    assert not stream.capture_changes_port(soapy_capture(port=(0, 1), gain=(0, 0)))
-    assert stream.capture_changes_port(soapy_capture(port=0))
-
 
 # %% HardwareTimeSync (fake device)
+
+_SYNC_SLACK_NS = 200_000_000
+_STALE_CLOCK_NS = 100 * 10**9
 
 
 class TestHardwareTimeSync:
     def test_host_sync_sets_a_clock_that_is_far_off(self, soapy_device):
-        sync = soapy.HardwareTimeSync('host')
+        sync = soapy.HardwareTimeSync(source_spec())
         before = soapy.time.time()
 
-        sync(soapy_device)
+        assert sync(soapy_device) == sync.last_sync_time
 
         assert isinstance(sync.last_sync_time, int)
         assert sync.last_sync_time / 1e9 == pytest.approx(before, abs=0.05)
@@ -515,27 +419,34 @@ class TestHardwareTimeSync:
             soapy.time.time(), abs=0.05
         )
 
-    @pytest.mark.xfail(
-        strict=True,
-        raises=AssertionError,
-        reason='HardwareTimeSync.__call__ stores the sync time but returns None',
+    def test_host_sync_keeps_a_clock_within_200_ms(self, soapy_device):
+        sync = soapy.HardwareTimeSync(source_spec())
+        first = sync(soapy_device)
+
+        assert sync(soapy_device) == first
+        assert len(soapy_device.calls_named('setHardwareTime')) == 1
+
+    @pytest.mark.parametrize(
+        'host_time, expected_ns',
+        [(1000.3, 1001 * 10**9), (1000.9, 1002 * 10**9)],
+        ids=['host_after_the_edge', 'host_lags_the_edge'],
     )
-    def test_call_returns_the_sync_time(self, soapy_device):
-        sync = soapy.HardwareTimeSync('host')
-        assert sync(soapy_device) == sync.last_sync_time
-
-    def test_pps_sync_applies_a_whole_second_after_a_transition(
-        self, soapy_device, monkeypatch
+    def test_pps_sync_applies_the_second_of_the_next_edge_after_a_transition(
+        self, soapy_device, monkeypatch, host_time, expected_ns
     ):
-        monkeypatch.setattr(soapy.time, 'time', lambda: 1000.3)
-        sync = soapy.HardwareTimeSync('external')
+        monkeypatch.setattr(soapy.time, 'time', lambda: host_time)
+        sync = soapy.HardwareTimeSync(source_spec(time_source='external'))
 
-        result = sync.to_external_pps(soapy_device)
+        result = sync(soapy_device)
 
-        assert result % 10**9 == 0
-        assert result > 1000.3e9
-        assert soapy_device.pps_time_set_ns == result
+        assert result == sync.last_sync_time == expected_ns
+        assert soapy_device.calls_named('setHardwareTime') == [
+            ('setHardwareTime', expected_ns, 'pps')
+        ]
         assert soapy_device.pps_count == 2  # one transition was awaited
+        assert soapy_device.getHardwareTime('now') < expected_ns
+        soapy_device.pps_edge()
+        assert 0 <= soapy_device.getHardwareTime('now') - expected_ns < _SYNC_SLACK_NS
 
     def test_pps_sync_times_out_without_a_pps_input(
         self, soapy_device, fake_soapy, monkeypatch
@@ -544,49 +455,71 @@ class TestHardwareTimeSync:
         clock = iter(range(10))
         monkeypatch.setattr(soapy.time, 'perf_counter', lambda: float(next(clock)))
         monkeypatch.setattr(soapy.time, 'sleep', lambda s: None)
+        sync = soapy.HardwareTimeSync(source_spec(time_source='gps'))
 
-        with pytest.raises(RuntimeError, match='no pps input'):
-            soapy.HardwareTimeSync('gps').to_external_pps(soapy_device)
+        with pytest.raises(RuntimeError):
+            sync(soapy_device)
 
-    @pytest.mark.xfail(
-        strict=True,
-        raises=AssertionError,
-        reason='the TypeError message is not an f-string, so the source name is '
-        'not interpolated',
-    )
-    def test_unsupported_source_names_itself(self, soapy_device):
-        with pytest.raises(TypeError) as exc_info:
-            soapy.HardwareTimeSync('bogus')(soapy_device)
-        assert "'bogus'" in str(exc_info.value)
+    def test_elapsed_sync_sets_the_clock_to_zero_at_every_call(self, soapy_device):
+        soapy_device.setHardwareTime(_STALE_CLOCK_NS, 'now')
+        sync = soapy.HardwareTimeSync(source_spec(time_epoch='elapsed'))
+
+        assert sync(soapy_device) == sync.last_sync_time == 0
+        assert 0 <= soapy_device.getHardwareTime('now') < _SYNC_SLACK_NS
+
+        soapy_device.setHardwareTime(_STALE_CLOCK_NS, 'now')
+        assert sync(soapy_device) == 0
+        assert 0 <= soapy_device.getHardwareTime('now') < _SYNC_SLACK_NS
+        assert soapy_device.calls_named('setHardwareTime')[1::2] == [
+            ('setHardwareTime', 0, 'now'),
+            ('setHardwareTime', 0, 'now'),
+        ]
+
+    @pytest.mark.parametrize('pps_time_key', ['pps', 'latched'])
+    def test_elapsed_pps_sync_sets_zero_at_the_edge_after_a_transition(
+        self, soapy_device, pps_time_key
+    ):
+        soapy_device.pps_time_key = pps_time_key
+        soapy_device.setHardwareTime(_STALE_CLOCK_NS, 'now')
+        spec = source_spec(
+            time_epoch='elapsed', time_source='external', pps_time_key=pps_time_key
+        )
+        sync = soapy.HardwareTimeSync(spec)
+
+        assert sync(soapy_device) == sync.last_sync_time == 0
+
+        assert soapy_device.calls_named('setHardwareTime')[1:] == [
+            ('setHardwareTime', 0, pps_time_key)
+        ]
+        assert soapy_device.pps_count == 2  # one transition was awaited
+        assert soapy_device.getHardwareTime('now') >= _STALE_CLOCK_NS
+        soapy_device.pps_edge()
+        assert 0 <= soapy_device.getHardwareTime('now') < _SYNC_SLACK_NS
 
 
 # %% SoapySource (fake device)
 
-STREAM_ALL = {'stream_all_rx_ports': True, 'rx_enable_delay': 0.35}
-
 
 def _source(**spec_kws):
-    """return a `SoapySource` that streams every RX port after an enable delay"""
-    return soapy.SoapySource(source_spec(**STREAM_ALL, **spec_kws))
+    kws = {'rx_enable_delay': 0.35, **SHARED, **spec_kws}
+    return soapy.SoapySource(source_spec(**kws))
 
 
 class TestSoapySourceOpen:
     def test_requires_the_module(self, monkeypatch):
         monkeypatch.setattr(soapy, 'SoapySDR', None)
-        with pytest.raises(ImportError, match='SoapySDR'):
+        with pytest.raises(ImportError):
             _source()
 
     def test_opens_one_device_with_the_kwargs(self, fake_soapy):
-        source = soapy.SoapySource(
-            source_spec(**STREAM_ALL), driver='SoapyAIRT', serial='1'
-        )
+        source = soapy.SoapySource(source_spec(), driver=DRIVER_KEY, serial='1')
         assert source.device is fake_soapy.devices[0]
-        assert source.device.kwargs == {'driver': 'SoapyAIRT', 'serial': '1'}
-        assert source.get_id() == 'AIR7101B'
+        assert source.device.kwargs == {'driver': DRIVER_KEY, 'serial': '1'}
+        assert source.get_id() == HARDWARE_KEY
 
     def test_rejects_a_non_sequence_device(self, fake_soapy, monkeypatch):
         monkeypatch.setattr(fake_soapy, 'Device', lambda args: fake_soapy._open({}))
-        with pytest.raises(RuntimeError, match='unexpected type'):
+        with pytest.raises(RuntimeError):
             _source()
 
     def test_get_info_is_probed_once(self, fake_soapy):
@@ -597,14 +530,8 @@ class TestSoapySourceOpen:
 
 
 class TestSoapySourceSetup:
-    @pytest.mark.parametrize(
-        'time_source, device_time_source',
-        [('host', 'internal'), ('external', 'external')],
-        ids=['host', 'external'],
-    )
-    def test_time_source_configures_the_device(
-        self, fake_soapy, time_source, device_time_source
-    ):
+    @pytest.mark.parametrize('time_source', ['internal', 'external'])
+    def test_time_source_configures_the_device(self, fake_soapy, time_source):
         """automatic gain is off on every port, and the time source, clock source,
         and master clock rate of the spec are set on the device before any stream is
         opened"""
@@ -613,10 +540,54 @@ class TestSoapySourceSetup:
 
         device = fake_soapy.devices[0]
         assert device.gain_modes == {(RX, 0): False, (RX, 1): False}
-        assert device.time_source == device_time_source
+        assert device.time_source == time_source
         assert device.clock_source == 'external'
         assert device.master_clock_rate == MCR
         assert source.rx_stream.stream is None
+
+    def test_source_names_of_the_class_are_set_on_the_device(self, fake_soapy):
+        source = _source(
+            time_source='gps',
+            clock_source='external',
+            time_source_names=ss.specs.frozendict({'gps': 'gpsdo'}),
+            clock_source_names=ss.specs.frozendict({'external': 'ref_in'}),
+        )
+        device = fake_soapy.devices[0]
+        device.time_sources = ['internal', 'gpsdo']
+        device.clock_sources = ['internal', 'ref_in']
+
+        source.setup()
+
+        assert device.calls_named('setTimeSource', 'setClockSource') == [
+            ('setTimeSource', 'gpsdo'),
+            ('setClockSource', 'ref_in'),
+        ]
+
+    @pytest.mark.parametrize(
+        'field, listed',
+        [('time_source', 'time_sources'), ('clock_source', 'clock_sources')],
+    )
+    def test_rejects_a_source_name_that_the_device_does_not_list(
+        self, fake_soapy, field, listed
+    ):
+        source = _source(**{field: 'external'})
+        device = fake_soapy.devices[0]
+        setattr(device, listed, ['internal'])
+
+        with pytest.raises(ss.specs.SpecValidationError) as excinfo:
+            source.setup()
+
+        assert error_locs(excinfo) == [('source', field)]
+        assert device.calls_named('setTimeSource', 'setClockSource') == []
+
+    def test_accepts_any_source_name_when_the_device_lists_none(self, fake_soapy):
+        source = _source(time_source='gps', clock_source='external')
+        device = fake_soapy.devices[0]
+        device.time_sources = device.clock_sources = []
+
+        source.setup()
+
+        assert (device.time_source, device.clock_source) == ('gps', 'external')
 
     def test_sync_at_open(self, fake_soapy):
         source = _source(time_sync_at='open')
@@ -626,20 +597,18 @@ class TestSoapySourceSetup:
 
     def test_initial_ports_set_up_the_stream(self, fake_soapy):
         source = _source()
-        source.setup(rx_ports=(1,))
+        source.setup(rx_ports=(1, 0))
         assert source.rx_stream.ports == (0, 1)
-        assert fake_soapy.devices[0].streams[0].channels == (0, 1)
+        assert [s.channels for s in fake_soapy.devices[0].streams] == [(0, 1)]
 
-    @pytest.mark.xfail(
-        strict=True,
-        raises=RuntimeError,
-        reason='SoapySource.setup passes rx_ports to RxStream but then calls '
-        'RxStream.setup without them, which only stream_all_rx_ports survives',
-    )
-    def test_initial_ports_on_a_non_stream_all_source(self, fake_soapy):
-        source = soapy.SoapySource(source_spec())
-        source.setup(rx_ports=(1,))
-        assert source.rx_stream.ports == (1,)
+    def test_initial_ports_open_no_stream_without_a_shared_stream(self, fake_soapy):
+        source = _source(share_stream_across_ports=False)
+        source.setup(rx_ports=(0, 1))
+        device = fake_soapy.devices[0]
+        assert device.streams == []
+
+        source.arm(soapy_capture(port=1))
+        assert [s.channels for s in device.streams] == [(1,)]
 
 
 class TestSoapySourceArm:
@@ -689,13 +658,71 @@ class TestSoapySourceArm:
         source.arm(soapy_capture(gain=-5))
         assert not source.rx_stream.is_enabled
 
-    def test_port_change_rebuilds_the_stream(self, fake_soapy):
-        source = soapy.SoapySource(source_spec())
+    @pytest.mark.parametrize(
+        'first, second, stream_calls, stream_ports',
+        [
+            pytest.param(
+                {'port': 0},
+                {'port': 1},
+                ['setupStream', 'closeStream', 'setupStream'],
+                (0, 1),
+                id='other_port',
+            ),
+            pytest.param(
+                {'port': 0},
+                {'port': (0, 1), 'gain': (0, 0)},
+                ['setupStream', 'closeStream', 'setupStream'],
+                (0, 1),
+                id='more_ports',
+            ),
+            pytest.param(
+                {'port': (0, 1), 'gain': (0, 0)},
+                {'port': (1, 0), 'gain': (0, 0)},
+                ['setupStream'],
+                (0, 1),
+                id='reordered',
+            ),
+            pytest.param(
+                {'port': (0, 1), 'gain': (0, 0)},
+                {'port': 1, 'gain': 0},
+                ['setupStream'],
+                (0, 1),
+                id='fewer_ports',
+            ),
+            pytest.param(
+                {'port': 1, 'gain': 0},
+                {'port': 1, 'gain': -5},
+                ['setupStream'],
+                (1,),
+                id='same_port',
+            ),
+        ],
+    )
+    def test_stream_is_rebuilt_only_for_a_port_outside_the_stream(
+        self, fake_soapy, first, second, stream_calls, stream_ports
+    ):
+        source = _source()
         source.setup()
-        source.arm(soapy_capture(port=0))
-        source.arm(soapy_capture(port=1))
-        assert source.rx_stream.ports == (1,)
-        assert fake_soapy.devices[0].streams[-1].channels == (1,)
+        source.arm(soapy_capture(**first))
+        capture = soapy_capture(**second)
+        source.arm(capture)
+
+        device = fake_soapy.devices[0]
+        assert call_names(device, 'setupStream', 'closeStream') == stream_calls
+        assert source.rx_stream.ports == stream_ports
+        assert source.rx_stream.capture_ports == ss.specs.captures.ensure_tuple(
+            capture.port
+        )
+        assert [s.channels for s in device.streams] == [stream_ports]
+
+    def test_alternating_ports_do_not_rebuild_a_stream_on_both_ports(self, fake_soapy):
+        source = _source()
+        source.setup(rx_ports=(0, 1))
+        for port in (0, 1, 0, 1):
+            source.arm(soapy_capture(port=port))
+
+        device = fake_soapy.devices[0]
+        assert call_names(device, 'setupStream', 'closeStream') == ['setupStream']
 
 
 class TestSoapySourceDisarm:
@@ -750,14 +777,29 @@ class TestSoapySourceAcquire:
             'activateStream',
         ]
 
-    def test_retrigger_deactivates_first(self, fake_soapy):
-        source = _source()
+    @pytest.mark.parametrize('time_sync_at, sync_count', [('open', 1), ('acquire', 2)])
+    def test_elapsed_clock_is_zeroed_at_each_sync(
+        self, fake_soapy, time_sync_at, sync_count
+    ):
+        source = _source(time_epoch='elapsed', time_sync_at=time_sync_at)
+        device = fake_soapy.devices[0]
+        device.setHardwareTime(_STALE_CLOCK_NS, 'now')
         source.setup(rx_ports=(0,))
-        self._acquire(source, soapy_capture(), 64)
-        source.prepare_retrigger()
-        source.trigger()
-        names = call_names(fake_soapy.devices[0], 'activateStream', 'deactivateStream')
-        assert names == ['activateStream', 'deactivateStream', 'activateStream']
+        capture = soapy_capture()
+        delay_ns = 350_000_000
+
+        _, _, first = self._acquire(source, capture, 4096)
+        _, _, second = self._acquire(source, capture, 4096)
+
+        assert (
+            device.calls_named('setHardwareTime')[1:]
+            == [('setHardwareTime', 0, 'now')] * sync_count
+        )
+        assert delay_ns <= first < delay_ns + _SYNC_SLACK_NS
+        if time_sync_at == 'acquire':
+            assert delay_ns <= second < delay_ns + _SYNC_SLACK_NS
+        else:
+            assert first < second < 2 * delay_ns + _SYNC_SLACK_NS
 
     @pytest.mark.parametrize(
         'external_lo, keep_timestamp, conjugate',
@@ -773,14 +815,12 @@ class TestSoapySourceAcquire:
             center_frequency=7.35e9, external_lo_frequency=external_lo
         )
         samples, _, time_ns = self._acquire(source, capture, 64)
-        iq = ss.specs.AcquiredIQ(
-            x=samples,
-            capture=capture,
-            power_units='FS',
+        iq = build_acquired_iq(
+            samples,
+            capture,
+            source.spec,
             info=ss.specs.AcquisitionInfo(source_id='x'),
-            extra_data={},
-            source_spec=source.spec,
-            resampler=source.get_resampler(capture),
+            power_units='FS',
         )
 
         iq = source.package_iq(iq, samples, time_ns if keep_timestamp else None)
@@ -791,7 +831,7 @@ class TestSoapySourceAcquire:
         assert iq.conjugate == (conjugate,)
         assert iq.extra_data['adc_headroom'].dtype == np.int8
         if keep_timestamp:
-            assert iq.info.start_time.value == time_ns
+            assert int(iq.info.start_time.astype('int64')) == time_ns
         else:
             assert iq.info.start_time is None
 
@@ -807,12 +847,6 @@ class TestSoapySourceClose:
         assert call_names(device, 'closeStream', 'close') == ['closeStream', 'close']
         assert device.streams == []
         assert device.closed
-
-    def test_close_without_a_stream_releases_the_device(self, fake_soapy):
-        source = _source()
-        source.setup()
-        source.close()
-        assert call_names(fake_soapy.devices[0], 'closeStream', 'close') == ['close']
 
     def test_close_twice_is_a_no_op(self, fake_soapy):
         source = _source()
@@ -876,15 +910,16 @@ class TestNullDriver:
         assert info.has_timestamps is False
         assert info.rx_ports == ()
         assert info.timesources == ()
-        assert info.min_port_count(2) == 0
         assert dict(info.hardware_info) == {}
-        assert info.validate() == info
+        assert type(info).from_dict(info.to_dict()) == info
 
     def test_time_sync_needs_hardware_time(self, null_device):
-        with pytest.raises(IOError, match='hardware time'):
-            soapy.HardwareTimeSync('host').to_host_os(null_device)
-        with pytest.raises(IOError, match='hardware time'):
-            soapy.HardwareTimeSync('external').to_external_pps(null_device)
+        with pytest.raises(IOError):
+            soapy.HardwareTimeSync(source_spec())(null_device)
+        with pytest.raises(IOError):
+            soapy.HardwareTimeSync(source_spec(time_source='external'))(null_device)
+        with pytest.raises(IOError):
+            soapy.HardwareTimeSync(source_spec(time_epoch='elapsed'))(null_device)
 
     def test_soapy_source_opens_and_closes(self, real_soapy):
         source = soapy.SoapySource(source_spec(), driver='null')

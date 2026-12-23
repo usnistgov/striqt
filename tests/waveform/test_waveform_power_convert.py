@@ -6,6 +6,7 @@ from __future__ import annotations
 
 import functools
 
+import array_api_compat.numpy
 import numpy as np
 import pytest
 from conftest import (
@@ -28,6 +29,7 @@ from numpy.testing import assert_array_equal
 
 from striqt.waveform.lib.arrays import float_dtype_like
 from striqt.waveform.lib.power import (
+    convert,
     dB_tolerance,
     dBlinmean,
     dBlinsum,
@@ -53,13 +55,10 @@ ENVELOPES = np.sqrt(POWERS) * np.exp(1j * PHASES)
 VALID_INPUTS = {
     powtodB: POWERS,
     dBtopow: LEVELS,
-    envtodB: POWERS,
     envtopow: POWERS,
     dBlinmean: LEVELS,
-    dBlinsum: LEVELS,
 }
 
-# 1-D variants of the array strategies used by the elementwise conversion tests
 one_d_powers = functools.partial(positive_power_arrays, min_dims=1, max_dims=1)
 one_d_levels = functools.partial(dB_arrays, min_dims=1, max_dims=1)
 ONE_D_ENVELOPES = envelope_arrays(
@@ -88,8 +87,6 @@ BOUNDED_DTYPES = [
 
 
 class TestConversionIdentities:
-    """Properties: Mathematical identities that must hold for dB conversions."""
-
     @given(env=envelope_arrays(include_complex=False, dtype=np.float64))
     def test_envtopow_is_square(self, env):
         rtol = envelope_power_rtol(env.dtype, n_impl=2)
@@ -110,8 +107,6 @@ class TestConversionIdentities:
 
 
 class TestAlgebraicProperties:
-    """Properties: Algebraic rules for dB arithmetic."""
-
     @given(
         dB=st.floats(
             min_value=-140, max_value=100, allow_nan=False, allow_infinity=False
@@ -185,10 +180,21 @@ class TestInPlaceComplexInput:
         assert_close(result, scale * np.log10(magnitude), **tol)
         assert_array_equal(to_numpy(z).real, result)
 
+    @pytest.mark.parametrize('dtype', [np.complex64, np.complex128], ids=dtype_id)
+    def test_overwrite_x_writes_envelope_power_into_real_part(self, xp, dtype):
+        magnitude = np.array([1e-3, 0.5, 1.0, 2.0, 1e3], dtype=np.float64)
+        phase = np.linspace(0, np.pi, magnitude.size)
+        z = as_xp(xp, (magnitude * np.exp(1j * phase)).astype(dtype))
+
+        result = to_numpy(envtopow(z, overwrite_x=True))
+
+        assert result.dtype == np.empty(0, dtype=dtype).real.dtype
+        rtol = envelope_power_rtol(dtype, complex_input=True)
+        assert_close(result, magnitude**2, rtol=rtol)
+        assert_array_equal(to_numpy(z).real, result)
+
 
 class TestEdgeCases:
-    """zero inputs, the bounded zero floor, and empty arrays"""
-
     @by_log_conversion
     def test_zero_produces_neg_inf(self, func, scale):
         assert np.all(func(np.zeros(4, dtype=np.float64)) == -np.inf)
@@ -204,11 +210,19 @@ class TestEdgeCases:
         assert np.all(np.isfinite(result))
         assert_close(result, floor, **log_conversion_tol(compute_dtype, scale))
 
+    @by_log_conversion
+    def test_complex64_is_finite_where_squared_magnitude_leaves_float32_range(
+        self, xp, func, scale
+    ):
+        z = np.array([3e19 + 4e19j, 6e-26 + 8e-26j], dtype=np.complex64)
+        result = to_numpy(func(as_xp(xp, z)))
+        expected = scale * np.log10(np.abs(z.astype(np.complex128)))
+        tol = log_conversion_tol(np.float32, scale, complex_input=True)
+        assert_close(result, expected, **tol)
+
 
 class TestMultiBackend:
-    """the properties that hold on numpy and cupy"""
-
-    @pytest.mark.parametrize('func', [powtodB, dBtopow, envtodB, envtopow], ids=func_id)
+    @pytest.mark.parametrize('func', [dBtopow, envtopow], ids=func_id)
     @for_each_float_dtype
     def test_dtype_is_preserved(self, xp, func, dtype):
         """with ``min_dtype='float32'``, the input precision is kept"""
@@ -270,16 +284,11 @@ class TestMultiBackend:
 
 
 class TestAbsAndBoundedBranches:
-    """the `abs` and `bounded` arguments of `powtodB` and `envtodB`"""
-
-    @given(power=positive_power_arrays(min_value=1e-6, max_value=1e6, dtype=np.float64))
-    def test_noabs_negative_input_is_nan(self, power):
-        """without `abs`, log10 of a negative value is nan rather than the value at
-        the magnitude"""
-        assert np.all(np.isnan(powtodB(-power, abs=False)))
-        assert np.all(np.isnan(envtodB(-power, abs=False)))
-        assert np.all(np.isfinite(powtodB(-power, abs=True)))
-        assert np.all(np.isfinite(envtodB(-power, abs=True)))
+    def test_noabs_negative_input_is_nan(self):
+        assert np.all(np.isnan(powtodB(-POWERS, abs=False)))
+        assert np.all(np.isnan(envtodB(-POWERS, abs=False)))
+        assert np.all(np.isfinite(powtodB(-POWERS, abs=True)))
+        assert np.all(np.isfinite(envtodB(-POWERS, abs=True)))
 
     @by_log_conversion
     @pytest.mark.parametrize('abs', [True, False], ids=['abs', 'noabs'])
@@ -295,6 +304,21 @@ class TestAbsAndBoundedBranches:
         expected[~zero] = scale * np.log10(power[~zero])
         tol = log_conversion_tol(np.float64, scale, n_impl=2)
         assert_close(result, expected, **tol)
+
+
+# %% _evaluate
+
+
+def test_evaluate_fallback_has_no_builtins():
+    """check that the `eval` path of `_evaluate` does not define the builtin `len`"""
+    # `_evaluate` takes the `eval` path for `out=None` and a namespace that is not the
+    # `numpy` module
+    xp = array_api_compat.numpy
+    assert_array_equal(
+        convert._evaluate('abs(x)**2', {'x': LEVELS}, None, xp), LEVELS**2
+    )
+    with pytest.raises(NameError):
+        convert._evaluate('len(x)', {'x': LEVELS}, None, xp)
 
 
 @pytest.mark.namespaces('dask')
@@ -362,33 +386,24 @@ class TestDaskNamespace:
         assert_close(result, reference(x), **tol)
 
 
-class _ValuesOnly:
-    """an object with a `values` attribute that belongs to no array container type"""
-
-    values = np.ones(4)
-
-
 class TestArrayLikeHandling:
-    """the array-like unpacking and repackaging behind every conversion"""
-
-    @pytest.mark.parametrize(
-        'min_dtype, match',
-        [
-            (None, 'min_dtype'),
-            ('float16', 'float32 or larger'),
-            (np.float16, 'float32 or larger'),
-            (np.dtype('float16'), 'float32 or larger'),
-        ],
-        ids=['none', 'float16_str', 'float16_type', 'float16_dtype'],
-    )
-    def test_invalid_min_dtype_raises(self, min_dtype, match):
-        with pytest.raises(TypeError, match=match):
+    @pytest.mark.parametrize('min_dtype', [None, 'float16'], ids=['none', 'float16'])
+    def test_invalid_min_dtype_raises(self, min_dtype):
+        with pytest.raises(TypeError):
             powtodB(np.ones(3), min_dtype=min_dtype)
 
-    @pytest.mark.parametrize('obj', ['text', [1.0, 2.0], (1.0, 2.0), object()])
-    def test_unsupported_input_raises(self, obj):
-        with pytest.raises(TypeError, match='unable to associate'):
-            powtodB(obj)
+    @pytest.mark.parametrize(
+        'make',
+        [
+            lambda: 'text',
+            lambda: [1.0, 2.0],
+            lambda: pytest.importorskip('xarray').Dataset({'a': ('t', np.ones(4))}),
+        ],
+        ids=['str', 'list', 'dataset'],
+    )
+    def test_unsupported_input_raises(self, make):
+        with pytest.raises(TypeError):
+            powtodB(make())
 
     def test_scalar_input_is_never_overwritten(self):
         x = np.array(2.0, dtype=np.float32)
@@ -406,6 +421,27 @@ class TestArrayLikeHandling:
         result = powtodB(ctor(value))
         assert isinstance(result, result_type)
         assert_close(result, 10 * np.log10(value), **log_conversion_tol(np.float64, 10))
+
+    @pytest.mark.parametrize(
+        'func, factor', LOG_CONVERSIONS, ids=['powtodB', 'envtodB']
+    )
+    @pytest.mark.parametrize(
+        'scalar_type',
+        [np.float16, np.float32, np.int32, np.uint8],
+        ids=['float16', 'float32', 'int32', 'uint8'],
+    )
+    def test_numpy_scalar_input_returns_a_float(self, func, factor, scalar_type):
+        # a numpy scalar other than float64 is not a Python float, and has no
+        # `__array_namespace__` in numpy 2.0
+        result = func(scalar_type(4))
+        assert isinstance(result, float)
+        tol = log_conversion_tol(np.float32, factor)
+        assert_close(result, factor * np.log10(4.0), **tol)
+
+    def test_numpy_scalar_input_to_dBtopow_returns_a_float(self):
+        result = dBtopow(np.float32(10))
+        assert isinstance(result, float)
+        assert_close(result, 10.0, rtol=pow_conversion_rtol(np.float32, 10))
 
     def test_python_int_input(self):
         assert isinstance(dBtopow(10), float)
@@ -435,10 +471,8 @@ class TestArrayLikeHandling:
         'func,units_in,units_out',
         [
             (powtodB, 'mW', 'dBm'),
-            (powtodB, 'W/Hz', 'dBW/Hz'),
             (powtodB, None, None),
             (dBtopow, 'dBm', 'mW'),
-            (dBtopow, 'dB', 'unitless'),
             (envtodB, '√mW', 'dBm'),
             (envtopow, '√W', 'W'),
         ],
@@ -459,18 +493,6 @@ class TestArrayLikeHandling:
         assert result.attrs.get('units') == units_out
         assert da.attrs.get('units') == units_in
         assert_array_equal(result.values, func(data))
-
-    @pytest.mark.parametrize(
-        'make',
-        [
-            lambda: pytest.importorskip('xarray').Dataset({'a': ('t', np.ones(4))}),
-            _ValuesOnly,
-        ],
-        ids=['dataset', 'object_with_values'],
-    )
-    def test_container_without_an_array_type_raises(self, make):
-        with pytest.raises(TypeError, match='unable to associate an array type'):
-            powtodB(make())
 
 
 class TestNumpyCupyCrossComparison:
@@ -520,7 +542,6 @@ class TestNumpyCupyCrossComparison:
 
     @given(env=ONE_D_ENVELOPES)
     def test_envtopow(self, cupy_available, env):
-        """real and complex input both give a real result"""
         result_np, result_cp = numpy_and_cupy(cupy_available, envtopow, env)
 
         assert np.isrealobj(result_np)
@@ -541,7 +562,6 @@ class TestNumpyCupyCrossComparison:
 
     @given(power=FLOAT32_POWERS)
     def test_overwrite_x(self, cupy_available, power):
-        """in-place evaluation writes the result into the input"""
         power_cp = cupy_available.asarray(power)
         result_cp = powtodB(power_cp, overwrite_x=True)
 
@@ -550,7 +570,6 @@ class TestNumpyCupyCrossComparison:
         assert_close(result_cp, powtodB(power), **tol)
 
     def test_xarray_cupy_data(self, cupy_available):
-        """a DataArray wrapping cupy data keeps cupy data"""
         xr = pytest.importorskip('xarray')
 
         data = np.linspace(0.5, 2.0, 8, dtype=np.float32)

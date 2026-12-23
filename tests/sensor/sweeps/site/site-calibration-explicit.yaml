@@ -1,4 +1,4 @@
-sensor_binding: site_single_tone_calibration
+binding: site_single_tone_calibration
 
 extensions:
   import_path: ../src
@@ -26,9 +26,14 @@ captures:
     sample_rate: 62.5e6
     analysis_bandwidth: 40e6
 
+ports:
+  - &diode
+    kind: noise_diode
+    enr: 20.9 # dB
+    ambient_temperature: 294.5 # K
+  - *diode
+
 calibration:
-  enr: 20.9
-  ambient_temperature: 294.5
   detector_period: 0.01
   implied_loops:
     - port
@@ -39,4 +44,4 @@ calibration:
     - gain
 
 sink:
-  path: "../../cals/{site_name}-{parent_name}-{radio_name}.nc"
+  path: "../../cals/{source_id}-{parent_name}.nc"

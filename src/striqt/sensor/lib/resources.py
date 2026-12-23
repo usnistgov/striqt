@@ -6,6 +6,7 @@ concurrently in `util.threadpool`. A failure in one closes the others.
 
 from __future__ import annotations as __
 
+import concurrent.futures
 import contextlib
 import dataclasses
 import os
@@ -33,10 +34,7 @@ if TYPE_CHECKING:
         AnalysisSelector,
         AnalyzedCallback,
         CachedCallback,
-        P,
-        PassThroughWrapper,
         PromptCallback,
-        R,
         SourceOpenCallback,
         SweepCallbacksKws,
     )
@@ -96,6 +94,7 @@ if TYPE_CHECKING:
         typing_extensions.TypedDict,
         Generic[SS, SP, SC, SA, PS, PC],
         total=False,
+        closed=True,
     ):
         """`Resources` with every key optional"""
 
@@ -131,7 +130,7 @@ else:
         format_path: specs.paths.PathFormatter | None
         callbacks: typing_extensions.NotRequired[SweepCallbacks]
 
-    class AnyResources(typing_extensions.TypedDict, total=False):
+    class AnyResources(typing_extensions.TypedDict, total=False, closed=True):
         """`Resources` with every key optional"""
 
         source: controller.Controller
@@ -155,9 +154,9 @@ def prompt_hook(resources: Resources[SS, SP, SC, SA, PS, PC]) -> PromptCallback:
     return callbacks.prompt
 
 
-def _timeit(desc: str = '') -> PassThroughWrapper[P, R]:
-    return sa.util.stopwatch(
-        desc, 'sweep', threshold=0.5, logger_level=util.logging.INFO
+def _timeit(desc: str = '') -> sa.util.stage:
+    return sa.util.stage(
+        desc, log_level=sa.util.PERFORMANCE_INFO, logger_suffix='sweep'
     )
 
 
@@ -165,14 +164,13 @@ def _open_sink(
     runner: ActionRunner[Any, SS, SP, SC, SA, PS, PC],
     format_path: specs.paths.PathFormatter | None = None,
 ) -> SinkBase[SC]:
-    with sa.util.stopwatch('open sink', 'sweep', 0.5, util.logging.INFO):
+    with sa.util.stage(
+        'open sink', log_level=sa.util.PERFORMANCE_INFO, logger_suffix='sweep'
+    ):
         return runner.open_sink(format_path)
 
 
-class ConnectionManager(
-    contextlib.ExitStack,
-    Generic[SS, SP, SC, SA, PS, PC],
-):
+class ConnectionManager(contextlib.ExitStack, Generic[SS, SP, SC, SA, PS, PC]):
     """the open contexts of one action spec, opened on entry and closed on exit.
 
     Construction stores the spec and its options; nothing opens until `__enter__`,
@@ -184,7 +182,7 @@ class ConnectionManager(
 
     def __init__(
         self,
-        spec: specs.ActionSpec[SS, SP, SA],
+        spec: specs.ActionBase[SS, SA],
         spec_path: str | Path | None = None,
         *,
         test_only: bool = False,
@@ -221,7 +219,7 @@ class ConnectionManager(
 
     # ExitStack is inherited for the callback registry. `with` yields the collected
     # resources rather than the stack
-    def __enter__(self) -> Resources[SS, SP, SC, SA, PS, PC]:  # ty: ignore[invalid-method-override]
+    def __enter__(self) -> Resources[SS, SP, SC, SA, PS, PC]:  # ty: ignore[incompatible-method-override]
         if not self._opened:
             self._opened = True
             _open(self)
@@ -250,120 +248,218 @@ def _open_devices(
     spec: specs.Sweep,
     skip_peripherals: bool = False,
     format_path: specs.paths.PathFormatter | None = None,
+    more_rx_ports: tuple[int, ...] = (),
+    entry_runner: concurrent.futures.Future[ActionRunner] | None = None,
 ):
-    """open the source and peripherals, with `NoPeripherals` when `skip_peripherals`"""
+    """open the source and peripherals, with `NoPeripherals` when `skip_peripherals`.
 
-    source = util.threadpool.submit(ctrl_cls.from_sweep_spec, spec, format_path)
+    The peripherals are not opened when the result of `entry_runner` is an
+    exception.
+
+    Args:
+        more_rx_ports: receiver ports on which the stream opens, beyond the ports
+            of `spec`
+        entry_runner: a future for the runner with the sweep from which the
+            peripherals are constructed and set up; None selects `spec`
+    """
+
+    source = util.threadpool.submit(
+        ctrl_cls.from_sweep_spec, spec, format_path, more_rx_ports=more_rx_ports
+    )
 
     peripherals_cls: type[Peripherals] = (
-        NoPeripherals if skip_peripherals else ctrl_cls.sensor.peripherals_cls
+        NoPeripherals if skip_peripherals else ctrl_cls.implementation.peripherals_cls
     )
     peripherals = util.threadpool.submit(
-        _timeit('open peripherals')(peripherals_cls), spec
+        _open_peripherals, peripherals_cls, spec, entry_runner
     )
 
+    opened: Peripherals | None = None
     with util.ExceptionStack() as exc:
         with exc.defer():
             source = conn._resources['source'] = source.result()
             conn.enter_context(source)
 
         with exc.defer():
-            peripherals = conn._resources['peripherals'] = peripherals.result()
-            # ty 0.0.81 does not accept a Protocol with __enter__/__exit__ as an
-            # AbstractContextManager
-            conn.enter_context(peripherals)  # ty: ignore[invalid-argument-type]
+            opened = peripherals.result()
+            if opened is not None:
+                conn._resources['peripherals'] = opened
+                # ty 0.0.81 does not accept a Protocol with __enter__/__exit__ as
+                # an AbstractContextManager
+                conn.enter_context(opened)  # ty: ignore[invalid-argument-type]
+
+    if opened is None:
+        return
+
+    if entry_runner is not None:
+        runner = _entry_runner(entry_runner)
+        if runner is None:
+            return
+        spec = runner.sweep
+        source.set_sweep(spec)
 
     # setup runs only after both the source and the peripherals are open
-    peripherals.setup(spec.captures, spec.loops)
+    opened.setup(spec.captures, spec.loops)
 
 
-def resident_bytes_bound(
-    sweep: specs.Sweep[Any, Any, Any, Any], source_id: str | None = None
-) -> int:
+def resident_bytes_bound(sweep: specs.Sweep[Any, Any, Any, Any]) -> int:
     """return an upper bound (bytes) on the raw IQ resident during a run of `sweep`.
 
     The bound counts ``sweep.source.bursts.buffers + 2`` acquisitions: the queued
     segments, the one under analysis, and the one being written. Each acquisition is
-    sized as the largest read over the captures of
-    `specs.sequencing.repeat_captures`: the port count of the capture, times 8 bytes
-    per complex64 sample, times the source samples of the record, the correction
-    overlaps, and the transient and strobe holdoff of a first burst segment. The
-    holdoff of a first segment is read into the receive buffer and dropped from the
-    acquisition. The reads of the later segments of a burst include no holdoff. The
-    bound exceeds the resident bytes by at least the holdoff of each acquisition. The
-    bound covers the `x` arrays alone, not the resampled, filtered, or analyzed
+    sized as the largest read over the captures returned by
+    `specs.sequencing.repeat_captures` for `sweep`. The size of a read is the port
+    count of the capture, times 8 bytes per complex64 sample, times the read count
+    returned by `get_read_count` with the correction overlaps and the holdoff. The
+    bound covers only the `x` arrays, not the resampled, filtered, or analyzed
     copies.
 
     Args:
         sweep: the sweep to size, with the `bursts` policy of its source
-        source_id: the source id for `specs.sequencing.repeat_captures`, or None
     """
-    captures = specs.sequencing.repeat_captures(sweep, source_id)
+    captures = specs.sequencing.repeat_captures(sweep)
     largest = 0
     for capture in captures:
-        analysis = specs.sequencing.adjust_analysis(
-            sweep.analysis, capture.adjust_analysis
+        overlaps = compute.get_correction_overlaps(
+            capture, sweep.source, sweep.analysis
         )
-        overlaps = compute.get_correction_overlaps(capture, sweep.source, analysis)
         count = buffers.get_read_count(
             capture, sweep.source, include_holdoff=True, overlap=sum(overlaps)
         )
-        ports = len(specs.captures.split_capture_ports(capture))
+        ports = specs.captures.port_count(capture)
         largest = max(largest, ports * 8 * count)
     return (sweep.source.bursts.buffers + 2) * largest
 
 
 def _prepare_sweep(spec: specs.Sweep, callbacks: SweepCallbacks) -> None:
-    """run `callbacks.on_source_opened` after listing the capture adjustments of `spec`.
-
-    The `resident_bytes_bound` of `spec` is logged at INFO on the ``sweep`` logger.
-    """
-    source_id = controller.lookup.id(spec.source)
-    specs.sequencing.list_capture_adjustments(spec, source_id=source_id)
-
-    bound = resident_bytes_bound(spec, source_id)
+    bound = resident_bytes_bound(spec)
     sa.util.get_logger('sweep').info(
         f'resident IQ bound: {bound} bytes ({bound / 1e6:.1f} MB) over '
         f'{spec.source.bursts.buffers} queued acquisitions'
     )
 
     if callbacks.on_source_opened is not None:
-        callbacks.on_source_opened(spec, source_id)
+        callbacks.on_source_opened(spec, controller.lookup.id(spec.source))
+
+
+def _resolve_source_entry(
+    spec: specs.ActionBase[SS, SA],
+) -> specs.ActionSpec[SS, SP, SA]:
+    """return the plan of `spec` for its source, or `spec` when `spec` is not a `DeployedCapturePlan`.
+
+    The call blocks until the controller for `spec.source` has set the source id.
+
+    Raises:
+        ValidationError: if `spec.by_source` has no key equal to the id or the
+            name of the source, or if the resolved copy of `spec` is rejected
+        TimeoutError: if no controller is constructed for `spec.source` within
+            the timeout of `controller.lookup`
+        RuntimeError: if the source closes before the controller stores the
+            source id
+    """
+    source_id = controller.lookup.id(spec.source)
+    source_name = controller.lookup.name(spec.source)
+    resolved = specs.action.resolve_source_entry(spec, source_id, source_name)
+    return cast('specs.ActionSpec[SS, SP, SA]', resolved)
+
+
+def _entry_runner(
+    entry_runner: concurrent.futures.Future[ActionRunner],
+) -> ActionRunner | None:
+    """return ``entry_runner.result()``, or None when that call raises."""
+    try:
+        return entry_runner.result()
+    except BaseException:
+        # `_open` raises the exception from `entry_runner`
+        return None
+
+
+def _open_peripherals(
+    peripherals_cls: type[Peripherals],
+    spec: specs.Sweep,
+    entry_runner: concurrent.futures.Future[ActionRunner] | None = None,
+) -> Peripherals | None:
+    """return the peripherals constructed from `spec` or from a resolved sweep.
+
+    Args:
+        entry_runner: a future for the runner with the sweep from which the
+            peripherals are constructed; None selects `spec`
+
+    Returns:
+        an instance of `peripherals_cls`, or None when ``entry_runner.result()``
+        raises
+    """
+    if entry_runner is not None:
+        runner = _entry_runner(entry_runner)
+        if runner is None:
+            return None
+        spec = runner.sweep
+    with _timeit('open peripherals'):
+        return peripherals_cls(spec)
+
+
+def _open_entry_sink(
+    entry_runner: concurrent.futures.Future[ActionRunner],
+    format_path: specs.paths.PathFormatter | None = None,
+) -> SinkBase | None:
+    runner = _entry_runner(entry_runner)
+    if runner is None:
+        return None
+    return _open_sink(runner, format_path)
+
+
+def _prepare_entry_sweep(
+    entry_runner: concurrent.futures.Future[ActionRunner], callbacks: SweepCallbacks
+) -> None:
+    runner = _entry_runner(entry_runner)
+    if runner is not None:
+        _prepare_sweep(runner.sweep, callbacks)
 
 
 def open_resources(
-    spec: specs.ActionSpec[SS, SP, SA],
+    spec: specs.ActionBase[SS, SA],
     spec_path: str | Path | None = None,
     *,
     test_only: bool = False,
 ) -> ConnectionManager[SS, SP, SC, SA, PS, PC]:
-    """return the manager of the sensor hardware and software contexts that run `spec`.
+    """return the manager that opens the sensor resources for `spec`.
 
     On entry, the source, peripherals, sink, calibration file, and log file open
-    concurrently for the `sweep` of the action runner built from `spec`, and the
-    compute warmup runs in the calling thread; the manager yields the open
-    `Resources` and closes every resource on exit. The hooks of the runs are set
-    with `ConnectionManager.set_callbacks` before entry; an exception from a hook
-    ends the run. Progress is logged at INFO on the ``sweep`` logger.
+    concurrently for the `sweep` of the action runner built from `spec`, while the
+    compute warmup runs in the calling thread. The manager yields the open
+    `Resources` and closes the source, the peripherals, and the sink on exit. A
+    caller that sets `SweepCallbacks` hooks must call
+    `ConnectionManager.set_callbacks` before entry.
+    Entry logs on the ``sweep`` logger at INFO when the resources start to open.
+    With a `spec_path`, the process working directory between entry and exit is the
+    parent directory of `spec_path`.
+
+    For a `DeployedCapturePlan`, the runner, the peripherals, the sink, and
+    the `Resources` are built from the return value of `specs.action.resolve_source_entry`
+    for the id and the name of the open source. The
+    stream of the source opens on the receiver ports named in the captures at every
+    source key. The compute warmup runs the captures at the first source key.
 
     Args:
-        spec: the action spec
-        spec_path: the file from which `spec` was read, or None; on entry the
-            process working directory becomes the directory of the file, and the
-            ``{spec_path}`` path field is set
+        spec: the action spec that selects the action runner and the action binding
+        spec_path: the file from which `spec` was read, the source of the
+            ``{spec_name}`` and ``{parent_name}`` path fields; None leaves those
+            fields unset
         test_only: if True, open `NoPeripherals` in place of the peripherals and
             skip the compute warmup
 
     Raises:
         TypeError: on entry, if no action runner is registered for the type of `spec`
-        KeyError: on entry, if no sensor binding is registered for the type of `spec`
-        ExceptionGroup: on entry, if more than one resource fails to open; a single
-            failure raises that exception
+        KeyError: on entry, if `bind_action` did not bind the type of `spec`
+        ValidationError: on entry, if `spec` is a `DeployedCapturePlan` and no key equals
+            the id or the name of the open source
+        ExceptionGroup: on entry, if more than one resource fails to open; when one
+            resource fails, entry raises the exception from that resource
     """
     return ConnectionManager(spec, spec_path, test_only=test_only)
 
 
-@sa.util.stopwatch('open resources', 'sweep', 1.0, sa.util.INFO)
+@sa.util.stage('open resources', log_level=sa.util.INFO, logger_suffix='sweep')
 def _open(conn: ConnectionManager[SS, SP, SC, SA, PS, PC]) -> None:
     """open every resource of `conn` into `conn._resources`, and close every opened one on a failure."""
 
@@ -384,20 +480,49 @@ def _open(conn: ConnectionManager[SS, SP, SC, SA, PS, PC]) -> None:
     fmt = specs.paths.PathFormatter(spec, spec_path=spec_path)
 
     if spec_path is not None:
+        conn.callback(os.chdir, os.getcwd())
         os.chdir(str(Path(spec_path).parent))
 
-    runner = actions.registry.lookup(spec)(spec)
-    sweep = runner.sweep
-    ctrl_cls = bindings.get_controller(spec)
-    conn._resources['sweep_spec'] = sweep
+    by_source = specs.action.has_source_entries(spec)
+    try:
+        ctrl_cls = bindings.get_controller(spec)
+        # the source id is set after the device opens, so the device and the warmup
+        # are given the sweep for the first source key. The stream opens on the
+        # receiver ports of the sweep for every source key, because the stream
+        # cannot add a port after the open.
+        early, *others = (
+            actions.runner_for(site) for site in specs.action.source_entry_specs(spec)
+        )
+        sweep = early.sweep
+        more_rx_ports = tuple(
+            sorted({p for o in others for p in specs.sequencing.sweep_ports(o.sweep)})
+        )
+    except BaseException:
+        conn.close()
+        raise
+
+    def entry_runner() -> ActionRunner:
+        if not by_source:
+            return early
+        return actions.runner_for(_resolve_source_entry(spec))
 
     exc = util.ExceptionStack('failed to open resources', cancel_on_except=True)
     with util.share_thread_interrupts():
+        runner_future = util.threadpool.submit(entry_runner)
         devices = util.threadpool.submit(
-            _open_devices, conn, ctrl_cls, sweep, test_only, fmt
+            _open_devices,
+            conn,
+            ctrl_cls,
+            sweep,
+            test_only,
+            fmt,
+            more_rx_ports,
+            runner_future if by_source else None,
         )
-        prep_sweep = util.threadpool.submit(_prepare_sweep, sweep, callbacks)
-        sink = util.threadpool.submit(_open_sink, runner, fmt)
+        prep_sweep = util.threadpool.submit(
+            _prepare_entry_sweep, runner_future, callbacks
+        )
+        sink = util.threadpool.submit(_open_entry_sink, runner_future, fmt)
 
         with exc.defer():
             # foreground thread 1: initialize warmup sweeps
@@ -433,9 +558,14 @@ def _open(conn: ConnectionManager[SS, SP, SC, SA, PS, PC]) -> None:
                 util.cancel_threads()
                 raise
 
+        runner = early
         with exc.defer():
-            sink = conn._resources['sink'] = sink.result()
-            conn.enter_context(sink)
+            runner = runner_future.result()
+        with exc.defer():
+            opened_sink = sink.result()
+            if opened_sink is not None:
+                conn._resources['sink'] = opened_sink
+                conn.enter_context(opened_sink)
         with exc.defer():
             devices.result()
         with exc.defer():
@@ -454,7 +584,8 @@ def _open(conn: ConnectionManager[SS, SP, SC, SA, PS, PC]) -> None:
         conn.__exit__(*sys.exc_info())
         raise
 
-    conn._resources['action_spec'] = spec
+    conn._resources['sweep_spec'] = runner.sweep
+    conn._resources['action_spec'] = runner.spec
     conn._resources['runner'] = runner
     conn._resources['format_path'] = fmt
     conn._resources['callbacks'] = callbacks

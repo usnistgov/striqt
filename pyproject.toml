@@ -7,7 +7,9 @@ dependencies = [
     # compute
     "array-api-compat>=1.6",
     "dask",
+    "fsspec",
     "netCDF4",
+    "numcodecs",
     "numexpr~=2.8",
     "numpy>=1.23.5,<3",
     "pandas>=1.5",
@@ -16,21 +18,23 @@ dependencies = [
     "zarr>=2.18,<4",
     # plotting
     "matplotlib~=3.7",
-    "kitcat >= 1.3.0",
-    "matplotlib-backend-sixel",
     # schemas for the yaml specs and validation
-    "msgspec>=0.19.0",
+    "jsonpointer>=3.0",
+    "pydantic>=2.13",
     "pyyaml",
     "ruamel.yaml>=0.18",
+    # command line tools
+    "click>=8.1",
     # for built-in debugging
     "ipython>=8.18.1",
     # platform introspection tooling
+    "packaging",
     "platformdirs>=4.2.0",
     "psutil>=7.0.0",
     # compatibility shims for older python that might be removed
     # in the future
     "eval_type_backport",
-    "exceptiongroup>=1.2",
+    "exceptiongroup>=1.2; python_version < '3.11'",
     "typing-extensions",
     # web frontend
     "fastapi>=0.128.8",
@@ -53,7 +57,7 @@ build-backend = "hatchling.build"
 dev = [
     "jupyter",
     "ruff",
-    "ty==0.0.98"
+    "ty==1.0.0"
 ]
 gpu = [
     "cupy >= 12.2",
@@ -68,6 +72,10 @@ test = [
     "hypothesis",
     "pyright",
     "pyrefly",
+]
+profile = [
+    "pytest-benchmark",
+    "viztracer; python_version >= \"3.10\"",
 ]
 
 [project.scripts]
@@ -130,7 +138,6 @@ ignore = [
     "PLC0105", # TypeVar names are the 2-3 letter codes (PS, PC, SS, ...) in AGENTS.md
     "PLC0414", # `import x as x` is the explicit re-export idiom that ty and pyright honor
     "RUF027",  # `{port}`-style format templates in plot specs are not f-strings
-    "RUF038",  # `Literal[True, False, ...]` stays: rewriting bool Literals has broken msgspec decoding
     "TRY004",  # exception types are API; ValueError on bad input stays
 ]
 
@@ -139,7 +146,7 @@ ignore = [
 combine-as-imports = true
 
 [tool.ruff.lint.pyupgrade]
-# msgspec evaluates Union/Optional in spec structs at runtime on py3.9
+# pydantic evaluates Union/Optional in spec classes at runtime on py3.9
 keep-runtime-typing = true
 
 [tool.ruff.lint.extend-per-file-ignores]
@@ -154,7 +161,7 @@ keep-runtime-typing = true
 "src/striqt/waveform/{arrays,fourier,power_analysis,comms_5gnr,comms_lte,comms_802_16,units}.py" = ["F401"]
 "src/striqt/analysis/testing.py" = ["F401"]
 "src/striqt/sensor/{io,sinks,util,peripherals,calibration}.py" = ["F401"]
-# bindings.py re-exports the deprecated bind_manual_yfactor_calibration
+# bindings.py re-exports names from `.lib` beside the built-in bindings
 "src/striqt/sensor/bindings.py" = ["F401"]
 
 [tool.ty.environment]
@@ -163,7 +170,7 @@ keep-runtime-typing = true
 python-version = "3.9"
 
 [tool.ty.rules]
-call-top-callable = "ignore"
+call-to-function-with-unknown-signature = "ignore"
 invalid-type-form = "ignore"
 
 [tool.pyright]

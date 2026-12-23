@@ -52,6 +52,8 @@ coverage.xml
 .pytest_cache/
 cover/
 tests/sensor/sweeps/outputs
+tests/profiling/results/profiles/
+tests/profiling/results/*/profiles/
 uv.lock
 pixi.lock
 
@@ -65,7 +67,8 @@ pixi.lock
 .python-version
 
 # AI/IDEs
-.claude/
+.claude/*
+!.claude/settings.json
 .cospec/
 .vscode
 

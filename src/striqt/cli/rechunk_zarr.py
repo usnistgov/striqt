@@ -7,6 +7,8 @@ from typing import Any
 
 import click
 
+from .zip_zarr import generate_timestamp_suffix
+
 
 @click.command()
 @click.argument('zarr_input', type=click.Path(exists=True, dir_okay=True))
@@ -21,7 +23,7 @@ import click
 )
 @click.option(
     '--compression',
-    type=int,
+    type=click.IntRange(0, 9),
     required=False,
     show_default=True,
     default=1,
@@ -30,11 +32,12 @@ import click
 def cli(zarr_input: str, zarr_output: str | None, chunk_size, compression):
     """rechunk and recompress the zarr store at ZARR_INPUT into ZARR_OUTPUT.
 
-    ZARR_INPUT is a `.zarr` directory or `.zarr.zip` archive. ZARR_OUTPUT is the
-    output store; when omitted, the output is written beside ZARR_INPUT with a
-    timestamp suffix from the first `start_time` in the data. Each chunk holds
-    `--chunk-size` MB, and a `--compression` level above 1 selects blosc zstd at
-    that level.
+    ZARR_INPUT is a `.zarr` directory or `.zarr.zip` archive. Without ZARR_OUTPUT,
+    the output for a `.zarr` input is written beside ZARR_INPUT with a timestamp
+    suffix from the first `start_time` in the data, while the output for a
+    `.zarr.zip` input is the `.zarr` directory with the same stem. The command
+    fails when the output path exists. A `--compression` level above 1 selects
+    blosc zstd at that level.
     """
     import warnings
 
@@ -115,19 +118,6 @@ def choose_zarr_pipeline(support_zip: bool):
         pipeline = 'zarr.core.codec_pipeline.FusedCodecPipeline'
         zarr.config.set({'codec_pipeline.path': pipeline})
         return
-
-
-def generate_timestamp_suffix(data) -> str:
-    from datetime import datetime
-
-    if 'start_time' not in data.variables or len(data.start_time) == 0:
-        raise click.ClickException(
-            'the data contained no timestamp to autogenerate an output file'
-        )
-
-    ts = float(data['start_time'][0])
-
-    return datetime.fromtimestamp(ts / 1e9).strftime('%Y%m%d-%Hh%Mm%S')
 
 
 if __name__ == '__main__':

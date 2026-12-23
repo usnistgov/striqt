@@ -71,11 +71,12 @@ def fft_roundoff_rms(
         `n_elementwise`
     """
     # Per FFT pass the rms error relative to the output rms is c*eps*sqrt(log2 N),
-    # where eps is the unit roundoff (Gentleman & Sande 1966; FFTW accuracy notes),
-    # and each elementwise rounding adds (eps/sqrt(3))**2 of error variance. c was
-    # fitted with chores/tests/measure_fft_accuracy.py per backend: pocketfft gives
-    # 0.55-0.65 (1.2 for sizes with a prime factor >= 128); cuFFT on a Jetson TX2i
-    # reaches 1.9 at N=512 and 2.1 for Bluestein sizes.
+    # where eps is the unit roundoff (Gentleman & Sande 1966; FFTW accuracy notes).
+    # Each elementwise rounding adds (eps/sqrt(3))**2 of error variance. c was
+    # fitted with tests/fidelity/measure_fft_accuracy.py per backend. With pocketfft,
+    # the fitted c is 0.55-0.65 (1.2 for sizes with a prime factor >= 128). With
+    # cuFFT on a Jetson TX2i, the fitted c is 1.9 at N=512 and 2.1 for Bluestein
+    # sizes. Each c below is at or above the largest fitted value for that backend.
     c = {'numpy': 1.2, 'cupy': 2.2}[array_backend]
     eps = unit_roundoff(dtype)
     var = n_elementwise * (eps / np.sqrt(3)) ** 2
@@ -218,7 +219,7 @@ def fft(
 
     else:
         if workers is None:
-            workers = CPU_COUNT // 2
+            workers = max(1, CPU_COUNT // 2)
         return scipy.fft.fft(
             x, n=n, axis=axis, workers=workers, overwrite_x=overwrite_x, plan=plan
         )
@@ -232,10 +233,9 @@ def ifft(
     overwrite_x: bool = False,
     plan: typing.Any = None,
     workers: int | None = None,
+    norm: typing.Literal['backward', 'forward'] = 'backward',
 ):
     """return the inverse of `fft` along `axis`, on numpy or cupy.
-
-    The output is scaled by ``1 / n`` so that `ifft` inverts `fft`.
 
     Args:
         x: the input array, real or complex
@@ -245,17 +245,19 @@ def ifft(
         out: on cupy, the buffer written, with the element count of the output and
             its complex dtype; None allocates the output, and numpy ignores a buffer
         overwrite_x: True allows the transform to use `x` as scratch space
-        plan: on cupy, the cuFFT plan of the transform; numpy accepts and ignores a
-            plan
+        plan: on cupy, the cuFFT plan of the transform; None on numpy
         workers: on numpy, the thread count of `scipy.fft`; None selects half the
             CPU count, and cupy ignores the count
+        norm: ``'backward'`` scales the output by ``1 / n``, so that `ifft` inverts
+            `fft`; ``'forward'`` applies no scale
 
     Returns:
         the transform, in the complex dtype of the precision of `x` and the array
         namespace of `x`; on cupy with `out`, a view of `out` with the shape of `x`
 
     Raises:
-        NotImplementedError: on cupy when `n` is not None
+        NotImplementedError: on cupy when `n` is not None, and on numpy when `plan`
+            is not None
     """
     if is_cupy_array(x):
         assert cp is not None, ImportError('cupy is not installed')
@@ -268,12 +270,19 @@ def ifft(
             out=out,
             overwrite_x=overwrite_x,
             plan=plan,
+            norm=norm,
         )
     else:
         if workers is None:
-            workers = CPU_COUNT // 2
+            workers = max(1, CPU_COUNT // 2)
         return scipy.fft.ifft(
-            x, n=n, axis=axis, workers=workers, overwrite_x=overwrite_x, plan=plan
+            x,
+            n=n,
+            axis=axis,
+            workers=workers,
+            overwrite_x=overwrite_x,
+            plan=plan,
+            norm=norm,
         )
 
 
@@ -285,6 +294,7 @@ def _cupy_fftn_helper(
     out=None,
     overwrite_x=False,
     plan=None,
+    norm=None,
 ):
     """run a cupy FFT along `axis` into `out`, in groups of `MAX_CUPY_FFT_SAMPLES`."""
     assert cp is not None, ImportError('cupy is not installed')
@@ -294,7 +304,7 @@ def _cupy_fftn_helper(
         raise NotImplementedError('implement n here')
 
     kws = {'overwrite_x': overwrite_x, 'plan': plan, 'order': 'C'}
-    args = (None,), (axis,), None, direction
+    args = (None,), (axis,), norm, direction
 
     # `out=` is honored only by the private `_fft._fftn`, not the public `cupy.fft` API
     if out is None:
@@ -323,42 +333,52 @@ def fftfreq(
     dtype='float64',
     as_index: bool = True,
     xp: ModuleType = np,
+    bin_offset: float = 0.0,
 ) -> Array:
-    """return the ascending `fftfreq` grid (in Hz) of `nfft` bins at sample rate `fs`.
+    """return the ascending `fftfreq` grid (in Hz) of `nfft` DFT bins at sample rate `fs`.
 
-    The result is cached and must not be modified in place.
+    The returned array is cached and must not be modified in place.
 
     Args:
-        nfft: the number of bins
+        nfft: the number of DFT bins
         fs: the sample rate (in S/s)
-        dtype: the floating-point dtype of the result
-        as_index: True evaluates each bin in decimal arithmetic, exact to the
-            rounding of `dtype`; False evaluates in floating point
-        xp: the array namespace of the result
+        dtype: the floating-point dtype of the returned array
+        as_index: True selects decimal arithmetic, exact to the rounding of `dtype`;
+            False selects floating-point arithmetic
+        xp: the array namespace of the returned array
+        bin_offset: the displacement (in DFT bins of ``fs/nfft``) added to each
+            center frequency
 
     Returns:
-        a 1-D array of `nfft` bin center frequencies from ``-fs/2`` toward ``fs/2``
+        a 1-D array of the `nfft` center frequencies (in Hz) in steps of
+        ``fs/nfft``; with a `bin_offset` of 0, index ``nfft // 2`` is 0 Hz
     """
 
     if not as_index:
         dtype = np.dtype(dtype)
         fnyq = fs / 2
+        shift = bin_offset * fs / nfft
         if nfft % 2 == 0:
-            return xp.linspace(-fnyq, fnyq - 2 * fnyq / nfft, nfft, dtype=dtype)
+            return xp.linspace(
+                -fnyq + shift, fnyq - 2 * fnyq / nfft + shift, nfft, dtype=dtype
+            )
         else:
             return xp.linspace(
-                -fnyq + fnyq / nfft, fnyq - fnyq / nfft, nfft, dtype=dtype
+                -fnyq + fnyq / nfft + shift,
+                fnyq - fnyq / nfft + shift,
+                nfft,
+                dtype=dtype,
             )
 
     if not array_api_compat.is_numpy_namespace(xp):
-        return xp.asarray(fftfreq(nfft, fs, dtype, as_index=as_index))
+        return xp.asarray(
+            fftfreq(nfft, fs, dtype, as_index=as_index, bin_offset=bin_offset)
+        )
 
     fres = decimal.Decimal(fs) / nfft
-    span = range(-nfft // 2, -nfft // 2 + nfft)
-    if nfft % 2 == 0:
-        values = [fres * n for n in span]
-    else:
-        values = [fres * (n + 1) for n in span]
+    first = -nfft // 2 if nfft % 2 == 0 else -nfft // 2 + 1
+    displaced = decimal.Decimal(str(float(bin_offset)))
+    values = [fres * (n + displaced) for n in range(first, first + nfft)]
     return xp.array(values, dtype=dtype)
 
 
@@ -395,27 +415,40 @@ time_ifftshift = time_fftshift
 # %% Frequency grid selection
 @util.lru_cache()
 def slice_freqs(
-    nfft: int, fs: float, bandwidth: float, *, offset: float = 0.0
+    nfft: int,
+    fs: float,
+    bandwidth: float,
+    *,
+    offset: float = 0.0,
+    bin_offset: float = 0.0,
 ) -> slice:
-    """return the slice of `bandwidth` about `offset` on an `nfft`-bin frequency axis.
+    """return the index slice that selects the band `bandwidth` wide about `offset` on a frequency axis of `nfft` DFT bins.
 
-    The axis is the ascending `fftfreq` grid at sample rate `fs`.
+    The axis is the ascending `fftfreq` grid at sample rate `fs`, displaced by
+    `bin_offset` DFT bins.
 
     Args:
-        nfft: the number of bins on the axis
+        nfft: the number of DFT bins on the axis
         fs: the sample rate (in S/s)
         bandwidth: the width (in Hz) of the band
-        offset: the center frequency (in Hz) of the band, on the ``fs/nfft`` grid
+        offset: the center frequency (in Hz) of the band, a multiple of ``fs/nfft``
+        bin_offset: 0 for a grid with a DFT bin center at `offset`, or 0.5 for a
+            grid with a DFT bin edge at `offset`
 
     Returns:
-        the slice of bin indexes of the band, centered on the bin of `offset`
+        the slice of DFT bin indexes in the band; with a `bin_offset` of 0.5, a
+        nonzero `bandwidth` is rounded to an even count of at least 2 DFT bins,
+        half on each side of `offset`
 
     Raises:
         ValueError: if `bandwidth` is negative, if `offset` is off the ``fs/nfft``
-            grid, or if the band extends outside ``±fs/2``
+            grid, if `bin_offset` is neither 0 nor 0.5, or if the band extends
+            outside ``±fs/2``
     """
     if bandwidth < 0:
         raise ValueError('invalid negative bandwidth')
+    if bin_offset not in {0, 0.5}:
+        raise ValueError(f'bin_offset must be 0 or 0.5 (bin_offset: {bin_offset})')
 
     ic = nfft * (0.5 + offset / fs)
     if isroundmod(ic, 1):
@@ -423,7 +456,12 @@ def slice_freqs(
     else:
         raise ValueError('offset center frequency is not a multiple of fs/nfft')
 
-    count = round(nfft * (bandwidth / fs))
+    if bin_offset == 0:
+        count = round(nfft * (bandwidth / fs))
+    elif bandwidth == 0:
+        count = 0
+    else:
+        count = max(2, 2 * round(nfft * (bandwidth / fs) / 2))
 
     start = ic - count // 2
     stop = start + count
@@ -443,10 +481,27 @@ def truncate_freqs(
     *,
     offset: float = 0.0,
     axis: int = 0,
+    bin_offset: float = 0.0,
 ) -> _AT:
-    """return the bins of `x` within `bandwidth` about `offset` on the frequency `axis`"""
+    """return the DFT bins of `x` within `bandwidth` about `offset` on the frequency `axis`.
 
-    s = slice_freqs(nfft, fs, bandwidth, offset=offset)
+    Args:
+        x: the spectrum, with frequency on `axis`
+        nfft: the number of DFT bins on `axis`
+        fs: the sample rate (in S/s)
+        bandwidth: the width (in Hz) of the band
+        offset: the center frequency (in Hz) of the band, a multiple of ``fs/nfft``
+        axis: the frequency axis of `x`
+        bin_offset: 0 for a grid with a DFT bin center at `offset`, or 0.5 for a
+            grid with a DFT bin edge at `offset`
+
+    Raises:
+        ValueError: if `bandwidth` is negative, if `offset` is off the ``fs/nfft``
+            grid, if `bin_offset` is neither 0 nor 0.5, or if the band extends
+            outside ``±fs/2``
+    """
+
+    s = slice_freqs(nfft, fs, bandwidth, offset=offset, bin_offset=bin_offset)
     return typing.cast('_AT', axis_slice(x, s.start, s.stop, axis=axis))
 
 
@@ -457,20 +512,29 @@ def null_lo(
     *,
     offset: float = 0,
     axis: int = 0,
+    bin_offset: float = 0.0,
 ) -> None:
     """set the bins of `x` within `bandwidth` about `offset` on `axis` to nan in place.
 
     The frequency grid is the ascending `fftfreq` axis of ``x.shape[axis]`` bins at
-    sample rate `fs`.
+    sample rate `fs`, displaced by `bin_offset` bins.
 
     Args:
         x: the spectrum, with frequency on `axis`
         fs: the sample rate (in S/s)
         bandwidth: the width (in Hz) of the nulled band
-        offset: the center frequency (in Hz) of the band, on the ``fs/nfft`` grid
+        offset: the center frequency (in Hz) of the band, a multiple of
+            ``fs / x.shape[axis]``
         axis: the frequency axis of `x`
+        bin_offset: 0 for a grid with a DFT bin center at `offset`, or 0.5 for a
+            grid with a DFT bin edge at `offset`
+
+    Raises:
+        ValueError: if `bandwidth` is negative, if `offset` is off the frequency
+            grid, if `bin_offset` is neither 0 nor 0.5, or if the band extends
+            outside ``±fs/2``
     """
-    s = slice_freqs(x.shape[axis], fs, bandwidth, offset=offset)
+    s = slice_freqs(x.shape[axis], fs, bandwidth, offset=offset, bin_offset=bin_offset)
     view = axis_slice(x, s.start, s.stop, axis=axis)
     view[:] = float('nan')
 

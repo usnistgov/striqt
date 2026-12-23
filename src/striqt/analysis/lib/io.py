@@ -8,8 +8,10 @@ import re
 import typing
 import warnings
 from collections import defaultdict
-from collections.abc import Mapping
+from collections.abc import Hashable, Mapping
 from pathlib import Path
+
+import striqt.waveform as sw
 
 from . import dataarrays, register, util
 from .util import np, pd, xr
@@ -42,11 +44,13 @@ def is_zip_store(path: str | Path) -> bool:
 def open_store(target: str | Path, *, mode: typing.Literal['r', 'w', 'a']) -> ZarrStore:
     """return the zarr store at `target`.
 
-    `mode` applies to a ``.zip`` path: ``'r'`` opens the archive read-only, ``'w'``
-    replaces the archive, and ``'a'`` creates or extends the archive. A directory
-    path is opened read-write in every mode. A store passed as `target` is returned
-    unchanged. With a URL that contains ``simplecache``, the fetched data is cached
-    under ``~/.cache/fsspec``, and the directory is created when absent.
+    `mode` applies to a ``.zip`` path: with ``'r'`` the archive is opened read-only,
+    with ``'w'`` the archive is replaced, and with ``'a'`` the archive is created or
+    extended. A directory path is opened read-write in every mode. With a URL that
+    contains ``simplecache``, `open_store` sets the cache storage of the fsspec
+    filesystem to the ``fsspec`` directory under the directory returned by
+    `striqt.waveform.util.cache_dir`. `open_store` creates the ``fsspec`` directory
+    when absent.
 
     Args:
         target: a directory path, a path ending in ``.zip``, an fsspec URL, or an
@@ -78,8 +82,8 @@ def open_store(target: str | Path, *, mode: typing.Literal['r', 'w', 'a']) -> Za
         import fsspec
 
         if 'simplecache' in target:
-            p = Path.home() / '.cache' / 'fsspec'
-            p.mkdir(parents=True, exist_ok=True)
+            p = sw.util.cache_dir() / 'fsspec'
+            p.mkdir(exist_ok=True)
             kws = {'cache_storage': str(p)}
         else:
             kws = {}
@@ -113,17 +117,17 @@ def dump(
     # prefer the variable-length string dtype from numpy 2, if available
     string_dtype = getattr(np.dtype, 'StrDType', 'str')
 
-    from .register import registry
-
     for name in dict(data.coords):
         if data[name].size == 0:
             continue
 
-        if isinstance(data[name].data[0], pd.Timestamp):
-            # ensure nanosecond resolution
+        values = data[name].data
+        first = values[()] if values.ndim == 0 else values[0]
+        if isinstance(first, pd.Timestamp):
             target_dtype = 'datetime64[ns]'
-        elif _xarray_version() < (2025, 7, 1) and isinstance(data[name].data[0], str):
-            # avoid potential truncation bug due to fixed-length strings
+        elif _xarray_version() < (2025, 7, 1) and isinstance(first, str):
+            # `string_dtype` replaces a fixed-length string dtype, which may truncate
+            # the longer strings of a later append; no test reproduces the truncation
             target_dtype = string_dtype
         else:
             continue
@@ -138,7 +142,7 @@ def dump(
         kws['append_dim'] = append_dim
 
     else:
-        # establish the chunking and encodings for this and any subsequent writes
+        # the first write sets the chunking and encodings of every later append
         kws['mode'] = 'w'
 
         if isinstance(chunk_bytes, int):
@@ -150,13 +154,9 @@ def dump(
             raise TypeError(f'invalid chunk_bytes argument {chunk_bytes!r}')
 
         if _zarr_version() >= (3, 0, 0):
-            kws['encoding'] = _build_encodings_zarr_v3(
-                data, registry=registry, compression=compression
-            )
+            kws['encoding'] = _build_encodings_zarr_v3(data, compression=compression)
         else:
-            kws['encoding'] = _build_encodings_zarr_v2(
-                data, registry=registry, compression=compression
-            )
+            kws['encoding'] = _build_encodings_zarr_v2(data, compression=compression)
 
     with warnings.catch_warnings():
         warnings.simplefilter('ignore', xr.SerializationWarning)
@@ -173,28 +173,23 @@ def allocate_store(
     chunks: Mapping[str, tuple[int, ...]],
     encoding: Mapping[str, Mapping[str, typing.Any]] = {},
     compression: bool = True,
-    registry: register.AnalysisRegistry | None = None,
 ) -> dict[str, typing.Any]:
     """create the arrays of `template` in `store` with `rows` along the `capture` dimension.
 
-    No chunk of a variable with the `capture` dimension is written. The coordinates
-    without that dimension are written in full. A variable already in `store` is
-    replaced. A second call adds variables to the group. A returned array writes a
-    chunk equal to the fill value of the array instead of deleting the chunk.
+    With `compression` True, a variable with a `mantissa_bits` attr is stored with
+    the codec returned by `bitshuffle_encoding`.
 
     Args:
-        store: the open store of the group
+        store: the open zarr store in which the arrays are created
         template: a dataset with ``sizes['capture'] == 0`` and the other coordinates
             populated
         rows: the length of the `capture` dimension in the allocated arrays
         chunks: the chunk shape of each variable, keyed by name, in dimension order
         encoding: xarray encoding entries per variable, applied over the compression
             and chunk entries
-        compression: `True` compresses the measurements registered with
-            ``store_compressed`` with Blosc zstd (clevel 1), `False` stores every
-            variable uncompressed
-        registry: the measurement registry that selects the compressed variables, or
-            `None` for the live registry
+        compression: True selects Blosc zstd at clevel 1 for each variable of a
+            measurement registered with `compressible` hooks; False selects no
+            compression
 
     Returns:
         the zarr array of each variable with the `capture` dimension, keyed by name
@@ -206,17 +201,10 @@ def allocate_store(
     if template.sizes.get('capture', None) != 0:
         raise ValueError('template must have length 0 along the capture dimension')
 
-    if registry is None:
-        registry = register.registry
-
     if _zarr_version() >= (3, 0, 0):
-        encodings = _build_encodings_zarr_v3(
-            template, registry=registry, compression=compression
-        )
+        encodings = _build_encodings_zarr_v3(template, compression=compression)
     else:
-        encodings = _build_encodings_zarr_v2(
-            template, registry=registry, compression=compression
-        )
+        encodings = _build_encodings_zarr_v2(template, compression=compression)
 
     for name, shape in chunks.items():
         encodings[name]['chunks'] = tuple(shape)
@@ -248,6 +236,21 @@ def allocate_store(
             arrays[str(name)] = array
 
     return arrays
+
+
+def bitshuffle_encoding() -> dict[str, typing.Any]:
+    """return the xarray encoding entry that selects Blosc zstd at clevel 1 with bit shuffle.
+
+    Returns:
+        ``{'compressor': codec}`` with a `numcodecs.Blosc` under zarr 2, or
+        ``{'compressors': [codec]}`` with a `zarr.codecs.BloscCodec` under zarr 3
+    """
+    if _zarr_version() >= (3, 0, 0):
+        codecs: typing.Any = importlib.import_module('zarr.codecs')
+        codec = codecs.BloscCodec(cname='zstd', clevel=1, shuffle='bitshuffle')
+        return {'compressors': [codec]}
+    codec = numcodecs.Blosc(cname='zstd', clevel=1, shuffle=numcodecs.Blosc.BITSHUFFLE)
+    return {'compressor': codec}
 
 
 def _write_empty_chunks() -> typing.ContextManager[typing.Any]:
@@ -316,11 +319,8 @@ def _owner_noise_bandwidth(data: xr.Dataset, coord_name: str) -> float | None:
 def repair_legacy_attrs(data: xr.Dataset) -> xr.Dataset:
     """return `data` with the power-unit and bandwidth attrs rewritten by the rules below.
 
-    The attrs are rewritten in place. The data values are unchanged. After the
-    rewrite, `units` is the unit of the stored values, `noise_bandwidth` is the noise
-    bandwidth in Hz, and `long_name` and `standard_name` are noun phrases without
-    units. The rewrite applies to every variable and coordinate that matches one of
-    these conditions:
+    The attrs are rewritten in place. The data values are unchanged. The rewrite
+    applies to every variable and coordinate that matches one of these conditions:
 
     * `channel_power_time_series`, `channel_power_histogram`, `cyclic_channel_power`,
       `iq_waveform`, and the `channel_power_bin` coordinate: `noise_bandwidth` is
@@ -337,8 +337,8 @@ def repair_legacy_attrs(data: xr.Dataset) -> xr.Dataset:
     * `units` of the form ``'<unit>/<bandwidth>'`` with ``<unit>`` one of ``dBm``,
       ``dB``, or ``√mW`` and ``<bandwidth>`` other than ``Hz``: `units` is set to
       ``'<unit>'``.
-    * A data variable on a ``*_power_bin`` dimension with a coordinate with `units`
-      equal to ``'dB'``: `noise_bandwidth` is removed.
+    * A data variable on a ``*_power_bin`` dimension, where the coordinate of the
+      dimension has `units` equal to ``'dB'``: `noise_bandwidth` is removed.
     * `system_noise` without `standard_name`: `standard_name` is set to
       ``'System noise'``.
 
@@ -807,14 +807,29 @@ def _is_fsspec_url(url_string: Path | str) -> TypeIs[str]:
     return protocol is not None
 
 
+def release_version(version: str) -> tuple[int, ...]:
+    """return the release segment of the PEP 440 string `version`.
+
+    Returns:
+        the release numbers, without the pre-release, post-release, development,
+        and local segments
+
+    Raises:
+        packaging.version.InvalidVersion: when `version` is not a PEP 440 version
+    """
+    from packaging.version import Version
+
+    return Version(version).release
+
+
 @functools.cache
 def _zarr_version() -> tuple[int, ...]:
-    return tuple(int(n) for n in zarr.__version__.split('.'))
+    return release_version(zarr.__version__)
 
 
 @functools.cache
 def _xarray_version() -> tuple[int, ...]:
-    return tuple(int(n) for n in xr.__version__.split('.'))
+    return release_version(xr.__version__)
 
 
 def zarr_format_kws(zarr_format: ZarrFormat = 'auto') -> dict[str, int]:
@@ -882,9 +897,15 @@ def _choose_chunk_sizes(
     return chunks
 
 
-def _build_encodings_zarr_v3(
-    data, registry: register.AnalysisRegistry, compression=True
-):
+def _is_compressible(
+    name: Hashable, info_map: dict[str, register.AnalysisInfo]
+) -> bool:
+    """return True when `name` is a registered measurement with compressible output."""
+    meas_info = info_map.get(name)
+    return meas_info is not None and meas_info.hooks.compressible
+
+
+def _build_encodings_zarr_v3(data, compression=True):
     # zarr 3 modules, absent from the zarr 2 stubs
     codec_pipeline: typing.Any = importlib.import_module('zarr.core.codec_pipeline')
     if isinstance(compression, codec_pipeline.Codec):
@@ -896,14 +917,13 @@ def _build_encodings_zarr_v3(
         compressors = None
 
     encodings = defaultdict(dict)
-    info_map = {info.name: info for info in registry.values()}
+    info_map = register.measurements_by_name()
 
     for name, var in data.variables.items():
-        meas_info = info_map.get(name, None)
-        if (
-            meas_info is None
-            or not meas_info.store_compressed
-            or issubclass(var.dtype.type, np.str_)
+        if compression is True and 'mantissa_bits' in var.attrs:
+            encodings[name].update(bitshuffle_encoding())
+        elif not _is_compressible(name, info_map) or issubclass(
+            var.dtype.type, np.str_
         ):
             encodings[name]['compressors'] = None
         else:
@@ -912,9 +932,7 @@ def _build_encodings_zarr_v3(
     return encodings
 
 
-def _build_encodings_zarr_v2(
-    data, registry: register.AnalysisRegistry, compression=True
-):
+def _build_encodings_zarr_v2(data, compression=True):
     if isinstance(compression, numcodecs.abc.Codec):  # type: ignore
         compressor = compression
     elif compression:
@@ -923,11 +941,12 @@ def _build_encodings_zarr_v2(
         compressor = None
 
     encodings = defaultdict(dict)
-    info_map = {info.name: info for info in registry.values()}
+    info_map = register.measurements_by_name()
 
     for name in data.data_vars:
-        meas_info = info_map.get(name, None)
-        if meas_info is None or not meas_info.store_compressed:
+        if compression is True and 'mantissa_bits' in data[name].attrs:
+            encodings[name].update(bitshuffle_encoding())
+        elif not _is_compressible(name, info_map):
             encodings[name]['compressor'] = None
         else:
             encodings[name]['compressor'] = compressor

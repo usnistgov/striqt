@@ -8,13 +8,15 @@ index 0. The presets keep every acquisition under 5e4 samples per port.
 
 from __future__ import annotations
 
+import dataclasses
 import math
+import threading
 from collections.abc import Iterable
 from fractions import Fraction
-from typing import NamedTuple
+from typing import ClassVar, Optional
 
 import numpy as np
-from sweep_strategies import SOURCE
+from sweep_strategies import SOURCE, make_capture, rebound
 
 import striqt.analysis as sa
 import striqt.sensor as ss
@@ -43,9 +45,6 @@ SIGNAL_KWS = {
     'dirac_delta': ('time', 'power'),
 }
 
-# the 4 signal paths of the conditioning stages. Measured overlaps from SOURCE: 3125/3125,
-# 50/50, 512/512 and 4608/4608 at fs_sdr 6.25e6, 6.25e6, 15.36e6 and 7.68e6.
-# Both durations are multiples of the 1/8000 s detector period.
 RESAMPLE_FILTER = {
     'port': (0, 1),
     'sample_rate': 6.144e6,
@@ -80,9 +79,6 @@ PRESETS = {
 }
 ONE_PORT = {**SCALE_ONLY, 'port': 0}
 
-# an lo_shift design from the 125 MHz clock: fs_sdr 11.364 MS/s, 18750 samples per
-# port; lo_offset 1.6618 MHz (914 bins of 6250/4224-point FFTs) on the default path
-# and 1.6618 MHz (3656 bins of 25000/16896-point FFTs) on the oaresample path
 LO_SHIFT_CAPTURE = {
     'port': (0, 1),
     'sample_rate': 7.68e6,
@@ -129,7 +125,7 @@ def preset_sweep(
 ):
     """return a sweep spec bound to `binding` with `NO_SINK` unless `replace` gives
     `sink`."""
-    cls = BINDINGS[binding].sensor.sweep_spec_cls
+    cls = BINDINGS[binding].implementation.action_cls
     replace.setdefault('sink', NO_SINK)
     return cls(
         source=source,
@@ -192,11 +188,11 @@ def expected_raw(
     source=SOURCE,
     *,
     overlaps=None,
-    burst_index: int = 0,
     xp=np,
 ):
-    """return the acquisition buffer ``[lead overlap | source_count | tail overlap]`` as
-    one generator call at `fs_sdr`.
+    """return the acquisition buffer ``[lead overlap | source_count | tail overlap]``,
+    computed by one call of the generator of `binding` at the sample rate returned by
+    `fs_sdr`.
 
     Args:
         binding: a key of `BINDINGS`
@@ -204,12 +200,10 @@ def expected_raw(
         source: the function source spec
         overlaps: the (lead, tail) overlap sample counts at `fs_sdr`; `None` selects
             the correction overlaps of `capture` under `source`
-        burst_index: the burst segment, starting ``burst_index * source_count``
-            samples after segment 0
         xp: the array namespace of the result
 
     Returns:
-        the generator from index ``burst_index * source_count - lead``, shape
+        the samples from index ``-lead``, shape
         ``(ports, lead + source_count + tail)``
     """
     if overlaps is None:
@@ -217,9 +211,8 @@ def expected_raw(
     fs = fs_sdr(capture, source)
     record = source_count(capture, source)
     count = overlaps[0] + record + overlaps[1]
-    start_index = burst_index * record - overlaps[0]
     return generator(
-        binding, capture, sample_rate=fs, start_index=start_index, count=count, xp=xp
+        binding, capture, sample_rate=fs, start_index=-overlaps[0], count=count, xp=xp
     )
 
 
@@ -229,21 +222,25 @@ def build_acquired_iq(x, capture, source=SOURCE, *, info=None, power_units='mW')
         x=x,
         capture=capture,
         power_units=power_units,
+        dynamic_range_dB=None,
         info=ss.specs.AcquisitionInfo() if info is None else info,
         extra_data={},
         source_spec=source,
         resampler=ss.lib.compute.design_resampler(capture, source.master_clock_rate),
+        radio=source.radio_context(capture),
     )
 
 
-class Stages(NamedTuple):
-    """the acquisition of one capture and the same acquisition set up for conditioning"""
+@dataclasses.dataclass(frozen=True, eq=False)
+class Stages:
+    """the acquisition of one capture, without and with the conditioning attached"""
 
     raw: ss.specs.AcquiredIQ
-    """``[lead overlap | round(duration*fs_sdr) | tail overlap]`` at `fs_sdr`"""
+    """the acquired samples,
+    ``[lead overlap | round(duration*fs_sdr) | tail overlap]`` at `fs_sdr`"""
     corrected: ss.specs.AcquiredIQ
-    """`raw` with the trigger and `overwrite_x` attached, from which `unfiltered`,
-    `filtered`, and `aligned` select the conditioned waveforms at
+    """the acquisition returned by `attach_corrections` for `raw`, from which
+    `unfiltered`, `filtered`, and `aligned` return a conditioned waveform at
     `capture.sample_rate`"""
     overlaps: tuple[int, int]
     """lead and tail overlap sample counts at `fs_sdr`"""
@@ -258,8 +255,6 @@ def acquire_corrected(
     source=SOURCE,
     analysis=None,
     array_backend=None,
-    signal_trigger=None,
-    overwrite_x=False,
 ) -> Stages:
     """acquire `capture` from a fresh controller and attach the conditioning.
 
@@ -269,22 +264,17 @@ def acquire_corrected(
         source: the function source spec
         analysis: the analysis targeted by the controller, or None
         array_backend: replaces that field of `source` when given
-        signal_trigger: attached to `corrected`
-        overwrite_x: attached to `corrected`
     """
     if isinstance(binding, str):
         binding = BINDINGS[binding]
     if array_backend is not None:
         source = source.replace(array_backend=array_backend)
-    with binding.from_source_spec(source, reuse_iq=False) as ctrl:
-        ctrl.target_analysis(analysis)
+    with binding.from_source_spec(source, reuse_iq=False, analysis=analysis) as ctrl:
         ctrl._arm_spec(capture)
         raw = ctrl.acquire()
         overlaps = ss.lib.compute.get_correction_overlaps(capture, source, analysis)
         resampler = dict(ctrl.get_resampler())
-    corrected = ss.lib.compute.attach_corrections(
-        raw, signal_trigger=signal_trigger, overwrite_x=overwrite_x
-    )
+    corrected = ss.lib.compute.attach_corrections(raw)
     return Stages(raw, corrected, overlaps, resampler)
 
 
@@ -322,7 +312,7 @@ def generator(
     return GENERATORS[binding](None, sample_rate, **kws)
 
 
-def expected_corrected(binding: str, capture, *, count=None, xp=np):
+def expected_corrected(binding: str, capture):
     """return the corrected waveform of `capture` under the uniform time origin: the
     generator at `capture.sample_rate` from index 0.
 
@@ -330,15 +320,9 @@ def expected_corrected(binding: str, capture, *, count=None, xp=np):
     """
     if binding == 'noise':
         return None
-    if count is None:
-        count = round(capture.duration * capture.sample_rate)
+    count = round(capture.duration * capture.sample_rate)
     return generator(
-        binding,
-        capture,
-        sample_rate=capture.sample_rate,
-        start_index=0,
-        count=count,
-        xp=xp,
+        binding, capture, sample_rate=capture.sample_rate, start_index=0, count=count
     )
 
 
@@ -363,6 +347,14 @@ def run_in_memory(sweep, *, loop=False, take=None, delayed=False, **replace) -> 
     return datasets
 
 
+def flat_rows(ds):
+    """return `ds` with the `port` dimension stacked into `capture`, in capture order
+    and then receiver port order."""
+    flat = ds.stack(row=('capture', 'port'), create_index=False)
+    flat = flat.drop_vars('capture', errors='ignore').rename(row='capture')
+    return flat.transpose('capture', ...)
+
+
 class FakeTrigger:
     """a stand-in for `striqt.analysis.Trigger` that shifts each port by a fixed lag.
 
@@ -373,13 +365,16 @@ class FakeTrigger:
         self.lags = lags
         self._max_lag = max_lag
 
-    def max_lag(self, capture) -> float:
+    def max_lag(self, capture, radio=None) -> float:
         if self._max_lag is not None:
             return self._max_lag
         return float(np.max(np.abs(self.lags)))
 
     def __call__(
-        self, iq: sw.typing.Array | sa.AcquiredIQ, capture: sa.specs.Capture
+        self,
+        iq: sw.typing.Array | sa.AcquiredIQ,
+        capture: sa.specs.Capture,
+        radio: sa.specs.RadioContext | None = None,
     ) -> sw.typing.Array:
         if isinstance(iq, sa.AcquiredIQ):
             x = iq.preprocess(prefer_aligned=False)
@@ -428,3 +423,217 @@ def mixed_rate_sweep(path=None, **sink_kws):
     if path is None:
         return sweep
     return sweep.replace(sink=ss.specs.ZarrSink(path=str(path), **sink_kws))
+
+
+def outer_join(datasets):
+    """return the per-capture `datasets` concatenated along `capture`.
+
+    A dimension with a coordinate is outer-joined by value. A dimension without a
+    coordinate is padded with NaN after the last position to the longest length
+    over `datasets`.
+    """
+    # `xarray.concat` raises when a dimension without an index has different sizes
+    # in 2 of `datasets`
+    import xarray as xr
+
+    lengths: dict = {}
+    for ds in datasets:
+        for dim, size in ds.sizes.items():
+            if dim not in ds.coords:
+                lengths[dim] = max(size, lengths.get(dim, 0))
+
+    padded = []
+    for ds in datasets:
+        pad = {d: (0, n - ds.sizes[d]) for d, n in lengths.items() if d in ds.sizes}
+        pad = {d: widths for d, widths in pad.items() if widths[1] > 0}
+        padded.append(ds.pad(pad) if pad else ds)
+
+    return xr.concat(padded, 'capture', join='outer', combine_attrs='drop_conflicts')
+
+
+class ToyRows(sa.specs.Analysis):
+    rate: float = 3000.0
+
+
+class ToyTwin(sa.specs.Analysis):
+    rate: float = 3000.0
+
+
+TOY_PORTS = (0, 1)
+
+
+def toy_rows_sweep(durations, *, twin_rate=None, sink=None):
+    """return a sweep that runs `toy_rows`, and `toy_twin` when `twin_rate` is given."""
+
+    @sa.register.coordinates('int32', standard_name='Toy bin')
+    def toy_bin(capture: sa.specs.Capture, spec: sa.specs.Analysis) -> np.ndarray:
+        """0 and the capture `duration` in ms"""
+        return np.array([0, round(capture.duration * 1e3)], dtype='int32')
+
+    @sa.register.dimension
+    def toy_sample(capture: sa.specs.Capture, spec: sa.specs.Analysis) -> int:
+        return round(capture.duration * spec.rate)  # ty: ignore[missing-attribute]
+
+    def body(x: np.ndarray, capture: sa.specs.Capture, rate: float) -> np.ndarray:
+        return toy_rows_values(round(capture.duration * rate))
+
+    @sa.register.measurement(
+        ToyRows,
+        dtype='float32',
+        standard_name='Toy rows',
+        long_name='Toy rows',
+        coord_factories=[toy_bin, toy_sample],
+    )
+    def toy_rows(
+        x: np.ndarray, capture: sa.specs.Capture, rate: float = 3000.0
+    ) -> np.ndarray:
+        return body(x, capture, rate)
+
+    @sa.register.measurement(
+        ToyTwin,
+        dtype='float32',
+        standard_name='Toy twin',
+        long_name='Toy twin',
+        coord_factories=[toy_sample],
+    )
+    def toy_twin(
+        x: np.ndarray, capture: sa.specs.Capture, rate: float = 3000.0
+    ) -> np.ndarray:
+        return body(x, capture, rate)[:, 0]
+
+    class ToyAnalyses(sa.specs.AnalysisGroup):
+        toy_rows: Optional[ToyRows] = None
+        toy_twin: Optional[ToyTwin] = None
+
+    ctrl = rebound(
+        ss.bindings.single_tone,
+        'toy_rows',
+        register=True,
+        module=__name__,
+        analysis=ToyAnalyses,
+    )
+    twin = None if twin_rate is None else ToyTwin(rate=twin_rate)
+    return ctrl.implementation.action_cls(
+        source=SOURCE,
+        captures=tuple(make_capture(port=TOY_PORTS, duration=d) for d in durations),
+        analysis=ToyAnalyses(toy_rows=ToyRows(), toy_twin=twin),
+        sink=ss.specs.ZarrSink(path=None) if sink is None else sink,
+    )
+
+
+def toy_rows_values(length: int) -> np.ndarray:
+    """return the `toy_rows` output of shape ``(2 ports, 2 bins, length)``.
+
+    Each value is ``100 * port + 10 * bin + sample``.
+    """
+    port, bin_, sample = np.indices((len(TOY_PORTS), 2, length))
+    return (100 * port + 10 * bin_ + sample).astype('float32')
+
+
+def toy_rows_reference(duration_ms: int, shape: tuple[int, ...]) -> np.ndarray:
+    values = toy_rows_values(3 * duration_ms)
+    block = np.full((len(TOY_PORTS), *shape), np.nan, dtype='float32')
+    block[:, 0, : values.shape[2]] = values[:, 0]
+    block[:, duration_ms, : values.shape[2]] = values[:, 1]
+    return block
+
+
+# %% a blocked `on_analyzed` hook
+
+
+class PacedSource(BINDINGS['single_tone'].implementation.source_cls):
+    """a source that waits for `entered` before each read after the first"""
+
+    entered: ClassVar[threading.Event] = threading.Event()
+    reads: ClassVar[int] = 0
+
+    def read(self, buffers, offset, count, timeout_sec=None, *, on_overflow='except'):
+        PacedSource.reads += 1
+        if self.reads > 1 and not self.entered.wait(timeout=30):
+            raise TimeoutError('the hook was never entered')
+        return super().read(
+            buffers, offset, count, timeout_sec, on_overflow=on_overflow
+        )
+
+
+class LivePacedSource(PacedSource):
+    live_stream: ClassVar[bool] = True
+
+
+class LiveStreamSource(BINDINGS['single_tone'].implementation.source_cls):
+    live_stream: ClassVar[bool] = True
+
+
+class BlockedHook:
+    """an `on_analyzed` hook that blocks at its first call.
+
+    The first call sets `entered` and waits for `release`.
+    """
+
+    seen: list
+    """the ``(capture_index, burst_index)`` of every call, in call order"""
+
+    def __init__(self, entered, release):
+        self.entered = entered
+        self.release = release
+        self.seen = []
+
+    def __call__(self, dd):
+        if not self.seen:
+            self.entered.set()
+            if not self.release.wait(timeout=30):
+                raise TimeoutError('the acquisition thread never released the hook')
+        coords = dd.extra_coords
+        self.seen.append((int(coords.capture_index), int(coords.burst_index)))
+
+
+def blocked_hook(monkeypatch, returns, *, live_stream=False) -> BlockedHook:
+    """install a paced source class in the ``single_tone`` binding, and return a
+    `BlockedHook`.
+
+    The source class is `LivePacedSource` when `live_stream` is True, and
+    `PacedSource` otherwise. The hook is released when `Controller.acquire_burst`
+    has returned or raised `returns` times.
+    """
+    entered = threading.Event()
+    release = threading.Event()
+    acquire_burst = ss.lib.controller.Controller.acquire_burst
+    remaining = [returns]
+
+    def counted(self, *args, **kws):
+        try:
+            return acquire_burst(self, *args, **kws)
+        finally:
+            remaining[0] -= 1
+            if remaining[0] == 0:
+                release.set()
+
+    monkeypatch.setattr(ss.lib.controller.Controller, 'acquire_burst', counted)
+    monkeypatch.setattr(
+        BINDINGS['single_tone'].implementation,
+        'source_cls',
+        LivePacedSource if live_stream else PacedSource,
+    )
+    monkeypatch.setattr(PacedSource, 'entered', entered)
+    monkeypatch.setattr(PacedSource, 'reads', 0)
+    return BlockedHook(entered, release)
+
+
+def backpressure_hook(monkeypatch) -> BlockedHook:
+    """return a `BlockedHook` that is released at the first `AcquisitionQueue.put` on
+    a queue that is full after the hook is entered."""
+    entered = threading.Event()
+    release = threading.Event()
+    queue_cls = ss.lib.controller.AcquisitionQueue
+    put = queue_cls.put
+
+    def watched(self, item, block=True, timeout=None):
+        if self.full():
+            if not entered.wait(timeout=30):
+                raise TimeoutError('the hook was never entered')
+            if self.full():
+                release.set()
+        return put(self, item, block, timeout)
+
+    monkeypatch.setattr(queue_cls, 'put', watched)
+    return BlockedHook(entered, release)

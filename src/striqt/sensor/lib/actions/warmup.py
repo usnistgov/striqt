@@ -10,14 +10,20 @@ from __future__ import annotations as __
 import functools
 from typing import TYPE_CHECKING, Any, cast
 
+import striqt.analysis as sa
+
 from ... import specs
 from .. import sinks
 from ..compute import gpu
 from ..resources import Resources
-from ..typing import PC, PS, SA, SC
+from ..typing import SA, SC
 
 if TYPE_CHECKING:
+    from collections.abc import Callable
+
     from ..controller import Controller
+    from ..sources import NoSource
+    from ..typing import Array
     from .core import ActionRunner
 
 
@@ -43,60 +49,96 @@ def warmup_binding(
         arm_like=origin.schema.arm_like,
         peripherals=origin.schema.peripherals,
         analysis=origin.schema.analysis,
+        sensor=origin.schema.sensor,
+        action=specs.Sweep,
     )
-    return bindings.bind_sensor(
-        f'warmup_{origin.sensor.sweep_spec_cls.__name__}',
-        warmup.sensor,
+    return bindings.bind_action(
+        f'warmup_{origin.implementation.action_cls.__name__}',
+        warmup.implementation,
         schema,
         register=False,
         module=__name__,
     )
 
 
+# the array shapes, the kernels, and the code path of the acquisition and the
+# analysis do not depend on these capture fields
+_NOT_SHAPE_FIELDS = ('center_frequency', 'gain', 'external_lo_frequency', 'burst')
+
+
+def _shape_key(capture: specs.SensorCapture) -> sa.specs.helpers.frozendict[str, Any]:
+    """return a key that is equal for 2 captures with the same warmup.
+
+    The key has the port count and each field of `capture` other than `port` and
+    the 4 fields of `_NOT_SHAPE_FIELDS`.
+    """
+    fields = {
+        name: value
+        for name, value in capture.to_dict().items()
+        if name not in _NOT_SHAPE_FIELDS
+    }
+    fields['port'] = specs.captures.port_count(capture)
+    return sa.specs.helpers.frozendict(fields)
+
+
 def derive_warmup_sweep(
-    sweep_spec: specs.Sweep[Any, Any, SC, SA], count: int = 1
+    sweep_spec: specs.Sweep[Any, Any, SC, SA],
+    max_shapes: int = 4,
+    burst_limit: int = 2,
 ) -> specs.Sweep[specs.NoSource, specs.NoPeripherals, SC, SA]:
     """return the warmup `Sweep` for `sweep_spec`.
 
-    The result is an instance of the sweep class of the `warmup_binding` for the
-    controller of `sweep_spec`. The source is a `NoSource` with ``max(port) + 1`` ports
-    over every port that a capture or a `port` loop names, the `master_clock_rate` and
-    `signal_trigger` of `sweep_spec.source`, and no `trigger_strobe`. The captures are
-    the first `count` captures of the loop expansion of `sweep_spec`, each with `burst`
-    1, and the loops are empty. `analysis` is copied. `sink` is copied with `path` None.
+    The source is a `NoSource`. Each field of `specs.Source` and the
+    `transport_dtype` are copied from `sweep_spec.source`, other than 2 fields:
+
+    - `trigger_strobe`: None
+    - `timebase`: the timebase of `sweep_spec.source`
+
+    The `num_rx_ports` is ``max(port) + 1`` over the ports returned by
+    `specs.sequencing.sweep_ports`.
+
+    The captures are selected from the captures expanded from `sweep_spec`. A
+    capture is kept when no earlier capture has the same port count and the same
+    value of each field other than `port`, `center_frequency`, `gain`,
+    `external_lo_frequency`, and `burst`. The `burst` of a kept capture is the
+    largest `burst` over the captures with those same values, limited to
+    `burst_limit`. The loops are empty.
+
+    The `analysis`, `sink`, and `options` blocks are copied from `sweep_spec` with 2
+    changes: the `path` of `sink` is None, and the `skip_warmup` of `options` is True.
+
+    Logs on the ``sweep`` logger at INFO when more than `max_shapes` captures
+    qualify.
 
     Args:
         sweep_spec: the sweep to run after the warmup
-        count: the number of expanded captures to keep
+        max_shapes: the largest number of captures kept
+        burst_limit: the largest `burst` of a kept capture, at least 1
+
+    Returns:
+        an instance of the sweep class bound by `warmup_binding` for the controller
+        class of `sweep_spec`
     """
-    from .. import bindings
+    # the binding registry has no key for the class of a sweep built by an action
+    binding = warmup_binding(type(sweep_spec).controller)
 
-    binding = warmup_binding(bindings.get_controller(sweep_spec))
+    ports = specs.sequencing.sweep_ports(sweep_spec)
+    max_rx_ports = max(ports) + 1 if ports else 0
 
-    ports: list[Any] = [c.port for c in sweep_spec.captures]
-    max_rx_ports = 0
-    for loop in sweep_spec.loops:
-        if loop.isin == 'capture' and loop.field == 'port':
-            ports.extend(loop.get_points())
-    for port in ports:
-        if port is None:
-            continue
-        if isinstance(port, tuple):
-            n = max(port) + 1
-        else:
-            n = port + 1
-        max_rx_ports = max(max_rx_ports, n)
-
-    source = binding.schema.source(
+    origin = sweep_spec.source
+    fields = {name: getattr(origin, name) for name in specs.Source.model_fields}
+    fields.update(
         num_rx_ports=max_rx_ports,
-        master_clock_rate=sweep_spec.source.master_clock_rate,
+        transport_dtype=origin.transport_dtype,
+        # a strobe would only add a wait for the next strobe edge
         trigger_strobe=None,
-        signal_trigger=sweep_spec.source.signal_trigger,
+        timebase=specs.structs.source_timebase(origin),
     )
+    source = binding.schema.source(**fields)
 
     sweep_cls = cast(
         'type[specs.Sweep[specs.NoSource, specs.NoPeripherals, SC, SA]]',
-        binding.sensor.sweep_spec_cls,
+        binding.implementation.action_cls,
     )
     looped = sweep_cls(
         source=source,
@@ -104,10 +146,26 @@ def derive_warmup_sweep(
         loops=sweep_spec.loops,
         analysis=sweep_spec.analysis,
         sink=sweep_spec.sink.replace(path=None),
+        # a warmup sweep has no warmup of its own
+        options=sweep_spec.options.replace(skip_warmup=True),
     )
 
-    captures = specs.sequencing.loop_captures(looped, limit=count)
-    captures = tuple(c.replace(burst=1) for c in captures)
+    shapes: dict[sa.specs.helpers.frozendict[str, Any], SC] = {}
+    largest_burst: dict[sa.specs.helpers.frozendict[str, Any], int] = {}
+    for capture in specs.sequencing.loop_captures(looped):
+        key = _shape_key(capture)
+        shapes.setdefault(key, capture)
+        largest_burst[key] = max(largest_burst.get(key, 1), capture.burst)
+
+    if len(shapes) > max_shapes:
+        sa.util.get_logger('sweep').info(
+            f'the warmup runs {max_shapes} of {len(shapes)} capture shapes'
+        )
+
+    captures = tuple(
+        c.replace(burst=min(largest_burst[key], burst_limit))
+        for key, c in list(shapes.items())[:max_shapes]
+    )
 
     return looped.replace(captures=captures, loops=())
 
@@ -125,24 +183,66 @@ def warmup_sweep_for(
     return derive_warmup_sweep(sweep)
 
 
-def open_warmup_resources(
-    runner: ActionRunner[Any, specs.NoSource, specs.NoPeripherals, SC, SA, PS, PC],
-) -> Resources[specs.NoSource, specs.NoPeripherals, SC, SA, PS, PC]:
-    """return the `Resources` of a warmup `runner` with no hardware or files.
+def _post_acquire_hook(
+    origin: specs.Sweep[Any, Any, Any, Any],
+) -> Callable[[specs.AcquiredIQ, Array], None] | None:
+    """return the `post_acquire` of the source class of `origin`, bound to the source.
 
-    The ``source`` entry is a `NoSource` controller for `runner.sweep.source`, not
-    entered. The peripherals are `NoPeripherals`, the sink is a `NoSink`, and
-    `calibration` and `format_path` are None.
+    The return value is None when the source class does not declare `post_acquire`. A
+    `calibration` path with a ``{field}`` template is replaced by None in the bound
+    source spec.
+    """
+    source_cls = type(origin).controller.implementation.source_cls
+    post_acquire = getattr(source_cls, 'post_acquire', None)
+    if post_acquire is None:
+        return None
+
+    source = origin.source
+    calibration = source.calibration
+    if calibration is not None and specs.paths.get_format_fields(calibration):
+        # a `calibration` path with a `{field}` template is formatted with the id of
+        # the open device, but the warmup does not open the device
+        source = source.replace(calibration=None)
+    return functools.partial(post_acquire, source)
+
+
+def open_warmup_resources(
+    runner: ActionRunner[
+        Any, specs.NoSource, specs.NoPeripherals, specs.SensorCapture, SA, ..., ...
+    ],
+    origin: specs.Sweep[Any, Any, Any, Any] | None = None,
+) -> Resources[specs.NoSource, specs.NoPeripherals, specs.SensorCapture, SA, ..., ...]:
+    """return the `Resources` for a run of the warmup `runner`.
+
+    The return value has these entries:
+
+    - ``source``: a `NoSource` controller for `runner.sweep.source`, not entered
+    - ``peripherals``: a `NoPeripherals`
+    - ``sink``: a `NoSink`
+    - ``calibration`` and ``format_path``: None
+
+    When the source class of `origin` declares `post_acquire`, the `NoSource` backend
+    calls that function with the source spec of `origin` on each acquisition.
+
+    Args:
+        runner: the runner of the warmup sweep
+        origin: the sweep from which the warmup sweep was derived; None selects no
+            `post_acquire` call
     """
     from ...bindings import warmup
 
     sweep = runner.sweep
+    source = warmup.from_source_spec(sweep.source, analysis=sweep.analysis)
+    if origin is not None:
+        backend = cast('NoSource', source.backend)
+        backend.post_acquire_hook = _post_acquire_hook(origin)
+
     return Resources(
         action_spec=runner.spec,
         sweep_spec=sweep,
         runner=runner,
-        source=warmup.from_source_spec(sweep.source),
-        peripherals=warmup.sensor.peripherals_cls(sweep),
+        source=source,
+        peripherals=warmup.implementation.peripherals_cls(sweep),
         sink=sinks.NoSink(sweep),
         calibration=None,
         format_path=None,

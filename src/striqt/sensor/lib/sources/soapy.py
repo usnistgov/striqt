@@ -7,6 +7,8 @@ import typing
 
 import striqt.analysis as sa
 import striqt.waveform as sw
+from striqt.analysis.lib.util import np
+from striqt.analysis.specs import frozendict
 
 from ... import specs
 from .. import util
@@ -28,7 +30,7 @@ SS = typing.TypeVar('SS', bound='specs.SoapySource')
 SC = typing.TypeVar('SC', bound='specs.SoapyCapture')
 
 
-class _SoapyRange(specs.SpecBase, frozen=True, cache_hash=True):
+class _SoapyRange(specs.SpecBase):
     """Represents a range with a minimum, maximum, and step."""
 
     minimum: float
@@ -44,7 +46,7 @@ class _SoapyRange(specs.SpecBase, frozen=True, cache_hash=True):
         return tuple([cls.from_soapy(r) for r in seq])
 
 
-class _SoapyArgInfo(specs.SpecBase, kw_only=True, frozen=True, cache_hash=True):
+class _SoapyArgInfo(specs.SpecBase):
     """Represents information about a configurable device argument."""
 
     name: str
@@ -52,7 +54,7 @@ class _SoapyArgInfo(specs.SpecBase, kw_only=True, frozen=True, cache_hash=True):
     units: str
     type: int
     value: str
-    range: tuple
+    range: tuple[_SoapyRange, ...]
     options: tuple[str, ...]
 
     @classmethod
@@ -72,7 +74,7 @@ class _SoapyArgInfo(specs.SpecBase, kw_only=True, frozen=True, cache_hash=True):
         return {arg.key: cls.from_soapy(arg) for arg in soapy_args}
 
 
-class _SoapySensorReading(specs.SpecBase, kw_only=True, frozen=True, cache_hash=True):
+class _SoapySensorReading(specs.SpecBase):
     """a device sensor and the reading taken when the device was probed"""
 
     name: str
@@ -86,47 +88,71 @@ class _SoapySensorReading(specs.SpecBase, kw_only=True, frozen=True, cache_hash=
 #     full_scale: float
 
 
-class _SoapyPortInfo(specs.SpecBase, kw_only=True, frozen=True, cache_hash=True):
+class _SoapyPortInfo(specs.SpecBase):
     """capability metadata of one RX or TX channel"""
 
-    port_info: dict[str, str]
+    port_info: frozendict[str, str]
     full_duplex: bool
     agc: bool
     stream_formats: tuple[str, ...]
     # native_format: NativeFormat
-    stream_args: dict[str, _SoapyArgInfo]
+    stream_args: frozendict[str, _SoapyArgInfo]
     antennas: tuple[str, ...]
     corrections: tuple[str, ...]
-    gains: dict[str, _SoapyRange]
+    gains: frozendict[str, _SoapyRange]
     full_gain_range: _SoapyRange
-    frequencies: dict[str, tuple[_SoapyRange, ...]]
-    full_freq_range: _SoapyRange
-    tune_args: dict[str, _SoapyArgInfo]
-    backend_sample_rate_range: _SoapyRange
+    frequencies: frozendict[str, tuple[_SoapyRange, ...]]
+    full_freq_range: tuple[_SoapyRange, ...]
+    tune_args: frozendict[str, _SoapyArgInfo]
+    backend_sample_rate_range: tuple[_SoapyRange, ...]
     master_clock_rates: tuple[float, ...]
     bandwidths: tuple[_SoapyRange, ...]
-    sensors: dict[str, _SoapySensorReading]
-    settings: dict[str, _SoapyArgInfo]
+    sensors: frozendict[str, _SoapySensorReading]
+    settings: frozendict[str, _SoapyArgInfo]
 
 
-class SoapyInfo(specs.SourceInfo, kw_only=True, frozen=True, cache_hash=True):
+class SoapyInfo(specs.SourceInfo):
     """Top-level container for all device capabilities metadata."""
 
     driver: str
     hardware: str
-    hardware_info: dict[str, str]
+    hardware_info: frozendict[str, str]
     num_rx_ports: int
     num_tx_ports: int
     has_timestamps: bool
     clocksources: tuple[str, ...]
     timesources: tuple[str, ...]
-    global_sensors: dict[str, _SoapySensorReading]
+    global_sensors: frozendict[str, _SoapySensorReading]
     registers: tuple[str, ...]
-    settings: dict[str, _SoapyArgInfo]
+    settings: frozendict[str, _SoapyArgInfo]
     gpios: tuple[str, ...]
     uarts: tuple[str, ...]
     rx_ports: tuple[_SoapyPortInfo, ...]
     tx_ports: tuple[_SoapyPortInfo, ...]
+
+
+# the cupy reduction kernel of `iq_to_bin_power` runs in parallel across its output
+# elements. For 2 ports of 2**22 samples on a Tegra X2 with cupy 12.3.0, the maximum
+# over 4096-sample bins takes 4.1 ms, and the maximum over one bin per port 6.2 ms.
+_PEAK_BIN_SIZE = 4096
+
+
+def _peak_power(x: Array) -> Array:
+    """return the maximum of ``|x|**2`` along the last axis of `x`."""
+    xp = sw.array_namespace(x)
+    size = x.shape[-1]
+    whole = size - size % _PEAK_BIN_SIZE
+
+    if whole == 0:
+        return sw.envtopow(x).max(axis=-1)
+
+    bins = sw.iq_to_bin_power(
+        x[..., :whole], Ts=1, Tbin=_PEAK_BIN_SIZE, kind='max', axis=-1
+    )
+    peak = bins.max(axis=-1)
+    if whole < size:
+        peak = xp.maximum(peak, sw.envtopow(x[..., whole:]).max(axis=-1))
+    return peak
 
 
 def _get_adc_peak(x: Array, capture: specs.SoapyCapture, source: specs.SoapySource):
@@ -134,8 +160,7 @@ def _get_adc_peak(x: Array, capture: specs.SoapyCapture, source: specs.SoapySour
 
     adc_scale = buffers.get_dtype_scale(source.transport_dtype)
 
-    peak_counts = xp.abs(x).max(axis=-1)
-    unscaled_peak = 20 * xp.log10(peak_counts * adc_scale) - 3
+    unscaled_peak = 10 * xp.log10(_peak_power(x) * adc_scale**2) - 3
     return unscaled_peak
 
 
@@ -169,14 +194,14 @@ def _probe_channel(
         for name in device.listFrequencies(*args)
     }
 
-    sensors = {
-        key: _SoapySensorReading(
-            name=device.getSensorInfo(*args, key).name,
-            info=_SoapyArgInfo.from_soapy(device.getSensorInfo(*args, key)[0]),
+    sensors = {}
+    for key in device.listSensors(*args):
+        sensor_info = device.getSensorInfo(*args, key)
+        sensors[key] = _SoapySensorReading(
+            name=sensor_info.name,
+            info=_SoapyArgInfo.from_soapy(sensor_info),
             reading=device.readSensor(*args, key),
         )
-        for key in device.listSensors(*args)
-    }
 
     return _SoapyPortInfo(
         port_info=dict(device.getChannelInfo(*args)),
@@ -190,11 +215,11 @@ def _probe_channel(
         gains=gains,
         full_gain_range=_SoapyRange.from_soapy(device.getGainRange(*args)),
         frequencies=freqs,
-        full_freq_range=_SoapyRange.from_soapy_tuple(device.getFrequencyRange(*args)),  # type: ignore
+        full_freq_range=_SoapyRange.from_soapy_tuple(device.getFrequencyRange(*args)),
         tune_args=_SoapyArgInfo.from_soapy_map(device.getFrequencyArgsInfo(*args)),
         backend_sample_rate_range=_SoapyRange.from_soapy_tuple(
             device.getSampleRateRange(*args)
-        ),  # type: ignore
+        ),
         master_clock_rates=tuple(device.getMasterClockRates()),
         bandwidths=_SoapyRange.from_soapy_tuple(device.getBandwidthRange(*args)),
         sensors=sensors,
@@ -202,25 +227,78 @@ def _probe_channel(
     )
 
 
-def _assign_iq_calibration(iq: specs.AcquiredIQ):
+def _assign_iq_calibration(iq: specs.AcquiredIQ, spec: specs.SoapySource) -> None:
+    """set the calibration values on `iq`, in place.
+
+    The 3 values are set when `spec.calibration` is not None:
+
+    - `voltage_scale`: the factor that scales the transport samples to the square
+      root of mW, one value per receiver port
+    - ``extra_data['system_noise']``: the input-referred noise power density
+      (dBm/Hz), one value per receiver port
+    - `dynamic_range_dB`: the return value of `specs.structs.capture_dynamic_range`
+      for the calibrated power at full scale and the noise power density
+
+    Raises:
+        KeyError: if the calibration grid lacks the receiver port, gain, LO shift,
+            backend sample rate, or analysis bandwidth of `iq.capture`
+        ValueError: if a center frequency of `iq.capture` is outside the calibrated
+            range
+    """
     from ..compute.cal_lookups import lookup_power_correction, lookup_system_noise_power
 
     assert isinstance(iq.capture, specs.SoapyCapture)
 
-    xp = buffers.get_array_namespace(iq.source_spec.array_backend)
-    kwargs = {
-        'cal_data': iq.source_spec.calibration,
-        'capture': iq.capture,
-        'master_clock_rate': iq.source_spec.master_clock_rate,
-        'format_path': iq.format_path,
-    }
+    xp = buffers.get_array_namespace(spec.array_backend)
+    cal_data = spec.calibration
+    master_clock_rate = spec.master_clock_rate
 
-    # calibration data
-    power_scale = lookup_power_correction(**kwargs, xp=xp)
-    if power_scale is not None:
-        voltage_scale = buffers.get_dtype_scale(iq.source_spec.transport_dtype)
-        iq.voltage_scale = voltage_scale * (power_scale**0.5)
-        iq.extra_data['system_noise'] = lookup_system_noise_power(**kwargs)
+    power_scale = lookup_power_correction(
+        cal_data, iq.capture, master_clock_rate, iq.format_path, xp=xp
+    )
+    if power_scale is None:
+        return
+
+    voltage_scale = buffers.get_dtype_scale(spec.transport_dtype)
+    iq.voltage_scale = voltage_scale * (power_scale**0.5)
+    system_noise = lookup_system_noise_power(
+        cal_data, iq.capture, master_clock_rate, iq.format_path
+    )
+    iq.extra_data['system_noise'] = system_noise
+
+    if sw.is_cupy_array(power_scale):
+        power_scale = power_scale.get()
+    iq.dynamic_range_dB = specs.structs.capture_dynamic_range(
+        spec, iq.capture, power_scale=power_scale, system_noise=system_noise
+    )
+
+
+def post_acquire(spec: specs.SoapySource, iq: specs.AcquiredIQ, samples: Array) -> None:
+    """set on `iq`, in place, the values computed without the device.
+
+    The values are computed from `samples`, `spec`, and `iq.capture`:
+
+    - ``extra_data``: the entries returned by `compute_overload_info`
+    - the 3 calibration values set by `_assign_iq_calibration`
+    - `conjugate`: one flag per receiver port, True for a positive value of
+      `compute.radio_frequency_offsets`
+
+    Args:
+        spec: the source spec with the overload limits, the `calibration`, and the
+            `transport_dtype`
+        iq: the acquisition of a `SoapyCapture`
+        samples: the acquired samples in transport units, with shape (ports, count)
+    """
+    from .. import compute
+
+    capture = typing.cast(specs.SoapyCapture, iq.capture)
+
+    iq.extra_data.update(compute_overload_info(samples, spec, capture))
+    _assign_iq_calibration(iq, spec)
+
+    # a high-side external LO inverts the spectrum
+    offsets = compute.radio_frequency_offsets(capture, spec.master_clock_rate)
+    iq.conjugate = tuple(offset > 0 for offset in offsets)
 
 
 def probe_soapy_info(device: SoapySDR.Device, retries: int | None = None) -> SoapyInfo:
@@ -300,14 +378,13 @@ def compute_overload_info(
 class RxStream:
     """manage the state of the RX stream"""
 
-    ports: specs.types.Port
+    ports: tuple[int, ...]
 
     def __init__(
         self,
         source_spec: specs.SoapySource,
         info: SoapyInfo,
         *,
-        ports: tuple[int, ...] = (),
         on_overflow: specs.types.OnOverflow = 'except',
     ):
         self.source_spec = source_spec
@@ -318,27 +395,55 @@ class RxStream:
         self.stream = None
         self._enabled: bool = False
         self._on_overflow: specs.types.OnOverflow = on_overflow
-        self.ports = ports
+        self.ports = ()
+        self.capture_ports: tuple[int, ...] = ()
+        self._scratch: np.ndarray | None = None
 
-    @sa.util.stopwatch('stream initialization', 'source')
-    def setup(self, device: SoapySDR.Device, ports: specs.types.Port | None = None):
-        if self.source_spec.stream_all_rx_ports:
-            ports = tuple(range(self.info.num_rx_ports))
-        elif ports is not None:
-            ports = specs.captures.ensure_tuple(ports)
+    @sa.util.stage(
+        'stream initialization',
+        log_level=sa.util.PERFORMANCE_INFO,
+        logger_suffix='source',
+    )
+    def setup(self, device: SoapySDR.Device, ports: specs.types.Port) -> None:
+        """open the stream for a capture on `ports`, or keep the open stream.
 
-        if not ports:
-            raise RuntimeError('ports were not specified and stream_all_rx_ports=False')
+        The open stream is kept or replaced by one of 2 rules, selected by the
+        `share_stream_across_ports` tweak of the source:
 
-        # an open stream on the same ports is kept
-        if self.stream is None:
-            pass
-        elif ports == self.ports:
-            return
-        else:
+        - True: a stream opened on a superset of `ports` is kept. Otherwise the
+          stream is closed, then a stream is opened on the sorted union of the ports
+          of the closed stream and `ports`.
+        - False: a stream opened on the same set of ports is kept. Otherwise the
+          stream is closed, then a stream is opened on the sorted `ports`.
+
+        `read` fills one buffer per entry of `ports`, in that order.
+
+        Args:
+            ports: the receiver ports of the armed capture, at least 1
+
+        Raises:
+            ValueError: when `ports` is empty
+        """
+        ports = specs.captures.ensure_tuple(ports)
+
+        if len(ports) == 0:
+            raise ValueError('an RX stream requires at least one port')
+
+        share = self.source_spec.tweaks.share_stream_across_ports
+        stream_ports = set(ports)
+        if self.stream is not None:
+            open_ports = set(self.ports)
+            if stream_ports == open_ports or (share and stream_ports <= open_ports):
+                self.capture_ports = ports
+                return
+            if share:
+                # `setupStream` takes seconds on the AIR-T, so the ports of the
+                # closed stream are kept in the reopened stream
+                stream_ports |= open_ports
             self.close(device)
 
-        self.ports = ports
+        self.ports = tuple(sorted(stream_ports))
+        self.capture_ports = ports
 
         if self.source_spec.transport_dtype == 'int16':
             stype = SoapySDR.SOAPY_SDR_CS16
@@ -350,7 +455,7 @@ class RxStream:
             )
 
         with self._minimized_rx_gain(device):
-            self.stream = device.setupStream(SoapySDR.SOAPY_SDR_RX, stype, ports)
+            self.stream = device.setupStream(SoapySDR.SOAPY_SDR_RX, stype, self.ports)
 
     @contextlib.contextmanager
     def _minimized_rx_gain(self, device: SoapySDR.Device):
@@ -402,8 +507,8 @@ class RxStream:
             else:
                 kws = {}
 
-            if self.source_spec.rx_enable_delay is not None:
-                delay_ns = round(self.source_spec.rx_enable_delay * 1e9)
+            if self.source_spec.tweaks.rx_enable_delay is not None:
+                delay_ns = round(self.source_spec.tweaks.rx_enable_delay * 1e9)
                 time_ns = device.getHardwareTime('now') + delay_ns
                 kws['timeNs'] = time_ns
 
@@ -444,9 +549,10 @@ class RxStream:
                 `last_sync_time`, or on first samples without a time stamp after a
                 tolerated overflow
         """
-        total_timeout = self.source_spec.rx_enable_delay + timeout_sec + 0.5
+        enable_delay = self.source_spec.tweaks.rx_enable_delay or 0
+        total_timeout = enable_delay + timeout_sec + 0.5
 
-        offset_bufs = [buf[offset * 2 :] for buf in buffers]
+        offset_bufs = self._stream_buffers(buffers, offset, count)
         t0 = time.perf_counter()
         rx_result = device.readStream(
             self.stream,
@@ -489,6 +595,25 @@ class RxStream:
             self.overflow_before_samples = True
         return result
 
+    def _stream_buffers(self, buffers: list, offset: int, count: int) -> list:
+        """return one buffer per stream port for a read of `count` samples.
+
+        The buffer for a port of the armed capture is the entry of `buffers` for
+        that port, from sample `offset`. The buffer for any other stream port is a
+        scratch array held by the stream.
+        """
+        if self.ports == self.capture_ports:
+            return [buf[offset * 2 :] for buf in buffers]
+
+        by_port = dict(zip(self.capture_ports, buffers))
+        if self._scratch is None or self._scratch.size < 2 * count:
+            self._scratch = np.empty(2 * count, dtype=buffers[0].dtype)
+
+        return [
+            by_port[port][offset * 2 :] if port in by_port else self._scratch
+            for port in self.ports
+        ]
+
     @staticmethod
     def validate_stream_read(
         sr: SoapySDR.StreamResult,
@@ -527,26 +652,60 @@ class RxStream:
     def is_enabled(self) -> bool:
         return self._enabled
 
-    def capture_changes_port(self, capture: specs.SoapyCapture) -> bool:
-        return specs.captures.ensure_tuple(capture.port) == self.ports
-
 
 class HardwareTimeSync:
-    def __init__(self, time_source: specs.types.TimeSource):
-        self.last_sync_time: int | None = None
-        self.time_source = time_source
+    """set the clock of a SoapySDR device to the epoch of a source spec.
+
+    A call sets the clock by the `time_epoch` and the `time_source` of the spec:
+
+    - ``'host'`` and ``'internal'``: `to_host_os`
+    - ``'host'`` and ``'external'`` or ``'gps'``: `to_external_pps`
+    - ``'elapsed'`` and ``'internal'``: `to_zero`
+    - ``'elapsed'`` and ``'external'`` or ``'gps'``: `to_zero_on_pps`
+    """
+
+    last_sync_time: int | None
+    """the value (in ns) set on the device clock by the last call that set the
+    clock; None when the clock has not been set"""
+
+    def __init__(self, spec: specs.SoapySource) -> None:
+        """store the `time_source`, the `time_epoch`, and the `pps_time_key` tweak
+        of `spec`; nothing is set on a device."""
+        self.last_sync_time = None
+        self.time_source = spec.time_source
+        self.time_epoch = spec.time_epoch
+        self.pps_time_key = spec.tweaks.pps_time_key
 
     def __call__(self, device: SoapySDR.Device) -> int | None:
-        if self.time_source in ('internal', 'host'):
-            self.last_sync_time = self.to_host_os(device)
-        elif self.time_source in ('gps', 'external'):
-            self.last_sync_time = self.to_external_pps(device)
+        """set the clock of `device`.
+
+        Returns:
+            `last_sync_time` after the call
+
+        Raises:
+            OSError: if `device` has no hardware time
+            RuntimeError: if the PPS time of `device` does not change within 1.5 s
+        """
+        on_pps = self.time_source != 'internal'
+        if self.time_epoch == 'elapsed':
+            sync = self.to_zero_on_pps if on_pps else self.to_zero
         else:
-            raise TypeError('unsupported time source {self.time_source!r}')
+            sync = self.to_external_pps if on_pps else self.to_host_os
+        self.last_sync_time = sync(device)
+        return self.last_sync_time
 
     def to_host_os(self, device: SoapySDR.Device) -> int | None:
-        if not device.hasHardwareTime():
-            raise OSError('device does not expose hardware time')
+        """set the clock of `device` to the host clock when the 2 clocks differ by
+        0.2 s or more.
+
+        Returns:
+            the time (in ns) set on the device, or `last_sync_time` when the clock
+            is not set
+
+        Raises:
+            OSError: if `device` has no hardware time
+        """
+        _require_hardware_time(device)
 
         hardware_time = device.getHardwareTime('now') / 1e9
         if abs(hardware_time - time.time()) >= 0.2:
@@ -556,19 +715,23 @@ class HardwareTimeSync:
         else:
             return self.last_sync_time
 
-    def to_external_pps(self, device: SoapySDR.Device) -> int | None:
-        if not device.hasHardwareTime():
-            raise OSError('this soapy device does not expose hardware time')
+    def to_external_pps(self, device: SoapySDR.Device) -> int:
+        """set the time of `device` at the next PPS edge to the next whole second
+        of the host clock.
 
-        # let a PPS transition pass to avoid race conditions involving
-        # applying the time of the next PPS
-        init_pps_time = device.getHardwareTime('pps')
-        start_time = time.perf_counter()
-        while init_pps_time == device.getHardwareTime('pps'):
-            if time.perf_counter() - start_time > 1.5:
-                raise RuntimeError('no pps input detected for external time source')
-            else:
-                time.sleep(20e-3)
+        `to_external_pps` waits for one PPS edge, then reads the host clock. Logs on
+        the `source` logger at WARNING when the fractional second of that host time
+        exceeds 0.2 s.
+
+        Returns:
+            the time (in ns) set on the device
+
+        Raises:
+            OSError: if `device` has no hardware time
+            RuntimeError: if the PPS time of `device` does not change within 1.5 s
+        """
+        _require_hardware_time(device)
+        _await_pps_edge(device, self.pps_time_key)
 
         # the PPS edge has passed, so the system time is read well before the next one
         sys_time_now = time.time()
@@ -578,7 +741,7 @@ class HardwareTimeSync:
             # System time is lagging behind the PPS transition
             full_secs += 1
         time_to_set_ns = int((full_secs + 1) * 1e9)
-        device.setHardwareTime(time_to_set_ns, 'pps')
+        device.setHardwareTime(time_to_set_ns, self.pps_time_key)
 
         if frac_secs > 0.2:
             sa.util.get_logger('source').warning(
@@ -587,12 +750,85 @@ class HardwareTimeSync:
 
         return time_to_set_ns
 
+    def to_zero(self, device: SoapySDR.Device) -> int:
+        """set the clock of `device` to 0.
 
-def device_time_source(spec: specs.SoapySource):
-    if spec.time_source == 'host':
-        return 'internal'
-    else:
-        return spec.time_source
+        Returns:
+            0, the time (in ns) set on the device
+
+        Raises:
+            OSError: if `device` has no hardware time
+        """
+        _require_hardware_time(device)
+        device.setHardwareTime(0, 'now')
+        return 0
+
+    def to_zero_on_pps(self, device: SoapySDR.Device) -> int:
+        """set the time of `device` at the next PPS edge to 0.
+
+        The call returns after one PPS edge.
+
+        Returns:
+            0, the time (in ns) set on the device
+
+        Raises:
+            OSError: if `device` has no hardware time
+            RuntimeError: if the PPS time of `device` does not change within 1.5 s
+        """
+        _require_hardware_time(device)
+        _await_pps_edge(device, self.pps_time_key)
+        device.setHardwareTime(0, self.pps_time_key)
+        return 0
+
+
+def _require_hardware_time(device: SoapySDR.Device) -> None:
+    """raise OSError if `device` has no hardware time."""
+    if not device.hasHardwareTime():
+        raise OSError('device does not expose hardware time')
+
+
+def _await_pps_edge(device: SoapySDR.Device, pps_time_key: str) -> None:
+    """block until the PPS time of `device` changes.
+
+    Args:
+        pps_time_key: the name of the hardware time that `device` latches on a PPS
+            edge
+
+    Raises:
+        RuntimeError: if the PPS time does not change within 1.5 s
+    """
+    # let a PPS transition pass to avoid race conditions involving
+    # applying the time of the next PPS
+    init_pps_time = device.getHardwareTime(pps_time_key)
+    start_time = time.perf_counter()
+    while init_pps_time == device.getHardwareTime(pps_time_key):
+        if time.perf_counter() - start_time > 1.5:
+            raise RuntimeError('no pps input detected for external time source')
+        time.sleep(20e-3)
+
+
+def time_source_name(spec: specs.SoapySource) -> str:
+    """return the device name of `spec.time_source`."""
+    return spec.tweaks.time_source_names.get(spec.time_source, spec.time_source)
+
+
+def clock_source_name(spec: specs.SoapySource) -> str:
+    """return the device name of `spec.clock_source`."""
+    return spec.tweaks.clock_source_names.get(spec.clock_source, spec.clock_source)
+
+
+def _require_listed(name: str, listed: tuple[str, ...], field: str) -> None:
+    """raise if `listed` is not empty and does not contain `name`.
+
+    Raises:
+        ValidationError: with the `loc` ``('source', field)``, if `listed` is not
+            empty and does not contain `name`
+    """
+    if listed and name not in listed:
+        raise sa.specs.helpers.error_at(
+            f'Expected one of {listed!r} for this device, got {name!r}',
+            ('source', field),
+        )
 
 
 class SoapySource(SourceBackend[SS, specs.SoapyCapture]):
@@ -600,16 +836,18 @@ class SoapySource(SourceBackend[SS, specs.SoapyCapture]):
 
     device: SoapySDR.Device
     rx_stream: RxStream
-    _capture: specs.SoapyCapture | None = None
     sync_time: HardwareTimeSync
     _info: SoapyInfo | None = None
 
     acquisition_info_cls: typing.ClassVar[type[specs.AcquisitionInfo]] = (
         specs.SoapyAcquisitionInfo
     )
+    post_acquire = staticmethod(post_acquire)
 
     # %% connection
-    @sa.util.stopwatch('open soapy radio', 'source', threshold=1)
+    @sa.util.stage(
+        'open soapy radio', log_level=sa.util.PERFORMANCE_INFO, logger_suffix='source'
+    )
     def __init__(self, spec: SS, **device_kwargs: typing.Any):
         self.spec = spec
 
@@ -638,37 +876,49 @@ class SoapySource(SourceBackend[SS, specs.SoapyCapture]):
         """return ``'FS'`` without a `calibration` file in the spec and ``'mW'`` with one."""
         return 'FS' if self.spec.calibration is None else 'mW'
 
-    @sa.util.stopwatch('setup radio', 'source', threshold=1)
-    def setup(self, *, rx_ports: tuple[int, ...] | None = None):
+    @sa.util.stage(
+        'setup radio', log_level=sa.util.PERFORMANCE_INFO, logger_suffix='source'
+    )
+    def setup(self, *, rx_ports: tuple[int, ...] | None = None) -> None:
+        """configure the device from the spec.
+
+        Raises:
+            SpecValidationError: if the list from ``listTimeSources`` is not empty
+                and does not contain the return value of `time_source_name`, or if
+                the list from ``listClockSources`` is not empty and does not
+                contain the return value of `clock_source_name`
+        """
         for p in range(self.get_info().num_rx_ports):
             self.device.setGainMode(SoapySDR.SOAPY_SDR_RX, p, False)
 
-        self.sync_time = HardwareTimeSync(self.spec.time_source)
+        info = self.get_info()
+        time_source = time_source_name(self.spec)
+        clock_source = clock_source_name(self.spec)
+        _require_listed(time_source, info.timesources, 'time_source')
+        _require_listed(clock_source, info.clocksources, 'clock_source')
 
-        if self.spec.time_source == 'host':
-            self.device.setTimeSource('internal')
-            on_overflow = 'log'
-            trigger_strobe = getattr(self.spec, 'trigger_strobe', None)
-            if trigger_strobe is not None:
-                sa.util.get_logger('source').warning(
-                    'periodic trigger with host time will suffer from inaccuracy on overflow'
-                )
-        else:
-            self.device.setTimeSource(self.spec.time_source)
-            on_overflow = 'except'
+        self.sync_time = HardwareTimeSync(self.spec)
 
-        self.rx_stream = RxStream(
-            self.spec, self.get_info(), ports=rx_ports or (), on_overflow=on_overflow
-        )
+        trigger_strobe = getattr(self.spec, 'trigger_strobe', None)
+        host_time = specs.structs.soapy_timebase(self.spec) == 'host_utc'
+        if host_time and trigger_strobe is not None:
+            sa.util.get_logger('source').warning(
+                'periodic trigger with host time will suffer from inaccuracy on overflow'
+            )
 
-        self.device.setClockSource(self.spec.clock_source)
+        self.rx_stream = RxStream(self.spec, info)
+
+        self.device.setTimeSource(time_source)
+        self.device.setClockSource(clock_source)
         self.device.setMasterClockRate(self.spec.master_clock_rate)
 
         if self.spec.time_sync_at == 'open':
             self.sync_time(self.device)
 
-        if rx_ports is not None and len(rx_ports) > 0:
-            self.rx_stream.setup(self.device)
+        # with `share_stream_across_ports` False, `arm` opens the stream on the
+        # receiver ports of each capture
+        if rx_ports and self.spec.tweaks.share_stream_across_ports:
+            self.rx_stream.setup(self.device, rx_ports)
 
     def close(self):
         """deactivate and close the receive stream, then close the device.
@@ -692,23 +942,19 @@ class SoapySource(SourceBackend[SS, specs.SoapyCapture]):
         sa.util.get_logger('source').info('closed')
 
     def arm(self, capture: specs.SoapyCapture) -> specs.SoapyCapture | None:
+        from .. import compute
+
         if self.rx_stream is None:
             return  # not connected
 
         self.rx_stream.enable(self.device, False)
-
-        ports_changed = self.rx_stream.capture_changes_port(capture)
-        if self._capture is None or ports_changed:
-            self.rx_stream.setup(self.device, capture.port)
+        self.rx_stream.setup(self.device, specs.captures.ensure_tuple(capture.port))
 
         rs = self.get_resampler(capture)
+        freqs = compute.radio_frequencies(capture, self.spec.master_clock_rate)
 
         # gain before center frequency to accommodate attenuator settling time
-        for c in specs.captures.split_capture_ports(capture):
-            assert not isinstance(c.center_frequency, tuple)
-            lo_freq = c.external_lo_frequency or 0.0
-            assert isinstance(lo_freq, float)
-            freq = abs(lo_freq - (c.center_frequency - rs['lo_offset']))
+        for c, freq in zip(specs.captures.split_capture_ports(capture), freqs):
             self.device.setGain(SoapySDR.SOAPY_SDR_RX, c.port, c.gain)
             self.device.setFrequency(SoapySDR.SOAPY_SDR_RX, c.port, freq)
             self.device.setSampleRate(SoapySDR.SOAPY_SDR_RX, c.port, rs['fs_sdr'])
@@ -730,7 +976,7 @@ class SoapySource(SourceBackend[SS, specs.SoapyCapture]):
     def disarm(self) -> None:
         self.rx_stream.enable(self.device, False)
 
-    @sa.util.stopwatch('enable stream', 'source')
+    @sa.util.stage('enable stream')
     def trigger(self, overlaps: tuple[int, int] = (0, 0)) -> None:
         assert self.rx_stream is not None, 'soapy device is not open'
         assert self.device is not None, 'soapy device is not open'
@@ -778,10 +1024,7 @@ class SoapySource(SourceBackend[SS, specs.SoapyCapture]):
         if time_ns is None:
             ts = None
         else:
-            from pandas._libs import tslibs
-
-            ts = tslibs.Timestamp(time_ns, unit='ns')
-            ts = typing.cast(tslibs.Timestamp, ts)
+            ts = np.datetime64(time_ns, 'ns')
 
         iq.info = specs.SoapyAcquisitionInfo(
             start_time=ts,
@@ -789,19 +1032,7 @@ class SoapySource(SourceBackend[SS, specs.SoapyCapture]):
             **iq.info.to_dict(),
         )
 
-        iq.extra_data.update(compute_overload_info(samples, self.spec, capture))
+        post_acquire(self.spec, iq, samples)
         iq.extra_data.update(self.read_peripherals())
-        _assign_iq_calibration(iq)
-
-        rs = self.get_resampler(capture)
-
-        # flag conjugating the IQ for any high_side LOs
-        conj = []
-        for c in specs.captures.split_capture_ports(capture):
-            lo_freq = c.external_lo_frequency or 0.0
-            assert isinstance(c.center_frequency, float) and isinstance(lo_freq, float)
-            diff = lo_freq - (c.center_frequency - rs['lo_offset'])
-            conj.append(diff > 0)
-        iq.conjugate = tuple(conj)
 
         return iq

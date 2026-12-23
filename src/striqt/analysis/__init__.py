@@ -10,8 +10,8 @@ from striqt.waveform import (
     units,
 )
 
-from . import specs, testing
-from .lib import dataarrays, io, labels, register, typing, util
+from . import register, specs, testing
+from .lib import dataarrays, io, labels, typing, util
 from .lib.dataarrays import (
     AcquiredIQ,
     EvaluationOptions,
@@ -19,6 +19,6 @@ from .lib.dataarrays import (
     analyze_by_spec,
 )
 from .lib.io import dump, load, open_store
-from .lib.register import AnalysisRegistry, Trigger
+from .lib.register import Trigger
 from .measurements import *
 from .specs import Capture

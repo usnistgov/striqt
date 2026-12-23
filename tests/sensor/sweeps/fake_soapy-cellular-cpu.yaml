@@ -1,15 +1,15 @@
 # 5G NR channel sweep against the fake SoapySDR device (tests/sensor/fake_soapy.py).
-# The captures name their channel by center_frequency; the runner derives the
-# sample rate (107.52 MS/s and 53.76 MS/s) and analysis bandwidth from cell_channels.
+# Each capture is one channel: analysis_bandwidth is the channel bandwidth, and
+# sample_rate is the smallest multiple of 26.88 MS/s that fits the channel.
 
-sensor_binding: fake_soapy_cellular
+binding: fake_soapy_cellular
 extensions:
   import_path: src
   import_name: fake_soapy_bindings
 
 source:
   array_backend: numpy
-  time_source: host
+  time_source: internal
   time_sync_at: acquire
   clock_source: internal
   receive_retries: 3
@@ -17,37 +17,34 @@ source:
   calibration: null
   signal_trigger: null
 
+
 captures:
   - port: [0, 1]
     center_frequency: 3750e6
     gain: -10
     duration: 10e-3
     host_resample: false
-    adjust_analysis:
-      max_beams: 2
-  - port: 0
+    sample_rate: 107.52e6
+    analysis_bandwidth: 100e6
+    ssb_frequency_offset: -40.08e6
+    ssb_case: c
+    guard_bandwidth_lower: 875e3
+    guard_bandwidth_upper: 575e3
+    frame_slots: dddsuudddddddsuudddd
+    special_symbols: ddddddfffffffu
+  - port: [0, 1]
     center_frequency: 3960e6
     gain: -10
     duration: 10e-3
     host_resample: false
-
-cell_channels:
-  '3750 MHz':
-    center_frequency: 3750e6
-    channel_bandwidth: 100e6
-    subcarrier_spacing: 30e3
-    ssb_frequency_offset: -40.08e6
-    channel_guard_bandwidths: [875e3, 575e3]
-    tdd_frame_slots: dddsuudddddddsuudddd
-    tdd_special_symbols: ddddddfffffffu
-  '3960 MHz':
-    center_frequency: 3960e6
-    channel_bandwidth: 40e6
-    subcarrier_spacing: 30e3
+    sample_rate: 53.76e6
+    analysis_bandwidth: 40e6
     ssb_frequency_offset: -10.08e6
-    channel_guard_bandwidths: [505e3, 505e3]
-    tdd_frame_slots: dddsuudddddddsuudddd
-    tdd_special_symbols: ddddddfffffffu
+    ssb_case: c
+    guard_bandwidth_lower: 505e3
+    guard_bandwidth_upper: 505e3
+    frame_slots: dddsuudddddddsuudddd
+    special_symbols: ddddddfffffffu
 
 analysis:
   channel_power_time_series: {}

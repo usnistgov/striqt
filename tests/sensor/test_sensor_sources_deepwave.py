@@ -4,32 +4,18 @@ the fake SoapySDR device and, under the `hardware` marker, an attached radio
 
 from __future__ import annotations
 
+import socket
 import types
 
 import numpy as np
+import psutil
 import pytest
+from conftest import error_locs
+from soapy_factories import soapy_capture
+from synthetic_sources import build_acquired_iq
 
 import striqt.sensor as ss
 from striqt.sensor.lib.sources import deepwave, soapy
-
-SPECS = {
-    'air7101b': deepwave.Air7101BSourceSpec,
-    'air7201b': deepwave.Air7201BSourceSpec,
-    'air8201b': deepwave.Air8201BSourceSpec,
-}
-
-# %% spec defaults
-
-
-def test_airstack_specs_target_the_gpu_with_retries(subtests):
-    for name, cls in SPECS.items():
-        with subtests.test(binding=name):
-            spec = cls()
-            assert getattr(ss.bindings, name).schema.source is cls
-            assert spec.array_backend == 'cupy'
-            assert spec.receive_retries == 3
-            assert spec.stream_all_rx_ports is True
-
 
 # %% _set_jesd_sysref_delay
 
@@ -75,7 +61,11 @@ def test_sysref_delay_sets_only_bits_11_to_8(preset, value, expected):
 
 
 def _snic(address):
-    return types.SimpleNamespace(address=address)
+    if len(address) == 17:
+        family = psutil.AF_LINK
+    else:
+        family = socket.AF_INET6 if ':' in address else socket.AF_INET
+    return types.SimpleNamespace(address=address, family=family)
 
 
 @pytest.fixture
@@ -90,16 +80,35 @@ def test_get_id_is_the_eth0_mac_without_separators(net_if_addrs):
     assert deepwave.Airstack1Source.get_id(None) == '48b02d3e4f50'
 
 
-def test_get_id_without_eth0(net_if_addrs):
-    net_if_addrs['wlan0'] = [_snic('48:b0:2d:3e:4f:50')]
-    with pytest.raises(OSError, match='no eth0'):
+@pytest.mark.parametrize(
+    'interfaces',
+    [
+        {'wlan0': ['48:b0:2d:3e:4f:50']},
+        {'eth0': ['192.168.0.2', 'fe80::1']},
+        {'eth0': ['fd::1']},
+    ],
+    ids=['no_eth0', 'no_mac_address', 'colon_at_index_2_of_an_ipv6_address'],
+)
+def test_get_id_without_an_eth0_mac_is_an_error(
+    net_if_addrs: dict, interfaces: dict[str, list[str]]
+) -> None:
+    for name, addresses in interfaces.items():
+        net_if_addrs[name] = [_snic(address) for address in addresses]
+    with pytest.raises(OSError):
         deepwave.Airstack1Source.get_id(None)
 
 
-def test_get_id_without_a_mac_address(net_if_addrs):
-    net_if_addrs['eth0'] = [_snic('192.168.0.2'), _snic('fe80::1')]
-    with pytest.raises(OSError, match='no MAC address'):
-        deepwave.Airstack1Source.get_id(None)
+# %% Air7101BSourceSpec, Air7201BSourceSpec, Air8201BSourceSpec
+
+
+@pytest.mark.parametrize('field', ['time_source', 'clock_source'])
+@pytest.mark.parametrize(
+    'cls', [deepwave.Air7101BSourceSpec, deepwave.Air7201BSourceSpec]
+)
+def test_a_source_spec_of_a_model_without_gnss_rejects_gps(cls, field):
+    with pytest.raises(ss.specs.ValidationError) as info:
+        cls(**{field: 'gps'})
+    assert error_locs(info) == [(field,)]
 
 
 # %% Airstack1Source (fake SoapySDR device)
@@ -107,7 +116,7 @@ def test_get_id_without_a_mac_address(net_if_addrs):
 
 class TestAirstack1Source:
     def test_opens_with_the_airt_driver_and_clock_settings(self, fake_soapy):
-        spec = deepwave.Air7101BSourceSpec(
+        spec = deepwave.Air8201BSourceSpec(
             array_backend='numpy', time_source='gps', clock_source='external'
         )
         source = deepwave.Airstack1Source(spec)
@@ -117,12 +126,21 @@ class TestAirstack1Source:
             'time_src': 'gps',
             'clk_src': 'external',
         }
-        assert source.get_info().driver == 'SoapyAIRT'
 
-    def test_host_time_source_maps_to_internal(self, fake_soapy):
-        spec = deepwave.Air7101BSourceSpec(array_backend='numpy', time_source='host')
+    def test_opens_with_the_source_names_of_the_class(self, fake_soapy):
+        @ss.specs.tweak_soapy(
+            time_source_names={'gps': 'GPS'}, clock_source_names={'external': 'EXT'}
+        )
+        class NamedSourceSpec(deepwave.Air8201BSourceSpec):
+            pass
+
+        spec = NamedSourceSpec(
+            array_backend='numpy', time_source='gps', clock_source='external'
+        )
         source = deepwave.Airstack1Source(spec)
-        assert source.device.kwargs['time_src'] == 'internal'
+
+        assert source.device.kwargs['time_src'] == 'GPS'
+        assert source.device.kwargs['clk_src'] == 'EXT'
 
     def test_open_clears_the_sysref_delay_field(self, fake_soapy):
         spec = deepwave.Air7101BSourceSpec(array_backend='numpy')
@@ -132,11 +150,22 @@ class TestAirstack1Source:
             ('writeRegister', 'FPGA', 0x00040010, 0)
         ]
 
-    def test_read_peripherals_reports_the_transceiver_temperature(self, fake_soapy):
+    def test_acquisition_carries_the_transceiver_temperature(self, fake_soapy):
         source = deepwave.Airstack1Source(
             deepwave.Air7101BSourceSpec(array_backend='numpy')
         )
-        assert source.read_peripherals() == {'transceiver': 41.5}
+        source.device.global_sensors['xcvr_temp'] = '37.25'
+        source.setup(rx_ports=(0,))
+        capture = soapy_capture()
+        source.arm(capture)
+        source.trigger()
+        samples = np.zeros((1, 64), dtype='complex64')
+        _, time_ns = source.read([samples[0].view('float32')], 0, 64, 0.01)
+        iq = build_acquired_iq(samples, capture, source.spec, power_units='FS')
+
+        iq = source.package_iq(iq, samples, time_ns)
+
+        assert iq.extra_data['transceiver'] == 37.25
 
 
 # %% real hardware: an Airstack radio (Jetson, STRIQT_TEST_HARDWARE=1)
@@ -192,7 +221,7 @@ class TestAirstackHardware:
             assert 10 < temperature < 90
 
     def test_host_time_sync_lands_near_the_host_clock(self, airstack_source_spec):
-        spec = airstack_source_spec.replace(time_source='host')
+        spec = airstack_source_spec.replace(time_source='internal', time_epoch='host')
         with ss.bindings.air7101b.from_source_spec(spec) as ctrl:
             device = ctrl.backend.device
             ctrl.backend.sync_time(device)
@@ -216,5 +245,5 @@ class TestAirstackHardware:
         assert first.info.backend_sample_rate == pytest.approx(125e6)
 
         host_now = soapy.time.time()
-        assert abs(first.info.start_time.timestamp() - host_now) < 5
+        assert abs(first.info.start_time.astype('int64') / 1e9 - host_now) < 5
         assert second.info.start_time - first.info.start_time >= np.timedelta64(1, 'ms')

@@ -66,16 +66,6 @@ def _sample_period_ns(count, rate=SAMPLE_RATE):
 # %% VirtualSource.read
 
 
-def test_buffer_position_zero_is_the_lead_overlap_before_index_zero():
-    source, _ = _sawtooth_source()
-    buffers = _buffers(COUNT)
-
-    count, _ = source.read(buffers, 0, COUNT)
-
-    assert count == COUNT
-    assert np.array_equal(np.stack(buffers), _expected_sawtooth(-OVERLAPS[0], COUNT))
-
-
 def test_consecutive_reads_are_contiguous():
     source, _ = _sawtooth_source()
     buffers = _buffers(COUNT)
@@ -87,11 +77,8 @@ def test_consecutive_reads_are_contiguous():
     assert np.array_equal(np.stack(buffers), _expected_sawtooth(-OVERLAPS[0], COUNT))
 
 
-@pytest.mark.parametrize(
-    'armed', [_sawtooth_source, _no_source], ids=['sawtooth', 'no_source']
-)
-def test_timestamps_advance_by_the_samples_read(armed):
-    source, _ = armed()
+def test_timestamps_advance_by_the_samples_read():
+    source, _ = _no_source()
 
     _, first_ns = source.read(_buffers(COUNT), 0, COUNT)
     _, second_ns = source.read(_buffers(24), 0, 24)
@@ -174,6 +161,44 @@ def test_no_source_read_leaves_the_buffers_alone():
     assert np.isnan(np.stack(buffers)).all()
 
 
-def test_no_source_power_units_are_arbitrary():
-    source, _ = _no_source()
-    assert source.power_units() == 'a.u.'
+# %% acquisition_info_cls
+
+
+@pytest.mark.parametrize(
+    'name, expected',
+    [
+        ('air7101b', ss.specs.SoapyAcquisitionInfo),
+        ('mat_file', ss.specs.FileAcquisitionInfo),
+    ],
+    ids=['air7101b', 'mat_file'],
+)
+def test_acquisition_info_cls_of_a_binding(name, expected):
+    source_cls = ss.lib.bindings.registry[name].implementation.source_cls
+    assert sources.acquisition_info_cls(source_cls) is expected
+
+
+# %% has_live_stream
+
+
+class _UndeclaredSource:
+    pass
+
+
+@pytest.mark.parametrize(
+    'source_cls, expected',
+    [
+        (sources.NoSource, False),
+        (sources.SingleToneSource, False),
+        (sources.ZarrIQSource, False),
+        (sources.MATSource, False),
+        (sources.TDMSSource, False),
+        (sources.soapy.SoapySource, True),
+        (_UndeclaredSource, True),
+    ],
+    ids=lambda value: getattr(value, '__name__', None),
+)
+def test_has_live_stream_follows_the_class_attribute(source_cls, expected):
+    # `has_live_stream` reads the class, so the instance is built without a device
+    # or a file
+    source = object.__new__(source_cls)
+    assert sources.base.has_live_stream(source) is expected

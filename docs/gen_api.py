@@ -1,12 +1,7 @@
 """generate the API reference pages under ``docs/api`` from the public striqt namespaces.
 
-Each page lists one public module. A member is a public name of that module (a class,
-function, or instance defined under ``striqt``) whose defining module is the page module
-or one of its non-public submodules; a name defined under another page module is listed
-on that page instead. The members of a group are ordered by kind (classes, functions,
-instances) and then by name. Running the module writes the pages under ``docs/api``,
-or under ``--out``; the ``docs`` and ``docs-serve`` pixi tasks run it before the site
-build, so the pages are not tracked.
+Each page lists the classes, functions, and instances of 1 public module. An object
+bound in several public modules is listed on at most 1 page.
 """
 
 from __future__ import annotations
@@ -62,9 +57,9 @@ def _in_submodule(obj: Any, *parts: str) -> bool:
 
 
 def _is_measurement(name: str, obj: Any) -> bool:
-    from striqt.analysis import registry
+    from striqt.analysis.lib.register import spec_type_of
 
-    return any(info.func is obj for info in registry.values())
+    return spec_type_of(obj) is not None
 
 
 def _is_acquisition_spec(name: str, obj: Any) -> bool:
@@ -128,13 +123,25 @@ PAGES: tuple[Page, ...] = (
             Group(
                 'Evaluation and storage',
                 'Evaluation of measurement specs against IQ captures into xarray '
-                'objects, the measurement registry, and zarr stores.',
+                'objects, and zarr stores.',
             ),
             Group(
                 'Measurements',
                 'The registered measurements, each evaluated from an IQ capture into '
                 'one `xarray.DataArray`.',
                 _is_measurement,
+            ),
+        ),
+    ),
+    Page(
+        'analysis/register.md',
+        'striqt.analysis.register',
+        (
+            Group(
+                None,
+                'Decorators that register measurements, coordinate factories, and '
+                'signal triggers, and the hooks that a measurement registers, for the '
+                'built-in measurements and for extensions.',
             ),
         ),
     ),
@@ -194,7 +201,7 @@ PAGES: tuple[Page, ...] = (
         (
             Group(
                 None,
-                'Sensor bindings, which pair a sweep spec type with the source, sink, '
+                'Action bindings, which pair a sweep spec type with the source, sink, '
                 'and peripheral implementations that run it.',
             ),
         ),
@@ -331,19 +338,41 @@ def _directive(page: Page, names: list[str], *, module_docstring: bool) -> str:
     return '\n'.join(lines) + '\n'
 
 
+def _submodule_links(page: Page) -> str:
+    """return a Markdown list that links the page of each submodule of `page.module`.
+
+    Returns:
+        one item per page with a module under `page.module`, in `PAGES` order, or
+        ``''`` when `page.module` has no submodule page
+    """
+    here = Path(page.path).parent
+    items = []
+    for other in PAGES:
+        if not other.module.startswith(page.module + '.'):
+            continue
+        link = Path(other.path).relative_to(here).as_posix()
+        items.append(f'- [`{other.module}`]({link}): {other.groups[0].desc}')
+    return '\n'.join(items) + '\n' if items else ''
+
+
 def render(page: Page, listed: dict[int, str]) -> str:
     """return the Markdown of `page`, adding its objects to `listed`."""
     groups = _grouped(page, listed)
     parts = [f'# {page.module}\n']
+    submodules = _submodule_links(page)
     if len(groups) == 1:
         group, names = groups[0]
         parts.extend((
             f'{group.desc}\n',
             _directive(page, names, module_docstring=True),
         ))
+        if submodules:
+            parts.extend(('## Modules\n', submodules))
         return '\n'.join(parts)
 
     parts.append(f'::: {page.module}\n    options:\n      members: false\n')
+    if submodules:
+        parts.extend(('## Modules\n', submodules))
     for group, names in groups:
         parts.extend((
             f'## {group.heading}\n',

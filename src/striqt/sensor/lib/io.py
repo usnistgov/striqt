@@ -1,19 +1,14 @@
-"""file I/O for action specs, calibration data, and zarr stores.
-
-The spec readers import the `extensions` block before decoding, and decode against
-the class bound under the ``sensor_binding`` tag unless a `type` is given.
-"""
+"""file I/O for action specs, calibration data, and zarr stores"""
 
 from __future__ import annotations as __
 
 import contextlib
+import json
 import shutil
-import sys
-import warnings
 from pathlib import Path
-from typing import TYPE_CHECKING, Any, Optional, overload
+from typing import TYPE_CHECKING, Annotated, Any, Literal, Optional, overload
 
-import msgspec
+from pydantic import Field
 
 import striqt.analysis as sa
 from striqt.analysis.lib.util import np, xr
@@ -104,10 +99,11 @@ def open_store(
 def read_yaml_spec(
     path: str | Path,
     *,
-    type: type[specs.ActionSpec] | None = None,
+    type: type[specs.ActionBase] | None = None,
     output_path: Optional[str] = None,
     store_backend: Optional[str] = None,
-) -> specs.ActionSpec:
+    extensions: Literal['reload', 'keep'] = 'reload',
+) -> specs.ActionBase:
     """decode the action spec in the yaml file at `path`.
 
     The `extensions` block of the file is imported before decoding. A relative
@@ -115,17 +111,21 @@ def read_yaml_spec(
 
     Args:
         path: the yaml file
-        type: the action spec type to decode into, or None to select the type
-            bound under the ``sensor_binding`` tag
+        type: the action spec class of the returned spec; None selects the class
+            bound under the ``binding`` tag
         output_path: replaces `sink.path` in the returned spec when given
         store_backend: replaces `sink.store` of a `Sweep` spec when given
+        extensions: ``'reload'`` imports the `extensions` block in place of a module
+            loaded under the same name from another directory; ``'keep'`` leaves
+            the loaded module in place
 
     Returns:
-        an instance of `type`, or of the bound class when `type` is None
+        an instance of `type`, of the bound class when `type` is None, or of the
+        mock class of the binding when the file has a ``mock_source`` entry
 
     Raises:
-        msgspec.ValidationError: if the file does not validate as the spec class, or
-            if the tag names no registered binding
+        ValidationError: if the file does not validate as the spec class, or
+            if `type` is None and the tag is not the key of a registered binding
         TypeError: if `store_backend` is given and the `sink` of the spec is not a
             `ZarrSink`
         FileNotFoundError: if `extensions.import_path` does not exist
@@ -138,16 +138,18 @@ def read_yaml_spec(
         type=type,
         output_path=output_path,
         store_backend=store_backend,
+        extensions=extensions,
     )
 
 
 def read_json_spec(
     path: str | Path,
     *,
-    type: type[specs.ActionSpec] | None = None,
+    type: type[specs.ActionBase] | None = None,
     output_path: Optional[str] = None,
     store_backend: Optional[str] = None,
-) -> specs.ActionSpec:
+    extensions: Literal['reload', 'keep'] = 'reload',
+) -> specs.ActionBase:
     """decode the action spec in the json file at `path`.
 
     The file has the schema of a yaml spec without ``!include`` directives. The
@@ -156,23 +158,27 @@ def read_json_spec(
 
     Args:
         path: the json file
-        type: the action spec type to decode into, or None to select the type
-            bound under the ``sensor_binding`` tag
+        type: the action spec class of the returned spec; None selects the class
+            bound under the ``binding`` tag
         output_path: replaces `sink.path` in the returned spec when given
         store_backend: replaces `sink.store` of a `Sweep` spec when given
+        extensions: ``'reload'`` imports the `extensions` block in place of a module
+            loaded under the same name from another directory; ``'keep'`` leaves
+            the loaded module in place
 
     Returns:
-        an instance of `type`, or of the bound class when `type` is None
+        an instance of `type`, of the bound class when `type` is None, or of the
+        mock class of the binding when the file has a ``mock_source`` entry
 
     Raises:
-        msgspec.ValidationError: if the file does not validate as the spec class, or
-            if the tag names no registered binding
+        ValidationError: if the file does not validate as the spec class, or
+            if `type` is None and the tag is not the key of a registered binding
         TypeError: if `store_backend` is given and the `sink` of the spec is not a
             `ZarrSink`
         FileNotFoundError: if `extensions.import_path` does not exist
     """
     with open(path, 'rb') as buf:
-        tree = msgspec.json.decode(buf.read(), type=dict)
+        tree = json.loads(buf.read())
 
     return _decode_spec_tree(
         tree,
@@ -180,16 +186,18 @@ def read_json_spec(
         type=type,
         output_path=output_path,
         store_backend=store_backend,
+        extensions=extensions,
     )
 
 
 def read_spec(
     path: str | Path,
     *,
-    type: type[specs.ActionSpec] | None = None,
+    type: type[specs.ActionBase] | None = None,
     output_path: Optional[str] = None,
     store_backend: Optional[str] = None,
-) -> specs.ActionSpec:
+    extensions: Literal['reload', 'keep'] = 'reload',
+) -> specs.ActionBase:
     """decode the action spec in the yaml or json file at `path` by its suffix.
 
     A ``.yaml`` or ``.yml`` suffix selects `read_yaml_spec`, and ``.json`` selects
@@ -197,19 +205,23 @@ def read_spec(
 
     Args:
         path: the yaml or json file
-        type: the action spec type to decode into, or None to select the type
-            bound under the ``sensor_binding`` tag
+        type: the action spec class of the returned spec; None selects the class
+            bound under the ``binding`` tag
         output_path: replaces `sink.path` in the returned spec when given
         store_backend: replaces `sink.store` of a `Sweep` spec when given
+        extensions: ``'reload'`` imports the `extensions` block in place of a module
+            loaded under the same name from another directory; ``'keep'`` leaves
+            the loaded module in place
 
     Returns:
-        an instance of `type`, or of the bound class when `type` is None
+        an instance of `type`, of the bound class when `type` is None, or of the
+        mock class of the binding when the file has a ``mock_source`` entry
 
     Raises:
         ValueError: if the suffix of `path` is none of ``.yaml``, ``.yml``, or
             ``.json``
-        msgspec.ValidationError: if the file does not validate as the spec class, or
-            if the tag names no registered binding
+        ValidationError: if the file does not validate as the spec class, or
+            if `type` is None and the tag is not the key of a registered binding
         TypeError: if `store_backend` is given and the `sink` of the spec is not a
             `ZarrSink`
         FileNotFoundError: if `extensions.import_path` does not exist
@@ -221,41 +233,51 @@ def read_spec(
         reader = read_json_spec
     else:
         raise ValueError(f'expected a .yaml, .yml, or .json spec file, not {suffix!r}')
-    return reader(path, type=type, output_path=output_path, store_backend=store_backend)
+    return reader(
+        path,
+        type=type,
+        output_path=output_path,
+        store_backend=store_backend,
+        extensions=extensions,
+    )
 
 
 def read_zarr_spec(
     path: str | Path,
     *,
-    type: type[specs.ActionSpec] | None = None,
+    type: type[specs.ActionBase] | None = None,
     output_path: Optional[str] = None,
     store_backend: Optional[str] = None,
     extension_root: str | Path | None = None,
-) -> specs.ActionSpec:
+    extensions: Literal['reload', 'keep'] = 'reload',
+) -> specs.ActionBase:
     """decode the sweep spec saved in the attrs of the zarr store at `path`.
 
-    The `extensions` block of the attrs is imported before decoding. Only the attrs
-    that name fields of the sweep class, the ``sensor_binding`` tag, and
-    ``mock_source`` are read. An ``extensions.sink`` attr is dropped with a
-    `DeprecationWarning`.
+    The `extensions` block of the attrs is imported before decoding. The spec is
+    decoded from the ``binding`` attr, the ``mock_source`` attr, and the attrs
+    that name fields of the sweep class.
 
     Args:
         path: the zarr store, a ``.zarr`` directory or ``.zarr.zip`` archive
-        type: the sweep class to decode against, or None to select the class bound
-            under the saved ``sensor_binding`` tag; a saved ``mock_source`` attr
-            selects the mock class of that binding instead
+        type: the sweep class of the returned spec; None selects the class bound
+            under the saved ``binding`` tag, and a saved ``mock_source``
+            attr selects the mock class of that binding
         output_path: replaces `sink.path` in the returned spec when given
         store_backend: replaces `sink.store` of a `Sweep` spec when given
         extension_root: the directory against which a relative
-            `extensions.import_path` is resolved, or None for the directory of the
-            store
+            `extensions.import_path` is resolved; None selects the directory that
+            contains the store
+        extensions: ``'reload'`` imports the `extensions` block in place of a module
+            loaded under the same name from another directory; ``'keep'`` leaves
+            the loaded module in place
 
     Returns:
-        an instance of `type`, or of the bound sweep class when `type` is None
+        an instance of `type`, of the bound sweep class when `type` is None, or of
+        the mock class of the binding when the store has a ``mock_source`` attr
 
     Raises:
-        msgspec.ValidationError: if the attrs do not validate as the sweep class, or
-            if the tag names no registered binding
+        ValidationError: if the attrs do not validate as the sweep class, or
+            if `type` is None and the tag is not the key of a registered binding
         TypeError: if `store_backend` is given and the `sink` of the spec is not a
             `ZarrSink`
         FileNotFoundError: if `extensions.import_path` or `extension_root` does not
@@ -266,14 +288,15 @@ def read_zarr_spec(
     if extension_root is None:
         extension_root = Path(path).resolve().parent
 
-    attrs = _drop_removed_extension_sink(attrs)
-    sweep_cls = _resolve_sweep_cls(attrs, extension_root, type=type)
+    sweep_cls = _resolve_sweep_cls(
+        attrs, extension_root, type=type, extensions=extensions
+    )
 
     # without a registered binding, the `Sweep` fields select the attrs and the
     # tagged union decode reports the unknown tag
     fields_cls = specs.Sweep if sweep_cls is None else sweep_cls
-    fields = set(fields_cls.__struct_fields__)
-    fields |= {specs.structs.SWEEP_TAG_FIELD, 'mock_source'}
+    fields = set(sa.specs.helpers.field_names(fields_cls))
+    fields |= {specs.structs.BINDING_TAG_FIELD, 'mock_source'}
     tree = {k: v for k, v in attrs.items() if k in fields}
 
     return _decode_sweep(
@@ -281,38 +304,25 @@ def read_zarr_spec(
     )
 
 
-def _drop_removed_extension_sink(attrs: dict[str, Any]) -> dict[str, Any]:
-    """return `attrs` without the ``extensions.sink`` key.
-
-    A `DeprecationWarning` is emitted when the key is present. The sink class that
-    the key names is not applied.
-    """
-    extensions = attrs.get('extensions')
-    if not isinstance(extensions, dict) or 'sink' not in extensions:
-        return attrs
-    warnings.warn(
-        'ignoring the removed extensions.sink attr of this data store',
-        DeprecationWarning,
-        stacklevel=3,
-    )
-    extensions = {k: v for k, v in extensions.items() if k != 'sink'}
-    return {**attrs, 'extensions': extensions}
-
-
 def _decode_spec_tree(
     tree: dict[str, Any],
     extension_root: str | Path,
     *,
-    type: type[specs.ActionSpec] | None = None,
+    type: type[specs.ActionBase] | None = None,
     output_path: Optional[str] = None,
     store_backend: Optional[str] = None,
-) -> specs.ActionSpec:
+    extensions: Literal['reload', 'keep'] = 'reload',
+) -> specs.ActionBase:
     """decode an action spec from the dict form of a YAML or JSON file.
 
-    The `extensions` block of `tree` is imported before decoding. A ``mock_source``
-    entry rewrites ``tree['sensor_binding']`` in place.
+    The `extensions` block of `tree` is imported before decoding.
+    ``tree['binding']`` is set in place to the name of the class returned by
+    `_resolve_sweep_cls` when `tree` has a ``mock_source`` entry other than None and
+    the ``binding`` value of `tree` is a registry key.
     """
-    sweep_cls = _resolve_sweep_cls(tree, extension_root, type=type)
+    sweep_cls = _resolve_sweep_cls(
+        tree, extension_root, type=type, extensions=extensions
+    )
     return _decode_sweep(
         tree, sweep_cls, output_path=output_path, store_backend=store_backend
     )
@@ -322,56 +332,89 @@ def _resolve_sweep_cls(
     tree: dict[str, Any],
     extension_root: str | Path,
     *,
-    type: type[specs.ActionSpec] | None = None,
-) -> type[specs.ActionSpec] | None:
+    type: type[specs.ActionBase] | None = None,
+    extensions: Literal['reload', 'keep'] = 'reload',
+) -> type[specs.ActionBase] | None:
     """return the spec class of `tree` after importing the `extensions` block of `tree`.
 
-    The tag of `tree` is looked up in the registry after the import. A
-    ``mock_source`` entry with a registered tag selects the mock class of that
-    binding, rewrites ``tree['sensor_binding']`` in place to the mock class name,
-    and overrides `type`. Otherwise `type` is returned when given, and None when the
-    tag names no registered binding.
+    The tag of `tree` is looked up in the registry after the import. The return
+    value is selected by 4 rules, applied in order:
+
+    - the ``binding`` value of `tree` is not a registry key: `type`, which is None
+      when `type` is not given;
+    - `tree` has a ``mock_source`` entry other than None: the mock class of the
+      binding;
+    - `type` is given: `type`;
+    - otherwise: the class bound under the tag.
+
+    ``tree['binding']`` is set in place to the name of the mock class when the mock
+    class is returned.
 
     Raises:
-        FileNotFoundError: if `extensions.import_path` or `extension_root` does not
-            exist
+        ValidationError: if the `extensions` block of `tree` does not validate as
+            `specs.Extension`
+        FileNotFoundError: if `extensions.import_path` is relative and
+            `extension_root` does not exist, or if the resolved
+            `extensions.import_path` is not a directory
+        OSError: if `extensions.import_path` is relative and `extension_root` is not
+            a directory
+        ImportError: if the extension module cannot be imported
     """
     from .bindings import get_controller, get_registry
+    from .extensions import load_extension
 
     if 'extensions' in tree:
         ext = specs.Extension.from_dict(tree['extensions'])
-        _import_extensions_from_spec(ext, root_dir=extension_root)
+        load_extension(ext, extension_root, on_change=extensions)
 
-    tag = tree.get(specs.structs.SWEEP_TAG_FIELD, None)
+    tag = tree.get(specs.structs.BINDING_TAG_FIELD, None)
     mock_source = tree.get('mock_source', None)
 
     if not isinstance(tag, str) or tag not in get_registry():
         bound_cls = None
     elif mock_source is not None:
-        bound_cls = get_controller(tag, mock_source).sensor.sweep_spec_cls
-        # msgspec rejects a tagged struct whose tag field does not match the class
-        tree[specs.structs.SWEEP_TAG_FIELD] = bound_cls.__name__
-        return bound_cls
+        bound_cls = get_controller(tag, mock_source).implementation.action_cls
+        # `tree` validates as `bound_cls` only when the tag field of `tree` equals
+        # the class name
+        tree[specs.structs.BINDING_TAG_FIELD] = bound_cls.__name__
+        return _class_for_shape(bound_cls, tree)
     else:
-        bound_cls = get_controller(tag).sensor.sweep_spec_cls
+        bound_cls = get_controller(tag).implementation.action_cls
 
-    return bound_cls if type is None else type
+    return _class_for_shape(bound_cls if type is None else type, tree)
+
+
+def _class_for_shape(
+    spec_cls: type[specs.ActionBase] | None, tree: dict[str, Any]
+) -> type[specs.ActionBase] | None:
+    """return the class for the shape of `tree`: `spec_cls`, or its deployed class.
+
+    The return value is ``specs.deployed(spec_cls)`` when `tree` has a ``by_source``
+    key and `spec_cls` is a `CapturePlan` subclass, and `spec_cls` otherwise.
+    """
+    if (
+        spec_cls is not None
+        and 'by_source' in tree
+        and issubclass(spec_cls, specs.CapturePlan)
+    ):
+        return specs.deployed(spec_cls)
+    return spec_cls
 
 
 def _decode_sweep(
     tree: dict[str, Any],
-    sweep_cls: type[specs.ActionSpec] | None,
+    sweep_cls: type[specs.ActionBase] | None,
     *,
     output_path: str | None = None,
     store_backend: str | None = None,
-) -> specs.ActionSpec:
+) -> specs.ActionBase:
     """decode `tree` as `sweep_cls` and apply the sink path and store overrides.
 
     When `sweep_cls` is None, `tree` is decoded against the tagged union of all
     registered bindings.
 
     Raises:
-        msgspec.ValidationError: if `tree` does not validate as `sweep_cls`, or if
+        ValidationError: if `tree` does not validate as `sweep_cls`, or if
             `sweep_cls` is None and no binding is registered under the tag of `tree`
         TypeError: if `store_backend` is given and the decoded `sink` is not a
             `ZarrSink`
@@ -381,7 +424,13 @@ def _decode_sweep(
 
         sweep_cls = get_tagged_sweep_type()
 
-    spec = sa.specs.helpers.convert_dict(tree, type=sweep_cls)
+    if isinstance(sweep_cls, type):
+        spec = sweep_cls.from_dict(tree)
+    else:
+        tagged = Annotated[
+            sweep_cls, Field(discriminator=specs.structs.BINDING_TAG_FIELD)
+        ]
+        spec = sa.specs.helpers.convert(tree, tagged)
 
     sink = spec.sink
     if store_backend is not None:
@@ -393,6 +442,8 @@ def _decode_sweep(
     if output_path is not None:
         sink = sink.replace(path=output_path)
 
+    if sink is spec.sink:
+        return spec
     return spec.replace(sink=sink)
 
 
@@ -468,71 +519,18 @@ def read_calibration(
         return dataset.load()
 
 
-def save_calibration(path, corrections: xr.Dataset):
+def save_calibration(path: str | Path, corrections: xr.Dataset) -> None:
+    """write the Y-factor corrections dataset to the netCDF file at `path`.
+
+    The parent directory is created if absent. The caches of `read_calibration` and
+    of the calibration lookups are cleared, so a later read returns `corrections`.
+    """
+    from .compute import cal_lookups
+
     Path(path).parent.mkdir(parents=True, exist_ok=True)
     corrections.to_netcdf(path)
-
-
-def _import_extensions_from_spec(
-    spec: specs.Extension,
-    format_path: specs.paths.PathFormatter | None = None,
-    root_dir: Path | str = '.',
-) -> None:
-    """insert `spec.import_path` into ``sys.path`` and import `spec.import_name`.
-
-    The insertion is skipped when `import_path` is None or already first on
-    ``sys.path``, and the import when `import_name` is None. A WARNING is logged on
-    the ``sweep`` logger when the imported module registers no sensor binding.
-
-    Args:
-        spec: the `extensions` block of an action spec
-        format_path: expands the ``{fields}`` of `import_path` when given
-        root_dir: the directory against which a relative `import_path` is resolved
-
-    Raises:
-        FileNotFoundError: if `root_dir` or the resolved `import_path` does not
-            exist
-        IOError: if `root_dir` is not a directory
-        ModuleNotFoundError: if `import_name` cannot be imported
-    """
-
-    import importlib
-
-    from .bindings import get_registry
-
-    if spec.import_path is None:
-        pass
-    else:
-        if format_path is None:
-            p = Path(spec.import_path)
-        else:
-            p = Path(format_path(spec.import_path))
-
-        if not p.is_absolute():
-            root = Path(root_dir)
-            if not root.exists():
-                raise FileNotFoundError(f'root_path {root_dir!r} does not exist')
-            elif not root.is_dir():
-                raise OSError(f'root_path {root_dir!r} is not a directory')
-            p = root / p
-
-        if not p.is_dir():
-            raise FileNotFoundError(
-                f'extension import_path {str(p)!r} is not a directory'
-            )
-
-        if p != Path(sys.path[0]):
-            assert isinstance(p, (str, Path))
-            sys.path.insert(0, str(p))
-
-    if spec.import_name is None:
-        return
-
-    start_count = len(get_registry())
-    importlib.import_module(spec.import_name)
-    if len(get_registry()) - start_count == 0:
-        logger = sa.util.get_logger('sweep')
-        import_name = spec.import_name
-        logger.warning(
-            f'imported extension module {import_name!r}, but it did not bind a sensor'
-        )
+    # the overloads of `read_calibration` hide the `lru_cache` wrapper from ty
+    cached_read: Any = read_calibration
+    cached_read.cache_clear()
+    cal_lookups.lookup_power_correction.cache_clear()
+    cal_lookups.lookup_system_noise_power.cache_clear()

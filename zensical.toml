@@ -32,6 +32,7 @@ nav = [
   ] },
   { "striqt.analysis" = [
       "api/analysis/index.md",
+      { "striqt.analysis.register" = "api/analysis/register.md" },
       { "striqt.analysis.specs" = "api/analysis/specs.md" },
       { "striqt.analysis.testing" = "api/analysis/testing.md" },
   ] },

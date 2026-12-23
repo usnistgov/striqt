@@ -12,11 +12,10 @@ from typing import (
     Generic,
     Optional,
     Protocol,
-    TypedDict,
     runtime_checkable,
 )
 
-from typing_extensions import ParamSpec, Self, TypeAlias, TypeVar, Unpack
+from typing_extensions import ParamSpec, Self, TypeAlias, TypedDict, TypeVar, Unpack
 
 import striqt.analysis as sa
 import striqt.waveform as sw
@@ -26,8 +25,8 @@ if TYPE_CHECKING:
     from .actions.core import ActionRunner
 
 
-# these are evaluated at runtime, so they need to be here
 P = ParamSpec('P')
+PT = ParamSpec('PT')
 PS = ParamSpec('PS')
 PC = ParamSpec('PC')
 R = TypeVar('R')
@@ -78,6 +77,15 @@ class SourceBackend(Protocol[_SS, SC]):
     An implementation may declare the class attribute `acquisition_info_cls` as the
     `AcquisitionInfo` subclass that `package_iq` attaches to each acquisition. An
     implementation without the attribute attaches `AcquisitionInfo`.
+
+    An implementation may declare the class attribute `post_acquire` as a function
+    of ``(spec, iq, samples)`` that sets values on the acquisition `iq` from the
+    source spec and the acquired samples, without the device. The implementation
+    calls the function in `package_iq`.
+
+    An implementation may declare the class attribute `live_stream` as False when
+    the samples of a read do not depend on the time of the read, as for a generated
+    waveform or a file. An implementation without the attribute has a live stream.
     """
 
     @abstractmethod
@@ -88,6 +96,14 @@ class SourceBackend(Protocol[_SS, SC]):
 
     @abstractmethod
     def get_id(self) -> str: ...
+
+    def get_name(self) -> str | None:
+        """return the hostname of the computer that hosts the source device.
+
+        The return value is None for a source without a host computer of its own.
+        The base implementation returns None.
+        """
+        return None
 
     @abstractmethod
     def get_resampler(self, capture: SC) -> ResamplerDesign: ...
@@ -170,7 +186,7 @@ if typing.TYPE_CHECKING:
 
     # %% base.py
 
-    class ResamplerKws(TypedDict, total=False):
+    class ResamplerKws(TypedDict, total=False, closed=True):
         bw_lo: float
         min_oversampling: float
         window: str
@@ -189,7 +205,7 @@ if typing.TYPE_CHECKING:
 
     PromptCallback: TypeAlias = Callable[[str], str]
 
-    class SweepCallbacksKws(TypedDict, total=False):
+    class SweepCallbacksKws(TypedDict, total=False, closed=True):
         """the hooks of `SweepCallbacks`, as the keywords of `ConnectionManager.set_callbacks`"""
 
         on_source_opened: Optional[SourceOpenCallback]
@@ -211,3 +227,25 @@ if typing.TYPE_CHECKING:
             result: Any,
             **kwargs: Any,
         ) -> None: ...
+
+
+if TYPE_CHECKING:
+    _TCls = TypeVar('_TCls')
+
+    class ClassDecorator(Protocol):
+        def __call__(self, cls: type[_TCls], /) -> type[_TCls]: ...
+
+
+def hint_signature(
+    func: Callable[PT, Any],
+) -> Callable[[Callable[..., R]], Callable[PT, R]]:
+    """give the decorated function the static parameter types of `func`.
+
+    Args:
+        func: a callable with the signature to expose, such as a spec type
+
+    Returns:
+        a decorator that returns the decorated function unchanged, with the static
+        type of the parameters replaced
+    """
+    return lambda f: f

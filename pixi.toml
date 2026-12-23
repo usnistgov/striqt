@@ -9,11 +9,22 @@ platforms = [
     "win-64",
     # the py315t feature binds to this entry: netCDF4's cp315t macOS wheel is tagged
     # macosx_15_0_arm64
-    { name = "osx-arm64-macos15", platform = "osx-arm64", macos = "15.0" },
+    { name = "osx-arm64-macos15", subdir = "osx-arm64", macos = "15.0" },
 ]
 version = "0.1.0"
 # source dependencies (recipes/soapysdr in the py315t feature) need pixi-build
 preview = ["pixi-build"]
+
+[tasks]
+# benchmarks under tests/profiling; results land in tests/profiling/results/<host>/
+benchmark = "pytest --benchmark-only tests/profiling"
+# tests of the commit hook and its lint; a default pytest run does not collect them
+prose-gate-tests = "pytest --prose-gate tests/test_prose_gate.py tests/test_prose_gate_bench.py tests/test_prose_lint.py tests/test_prose_quiz.py"
+profile-dirs = "python -c \"import pathlib; pathlib.Path('tests/profiling/results/profiles').mkdir(parents=True, exist_ok=True)\""
+# %h and %p are the nsys placeholders for the host name and the pid
+profile-nsys = { cmd = "nsys profile -t cuda,nvtx,osrt --capture-range=cudaProfilerApi --capture-range-end=stop -o tests/profiling/results/profiles/nsys-%h-%p python -m pytest --benchmark-only --profile nsys --profile-backend cupy tests/profiling", depends-on = ["profile-dirs"] }
+# python >= 3.15: the sampling profiler must be the parent of the profiled process
+profile-sampling = { cmd = "python -m profiling.sampling run --gecko -a -o tests/profiling/results/profiles/sampling.json -m pytest --benchmark-only tests/profiling", depends-on = ["profile-dirs"] }
 
 [dependencies]
 
@@ -38,7 +49,6 @@ striqt = {path = ".", editable = true, extras = ["dev"]}
 # of numpy and psutil (uv then installs a second copy from PyPI), so the py315t
 # environments take all of these from PyPI through the pyproject.toml dependencies
 [feature.conda-numerics.dependencies]
-msgspec = "~=0.19"
 array-api-compat = "*"
 dask = "*"
 numcodecs = "*"
@@ -86,10 +96,18 @@ python = "~=3.15.0"
 c-compiler = "*"
 cxx-compiler = "*"
 
+[feature.test.dependencies]
+# runs the studio front-end modules in tests/sensor/test_cli_studio_server.py
+nodejs = "*"
+
 # nptdms comes from the pyproject.toml test extra: its conda package would pull a conda
 # numpy into the free-threaded environments beside the PyPI one
 [feature.test.pypi-dependencies]
-striqt = {path = ".", editable = true, extras = ["dev", "test"]}
+striqt = {path = ".", editable = true, extras = ["dev", "test", "profile"]}
+
+# drives the installed Google Chrome in tests/studio_browser_check.py
+[feature.browser.dependencies]
+playwright-python = "*"
 
 [feature.cupy]
 platforms = ["linux-aarch64", "linux-64", "win-64"]
@@ -129,6 +147,7 @@ py315 = ["py315", "conda-numerics"]
 test39 = ["test", "py39", "conda-numerics"]
 test315 = ["test", "py315", "conda-numerics"]
 doc = ["doc", "py315", "conda-numerics"]
+browser = ["test", "py315", "browser", "conda-numerics"]
 py315t = ["py315t"]
 test315t = ["test", "py315t"]
 py315-pypi = ["py315-pypi"]

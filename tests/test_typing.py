@@ -1,21 +1,23 @@
-"""what the type checker sees at the keyword-unpacking sites of striqt.
+"""the signatures that ty infers at the keyword-unpacking sites of striqt.
 
-Each probe under `tests/ty_probes/` is typed code that must check clean under ty: an
-accepted call asserts the result with `assert_type`, and a rejected call carries
-``# ty: ignore[<rule>]``, which ty reports as unused once the rejection stops. The
-probe over the registered measurements is generated from `sa.registry`.
+ty must report no diagnostic for a probe under `tests/ty_probes/`. A probe asserts
+the type of an accepted call with `assert_type` and marks a rejected call with
+``# ty: ignore[<rule>]``, which ty reports as unused when ty accepts the call. The
+probe over the registered measurements is generated from `register.registry`.
 """
 
 from __future__ import annotations
 
+import fractions
 import pathlib
+import re
 import subprocess
 import sys
 
-import msgspec
 import pytest
 
 import striqt.analysis as sa
+from striqt.analysis.lib.register import registry as analysis_registry
 
 REPO_ROOT = pathlib.Path(__file__).resolve().parents[1]
 PROBE_DIR = pathlib.Path(__file__).with_name('ty_probes')
@@ -48,20 +50,29 @@ def assert_checks_clean(target: pathlib.Path | str) -> None:
 
 
 # %% probes under tests/ty_probes
-@pytest.mark.parametrize(
-    'probe', sorted(PROBE_DIR.glob('probe_*.py')), ids=lambda p: p.stem[len('probe_') :]
-)
-def test_probe_checks_clean(probe: pathlib.Path) -> None:
-    assert_checks_clean(probe)
+PROBES = sorted(PROBE_DIR.glob('probe_*.py'))
+DIAGNOSTIC = re.compile(r'^(?P<path>.+?):\d+:\d+: ')
 
 
-@pytest.mark.xfail(
-    strict=True,
-    reason='ty 0.0.81 lowers **kwargs: Unpack[TypedDict] to **kwargs: object and '
-    'accepts unknown keywords',
-)
-def test_unknown_keyword_through_unpack_is_flagged() -> None:
-    assert_checks_clean(PROBE_DIR / 'xfail_unpack_unknown_keyword.py')
+@pytest.fixture(scope='session')
+def probe_diagnostics() -> dict[str, list[str]]:
+    """return the diagnostics that ty reports in each probe file under `PROBE_DIR`,
+    keyed by file name."""
+    proc = ty_check(PROBE_DIR)
+    found: dict[str, list[str]] = {probe.name: [] for probe in PROBES}
+    for line in proc.stdout.splitlines():
+        match = DIAGNOSTIC.match(line)
+        if match and pathlib.Path(match['path']).name in found:
+            found[pathlib.Path(match['path']).name].append(line)
+    assert proc.returncode == 0 or any(found.values()), proc.stdout + proc.stderr
+    return found
+
+
+@pytest.mark.parametrize('probe', PROBES, ids=lambda p: p.stem[len('probe_') :])
+def test_probe_checks_clean(
+    probe: pathlib.Path, probe_diagnostics: dict[str, list[str]]
+) -> None:
+    assert probe_diagnostics[probe.name] == []
 
 
 # %% hint_keywords
@@ -78,6 +89,15 @@ def _named(name: str, extra: tuple[str, ...]) -> bool:
     return any(e.startswith(f'{name}=') for e in extra)
 
 
+def _accepts_any(hint: object) -> bool:
+    """return True for a field that ty types as `Any` in the constructor of a spec.
+
+    ty types each constructor parameter of a pydantic model with the lax input type
+    of the field, but has no lax input type for `fractions.Fraction`.
+    """
+    return fractions.Fraction in sa.specs.helpers.resolve_hint(hint).members
+
+
 def registry_probe() -> str:
     """return the source of a probe calling every registered measurement.
 
@@ -85,7 +105,9 @@ def registry_probe() -> str:
     an `AcquiredIQ`, and marks as rejected an unknown keyword and an ``object()`` for
     each spec field.
     """
-    modules = sorted({info.func.__module__ for info in sa.registry.values()})
+    modules = sorted({
+        info.func.__module__ for info in analysis_registry.measurements.values()
+    })
     lines = [
         'from typing import Any',
         'from typing_extensions import assert_type',
@@ -101,13 +123,16 @@ def registry_probe() -> str:
         '',
         'def probe(iq: np.ndarray, cap: sa.specs.Capture) -> None:',
     ]
-    for spec_type, info in sa.registry.items():
-        # <module>.<name> rather than sa.measurements.<name> because
-        # cellular_5g_sss_sync is registered but not exported
+    for spec_type, info in analysis_registry.measurements.items():
+        if info.base is not None:
+            # a spec type registered with `remap` has no function of its own
+            continue
         func = f'{info.func.__module__}.{info.name}'
-        fields = msgspec.structs.fields(spec_type)
+        fields = sa.specs.helpers.spec_fields(spec_type)
         required = [f.name for f in fields if f.required]
-        acquired = "sa.AcquiredIQ(x=iq, capture=cap, power_units='mW')"
+        acquired = (
+            "sa.AcquiredIQ(x=iq, capture=cap, power_units='mW', dynamic_range_dB=None)"
+        )
         lines += [
             f'    assert_type({measurement_call(func, required)}, xr.DataArray)',
             '    assert_type(',
@@ -128,6 +153,7 @@ def registry_probe() -> str:
                     '  # ty: ignore[invalid-argument-type]'
                 )
                 for f in fields
+                if not _accepts_any(f.type)
             ],
         ]
     return '\n'.join(lines) + '\n'

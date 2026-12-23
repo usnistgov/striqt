@@ -7,25 +7,34 @@ from __future__ import annotations
 import dataclasses
 
 import pytest
+from soapy_factories import MCR, soapy_capture
 from sweep_strategies import (
     SOURCE,
     QuickAnalyses,
     as_sweep,
     make_calibration_sweep,
+    make_cellular_capture,
+    make_cellular_sweep,
     quick_binding,
 )
 from synthetic_sources import (
     ANALYSIS,
     CUPY_SOURCE,
+    IQ_ONLY,
+    NO_SINK,
     cupy_sweep,
     preset_sweep,
     scale_only,
 )
 
+import striqt.analysis as sa
 import striqt.sensor as ss
-from striqt.sensor.lib.actions import SweepRunner, registry, warmup
+from striqt.sensor.lib.actions import SweepRunner, warmup
 
 WARMUP_ENABLED = ss.specs.SweepOptions(skip_warmup=False)
+PSS_SYNC = sa.specs.Cellular5GNRAnalysis(
+    cellular_5g_pss_sync=sa.specs.Cellular5GNPSSSync()
+)
 
 
 # %% derive_warmup_sweep
@@ -50,84 +59,93 @@ def test_warmup_source_has_enough_rx_ports(case):
     assert warm.source.num_rx_ports == num_rx_ports
 
 
-@pytest.mark.parametrize('count', [1, 2], ids=['one', 'two'])
-def test_warmup_sweep_flattens_to_count_captures(count):
-    captures = tuple(scale_only(frequency_offset=f) for f in (1e6, 2e6, 3e6))
-    sweep = cupy_sweep(captures, loops=(ss.specs.Repeat(count=2), PORT_LOOP))
-    warm = warmup.derive_warmup_sweep(sweep, count=count)
+GAIN_LOOP = ss.specs.List(field='gain', values=(-10, 0))
+
+
+def test_warmup_sweep_keeps_one_capture_of_each_shape():
+    """keep the first capture of each `duration`, across a loop over `gain`"""
+    durations = (10e-3, 20e-3, 10e-3)
+    captures = tuple(make_cellular_capture(duration=d) for d in durations)
+    spec = make_cellular_sweep(captures=captures, loops=(GAIN_LOOP,), analysis=PSS_SYNC)
+    warm = warmup.derive_warmup_sweep(as_sweep(spec))
     assert warm.loops == ()
-    assert len(warm.captures) == count
+    assert [c.duration for c in warm.captures] == [10e-3, 20e-3]
+    assert [c.gain for c in warm.captures] == [-10, -10]
     assert type(warm.captures[0]) is type(captures[0])
 
 
-def test_warmup_sweep_preserves_analysis_and_trigger_and_nulls_the_sink_path():
-    """the analysis and the trigger of the source are copied. The sink is copied with
-    `path` set to None."""
-    source = CUPY_SOURCE.replace(signal_trigger='cellular_5g_pss_sync')
-    sink = ss.specs.ZarrSink(path='somewhere.zarr')
-    analysis = ss.specs.BundledAnalysis.from_dict({
-        **ANALYSIS.to_dict(),
-        # shared_spectrum selects SSB case C. A capture with no center_frequency
-        # cannot otherwise resolve the case at 30 kHz
-        'cellular_5g_pss_sync': {
-            'subcarrier_spacing': 30e3,
-            'sample_rate': 7.68e6,
-            'discovery_periodicity': 0.02,
-            'shared_spectrum': True,
-        },
-    })
-    # the correlator needs whole 10 ms frames
-    capture = scale_only(duration=10e-3)
-    sweep = preset_sweep(
-        'single_tone', (capture,), analysis=analysis, source=source, sink=sink
+def test_warmup_sweep_keeps_at_most_max_shapes_captures(caplog):
+    captures = tuple(scale_only(frequency_offset=f) for f in (1e6, 2e6, 3e6))
+    with caplog.at_level('INFO', logger='sweep'):
+        warm = warmup.derive_warmup_sweep(cupy_sweep(captures), max_shapes=2)
+    assert warm.captures == captures[:2]
+    assert [(r.name, r.levelname) for r in caplog.records] == [('striqt.sweep', 'INFO')]
+
+
+# the fields of `specs.Source` not copied by `derive_warmup_sweep`
+WARMUP_SOURCE_OVERRIDES = {'trigger_strobe'}
+
+
+def test_warmup_source_copies_the_fields_of_the_source():
+    """check each `specs.Source` field outside `WARMUP_SOURCE_OVERRIDES`"""
+    source = SOURCE.replace(
+        array_backend='cupy',
+        signal_trigger='cellular_5g_pss_sync',
+        trigger_strobe=20e-3,
+        bursts=ss.specs.BurstOptions(buffers=10, on_gap='except', trigger_on='all'),
     )
+    spec = make_cellular_sweep(
+        captures=(make_cellular_capture(duration=10e-3),),
+        analysis=PSS_SYNC,
+        source=source,
+        sink=ss.specs.ZarrSink(path='somewhere.zarr', log_path='log.json'),
+        options=ss.specs.SweepOptions(reuse_iq=True, skip_warmup=False),
+    )
+    sweep = as_sweep(spec)
     warm = warmup.derive_warmup_sweep(sweep)
-    assert warm.analysis == analysis
-    assert warm.sink == sink.replace(path=None)
-    assert warm.source.signal_trigger == 'cellular_5g_pss_sync'
-    assert warm.source.master_clock_rate == SOURCE.master_clock_rate
-    assert warm.sensor.source_cls is ss.sources.NoSource
+
+    assert warm.implementation.source_cls is ss.sources.NoSource
+    for name in set(ss.specs.Source.model_fields) - WARMUP_SOURCE_OVERRIDES:
+        assert getattr(warm.source, name) == getattr(sweep.source, name), name
+    assert warm.source.transport_dtype == sweep.source.transport_dtype == 'complex64'
+    assert warm.source.trigger_strobe is None
+    assert warm.sink == ss.specs.ZarrSink(path=None, log_path='log.json')
+    assert warm.options == sweep.options.replace(skip_warmup=True)
 
 
-def test_warmup_capture_is_a_single_acquisition():
-    warm = warmup.derive_warmup_sweep(cupy_sweep((scale_only(burst=3),)))
-    assert [c.burst for c in warm.captures] == [1]
+@pytest.mark.parametrize('burst, expected', [(1, 1), (5, 2)])
+def test_warmup_capture_has_at_most_2_burst_segments(burst, expected):
+    warm = warmup.derive_warmup_sweep(cupy_sweep((scale_only(burst=burst),)))
+    assert warm.captures[0].burst == expected
 
 
-def test_warmup_sweep_is_a_sweep_with_the_origin_capture_type():
-    """the warmup binding has the capture type of the binding of the sweep, and the
-    warmup runs as a plain `Sweep`"""
-    sweep = cupy_sweep((scale_only(),))
-    warm = warmup.derive_warmup_sweep(sweep)
-    assert isinstance(warm, ss.specs.Sweep)
-    assert type(warm).schema.capture is type(sweep).schema.capture
-    assert type(warm).sensor.source_cls is ss.sources.NoSource
-    assert registry.lookup(warm) is SweepRunner
+def test_warmup_capture_has_the_largest_burst_of_its_shape():
+    """check a loop over `burst` with the value 1 before the value 3"""
+    loop = ss.specs.List(field='burst', values=(1, 3))
+    warm = warmup.derive_warmup_sweep(cupy_sweep((scale_only(),), loops=(loop,)))
+    assert [c.burst for c in warm.captures] == [2]
 
 
 def test_one_warmup_binding_per_origin():
     a = warmup.warmup_binding(ss.bindings.single_tone)
     assert a is warmup.warmup_binding(ss.bindings.single_tone)
     assert a is not warmup.warmup_binding(ss.bindings.noise)
-    assert a.sensor.sweep_spec_cls.__name__ not in ss.lib.bindings.registry
+    assert a.implementation.action_cls.__name__ not in ss.lib.bindings.registry
 
 
 def test_warmup_binding_and_sweep_keep_the_analysis_group(isolated_bindings):
-    """the warmup binding has the analysis group of the origin, and the copied
-    analysis decodes against the same fields. `derive_warmup_sweep` requires a
-    registered origin."""
     assert warmup.warmup_binding(quick_binding()).schema.analysis is QuickAnalyses
 
     origin = ss.bindings.single_tone
-    ctrl = ss.bindings.bind_sensor(
+    ctrl = ss.bindings.bind_action(
         'quick_registered',
-        origin.sensor,
+        origin.implementation,
         dataclasses.replace(origin.schema, analysis=QuickAnalyses),
     )
     analysis = QuickAnalyses.from_dict({
         'channel_power_time_series': {'detector_period': 1e-4}
     })
-    sweep = ctrl.sensor.sweep_spec_cls(
+    sweep = ctrl.implementation.action_cls(
         source=SOURCE, captures=(scale_only(),), analysis=analysis
     )
     warm = warmup.derive_warmup_sweep(sweep)
@@ -141,7 +159,11 @@ def test_warmup_binding_and_sweep_keep_the_analysis_group(isolated_bindings):
 # test_sensor_compute_gpu.py covers the GPU condition. These rows are the
 # `skip_warmup` option, set directly and by the sweep a calibration builds
 NO_WARMUP = {
-    'skip_option': cupy_sweep((scale_only(),), analysis=ANALYSIS),
+    'skip_option': cupy_sweep(
+        (scale_only(),),
+        analysis=ANALYSIS,
+        options=ss.specs.SweepOptions(skip_warmup=True),
+    ),
     'calibration': make_calibration_sweep(),
 }
 
@@ -152,11 +174,21 @@ def test_warmup_sweep_is_none_under_skip_warmup(case):
     assert warmup.warmup_sweep_for(as_sweep(spec)) is None
 
 
-def test_warmup_sweep_derives_from_a_gpu_sweep():
-    spec = cupy_sweep((scale_only(),), analysis=ANALYSIS, options=WARMUP_ENABLED)
-    warm = warmup.warmup_sweep_for(spec)
+def test_warmup_sweep_derives_from_a_cellular_sweep():
+    spec = make_cellular_sweep(
+        captures=(make_cellular_capture(duration=10e-3),),
+        analysis=PSS_SYNC,
+        source=CUPY_SOURCE,
+        options=WARMUP_ENABLED,
+    )
+    sweep = as_sweep(spec)
+    warm = warmup.warmup_sweep_for(sweep)
     assert isinstance(warm, ss.specs.Sweep)
-    assert warm.analysis == spec.analysis
+    assert warm.analysis == sweep.analysis
+    (capture,) = warm.captures
+    context = warm.source.radio_context(capture)
+    assert context == sweep.source.radio_context(sweep.captures[0])
+    assert isinstance(context, sa.specs.CellularContext)
 
 
 def test_a_warmup_has_no_warmup():
@@ -167,6 +199,56 @@ def test_a_warmup_has_no_warmup():
 
 
 # %% open_warmup_resources
+
+
+def run_warmup(warm, origin=None):
+    """return the yields of a `SweepRunner` over the warmup sweep `warm`"""
+    runner = SweepRunner(warm)
+    res = warmup.open_warmup_resources(runner, origin=origin)
+    with res['source']:
+        return list(runner.iterate(res, always_yield=True))
+
+
+def test_warmup_runs_a_sweep_with_a_named_signal_trigger(isolated_lookup):
+    """run the warmup of a sweep with a string `signal_trigger` to a dataset"""
+    spec = make_cellular_sweep(
+        # the correlator needs whole 10 ms frames
+        captures=(make_cellular_capture(duration=10e-3),),
+        analysis=PSS_SYNC,
+        source=SOURCE.replace(signal_trigger='cellular_5g_pss_sync'),
+    )
+    items = run_warmup(warmup.derive_warmup_sweep(as_sweep(spec)))
+    assert isinstance(items[-1], ss.lib.compute.DelayedDataset)
+
+
+def test_warmup_runs_the_post_acquire_of_the_source_class(isolated_lookup):
+    sweep_cls = ss.bindings.air7201b.implementation.action_cls
+    sweep = sweep_cls(
+        source=sweep_cls.schema.source(
+            master_clock_rate=MCR,
+            array_backend='numpy',
+            adc_overload_limit=-1,
+            transport_dtype='int16',
+        ),
+        captures=(soapy_capture(port=(0, 1)),),
+        analysis=IQ_ONLY,
+        sink=NO_SINK,
+    )
+    warm = warmup.derive_warmup_sweep(sweep)
+
+    headroom = run_warmup(warm, origin=sweep)[-1].extra_data['adc_headroom']
+    assert headroom.dtype == 'int8'
+    assert headroom.shape == (2,)
+    assert 'adc_headroom' not in run_warmup(warm)[-1].extra_data
+
+
+def test_warmup_yields_2_segments_of_each_capture_shape(isolated_lookup):
+    bursts = ss.specs.BurstOptions(buffers=1, on_gap='except')
+    captures = tuple(scale_only(sample_rate=fs, burst=5) for fs in (15.36e6, 7.68e6))
+    sweep = preset_sweep('single_tone', captures, source=SOURCE.replace(bursts=bursts))
+    items = run_warmup(warmup.derive_warmup_sweep(sweep))
+    datasets = [item for item in items if item is not None]
+    assert [d.capture.sample_rate for d in datasets] == [15.36e6] * 2 + [7.68e6] * 2
 
 
 def test_open_binds_the_warmup_implementation_classes(isolated_lookup):

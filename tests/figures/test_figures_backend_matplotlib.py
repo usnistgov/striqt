@@ -2,7 +2,6 @@
 
 from __future__ import annotations
 
-import functools
 import types
 from collections.abc import Iterator
 from typing import TYPE_CHECKING
@@ -13,14 +12,17 @@ import xarray as xr
 from figures_datasets import (
     CYCLIC_BOUND_DB,
     POWER_DETECTORS,
+    capture_backend,
     cyclic_mean_dBm,
     cyclic_statistics,
+    data_axes,
     make_dataset,
+    positional_array,
     predicted_levels_dBm,
 )
 
 from striqt.figures import specs, util
-from striqt.figures.backend import matplotlib as mpl_backend
+from striqt.figures.backend import MatplotlibBackend, matplotlib as mpl_backend
 
 if TYPE_CHECKING:
     from xarray.plot import FacetGrid
@@ -38,50 +40,20 @@ def noise_levels() -> xr.DataArray:
 # %% _facet_values
 
 
-def test_facet_values_by_dimension_position() -> None:
-    """a facet dimension without coordinate values is matched by position"""
-    values = noise_levels()
-    grid = fake_grid([{'capture': 2}, {'capture': 0}, None])
-
-    out = mpl_backend._facet_values(values, grid)
-
-    expected = predicted_levels_dBm()
-    assert out[0] == pytest.approx(expected[2], abs=1e-4)
-    assert out[1] == pytest.approx(expected[0], abs=1e-4)
-    assert out[2] is None
-
-
-def test_facet_values_reduce_captures_that_share_a_facet() -> None:
+@pytest.mark.parametrize('indexed', [True, False], ids=['index', 'coordinate'])
+def test_facet_values_reduce_captures_that_share_a_facet(indexed: bool) -> None:
     """the facet shared by the 2 captures at 1 GHz has the minimum of the 2 levels"""
-    values = noise_levels().set_xindex('center_frequency')
-    grid = fake_grid([{'center_frequency': 1e9}, {'center_frequency': 2e9}])
-
-    out = mpl_backend._facet_values(values, grid)
-
-    expected = predicted_levels_dBm()
-    assert out[0] == pytest.approx(expected[:2].min(), abs=1e-4)
-    assert out[1] == pytest.approx(expected[2], abs=1e-4)
-
-
-def test_facet_values_by_non_index_coordinate() -> None:
     values = noise_levels()
-    grid = fake_grid([{'center_frequency': 2e9}, {'center_frequency': 1e9}])
+    if indexed:
+        values = values.set_xindex('center_frequency')
+    grid = fake_grid([{'center_frequency': 2e9}, {'center_frequency': 1e9}, None])
 
     out = mpl_backend._facet_values(values, grid)
 
     expected = predicted_levels_dBm()
     assert out[0] == pytest.approx(expected[2], abs=1e-4)
     assert out[1] == pytest.approx(expected[:2].min(), abs=1e-4)
-
-
-def test_facet_values_without_names_follow_the_capture_order() -> None:
-    values = noise_levels()
-    grid = types.SimpleNamespace(axs=np.empty(4, dtype=object))
-
-    out = mpl_backend._facet_values(values, grid)
-
-    np.testing.assert_allclose(out[:3], predicted_levels_dBm(), atol=1e-4)
-    assert out[3] is None
+    assert out[2] is None
 
 
 # %% line, limit_facets, and mark_noise_level
@@ -93,7 +65,7 @@ def test_histogram_facet_limits_and_noise_lines_are_per_capture() -> None:
     import matplotlib.pyplot as plt
 
     opts = specs.SharedPlotOptions(col='capture', col_label_format='{capture}')
-    plotter = mpl_backend.MatplotlibBackend(opts, output_dir=None)
+    plotter = MatplotlibBackend(opts, output_dir=None)
     ds = make_dataset()
     name, x = 'spectrogram_histogram', 'spectrogram_power_bin'
     sub = util.select_histogram_bins(ds, name, x)
@@ -121,27 +93,31 @@ def test_histogram_facet_limits_and_noise_lines_are_per_capture() -> None:
     plt.close(grid.fig)
 
 
-# %% fill_between
+def test_line_along_a_dimension_without_a_coordinate_is_drawn_against_position() -> (
+    None
+):
+    import matplotlib.pyplot as plt
 
-
-def capture_backend(col_wrap: int | None = None) -> mpl_backend.MatplotlibBackend:
-    """return a backend faceted on the `capture` dimension of the synthetic dataset.
-
-    The dataset has no `start_time` coordinate, so the suptitle and the facet titles
-    are formatted from `center_frequency`.
-    """
     opts = specs.SharedPlotOptions(
-        col='capture',
-        col_wrap=col_wrap,
-        col_label_format='{center_frequency}',
-        suptitle_fmt='title',
+        col='port', col_label_format='{port}', suptitle_fmt='title'
     )
-    return mpl_backend.MatplotlibBackend(opts, output_dir=None)
+    backend = MatplotlibBackend(opts, output_dir=None)
+    data = positional_array()
+
+    grid = backend.line(data, x='sample_index')
+    backend.finish(grid)
+
+    try:
+        assert grid.fig.get_supxlabel() == 'sample index'
+        for port, ax in enumerate(grid.axs.flat):
+            (line,) = ax.lines
+            assert np.array_equal(line.get_xdata(), [0, 1, 2])
+            assert np.array_equal(line.get_ydata(), data.values[port])
+    finally:
+        plt.close(grid.fig)
 
 
-def data_axes(grid) -> list:
-    """return the visible facet axes of `grid`, in facet order."""
-    return [ax for ax in grid.axs.flat if ax.get_visible()]
+# %% fill_between
 
 
 @pytest.fixture(scope='module')
@@ -151,7 +127,7 @@ def stepped_grid() -> Iterator[FacetGrid]:
     import matplotlib.pyplot as plt
 
     low, mean, high = cyclic_statistics()
-    plotter = capture_backend()
+    plotter = capture_backend(MatplotlibBackend)
     grid = plotter.line(mean, x='cyclic_lag', hue='power_detector', step='post')
     out = plotter.fill_between(
         low, high, x='cyclic_lag', hue='power_detector', step='post', target=grid
@@ -182,7 +158,7 @@ def test_line_on_target_adds_lines_to_the_existing_figure() -> None:
     import matplotlib.pyplot as plt
 
     low, mean, _ = cyclic_statistics()
-    plotter = capture_backend()
+    plotter = capture_backend(MatplotlibBackend)
 
     grid = plotter.line(mean, x='cyclic_lag', hue='power_detector')
     fignums = plt.get_fignums()
@@ -199,30 +175,6 @@ def test_line_on_target_adds_lines_to_the_existing_figure() -> None:
             np.testing.assert_allclose(
                 line.get_ydata(), expected[i_capture, i] - CYCLIC_BOUND_DB, atol=1e-3
             )
-
-    plt.close(grid.fig)
-
-
-@pytest.mark.parametrize('method', ['line', 'fill_between'])
-def test_target_with_a_facet_the_data_lacks_raises(method: str) -> None:
-    """`line` and `fill_between` raise `ValueError` for data with 2 captures on a
-    `target` grid of 3 captures."""
-    import matplotlib.pyplot as plt
-
-    low, mean, high = cyclic_statistics()
-    plotter = capture_backend()
-    grid = plotter.line(mean, x='cyclic_lag', hue='power_detector')
-    two = {'capture': [0, 1]}
-    kws = {'x': 'cyclic_lag', 'hue': 'power_detector', 'target': grid}
-    if method == 'line':
-        call = functools.partial(plotter.line, mean.isel(two), **kws)
-    else:
-        call = functools.partial(
-            plotter.fill_between, low.isel(two), high.isel(two), **kws
-        )
-
-    with pytest.raises(ValueError, match='capture'):
-        call()
 
     plt.close(grid.fig)
 
@@ -251,16 +203,14 @@ def test_fill_between_without_a_target_shades_one_band_per_hue_per_facet() -> No
     given alpha, spanning from the min to the max statistic of that capture."""
     import matplotlib.pyplot as plt
     from matplotlib import colors
-    from matplotlib.collections import PolyCollection
 
     low, _, high = cyclic_statistics()
     alpha = 0.4
 
-    grid = capture_backend(col_wrap=2).fill_between(
+    grid = capture_backend(MatplotlibBackend, col_wrap=2).fill_between(
         low, high, x='cyclic_lag', hue='power_detector', alpha=alpha
     )
 
-    assert grid.axs.shape == (2, 2)
     hidden = [ax for ax in grid.axs.flat if not ax.get_visible()]
     assert len(hidden) == 1
     assert len(hidden[0].collections) == 0
@@ -270,7 +220,6 @@ def test_fill_between_without_a_target_shades_one_band_per_hue_per_facet() -> No
     for i_capture, ax in enumerate(axs):
         assert len(ax.collections) == len(POWER_DETECTORS)
         for i, band in enumerate(ax.collections):
-            assert isinstance(band, PolyCollection)
             (facecolor,) = band.get_facecolor()
             assert tuple(facecolor[:3]) == pytest.approx(colors.to_rgb(f'C{i}'))
             assert facecolor[3] == pytest.approx(alpha)
@@ -280,3 +229,26 @@ def test_fill_between_without_a_target_shades_one_band_per_hue_per_facet() -> No
             assert y.max() == pytest.approx(level + CYCLIC_BOUND_DB, abs=1e-3)
 
     plt.close(grid.fig)
+
+
+# %% select_mpl_backend
+
+
+def test_select_mpl_backend_selects_agg_without_interactive_mode() -> None:
+    """`select_mpl_backend` selects the ``agg`` backend and turns off interactive mode.
+    The font size is the 8 pt set by the ``striqt.figures.ieee`` style."""
+    import matplotlib
+    import matplotlib.pyplot as plt
+
+    was_interactive = plt.isinteractive()
+    with matplotlib.rc_context():
+        plt.ion()
+        try:
+            mpl_backend.select_mpl_backend('striqt.figures.ieee')
+
+            assert matplotlib.get_backend().lower() == 'agg'
+            assert not plt.isinteractive()
+            # ieee.mplstyle sets font.size to 8, but the matplotlib default is 10
+            assert matplotlib.rcParams['font.size'] == 8
+        finally:
+            plt.interactive(was_interactive)

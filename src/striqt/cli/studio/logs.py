@@ -22,8 +22,9 @@ RECORD_FIELDS = (
     'capture_progress',
     'capture_index',
     'capture_count',
-    'stopwatch_name',
-    'stopwatch_time',
+    'stage_name',
+    'stage_time',
+    'dropped_segments',
 )
 """the `extra` fields copied from a record into the message when the record has them"""
 

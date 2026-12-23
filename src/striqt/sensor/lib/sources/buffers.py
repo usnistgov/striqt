@@ -1,8 +1,8 @@
 from __future__ import annotations as __
 
-import logging
 import types
 import typing
+from fractions import Fraction
 from math import ceil, isfinite
 from typing import TYPE_CHECKING, cast
 
@@ -28,13 +28,11 @@ class ReceiveBuffers(typing.Generic[SC]):
     carryover_samples: np.ndarray | None
     start_time_ns: int | None
     buffers: list
-    extra: np.ndarray | None
     _hold_buffer_swap = False
 
     def __init__(self, controller: Controller):
         self.controller = controller
         self.buffers = [None, None]
-        self.extra = None
         self.clear()
 
     def apply(self, samples: np.ndarray) -> tuple[int | None, int]:
@@ -71,31 +69,37 @@ class ReceiveBuffers(typing.Generic[SC]):
         *,
         include_holdoff: bool = True,
     ) -> tuple[np.ndarray, list[np.ndarray]]:
-        """swap the buffers and return the next one, reallocated when too small.
+        """return the receive buffer for the next read of `capture`.
+
+        The 2 buffers are swapped unless `skip_next_buffer_swap` was called after the
+        previous call. After the swap, the first buffer is returned when it has one
+        row per port of `capture` and at least the read count of columns. Otherwise
+        a buffer is allocated.
 
         Args:
-            capture: the armed capture, which sets the port count and the read count
-            overlaps: the ``(lead, tail)`` overlap in source samples
-            include_holdoff: if True, the buffer is sized for the transient and
-                strobe holdoff ahead of the record; if False, for the record and
-                overlaps alone, as for a burst segment that continues the stream
+            capture: the armed capture, with one buffer row per entry of `port`
+            overlaps: ``(lead, tail)`` source samples added to the read count
+            include_holdoff: with True, the transient and strobe holdoff are added
+                to the read count
 
         Returns:
-            the buffer with shape (ports, count) and the per-port stream views
+            the complex64 buffer with one row per port and at least the read count
+            of columns, and a list with one view of each row in the transport
+            dtype, in the order of ``capture.port``
         """
 
         if not self._hold_buffer_swap:
             self.buffers = [self.buffers[1], self.buffers[0]]
-        self.buffers[0], ret, self.extra = _alloc_empty_iq(
+        samples, stream_buffers = _alloc_empty_iq(
             self.controller,
             capture,
             self.buffers[0],
             overlaps=overlaps,
             include_holdoff=include_holdoff,
-            prior_extra=self.extra,
         )
+        self.buffers[0] = samples
         self._hold_buffer_swap = False
-        return ret
+        return samples, stream_buffers
 
     def skip_next_buffer_swap(self):
         self._hold_buffer_swap = True
@@ -146,7 +150,6 @@ class ReceiveBuffers(typing.Generic[SC]):
     def __del__(self):
         self.clear()
         self.buffers = [None, None]
-        self.extra = None
 
 
 def get_array_namespace(array_backend: specs.types.ArrayBackend) -> types.ModuleType:
@@ -166,7 +169,6 @@ def get_array_namespace(array_backend: specs.types.ArrayBackend) -> types.Module
     return cast(types.ModuleType, mod)
 
 
-@sa.specs.helpers.lru_cache_on_converted(specs.SensorCapture)
 def get_read_count(
     capture: specs.SensorCapture,
     setup: specs.Source,
@@ -195,16 +197,14 @@ def get_read_count(
 
     if include_holdoff:
         # pad the buffer for triggering and transient holdoff
-        tholdoff = setup.transient_holdoff_time or 0
+        tholdoff = setup.tweaks.transient_holdoff_time or 0
         tstrobe = 2 * (setup.trigger_strobe or 0)
         samples_in += ceil(sample_rate * (tholdoff + tstrobe))
 
     return samples_in
 
 
-@sa.util.stopwatch(
-    'allocate buffers', 'source', threshold=5e-3, logger_level=logging.DEBUG
-)
+@sa.util.stage('allocate buffers')
 def _alloc_empty_iq(
     controller: Controller,
     capture: specs.SensorCapture,
@@ -212,25 +212,22 @@ def _alloc_empty_iq(
     overlaps: tuple[int, int] = (0, 0),
     *,
     include_holdoff: bool = True,
-    prior_extra: np.ndarray | None = None,
-) -> tuple[np.ndarray, tuple[np.ndarray, list[np.ndarray]], np.ndarray | None]:
-    """allocate a buffer of IQ return values, or reuse `prior` when it is large enough.
+) -> tuple[np.ndarray, list[np.ndarray]]:
+    """return a receive buffer for `capture`.
 
     Args:
         controller: the controller with the armed capture and the source spec
-        capture: the capture that sets the port rows
-        prior: a buffer to reuse when it has one row per port and at least the read
-            count of columns
-        overlaps: the ``(lead, tail)`` overlap in source samples
-        include_holdoff: if True, the transient and strobe holdoff are added to the
-            read count
-        prior_extra: a throwaway buffer to reuse for the RX ports outside the capture
-            when it is at least the read count in the transport dtype
+        capture: the capture with one buffer row per entry of `port`
+        prior: a buffer that is returned when it has one row per port and at least
+            the read count of columns; None selects a new buffer
+        overlaps: ``(lead, tail)`` source samples added to the read count
+        include_holdoff: with True, the transient and strobe holdoff are added to
+            the read count
 
     Returns:
-        the buffer, the ``(samples, buffers)`` pair for streaming, and the throwaway
-        buffer for the RX ports outside the capture, or None when no such port is
-        streamed
+        the complex64 buffer with one row per port and at least the read count of
+        columns, and a list with one view of each row in the transport dtype, in
+        the order of ``capture.port``
     """
     count = get_read_count(
         controller.capture_spec,
@@ -250,53 +247,18 @@ def _alloc_empty_iq(
         empty = np.empty
 
     buf_dtype = np.dtype(controller.source_spec.transport_dtype)
-
-    # fast reinterpretation between dtypes requires the waveform to be in the last axis
-    # ports = capture.port
-    if isinstance(capture.port, tuple):
-        ports = tuple(capture.port)
-    else:
-        ports = (capture.port,)
+    ports = specs.captures.ensure_tuple(capture.port)
 
     # every row of a reused buffer is returned, but only a slice of its columns
     if prior is None or prior.shape[0] != len(ports) or prior.shape[1] < count:
-        all_samples = empty((len(ports), count), dtype=np.complex64)
-        samples = all_samples
+        samples = empty((len(ports), count), dtype=np.complex64)
     else:
-        samples = all_samples = prior
+        samples = prior
 
-    # the channel buffers that the stream fills. Under `stream_all_rx_ports`, ports
-    # outside the capture point at a throwaway buffer
-    num_rx_ports = controller.source_info.min_port_count(len(ports))
-    if controller.source_spec.stream_all_rx_ports and len(ports) != num_rx_ports:
-        if controller.source_spec.transport_dtype == 'complex64':
-            # a throwaway buffer for samples that won't be returned
-            extra_count = count
-        else:
-            extra_count = 2 * count
+    # `ndarray.view` with another itemsize requires the IQ samples along the last axis
+    buffers = [cast(np.ndarray, row.view(buf_dtype)) for row in samples]
 
-        if (
-            prior_extra is None
-            or prior_extra.dtype != buf_dtype
-            or prior_extra.size < extra_count
-        ):
-            extra = empty(extra_count, dtype=buf_dtype)
-        else:
-            extra = prior_extra
-    else:
-        extra = None
-
-    buffers = []
-    i = 0
-    for channel in range(num_rx_ports):
-        if channel in ports:
-            buffers.append(cast(np.ndarray, samples[i].view(buf_dtype)))
-            i += 1
-        elif controller.source_spec.stream_all_rx_ports:
-            assert extra is not None
-            buffers.append(extra)
-
-    return all_samples, (samples, buffers), extra
+    return samples, buffers
 
 
 def find_trigger_holdoff(
@@ -305,7 +267,26 @@ def find_trigger_holdoff(
     buffers: ReceiveBuffers,
     start_time_ns: int,
     start_overlap: int = 0,
-):
+) -> int:
+    """return the count of source samples from the first sample read to the record.
+
+    The minimum count is `start_overlap`, plus the transient holdoff of the source
+    when `buffers` has no carryover. With a `trigger_strobe`, the count is the
+    index of the sample nearest a strobe edge, and is the lowest such index at or
+    above the minimum count.
+
+    Args:
+        source_spec: the source with the `trigger_strobe` (s) and the
+            `transient_holdoff_time` (s); a `trigger_strobe` of None or 0 selects
+            the minimum count
+        capture_spec: the capture with the resampler design that sets the source
+            sample rate
+        buffers: the receive buffers; the transient holdoff is added to the
+            minimum count when `buffers.start_time_ns` is None
+        start_time_ns: the time (in ns) of the first sample read; the strobe edges
+            are the whole multiples of `trigger_strobe`
+        start_overlap: the lead overlap (in source samples) before the record
+    """
     from ..compute import design_resampler
 
     resampler = design_resampler(capture_spec, source_spec.master_clock_rate)
@@ -315,7 +296,7 @@ def find_trigger_holdoff(
     # a rearm leaves no carryover samples and requires the transient holdoff
     if buffers.start_time_ns is None:
         min_holdoff = min_holdoff + round(
-            source_spec.transient_holdoff_time * sample_rate
+            source_spec.tweaks.transient_holdoff_time * sample_rate
         )
 
     trigger_strobe = source_spec.trigger_strobe
@@ -324,36 +305,31 @@ def find_trigger_holdoff(
 
     trigger_strobe_ns = round(trigger_strobe * 1e9)
 
-    # integer ns arithmetic avoids the float rounding error in the modulo
-    excess_time_ns = start_time_ns % trigger_strobe_ns
-    holdoff_ns = (trigger_strobe_ns - excess_time_ns) % trigger_strobe_ns
-    holdoff = round(holdoff_ns / 1e9 * sample_rate)
+    # a strobe edge up to half a sample before sample min_holdoff rounds to
+    # min_holdoff. `Fraction` keeps the time of that half sample exact, because the
+    # float quotient can round to the other side of a whole ns.
+    min_ns = ceil(Fraction(2 * min_holdoff - 1, 2) * 10**9 / Fraction(sample_rate))
+    edge_ns = min_ns + (-(start_time_ns + min_ns)) % trigger_strobe_ns
 
-    if holdoff < min_holdoff:
-        # the first strobe edge at or past min_holdoff
-        trigger_strobe_samples = round(trigger_strobe * sample_rate)
-        strobes = ceil((min_holdoff - holdoff) / trigger_strobe_samples)
-        holdoff += strobes * trigger_strobe_samples
-
-    return holdoff
+    return max(min_holdoff, round(edge_ns * sample_rate / 1e9))
 
 
 def cast_iq(
     spec: specs.Source, buffer: Array, acquired_count: int, *, start: int = 0
 ) -> Array:
-    """copy `acquired_count` complex64 samples per port of `buffer` from column `start`.
+    """copy `acquired_count` complex64 samples per port from sample `start` of `buffer`.
 
-    The result is a copy, and the receive buffer is free for the next read when the
-    call returns. The columns of `buffer` outside the span contribute nothing to the
-    copy.
+    The return value is a copy, so the receive buffer is free for the next read when
+    the call returns.
 
     Args:
-        spec: the source spec, for `transport_dtype` and `array_backend`
+        spec: the source spec; `transport_dtype` selects the int16 cast and
+            `array_backend` selects the namespace of the return value
         buffer: the receive buffer with shape (ports, width) of complex64 slots;
             under an int16 transport the interleaved (I, Q) pairs occupy the head
             of each row
         acquired_count: the number of complex samples per port to keep
-        start: the first complex sample of each port to keep
+        start: the index of the first complex sample kept from each port
 
     Returns:
         a C-contiguous complex64 array with shape (ports, acquired_count) in the
@@ -382,18 +358,20 @@ def cast_iq(
         xp = sw.arrays.cp
         assert xp is not None, ImportError('cupy is not installed')
         out = xp.empty((ports, acquired_count), dtype='complex64')
-        sw.arrays.pinned_array_as_cupy(src, out=out)
-        # the H2D copy is asynchronous, and the next segment of a burst reads into
-        # the same pinned buffer 2 acquisitions later
+        if dtype_in.kind == 'i':
+            # the cast writes float32 element j from int16 element j. With the int16
+            # pairs at the head of the buffer of `out`, float32 element j would
+            # overwrite the unread int16 elements 2j and 2j + 1 of that buffer, so
+            # the int16 pairs are copied to a separate device array
+            device_src = xp.empty((ports, 2 * acquired_count), dtype='int16')
+        else:
+            device_src = out
+        sw.arrays.pinned_array_as_cupy(src, out=device_src)
+        # the asynchronous H2D copy must complete before a later read fills the same
+        # pinned buffer
         xp.cuda.get_current_stream().synchronize()
         if dtype_in.kind == 'i':
-            # the int16 pairs are at the head of each row of `out`, and the widening
-            # cast in place avoids a second device allocation and copy
-            xp.copyto(
-                out.view('float32'),
-                out.view('int16')[:, : 2 * acquired_count],
-                casting='unsafe',
-            )
+            xp.copyto(out.view('float32'), device_src, casting='unsafe')
     elif dtype_in.kind == 'i':
         out = np.empty((ports, acquired_count), dtype='complex64')
         np.copyto(out.view('float32'), src, casting='unsafe')
@@ -412,6 +390,13 @@ def get_dtype_scale(transport_dtype: specs.types.TransportDType) -> float:
         return 1.0
 
 
+# the IQ acquired for a `CellCapture` does not depend on the 6 channel fields
+_CELL_CHANNEL_DEFAULTS: dict[str, typing.Any] = {
+    field.name: field.default
+    for field in sa.specs.helpers.spec_fields(specs.CellChannelFields)
+}
+
+
 def is_reusable(
     c1: specs.SensorCapture | None, c2: specs.SensorCapture | None, mcr: float
 ) -> bool:
@@ -420,7 +405,8 @@ def is_reusable(
     Reuse requires the same radio sample rate and LO offset from `design_resampler`
     at `mcr`, an `analysis_bandwidth` that is finite for both or infinite for both,
     and equality on every other field except `sample_rate`, `host_resample`,
-    `backend_sample_rate`, and `adjust_analysis`. A None capture is never reusable.
+    `backend_sample_rate`, and the 6 channel fields of a `CellCapture`. A None capture
+    is never reusable.
     """
 
     if c1 is None or c2 is None:
@@ -437,11 +423,14 @@ def is_reusable(
     if isfinite(c1.analysis_bandwidth) != isfinite(c2.analysis_bandwidth):
         return False
 
-    downstream_kws = {
+    downstream_kws: dict[str, typing.Any] = {
         'host_resample': False,
         'backend_sample_rate': None,
-        'adjust_analysis': specs.frozendict(),
     }
+    if isinstance(c1, specs.CellChannelFields) and isinstance(
+        c2, specs.CellChannelFields
+    ):
+        downstream_kws.update(_CELL_CHANNEL_DEFAULTS)
 
     c1_compare = c1.replace(**downstream_kws)
     c2_compare = c2.replace(

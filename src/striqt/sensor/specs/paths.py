@@ -9,15 +9,19 @@ from typing import Callable
 
 import striqt.analysis as sa
 
-from . import sequencing, structs
+from . import structs
 
 
 @sa.util.lru_cache()
 def get_format_fields(s: str, exclude: tuple[str, ...] = ()) -> list[str]:
     """list the field names of a `str.format` template in order of use.
 
-    An auto-numbered ``{}`` appears as ``''``, a repeated field appears once per use,
-    and names in `exclude` are skipped.
+    An auto-numbered ``{}`` is listed as ``''``. A repeated field is listed once per
+    use.
+
+    Args:
+        s: the template, in `str.format` syntax
+        exclude: field names omitted from the list
     """
     formatter = string.Formatter()
     return [
@@ -27,56 +31,68 @@ def get_format_fields(s: str, exclude: tuple[str, ...] = ()) -> list[str]:
     ]
 
 
-@sa.util.lru_cache()
 def get_path_fields(
-    sweep: structs.ActionSpec,
+    sweep: structs.ActionBase,
     *,
     source_id: str | Callable[[], str],
     spec_path: Path | str | None = None,
+    source_name: str | None = None,
+    start_time: datetime | None = None,
 ) -> dict[str, str]:
     """return the ``{field_name}`` values for sink and calibration path templates.
 
+    The return value has up to 6 keys:
+
+    - ``start_time``: `start_time`, formatted as ``%Y%m%d-%Hh%Mm%S``;
+    - ``binding``: the type name of `sweep`;
+    - ``source_id``: the hex id of the source;
+    - ``source_name``: `source_name`, or an empty string when `source_name` is None;
+    - ``spec_name`` and ``parent_name``: the stem of `spec_path` and the name of the
+      directory of `spec_path`, when `spec_path` is given.
+
     Args:
-        sweep: the action spec
+        sweep: the action spec with the type name returned as ``binding``
         source_id: hex id of the open source, or a callable that returns the id
-        spec_path: the path of the file that defined `sweep`, or None for a spec
-            constructed in code
+        spec_path: the path of the file from which `sweep` was decoded; None
+            selects a return value without ``spec_name`` and ``parent_name``
+        source_name: the name of the open source; None for a source without a name
+        start_time: the local time of the start of the run; None selects the time
+            of the call
 
     Returns:
-        ``start_time`` (``%Y%m%d-%Hh%Mm%S`` at the time of the call),
-        ``sensor_binding`` (the type name of `sweep`), ``source_id``, and when
-        `spec_path` is given ``spec_name`` and ``parent_name``. When `sweep` is a
-        `CapturePlan`, each fixed string value in the `adjust_captures` block of
-        `source_id`, applied over the ``'defaults'`` block, is added under the field
-        name.
+        a dict of the string value of each path field, keyed by field name
     """
 
-    assert isinstance(sweep, structs.ActionSpec)
+    assert isinstance(sweep, structs.ActionBase)
 
     if isinstance(source_id, str):
         id_ = source_id
     else:
         id_ = source_id()
 
+    if start_time is None:
+        start_time = datetime.now()
+
     fields = {}
-    fields['start_time'] = datetime.now().strftime('%Y%m%d-%Hh%Mm%S')
-    fields['sensor_binding'] = type(sweep).__name__
+    fields['start_time'] = start_time.strftime('%Y%m%d-%Hh%Mm%S')
+    spec_cls = type(sweep)
+    fields['binding'] = (getattr(spec_cls, 'plan_cls', None) or spec_cls).__name__
     if spec_path is not None:
         fields['spec_name'] = Path(spec_path).stem
         fields['parent_name'] = Path(spec_path).parent.absolute().name
     fields['source_id'] = id_
-
-    if isinstance(sweep, structs.CapturePlan):
-        labels = sequencing._get_source_capture_adjustments(sweep.adjust_captures, id_)
-        fields.update(labels)
+    fields['source_name'] = '' if source_name is None else source_name
 
     return fields
 
 
 class PathFormatter:
+    start_time: datetime
+    """the local time at construction, formatted into the ``{start_time}`` path field"""
+
     def __init__(
         self,
-        sweep: structs.ActionSpec,
+        sweep: structs.ActionBase,
         spec_path: Path | str | None = None,
         id_timeout: float = 5,
     ):
@@ -86,6 +102,7 @@ class PathFormatter:
         else:
             self.spec_path = Path(spec_path).resolve()
         self.id_timeout = id_timeout
+        self.start_time = datetime.now()
 
     def __call__(self, path: str | Path) -> str:
         path_fields = get_format_fields(str(path))
@@ -95,10 +112,15 @@ class PathFormatter:
         from ..lib.controller import lookup
 
         id_ = lookup.id(self.sweep_spec.source, timeout=self.id_timeout)
+        name = lookup.name(self.sweep_spec.source, timeout=self.id_timeout)
         path = Path(path).expanduser()
 
         fields = get_path_fields(
-            self.sweep_spec, source_id=id_, spec_path=self.spec_path
+            self.sweep_spec,
+            source_id=id_,
+            spec_path=self.spec_path,
+            source_name=name,
+            start_time=self.start_time,
         )
 
         try:

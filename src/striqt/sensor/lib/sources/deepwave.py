@@ -1,5 +1,6 @@
 from __future__ import annotations as __
 
+import socket
 import typing
 
 from ... import specs
@@ -12,44 +13,90 @@ else:
     psutil = util.lazy_import('psutil')
 
 
-class Air7101BSourceSpec(specs.SoapySource, kw_only=True, frozen=True):
+# dynamic_range, rx_enabled_delay, and transient_holdoff are estimated from lab tests.
+# remaining items are from vendor docs
+@specs.tweak_soapy(
+    rx_enable_delay=0.35,
+    transient_holdoff_time=2e-3,
+    shared_internal_rx_lo=True,
+    share_stream_across_ports=True,
+    dynamic_range=74,
+    dynamic_range_bandwidth=100e6,
+    time_sources=('internal', 'external'),
+    clock_sources=('internal', 'external'),
+    pps_time_key='pps',
+)
+class Air7101BSourceSpec(specs.SoapySource):
     master_clock_rate: specs.types.MasterClockRate = 125e6
     array_backend: specs.types.ArrayBackend = 'cupy'
     receive_retries: specs.types.ReceiveRetries = 3
 
-    rx_enable_delay = 0.35
-    transient_holdoff_time = 2e-3
-    stream_all_rx_ports = True
 
-
-class Air7201BSourceSpec(specs.SoapySource, kw_only=True, frozen=True):
+# `dynamic_range` (dB) is estimated from lab tests of the receiver
+@specs.tweak_soapy(
+    rx_enable_delay=0.35,
+    transient_holdoff_time=2e-3,
+    shared_internal_rx_lo=True,
+    share_stream_across_ports=True,
+    dynamic_range=74,
+    dynamic_range_bandwidth=100e6,
+    time_sources=('internal', 'external'),
+    clock_sources=('internal', 'external'),
+    pps_time_key='pps',
+)
+class Air7201BSourceSpec(specs.SoapySource):
     master_clock_rate: specs.types.MasterClockRate = 125e6
     array_backend: specs.types.ArrayBackend = 'cupy'
     receive_retries: specs.types.ReceiveRetries = 3
 
-    rx_enable_delay = 0.35
-    transient_holdoff_time = 2e-3
-    stream_all_rx_ports = True
 
-
-class Air8201BSourceSpec(specs.SoapySource, kw_only=True, frozen=True):
+# `dynamic_range` (dB) is estimated from lab tests of the receiver
+@specs.tweak_soapy(
+    rx_enable_delay=0.5,
+    transient_holdoff_time=2e-3,
+    shared_internal_rx_lo=True,
+    share_stream_across_ports=True,
+    dynamic_range=74,
+    dynamic_range_bandwidth=100e6,
+    time_sources=('internal', 'external', 'gps'),
+    clock_sources=('internal', 'external', 'gps'),
+    pps_time_key='pps',
+)
+class Air8201BSourceSpec(specs.SoapySource):
     master_clock_rate: specs.types.MasterClockRate = 125e6
     array_backend: specs.types.ArrayBackend = 'cupy'
     receive_retries: specs.types.ReceiveRetries = 3
 
-    rx_enable_delay = 1.4
-    transient_holdoff_time = 2e-3
-    stream_all_rx_ports = True
+
+def _eth0_mac() -> str:
+    """return the MAC address of the ``eth0`` interface as 12 hex digits.
+
+    Raises:
+        OSError: if the host has no ``eth0`` interface, or if the interface has no
+            MAC address
+    """
+    try:
+        if_addrs = psutil.net_if_addrs()['eth0']
+    except KeyError:
+        raise OSError('no eth0 network interface')
+
+    for snic_addr in if_addrs:
+        if snic_addr.family == psutil.AF_LINK:
+            return snic_addr.address.replace(':', '')
+
+    raise OSError('no MAC address reported for the eth0 interface')
 
 
 class Airstack1Source(soapy.SoapySource):
-    def __init__(self, spec: specs.SoapySource, **kwargs):
+    def __init__(self, spec: specs.SoapySource, **kwargs: typing.Any) -> None:
+        """open the AIR-T through the ``SoapyAIRT`` driver with the time and clock
+        sources of `spec`, and set the JESD204B SYSREF delay to 0."""
         # trim script startup time by setting these here
         air_kwargs = dict(
             kwargs,
             driver='SoapyAIRT',
-            time_src=soapy.device_time_source(spec),
-            clk_src=spec.clock_source,
+            time_src=soapy.time_source_name(spec),
+            clk_src=soapy.clock_source_name(spec),
         )
 
         super().__init__(spec, **air_kwargs)
@@ -90,22 +137,14 @@ class Airstack1Source(soapy.SoapySource):
     def get_id(self) -> str:
         # AirStack 1.0.0 returns no serial through Soapy, so the Jetson eth0 MAC
         # address is the radio id
-        try:
-            if_addrs = psutil.net_if_addrs()['eth0']
-        except KeyError:
-            raise OSError('no eth0 network interface')
+        return _eth0_mac()
 
-        for snic_addr in if_addrs:
-            if snic_addr.address[2] == ':':
-                eth0_mac = snic_addr.address.replace(':', '')
-                break
-        else:
-            raise OSError('no MAC address reported for the eth0 interface')
-
-        return eth0_mac
+    def get_name(self) -> str:
+        """return the hostname of the Jetson that hosts the AIR-T."""
+        return socket.gethostname()
 
     def read_peripherals(self) -> dict[str, float]:
-        """returns the transceiver temperature in Celsius"""
+        """return the transceiver temperature (in °C), keyed by ``'transceiver'``"""
         assert self.device is not None
 
         return {'transceiver': self.device.readSensorFloat('xcvr_temp')}

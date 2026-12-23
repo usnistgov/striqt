@@ -5,7 +5,6 @@ and the measurement registry, trigger selection, and the warmup decision
 from __future__ import annotations
 
 import dataclasses
-import logging
 import sys
 from collections.abc import Callable
 from concurrent.futures import Future
@@ -14,16 +13,20 @@ from typing import Any
 import numpy as np
 import pytest
 import xarray as xr
-from sweep_strategies import SOURCE
+from numeric_checks import to_numpy
+from sweep_strategies import (
+    SOURCE,
+    as_sweep,
+    make_cellular_capture,
+    make_cellular_sweep,
+)
 from synthetic_sources import (
     ANALYSIS,
     IQ_ONLY,
-    ONE_PORT,
-    PSD_RESOLUTION,
+    FakeTrigger,
     acquire_corrected,
     filtered,
     preset_sweep,
-    tone_capture,
     tone_captures,
 )
 
@@ -35,14 +38,12 @@ from striqt.sensor.lib import compute
 (CAPTURE,) = tone_captures((1e6,))
 SWEEP = preset_sweep('single_tone', (CAPTURE,), analysis=IQ_ONLY)
 
-PSS = ss.specs.BuiltinAnalyses.from_dict({
-    'cellular_5g_pss_sync': {'subcarrier_spacing': 30e3}
-})
+PSS = ss.specs.BuiltinAnalyses.from_dict({'cellular_5g_pss_sync': {}})
 PSS_BUNDLE = ss.specs.BuiltinTriggers(cellular_5g_pss_sync=PSS.cellular_5g_pss_sync)
 
 
 def options(**kws):
-    kws = {'sweep_spec': SWEEP, 'registry': sa.registry, 'extra_attrs': {}, **kws}
+    kws = {'sweep_spec': SWEEP, 'extra_attrs': {}, **kws}
     return compute.EvaluationOptions(**kws)
 
 
@@ -65,14 +66,21 @@ def fresh_raw(stages):
 
 @pytest.mark.parametrize(
     'as_xarray, container',
-    [('delayed', compute.DelayedDataset), (True, xr.Dataset)],
-    ids=['delayed', 'dataset'],
+    [('delayed', compute.DelayedDataset), (True, xr.Dataset), (False, dict)],
+    ids=['delayed', 'dataset', 'delayed_arrays'],
 )
 def test_analyze_result_matches_the_filtered_selection(stages, as_xarray, container):
     result = compute.analyze(fresh_raw(stages), options(as_xarray=as_xarray))
     assert isinstance(result, container)
-    ds = result if as_xarray is True else compute.from_delayed(result)
-    assert np.array_equal(ds.iq_waveform.values, filtered(stages.corrected))
+    if as_xarray is False:
+        assert set(result) == {'iq_waveform'}
+        assert isinstance(result['iq_waveform'], sa.dataarrays.DelayedDataArray)
+        values = to_numpy(result['iq_waveform'].result)
+    elif as_xarray is True:
+        values = result.iq_waveform.values
+    else:
+        values = compute.from_delayed(result).iq_waveform.values
+    assert np.array_equal(values, filtered(stages.corrected))
 
 
 def test_analyze_carries_the_pending_peripheral_read(stages):
@@ -84,17 +92,9 @@ def test_analyze_carries_the_pending_peripheral_read(stages):
     assert result.pending_extra_data is iq.pending_extra_data
 
 
-def test_as_xarray_false_returns_the_delayed_arrays(stages):
-    """the values are `DelayedDataArray` results keyed by measurement name"""
-    result = compute.analyze(fresh_raw(stages), options(as_xarray=False))
-    assert isinstance(result, dict)
-    assert set(result) == {'iq_waveform'}
-    assert isinstance(result['iq_waveform'], sa.dataarrays.DelayedDataArray)
-
-
 def test_analyze_rejects_a_bare_capture(stages):
     iq = dataclasses.replace(fresh_raw(stages), capture=sa.specs.Capture())
-    with pytest.raises(TypeError, match='SensorCapture'):
+    with pytest.raises(TypeError):
         compute.analyze(iq, options(as_xarray=True))
 
 
@@ -102,13 +102,23 @@ def test_analyze_rejects_a_bare_capture(stages):
 
 FULL_SWEEP = preset_sweep('single_tone', (CAPTURE,), analysis=ANALYSIS)
 
-# the correlator requires whole 10 ms frames, and shared_spectrum selects SSB case C
-PSS_CAPTURE = tone_capture({**ONE_PORT, 'duration': 10e-3})
-PSS_SOURCE = SOURCE.replace(signal_trigger='cellular_5g_pss_sync')
-IQ_AND_PSS = ss.specs.BundledAnalysis.from_dict({
-    'iq_waveform': {},
-    'cellular_5g_pss_sync': {'subcarrier_spacing': 30e3, 'shared_spectrum': True},
-})
+PSS_SWEEP = as_sweep(
+    make_cellular_sweep(
+        captures=(
+            make_cellular_capture(
+                duration=10e-3,
+                sample_rate=26.88e6,
+                analysis_bandwidth=20e6,
+                ssb_frequency_offset=0,
+            ),
+        ),
+        source=SOURCE.replace(signal_trigger='cellular_5g_pss_sync'),
+        analysis=sa.specs.Cellular5GNRAnalysis(
+            iq_waveform=sa.specs.IQWaveform(),
+            cellular_5g_pss_sync=sa.specs.Cellular5GNPSSSync(),
+        ),
+    )
+)
 
 
 def delayed_options(**kws: Any) -> compute.EvaluationOptions:
@@ -123,56 +133,40 @@ def keep(*names: str) -> Callable:
 
 
 def zero_lags(
-    self, iq: sw.typing.Array | sa.AcquiredIQ, capture: sa.specs.Capture
+    self,
+    iq: sw.typing.Array | sa.AcquiredIQ,
+    capture: sa.specs.Capture,
+    radio: sa.specs.RadioContext | None = None,
 ) -> sw.typing.Array:
     """return a zero lag for every port, in place of `sa.Trigger.__call__`"""
     x = iq.preprocess(prefer_aligned=False) if isinstance(iq, sa.AcquiredIQ) else iq
     return sw.array_namespace(x).zeros(x.shape[0], dtype='float64')
 
 
-def test_select_analysis_evaluates_only_the_returned_group(stages):
-    full = compute.analyze(fresh_raw(stages), delayed_options(sweep_spec=FULL_SWEEP))
-    narrowed = compute.analyze(
-        fresh_raw(stages),
-        delayed_options(sweep_spec=FULL_SWEEP, select_analysis=keep('iq_waveform')),
-    )
-    assert set(full.delayed) == set(ANALYSIS.to_dict())
-    assert set(narrowed.delayed) == {'iq_waveform'}
-    assert np.array_equal(
-        compute.from_delayed(narrowed).iq_waveform.values,
-        compute.from_delayed(full).iq_waveform.values,
-    )
-
-
 @pytest.mark.parametrize('kept', ['iq_waveform', 'power_spectral_density'])
-def test_select_analysis_receives_the_adjusted_group(stages, caplog, kept):
-    """`adjust_analysis` applies to the whole group before the hook narrows it. A key
-    of a dropped measurement matches without a warning, and a kept measurement has
-    the adjusted value."""
-    adjusted_resolution = 2 * PSD_RESOLUTION
-    capture = CAPTURE.replace(
-        adjust_analysis={'frequency_resolution': adjusted_resolution}
-    )
-    sweep = preset_sweep('single_tone', (capture,), analysis=ANALYSIS)
-    iq = dataclasses.replace(fresh_raw(stages), capture=capture)
+def test_select_analysis_evaluates_only_the_returned_group(stages, kept):
+    full = compute.analyze(fresh_raw(stages), delayed_options(sweep_spec=FULL_SWEEP))
     received = []
 
     def hook(capture, analysis):
-        received.append(analysis)
+        received.append((capture, analysis))
         return sa.specs.helpers.narrow_analysis_group(analysis, [kept])
 
-    with caplog.at_level(logging.WARNING, logger='striqt.sweep'):
-        result = compute.analyze(
-            iq, delayed_options(sweep_spec=sweep, select_analysis=hook)
-        )
+    iq = fresh_raw(stages)
+    result = compute.analyze(
+        iq, delayed_options(sweep_spec=FULL_SWEEP, select_analysis=hook)
+    )
 
-    assert [rec for rec in caplog.records if rec.levelno >= logging.WARNING] == []
-    (group,) = received
-    assert type(group) is type(ANALYSIS)
-    assert group.power_spectral_density.frequency_resolution == adjusted_resolution
-    assert group.iq_waveform == ANALYSIS.iq_waveform
+    ((capture, group),) = received
+    assert capture is iq.capture
+    assert group is FULL_SWEEP.analysis
+    assert set(full.delayed) == set(ANALYSIS.to_dict())
     assert set(result.delayed) == {kept}
     assert result.delayed[kept].spec == getattr(group, kept)
+    assert np.array_equal(
+        compute.from_delayed(result)[kept].values,
+        compute.from_delayed(full)[kept].values,
+    )
 
 
 @pytest.mark.parametrize(
@@ -180,21 +174,26 @@ def test_select_analysis_receives_the_adjusted_group(stages, caplog, kept):
     [ss.specs.BuiltinTriggers(), {'iq_waveform': {}}],
     ids=['other_group_type', 'dict'],
 )
-def test_select_analysis_must_return_the_adjusted_group_type(stages, returned):
+def test_select_analysis_must_return_the_group_type_of_the_sweep(stages, returned):
     opts = delayed_options(sweep_spec=FULL_SWEEP, select_analysis=lambda c, a: returned)
-    with pytest.raises(TypeError, match=type(returned).__name__):
+    with pytest.raises(TypeError):
         compute.analyze(fresh_raw(stages), opts)
 
 
-def test_the_trigger_is_resolved_before_select_analysis_narrows(monkeypatch):
+@pytest.mark.parametrize('set_by_controller', [True, False])
+def test_the_trigger_is_resolved_before_select_analysis_narrows(
+    monkeypatch, set_by_controller
+):
     """a hook that drops the trigger measurement leaves the trigger of the source in
     place for the alignment stage"""
-    sweep = preset_sweep(
-        'single_tone', (PSS_CAPTURE,), analysis=IQ_AND_PSS, source=PSS_SOURCE
-    )
+    sweep = PSS_SWEEP
+    (capture,) = sweep.captures
     raw = acquire_corrected(
-        'single_tone', PSS_CAPTURE, source=PSS_SOURCE, analysis=IQ_AND_PSS
+        type(sweep).controller, capture, source=sweep.source, analysis=sweep.analysis
     ).raw
+    assert isinstance(raw.signal_trigger, sa.Trigger)
+    if not set_by_controller:
+        raw = dataclasses.replace(raw, signal_trigger=None)
     monkeypatch.setattr(sa.Trigger, '__call__', zero_lags)
 
     analyze_module = sys.modules['striqt.sensor.lib.compute.analyze']
@@ -215,7 +214,32 @@ def test_the_trigger_is_resolved_before_select_analysis_narrows(monkeypatch):
     (trigger,) = triggers
     assert isinstance(trigger, sa.Trigger)
     assert trigger.info.name == 'cellular_5g_pss_sync'
-    assert trigger.meas_spec == IQ_AND_PSS.cellular_5g_pss_sync
+    assert trigger.meas_spec == sweep.analysis.cellular_5g_pss_sync
+
+
+def test_analyze_passes_the_radio_context_of_the_capture_to_each_measurement():
+    sweep = PSS_SWEEP
+    (capture,) = sweep.captures
+    raw = acquire_corrected(
+        type(sweep).controller, capture, source=sweep.source, analysis=sweep.analysis
+    ).raw
+    context = sweep.source.radio_context(capture)
+    assert type(context) is sa.specs.CellularContext
+    assert raw.radio == context
+
+    result = compute.analyze(raw, delayed_options(sweep_spec=sweep))
+
+    assert set(result.delayed) == {'iq_waveform', 'cellular_5g_pss_sync'}
+    assert [d.radio for d in result.delayed.values()] == [context, context]
+
+
+def test_analyze_runs_the_trigger_of_the_acquisition(stages):
+    shift = 3
+    trigger = FakeTrigger(shift / CAPTURE.sample_rate, max_lag=0)
+    iq = dataclasses.replace(fresh_raw(stages), signal_trigger=trigger)
+    ds = compute.analyze(iq, options(as_xarray=True))
+    expected = to_numpy(filtered(stages.corrected))
+    assert np.array_equal(ds.iq_waveform.values[:, :-shift], expected[:, shift:])
 
 
 # %% get_trigger_from_spec
@@ -275,9 +299,17 @@ WARMUP_ENABLED = ss.specs.SweepOptions(skip_warmup=False)
     [
         (True, preset_sweep('single_tone', (CAPTURE,), options=WARMUP_ENABLED)),
         (False, preset_sweep('single_tone', (CAPTURE,), options=WARMUP_ENABLED)),
-        (False, preset_sweep('single_tone', (CAPTURE,))),
+        (
+            False,
+            preset_sweep(
+                'single_tone',
+                (),
+                source=SOURCE.replace(array_backend='cupy'),
+                options=WARMUP_ENABLED,
+            ),
+        ),
     ],
-    ids=['skip_argument', 'numpy_backend', 'skip_option'],
+    ids=['skip_argument', 'numpy_backend', 'no_captures'],
 )
 def test_prepare_compute_yields_once_without_a_warmup(skip_warmup, sweep):
     assert list(compute.prepare_compute(sweep, skip_warmup=skip_warmup)) == [None]

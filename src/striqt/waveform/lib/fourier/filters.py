@@ -82,7 +82,7 @@ def design_oafilter(
             raise ValueError(f'{name} must be even, not {size}')
 
     if window is None or window == 'rect':
-        overlap_scale = 1
+        overlap_scale = 0
     elif window == 'hann':
         overlap_scale = 1 / 2
     elif window == 'blackman':
@@ -268,7 +268,7 @@ def oafilter(
     *,
     fs: float,
     nfft: int,
-    window: str | tuple = 'hann',
+    window: str | tuple | None = 'hann',
     passband: tuple[float, float],
     nfft_out: int | None = None,
     frequency_shift=False,
@@ -276,38 +276,47 @@ def oafilter(
     extend=False,
     overwrite_x=False,
 ):
-    """apply a bandpass filter to `x` through STFT overlap-add.
+    """apply a bandpass filter to `x` by zeroing DFT bins in each STFT block.
 
-    The bins outside `passband` are zeroed in each STFT block, with the band narrowed
-    at each edge by the equivalent noise bandwidth of `window`.
+    The zeroed DFT bins are outside the narrowed passband. The narrowed passband is
+    `passband` with each edge moved inward by ``enbw * fs / nfft_out``, where
+    ``enbw`` is the equivalent noise bandwidth (in DFT bins) of the `window` taper.
+
+    The center of `passband` is shifted to 0 Hz in the output when `nfft_out` differs
+    from `nfft`.
 
     Args:
-        x: the waveform, with time on `axis`
+        x: the complex waveform, with time on `axis`
         fs: the sample rate (in S/s) of `x`
-        nfft: the STFT block size (in samples), an even multiple of the COLA divisor
-            of `window`
-        window: the COLA window, ``'hann'``, ``'blackman'``, or ``'blackmanharris'``
-        passband: the ``(low, high)`` band edges (in Hz) kept nonzero
-        nfft_out: the output block size (in samples), an even multiple of the COLA
-            divisor; a value other than `nfft` resamples by ``nfft_out / nfft`` with
-            the passband centered on the output DC bin; None keeps `nfft`
-        frequency_shift: True centers the passband on the output DC bin when
-            `nfft_out` equals `nfft`
+        nfft: the STFT block size (in samples), an even number and a multiple of the
+            COLA divisor of `window`; the STFT hop is `nfft` divided by that divisor
+        window: the name of the COLA taper, one of ``'rect'`` (divisor 1),
+            ``'hann'`` (divisor 2), ``'blackman'`` (divisor 3), or
+            ``'blackmanharris'`` (divisor 5); None selects ``'rect'``
+        passband: the ``(low, high)`` band edges (in Hz) between ``-fs / 2`` and
+            ``fs / 2``
+        nfft_out: the block size (in samples) of the inverse STFT, under the
+            constraints on `nfft`; None selects `nfft`
+        frequency_shift: True shifts the center of `passband` to 0 Hz in the output;
+            False keeps the frequencies of `x` when `nfft_out` equals `nfft`
         axis: the time axis of `x`
-        extend: True pads `x` with zeros along `axis` to a whole number of STFT
-            hops and trims the output to ``round(x.shape[axis] * nfft_out / nfft)``
-            samples; False raises `ValueError` for a partial trailing hop
-        overwrite_x: True permits the STFT to consume the buffer of `x`
+        extend: True pads `x` with zeros along `axis` to a whole number of STFT hops
+            and trims the padding from the output; False requires ``x.shape[axis]``
+            to be a whole number of STFT hops
+        overwrite_x: True permits `oafilter` to overwrite `x` for the ``'rect'``
+            taper; `x` is not modified for the other 3 tapers
 
     Returns:
-        the filtered waveform on `axis`, at ``fs * nfft_out / nfft``, in the array
+        the filtered waveform, with ``round(x.shape[axis] * nfft_out / nfft)``
+        samples on `axis` at ``fs * nfft_out / nfft`` S/s, in the dtype and array
         namespace of `x`
 
     Raises:
-        TypeError: if `window` is not a key of the COLA divisor table
+        TypeError: if `window` is not None or one of the 4 tapers above
         ValueError: if `nfft` or `nfft_out` is odd or not a multiple of the COLA
-            divisor, or if ``x.shape[axis]`` is not a whole number of STFT hops
-            without `extend`
+            divisor
+        ValueError: if `extend` is False and ``x.shape[axis]`` is not a whole number
+            of STFT hops
     """
 
     size_in = x.shape[axis]
@@ -319,12 +328,15 @@ def oafilter(
         extend=extend,
     )
 
+    if window is None:
+        window = 'rect'
+
     if pad:
         x = pad_along_axis(x, [[0, pad]], axis=axis)
         # the padded array is a fresh allocation
         overwrite_x = True
 
-    # the ENBW is in bins of fs / nfft_out, and the passband edges are in Hz
+    # the ENBW is in bins of fs / nfft_out, but the passband edges are in Hz
     enbw_bins = equivalent_noise_bandwidth(window, nfft_out, fftbins=False)
     guard = float(enbw_bins) * fs / nfft_out
 

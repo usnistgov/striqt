@@ -33,7 +33,7 @@ _REORDER_SCRATCH_BYTES = 8 * 2**20
 
 def _next_smooth_size(n: int) -> int:
     """return the smallest 2·3·5·7-smooth integer at or above `n`."""
-    # scipy.fft.next_fast_len admits a factor of 11, and cuFFT is tuned for sizes of
+    # scipy.fft.next_fast_len admits a factor of 11, but cuFFT is tuned for sizes of
     # the form 2^a 3^b 5^c 7^d
     size = max(n, 1)
     while True:
@@ -49,8 +49,9 @@ def _next_smooth_size(n: int) -> int:
 class ResamplerDesign(typing.TypedDict):
     """the radio and COLA resampler settings that realize a target sample rate.
 
-    ``nfft / nfft_out`` equals the ratio of the radio rate to the target rate exactly,
-    and both sizes are even multiples of the COLA divisor of ``window``.
+    ``nfft / nfft_out`` equals the ratio of the radio rate to the target rate exactly.
+    ``nfft`` and ``nfft_out`` are even and are multiples of the COLA divisor of
+    ``window``.
     """
 
     fs_sdr: float
@@ -87,36 +88,40 @@ def design_cola_resampler(
 ) -> ResamplerDesign:
     """design the radio sample rate, LO offset, and COLA FFT sizes of a resampler.
 
-    ``nfft / nfft_out`` equals ``fs_sdr / fs_target`` exactly. The sizes are
-    ``k * p`` and ``k * q`` for the reduced ratio ``p / q`` of ``fs_sdr`` to
+    ``nfft / nfft_out`` equals ``fs_sdr / fs_target`` within float rounding. The
+    sizes are ``k * p`` and ``k * q`` for the reduced ratio ``p / q`` of ``fs_sdr`` to
     `fs_target`, with ``k`` the smallest even multiple of the COLA divisor of
-    `window` that is 2·3·5·7-smooth and puts ``nfft_out`` above `min_fft_size`.
-    Without `fs_sdr`, the radio rate is `fs_base` divided by the largest integer
-    that keeps the rate at or above ``fs_target + min_oversampling * bw + bw_lo``
-    with `shift`, or at or above `fs_target` without. With `shift`, the radio is
-    tuned ``lo_offset`` below the center frequency, and the magnitude of
-    ``lo_offset`` is ``bw / 2 + bw_lo / 2`` rounded up to a whole number of
-    ``fs_sdr / nfft`` bins that is a multiple of the frames per hop of `window`.
+    `window` that is 2·3·5·7-smooth and for which ``nfft_out`` exceeds
+    `min_fft_size`. Without `fs_sdr`, the radio rate is `fs_base` divided by the
+    largest integer for which the rate is at or above
+    ``fs_target + min_oversampling * bw + bw_lo`` with `shift`, or at or above
+    `fs_target` with no `shift`, but is `fs_base` where `fs_base` is at or below
+    `fs_target`. With `shift`, the magnitude of ``lo_offset`` in DFT bins of width
+    ``fs_sdr / nfft`` is ``bw / 2 + bw_lo / 2`` rounded up to a whole number, then
+    rounded up to a multiple of the frames per hop of `window`.
 
     Args:
-        fs_base: the master clock rate (in S/s) that ``fs_sdr`` divides
+        fs_base: the master clock rate (in S/s), an integer multiple of the selected
+            ``fs_sdr``
         fs_target: the sample rate (in S/s) after resampling
-        bw: the bandwidth (in Hz) to protect from LO leakage; ``inf`` disables the
-            LO shift and leaves the passband unbounded
+        bw: the bandwidth (in Hz) to protect from LO leakage; ``inf`` leaves the
+            passband unbounded and is rejected with a `shift`
         bw_lo: the bandwidth (in Hz) of the LO leakage and phase noise kept out of
             the protected band
         min_oversampling: the factor applied to `bw` when sizing ``fs_sdr`` for an
             LO shift
-        min_fft_size: the size that ``nfft_out`` must exceed
+        min_fft_size: the exclusive lower bound (in samples) on ``nfft_out``
         shift: ``'left'`` or ``'right'`` places the protected band below or above
             the tuned LO; ``'none'``, None, or False leaves the LO at the center
             frequency
-        window: a key of the COLA window divisor table; None selects the divisor 1
-            for the sizes and the LO offset, and ``'hann'`` in the result
-        fs_sdr: the radio sample rate (in S/s) to use instead of selecting one
+        window: a key of the COLA window divisor table; None selects ``'hann'``
+        fs_sdr: the radio sample rate (in S/s); None selects `fs_base` when
+            `fs_base` is at most `fs_target`, and otherwise the lowest rate
+            ``fs_base / n``, for a whole number ``n``, at or above `fs_target` plus
+            the margin for the LO shift
 
     Returns:
-        the `ResamplerDesign` that resamples from the selected radio rate to
+        the `ResamplerDesign` for resampling from the selected radio rate to
         `fs_target`
 
     Raises:
@@ -132,6 +137,9 @@ def design_cola_resampler(
         raise ValueError(
             'frequency shifting may only be applied when an analysis bandwidth is specified'
         )
+
+    if window is None:
+        window = 'hann'
 
     if window not in _COLA_WINDOW_SIZE_DIVISOR:
         raise ValueError(
@@ -218,7 +226,7 @@ def design_cola_resampler(
     return ResamplerDesign(
         fs_sdr=fs_sdr,
         lo_offset=lo_offset,
-        window=window or 'hann',
+        window=window,
         nfft=int(nfft_in),
         nfft_out=int(nfft_out),
         frequency_shift=shift,
@@ -426,12 +434,12 @@ def oaresample(
     ``filter_bandwidth / 2`` and the transition is centered there.
 
     Args:
-        x: the waveform, with time on `axis`; its length must be a whole number of
-            STFT hops, ``down + k * (down - noverlap)``
-        up: the output block size (in samples), an even multiple of the COLA divisor
-            of `window`
-        down: the input block size (in samples), an even multiple of the COLA
-            divisor of `window`
+        x: the waveform, with time on `axis`; ``x.shape[axis]`` is a whole
+            multiple of the hop, `down` divided by the COLA divisor of `window`
+        up: the output block size (in samples), an even number and a multiple of
+            the COLA divisor of `window`
+        down: the input block size (in samples), an even number and a multiple of
+            the COLA divisor of `window`
         fs: the sample rate (in S/s) of `x`
         window: the COLA window of the STFT, a key of the divisor table
         overwrite_x: True permits the STFT to consume the buffer of `x`; the
@@ -441,13 +449,13 @@ def oaresample(
             ``fs / down`` times the frames per hop of `window`; 0 keeps the center
             frequency
         filter_bandwidth: the passband width (in Hz) of the low-pass; None or
-            ``inf`` applies no low-pass
+            ``inf`` omits the low-pass
         transition_bandwidth: the width (in Hz) of the low-pass transition band
         scale: a voltage gain, a scalar or one value per entry of the axis before
             `axis`
-        out: a C-contiguous buffer of at least ``x.size * up // down`` elements in
-            the dtype of `x` that receives the output; `x` itself is accepted when
-            `overwrite_x` is True
+        out: the output buffer, C-contiguous with at least ``x.size * up // down``
+            elements in the dtype of `x`; `x` itself is accepted when `overwrite_x`
+            is True and `window` is not ``'rect'``
 
     Returns:
         the waveform at ``fs * up / down`` on `axis`, of ``x.shape[axis] * up //
@@ -455,14 +463,17 @@ def oaresample(
         when `out` is given
 
     Raises:
+        TypeError: if `window` is not a key of the COLA divisor table
         ValueError: if `frequency_shift` is nonzero while upsampling, is not a
             multiple of ``fs / down`` times the frames per hop, or moves the output
-            band past an edge of the input band; if `up` or `down` is odd or not a
-            multiple of the COLA divisor; if `window` has no COLA divisor; if
-            `filter_bandwidth` is finite and at most `transition_bandwidth`; or if
-            `out` is not C-contiguous, has another dtype,
-            has fewer than ``x.size * up // down`` elements, or shares memory with
-            `x` without `overwrite_x`
+            band past an edge of the input band
+        ValueError: if `up` or `down` is odd or not a multiple of the COLA divisor,
+            or if ``x.shape[axis]`` is not a whole number of hops
+        ValueError: if `filter_bandwidth` is finite and at most
+            `transition_bandwidth`
+        ValueError: if `out` is not C-contiguous, has another dtype, has fewer than
+            ``x.size * up // down`` elements, or shares memory with `x` without
+            `overwrite_x` or with the ``'rect'`` window
     """
 
     nfft = down
@@ -544,8 +555,10 @@ def oaresample(
         bounds_in = (0, nfft)
         bounds_out = (pad_left, pad_left + nfft)
 
-    # the low-pass, the COLA rate scale, and the caller's scale are one multiply
-    # applied while the bins are copied
+    # `gain` is the product of the low-pass response, the caller's scale, and a
+    # 1 / nfft scale, and is applied in one multiply while the bins are copied. The
+    # 1 / nfft scale is the product of the COLA rate scale nfft_out / nfft and the
+    # 1 / nfft_out scale of the inverse FFT, so `istft` runs with norm='forward'
     if filter_bandwidth is not None and isfinite(filter_bandwidth):
         gain = _fir_lowpass_fft(
             nfft_out,
@@ -558,7 +571,7 @@ def oaresample(
         )
     else:
         gain = xp.ones(nfft_out, dtype=y.dtype)
-    gain = _broadcast_onto(gain * (nfft_out / nfft), y, axis=axis + 1)
+    gain = _broadcast_onto(gain * (1 / nfft), y, axis=axis + 1)
     if np.ndim(scale) == 1:
         # one gain per entry of the axis that is not resampled, as in `resample`
         gain = gain * _broadcast_onto(xp.asarray(scale), y, axis=max(axis - 1, 0))
@@ -583,6 +596,7 @@ def oaresample(
         out=out,
         overwrite_x=True,
         fftshift=False,
+        norm='forward',
     )
 
 
@@ -600,9 +614,7 @@ def _copy_bins_to_fftfreq_order(
     """reorder a band of each segment of `y` into `nfft_out` bins in `fftfreq` order.
 
     `y` has segments on `axis` and bins in ascending frequency order on ``axis + 1``.
-    The copied bins occupy the ascending-order range `bounds_out` of the output, and
-    the other output bins are zero. The output has `nfft_out` bins on ``axis + 1`` and
-    the dtype of `y`.
+    The output bins outside the ascending-order range `bounds_out` are zero.
 
     Args:
         y: the STFT
@@ -613,16 +625,17 @@ def _copy_bins_to_fftfreq_order(
         gain: the multiplier of the copied bins, in ascending order on ``axis + 1``
             and broadcastable onto the output
         axis: the segment axis of `y`
-        overwrite_x: True writes the output into the head of the buffer of `y` when
+        overwrite_x: True selects the head of the buffer of `y` as the output when
             `nfft_out` is at most the bin count of `y`, the bins are the last axis of
             `y`, and `y` is C-contiguous; the contents of `y` are then undefined
             after the call
-        block_rows: the segments reordered per block in place; None selects a block
-            of about 8 MiB
+        block_rows: the number of segments reordered per block in place; None selects
+            a block of about 8 MiB
 
     Returns:
         a C-contiguous array allocated by the call, or under `overwrite_x` a
-        C-contiguous view of the buffer of `y`
+        C-contiguous view of the buffer of `y`, with `nfft_out` bins on ``axis + 1``
+        and the dtype of `y`
     """
     xp = array_namespace(y)
     bin_axis = axis + 1

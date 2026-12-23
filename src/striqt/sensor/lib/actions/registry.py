@@ -8,6 +8,8 @@ from __future__ import annotations as __
 
 from typing import TYPE_CHECKING, Any, Callable, cast
 
+import striqt.waveform as sw
+
 from ... import specs
 from ..typing import TR
 
@@ -15,7 +17,7 @@ if TYPE_CHECKING:
     from .core import ActionRunner
 
 
-class ActionRegistry(dict['type[specs.ActionSpec]', 'type[ActionRunner]']):
+class ActionRegistry(sw.util.Registry['type[specs.ActionSpec]', 'type[ActionRunner]']):
     """map from an action spec type to the runner implementation for the type."""
 
     def runner(
@@ -30,11 +32,7 @@ class ActionRegistry(dict['type[specs.ActionSpec]', 'type[ActionRunner]']):
         """
 
         def wrapper(cls: type[TR]) -> type[TR]:
-            if spec_type in self:
-                raise TypeError(
-                    f'an action runner is already registered for {spec_type!r}'
-                )
-            self[spec_type] = cls
+            self.register(spec_type, cls)
             return cls
 
         return wrapper
@@ -57,4 +55,15 @@ class ActionRegistry(dict['type[specs.ActionSpec]', 'type[ActionRunner]']):
         raise TypeError(f'no action runner is registered for {spec_type!r}')
 
 
-registry = ActionRegistry()
+registry = ActionRegistry('sensor.actions')
+
+
+def runner_for(
+    spec: specs.ActionSpec[Any, Any, Any],
+) -> ActionRunner[Any, Any, Any, Any, Any, Any, Any]:
+    """return an instance of the runner class registered for the first registered class in the MRO of ``type(spec)``.
+
+    Raises:
+        TypeError: if no class in the MRO of the type of `spec` is registered
+    """
+    return registry.lookup(spec)(spec)

@@ -4,9 +4,8 @@ from __future__ import annotations
 
 import dataclasses
 import functools
-from typing import Optional
+from typing import Any, ClassVar, Optional
 
-import msgspec
 import numpy as np
 import xarray as xr
 from hypothesis import strategies as st
@@ -16,8 +15,28 @@ import striqt.analysis as sa
 import striqt.sensor as ss
 
 SOURCE = ss.specs.FunctionSource(master_clock_rate=MCR, num_rx_ports=2)
+
+
+class FunctionSourceRated(ss.specs.FunctionSource):
+    tweaks = ss.specs.FunctionSource.tweaks.replace(
+        dynamic_range=40, dynamic_range_bandwidth=15.36e6
+    )
+
+
+# `SOURCE` with a declared dynamic range of 40 dB in 15.36 MHz
+SOURCE_RATED = FunctionSourceRated(master_clock_rate=MCR, num_rx_ports=2)
+
+
+class RecordingSource(ss.specs.FunctionSource):
+    calls: ClassVar[list] = []
+
+    def check_sweep(self, sweep, info=None) -> None:
+        type(self).calls.append((sweep, info))
+
+
+RECORDING_SOURCE = RecordingSource(master_clock_rate=MCR, num_rx_ports=2)
 CaptureCls = ss.bindings.single_tone.schema.capture
-SweepCls = ss.bindings.single_tone.sensor.sweep_spec_cls
+SweepCls = ss.bindings.single_tone.implementation.action_cls
 
 LO_SHIFTS = ('left', 'right', 'none')
 LIST_LOOP_FIELDS = ('frequency_offset', 'snr', 'lo_shift')
@@ -32,51 +51,80 @@ def make_capture(**kws):
     return CaptureCls(**make_capture_kws(**kws))
 
 
-def make_sweep_kws(captures=(), loops=(), adjust_captures=None, **kws) -> dict:
+def make_sweep_kws(captures=(), loops=(), **kws) -> dict:
+    return {'source': SOURCE, 'captures': tuple(captures), 'loops': tuple(loops), **kws}
+
+
+def make_sweep(captures=(), loops=(), **kws):
+    return SweepCls(**make_sweep_kws(captures, loops, **kws))
+
+
+def site_entries(captures=None, ports=None) -> dict:
+    """return a `by_source` mapping from the captures and the port descriptions by key."""
+    captures, ports = captures or {}, ports or {}
     return {
-        'source': SOURCE,
-        'captures': tuple(captures),
-        'loops': tuple(loops),
-        'adjust_captures': {} if adjust_captures is None else adjust_captures,
-        **kws,
+        key: {
+            **({'captures': captures[key]} if key in captures else {}),
+            **({'ports': ports[key]} if key in ports else {}),
+        }
+        for key in dict.fromkeys([*captures, *ports])
     }
 
 
-def make_sweep(captures=(), loops=(), adjust_captures=None, **kws):
-    return SweepCls(**make_sweep_kws(captures, loops, adjust_captures, **kws))
+def make_deployed_sweep(by_source, loops=(), cls=SweepCls, **kws):
+    """return a spec of the class ``ss.specs.deployed(cls)``, with `SOURCE` as the default `source`."""
+    kws.setdefault('source', SOURCE)
+    return ss.specs.deployed(cls)(by_source=by_source, loops=tuple(loops), **kws)
 
 
-class QuickAnalyses(
-    sa.specs.AnalysisGroup, frozen=True, kw_only=True, omit_defaults=True
-):
+class QuickAnalyses(sa.specs.AnalysisGroup):
     """an analysis group over 2 of the built-in measurements"""
 
     spectrogram: Optional[sa.specs.Spectrogram] = None
     channel_power_time_series: Optional[sa.specs.ChannelPowerTimeSeries] = None
 
 
+def rebound(
+    origin: type[ss.lib.controller.Controller],
+    name: str,
+    *,
+    register: bool = False,
+    module: str = __name__,
+    **schema_changes: Any,
+) -> type[ss.lib.controller.Controller]:
+    """return a `Controller` subclass bound from `origin.implementation` and
+    `origin.schema`, with the `Schema` fields named in `schema_changes` replaced.
+
+    Args:
+        origin: the bound controller class from which `implementation` and `schema`
+            are read
+        name: the ``binding`` tag of the bound spec class
+        register: if True, the binding is registered under `name`
+        module: the `__module__` of the returned class
+        **schema_changes: values of `Schema` fields, keyed by field name
+    """
+    schema = dataclasses.replace(origin.schema, **schema_changes)
+    return ss.bindings.bind_action(
+        name, origin.implementation, schema, register=register, module=module
+    )
+
+
 @functools.lru_cache
 def quick_binding(action=ss.specs.Sweep) -> type[ss.lib.controller.Controller]:
     """return the `single_tone` sensor bound for `action` over `QuickAnalyses`,
     unregistered."""
-    schema = dataclasses.replace(
-        ss.bindings.single_tone.schema, action=action, analysis=QuickAnalyses
-    )
-    return ss.bindings.bind_sensor(
+    return rebound(
+        ss.bindings.single_tone,
         f'quick_{action.__name__}',
-        ss.bindings.single_tone.sensor,
-        schema,
-        register=False,
-        module=__name__,
+        action=action,
+        analysis=QuickAnalyses,
     )
 
 
 class ActionCls(
     ss.specs.ActionSpec[
         ss.specs.FunctionSource, ss.specs.Peripherals, ss.specs.BuiltinAnalyses
-    ],
-    frozen=True,
-    kw_only=True,
+    ]
 ):
     """an action spec over the type of `SOURCE` with no captures block"""
 
@@ -87,22 +135,19 @@ class PlanCls(
         ss.specs.Peripherals,
         CaptureCls,
         ss.specs.BuiltinAnalyses,
-    ],
-    frozen=True,
-    kw_only=True,
+    ]
 ):
     """a capture plan over the single_tone capture class with no analysis or options"""
 
 
-def make_plan(captures=(), loops=(), adjust_captures=None, **kws):
-    return PlanCls(**make_sweep_kws(captures, loops, adjust_captures, **kws))
+def make_plan(captures=(), loops=(), **kws):
+    return PlanCls(**make_sweep_kws(captures, loops, **kws))
 
 
 # 1e4 Hz divides the 1e6 sample_rate of make_capture into 100 bins; 3e4 does not
 SPG = ss.specs.BundledAnalysis.from_dict({
     'spectrogram': {'window': 'hann', 'frequency_resolution': 1e4}
 })
-RESOLUTION_MSG = 'sample_rate/resolution must be a counting number'
 
 
 port_scalars = st.integers(min_value=0, max_value=3)
@@ -128,7 +173,7 @@ def capture_kwargs(draw, ports=port_values):
     return {
         'port': draw(ports),
         'sample_rate': sample_rate,
-        # an integer sample count keeps Capture.__post_init__ satisfied
+        # `Capture` rejects a duration that is not a whole number of samples
         'duration': count / sample_rate,
         # finite, since Sweep construction rejects an lo_shift loop over an infinite
         # bandwidth. 0.5 MHz clears the FIR transition band at every SAMPLE_RATES entry
@@ -182,7 +227,7 @@ def frequency_bin_range_loop(draw, field: str):
 
 
 @st.composite
-def loop_sets(draw, allow_repeat: bool = True, allow_analysis: bool = True):
+def loop_sets(draw, allow_repeat: bool = True):
     fields = draw(st.lists(st.sampled_from(LIST_LOOP_FIELDS), max_size=3, unique=True))
     loops = []
     for field in fields:
@@ -194,10 +239,6 @@ def loop_sets(draw, allow_repeat: bool = True, allow_analysis: bool = True):
         else:
             loop = draw(list_loop(field))
         loops.append(loop)
-    if allow_analysis and draw(st.booleans()):
-        loops.append(
-            ss.specs.List(field='window', isin='analysis', values=('hann', 'hamming'))
-        )
     loops = draw(st.permutations(loops))
     if allow_repeat and draw(st.booleans()):
         # a Repeat is only valid as the outermost loop
@@ -211,9 +252,19 @@ def sweeps(draw, min_captures: int = 1):
     captures = draw(capture_tuples(min_size=min_captures))
     loops = draw(loop_sets())
 
+    if captures:
+        first = ss.specs.captures.ensure_tuple(captures[0].port)
+        if len(first) > 1:
+            captures = tuple(c.replace(port=first) for c in captures)
+        else:
+            captures = tuple(
+                c.replace(port=ss.specs.captures.ensure_tuple(c.port)[0])
+                for c in captures
+            )
+
     # a loop point overwrites its field in every capture, so Sweep rejects captures
     # that disagree on a looped field. capture_kwargs draws those fields freely
-    looped = {l.field for l in loops if l.isin == 'capture' and l.field is not None}
+    looped = {l.field for l in loops if l.field is not None}
     shared = {f: getattr(captures[0], f) for f in looped} if captures else {}
     if shared:
         captures = tuple(c.replace(**shared) for c in captures)
@@ -222,7 +273,7 @@ def sweeps(draw, min_captures: int = 1):
 
 
 CAL = ss.bindings.air7101b_calibration
-CalSweepCls = CAL.sensor.sweep_spec_cls
+CalSweepCls = CAL.implementation.action_cls
 CalCaptureCls = CAL.schema.capture
 CalSourceCls = CAL.schema.source
 
@@ -242,22 +293,31 @@ def make_calibration_capture(**kws):
     return CalCaptureCls(**kws)
 
 
+def noise_diode_ports(count=2, enr_dB=None, ambient=290.0) -> tuple:
+    """return `count` equal `NoiseDiodeInfo` entries"""
+    if enr_dB is None:
+        enr_dB = YFACTOR_ENR_DB
+    diode = ss.specs.NoiseDiodeInfo(enr=enr_dB, ambient_temperature=ambient)
+    return count * (diode,)
+
+
 def make_calibration_sweep_kws(
-    captures=None, loops=(), source=None, calibration=None, **kws
+    captures=None, loops=(), source=None, calibration=None, ports=None, **kws
 ) -> dict:
     if captures is None:
         captures = (make_calibration_capture(),)
     if source is None:
         source = CalSourceCls()
     if calibration is None:
-        calibration = ss.specs.ManualYFactorSpec(
-            enr=YFACTOR_ENR_DB, ambient_temperature=290.0
-        )
+        calibration = ss.specs.ManualYFactorSpec()
+    if ports is None:
+        ports = noise_diode_ports()
     return {
         'source': source,
         'captures': captures,
         'loops': loops,
         'calibration': calibration,
+        'ports': ports,
         **kws,
     }
 
@@ -285,11 +345,13 @@ def loop_fields(sweep) -> list:
 
 # %% y-factor calibration model
 #
-# A receiver with power gain G after a noise source at temperature Tsource, with
-# effective input noise temperature Te, has rms output power in full-scale units
+# The modeled receiver has power gain G and effective input noise temperature Te. With
+# a noise source at noise temperature Tsource, the rms output power in full-scale units
+# is
 #   P = G * k * (Tsource + Te) * B
-# so the Y-factor method recovers noise_figure == nf_dB and
-# power_correction == 1/G exactly.
+# so the Y-factor method recovers noise_figure == nf_dB and power_correction == 1/G.
+# With the diode off, Tsource is the physical temperature of the source. With the
+# diode on, Tsource is T_REF * ENR above the physical temperature.
 
 BOLTZMANN_MW = 1.380649e-23 * 1e3
 T_REF = 290.0
@@ -320,20 +382,26 @@ def noise_figure_lookup(nf_dB, port, center_frequency) -> float:
 
 
 def yfactor_rms_power(
-    gain_dB, nf_dB, bandwidth, *, diode_on, enr_dB=YFACTOR_ENR_DB, T0=T_REF, **gain_kws
+    gain_dB,
+    nf_dB,
+    bandwidth,
+    *,
+    diode_on,
+    enr_dB=YFACTOR_ENR_DB,
+    T0=T_REF,
+    ambient=T_REF,
+    **gain_kws,
 ):
     """return the rms output power (full-scale units) of the modeled receiver in
-    `bandwidth` (Hz)."""
+    `bandwidth` (Hz), for a noise source at the physical temperature `ambient` (K)."""
     Te = T0 * (10 ** (nf_dB / 10) - 1)
-    Tsource = T0 + np.where(diode_on, T0 * 10 ** (enr_dB / 10), 0.0)
+    Tsource = ambient + np.where(diode_on, T0 * 10 ** (enr_dB / 10), 0.0)
     return (
         receiver_gain(gain_dB, **gain_kws) * BOLTZMANN_MW * (Tsource + Te) * bandwidth
     )
 
 
 def _noise_figure_grid(grid, nf_dB):
-    import xarray as xr
-
     dims = ('port', 'center_frequency')
     values = [
         [noise_figure_lookup(nf_dB, p, fc) for fc in grid['center_frequency']]
@@ -347,19 +415,23 @@ def make_yfactor_dataset(
     nf_dB=YFACTOR_NF_DB,
     *,
     enr_dB=YFACTOR_ENR_DB,
+    ambient=T_REF,
     papr_dB=10.0,
     time_count=4,
+    diode_ambient=None,
     **gain_kws,
 ):
-    """return a calibration dataset with one dimension per key of `grid` plus
-    `noise_diode_enabled`.
+    """return a calibration dataset indexed by the keys of `grid` and `noise_diode_enabled`.
 
-    The `channel_power_time_series` variable (dBFS) is constant over `time_count`
-    bins at the receiver model power for `enr_dB`, with the peak detector `papr_dB`
-    above the rms detector.
+    Args:
+        enr_dB: the `noise_diode_enr` coordinate (dB), a number or a `DataArray`
+            over dimensions of `grid`
+        diode_ambient: the `noise_diode_ambient_temperature` coordinate (K); None
+            selects `ambient`
+        papr_dB: the ratio (dB) of the power from the ``peak`` detector to the
+            power from the ``rms`` detector
+        time_count: the number of `time_elapsed` values
     """
-    import xarray as xr
-
     coords = {'noise_diode_enabled': [False, True]}
     coords.update({k: list(v) for k, v in grid.items()})
     fields = xr.Dataset(coords=coords)
@@ -373,8 +445,17 @@ def make_yfactor_dataset(
     nf = _noise_figure_grid(grid, nf_dB).broadcast_like(template)
     bandwidth = bandwidth.broadcast_like(template)
     diode_on = fields.noise_diode_enabled.broadcast_like(template)
+    model_enr_dB = enr_dB
+    if isinstance(enr_dB, xr.DataArray):
+        model_enr_dB = enr_dB.broadcast_like(template).transpose(*template.dims)
     rms_power = yfactor_rms_power(
-        gain, nf, bandwidth, diode_on=diode_on, enr_dB=enr_dB, **gain_kws
+        gain,
+        nf,
+        bandwidth,
+        diode_on=diode_on,
+        enr_dB=model_enr_dB,
+        ambient=ambient,
+        **gain_kws,
     )
     rms_dB = 10 * np.log10(rms_power)
 
@@ -385,16 +466,19 @@ def make_yfactor_dataset(
     pvt.attrs = {'units': 'dBFS'}
     capture_index = template.copy(data=np.arange(template.size).reshape(template.shape))
 
-    return xr.Dataset({
+    if diode_ambient is None:
+        diode_ambient = ambient
+    ds = xr.Dataset({
         'channel_power_time_series': pvt.assign_coords(capture_index=capture_index),
     })
+    return ds.assign_coords(
+        noise_diode_enr=enr_dB, noise_diode_ambient_temperature=diode_ambient
+    )
 
 
 def expected_yfactor(grid=YFACTOR_GRID, nf_dB=YFACTOR_NF_DB, *, T0=T_REF, **gain_kws):
     """return the closed-form `noise_figure` (dB), `temperature` (K), and
     `power_correction` of the receiver model over `grid`."""
-    import xarray as xr
-
     nf = _noise_figure_grid(grid, nf_dB)
     gain = xr.DataArray(
         list(grid['gain']), dims='gain', coords={'gain': list(grid['gain'])}
@@ -439,7 +523,7 @@ def save_yfactor_calibration(
     from striqt.sensor.lib.actions import yfactor
 
     corrections = yfactor.compute_y_factor_corrections(
-        make_yfactor_dataset(grid, nf_dB, **kws), kws.get('enr_dB', YFACTOR_ENR_DB)
+        make_yfactor_dataset(grid, nf_dB, **kws)
     )
     io.save_calibration(path, corrections)
     return str(path)
@@ -447,23 +531,24 @@ def save_yfactor_calibration(
 
 # %% cellular sweeps
 #
-# The 3750 MHz channel of sweeps/site/site-cellular.yaml: 100 MHz at 30 kHz spacing,
-# so nr_sample_rate derives 107.52 MS/s (4 x 896 x 30 kHz).
+# The 3750 MHz channel in sweeps/site/site-cellular.yaml has a 100 MHz bandwidth at
+# 30 kHz subcarrier spacing, so the minimum sample rate from nr_sample_rate is
+# 107.52 MS/s (4 x 896 x 30 kHz).
 
-CELL_CHANNEL = ss.specs.CellChannel(
-    center_frequency=3750e6,
-    channel_bandwidth=100e6,
-    ssb_frequency_offset=-40.08e6,
-    channel_guard_bandwidths=(875e3, 575e3),
-    tdd_frame_slots='dddsuudddddddsuudddd',
-    tdd_special_symbols='ddddddfffffffu',
-)
-CELL_LABEL = '3750 MHz'
-
-
-def make_cell_channel(**kws):
-    """return `CELL_CHANNEL` with fields replaced by `kws`, validated"""
-    return ss.specs.CellChannel(**{**CELL_CHANNEL.to_dict(), **kws})
+CELL_CHANNEL_FIELDS = {
+    'ssb_frequency_offset': -40.08e6,
+    'ssb_case': 'c',
+    'guard_bandwidth_lower': 875e3,
+    'guard_bandwidth_upper': 575e3,
+    'frame_slots': 'dddsuudddddddsuudddd',
+    'special_symbols': 'ddddddfffffffu',
+}
+CELL_FIELDS = {
+    'center_frequency': 3750e6,
+    'sample_rate': 107.52e6,
+    'analysis_bandwidth': 100e6,
+    **CELL_CHANNEL_FIELDS,
+}
 
 
 def cellular_sweep_cls():
@@ -473,36 +558,32 @@ def cellular_sweep_cls():
     """
     from site_strategies import EXT
 
-    return EXT.site_cellular.sensor.sweep_spec_cls
+    return EXT.site_cellular.implementation.action_cls
 
 
-def make_cellular_capture(**kws):
-    """return a site capture at the `CELL_CHANNEL` center frequency with `sample_rate`
-    and `analysis_bandwidth` left at the defaults."""
-    kws = {
-        'port': 0,
-        'center_frequency': CELL_CHANNEL.center_frequency,
-        'gain': -10,
-        'duration': 1e-3,
+def make_cellular_capture(capture_cls=None, **kws):
+    """return a `capture_cls` capture with the `CELL_FIELDS` values.
+
+    Args:
+        capture_cls: a `CellCapture` subclass; None selects the capture class of
+            `site_cellular`
+    """
+    kws = {'port': 0, 'gain': -10, 'duration': 1e-3, **CELL_FIELDS, **kws}
+    if capture_cls is None:
+        capture_cls = cellular_sweep_cls().schema.capture
         # the antenna_index coordinate is integer, so from_delayed rejects None
-        'antenna_index': 0,
-        **kws,
-    }
-    return cellular_sweep_cls().schema.capture(**kws)
+        kws.setdefault('antenna_index', 0)
+    return capture_cls(**kws)
 
 
-def make_cellular_sweep_kws(
-    captures=None, loops=(), cell_channels=None, source=SOURCE, **kws
-) -> dict:
+def make_cellular_sweep_kws(captures=None, loops=(), source=SOURCE, **kws) -> dict:
     if captures is None:
         captures = (make_cellular_capture(),)
-    if cell_channels is None:
-        cell_channels = {CELL_LABEL: CELL_CHANNEL}
+    source = cellular_sweep_cls().schema.source.from_spec(source)
     return {
         'source': source,
         'captures': tuple(captures),
         'loops': tuple(loops),
-        'cell_channels': cell_channels,
         'sink': ss.specs.ZarrSink(path=None),
         **kws,
     }
@@ -517,53 +598,26 @@ def make_cellular_runner(**kws):
     return ss.lib.actions.Cellular5GNRSweepRunner(make_cellular_sweep(**kws))
 
 
-# the built-in measurements that a Cellular5GNRSweep generates, and no others
-CellularAnalyses = msgspec.defstruct(
-    'CellularAnalyses',
-    [
-        (f.name, f.type, None)
-        for f in msgspec.structs.fields(sa.specs.BuiltinAnalyses)
-        if f.name in ss.specs.Cellular5GNRAnalysis.__struct_fields__
-    ],
-    bases=(sa.specs.AnalysisGroup,),
-    frozen=True,
-    kw_only=True,
-    omit_defaults=True,
-    module=__name__,
-)
-
-
-def restricted_cellular_binding() -> type[ss.lib.controller.Controller]:
-    """return the `site_cellular` sensor bound over `CellularAnalyses`, unregistered"""
-    from site_strategies import EXT
-
-    return _restricted_cellular_binding(EXT.site_cellular)
-
-
-@functools.lru_cache
-def _restricted_cellular_binding(origin):
-    schema = dataclasses.replace(origin.schema, analysis=CellularAnalyses)
-    return ss.bindings.bind_sensor(
-        'cellular_restricted', origin.sensor, schema, register=False, module=__name__
-    )
-
-
 # %% air7101b sweeps and delayed datasets
 
 AIR = ss.bindings.air7101b
 
 
-def air_sweep(*captures, analysis=None, loops=(), adjust_captures=None, **source_kws):
-    """return an `air7101b` sweep of `captures` (one default `soapy_capture` when none
-    is given) with `source_kws` forwarded to the source spec, and `analysis`,
-    `loops`, and `adjust_captures` set when given."""
+@ss.specs.tweak_soapy(shared_internal_rx_lo=False)
+class AirSourceIndependentLO(AIR.schema.source):
+    pass
+
+
+def air_sweep(*captures, analysis=None, loops=(), **source_kws):
+    """return an `air7101b` sweep of `captures`, or of one default `soapy_capture`."""
     if not captures:
         captures = (soapy_capture(),)
     kws = {} if analysis is None else {'analysis': analysis}
-    if adjust_captures is not None:
-        kws['adjust_captures'] = adjust_captures
-    return AIR.sensor.sweep_spec_cls(
-        source=AIR.schema.source(**source_kws), captures=captures, loops=loops, **kws
+    return AIR.implementation.action_cls(
+        source=AirSourceIndependentLO(**source_kws),
+        captures=captures,
+        loops=loops,
+        **kws,
     )
 
 
@@ -571,7 +625,9 @@ def make_delayed(extra_data, *, sweep, capture, extra_coords=None):
     """return a `DelayedDataset` of `capture` in `sweep` with no measurements and
     `extra_data` (the acquisition-side variables such as ``adc_headroom``)."""
     config = ss.lib.compute.EvaluationOptions(
-        sweep_spec=sweep, registry=sa.registry, as_xarray='delayed', extra_attrs={}
+        sweep_spec=sweep,
+        as_xarray='delayed',
+        extra_attrs={},
     )
     if extra_coords is None:
         extra_coords = ss.specs.AcquisitionInfo()
@@ -590,3 +646,15 @@ def spectrogram_result(peak_dBm=-100.0, shape=(1, 4, 8), noise_bandwidth=1e4):
     spg = np.full(shape, 1e-30, dtype='float32')
     spg[:, shape[1] // 2, shape[2] // 2] = 10 ** (peak_dBm / 10)
     return spg, {'noise_bandwidth': noise_bandwidth}
+
+
+class RecordingPrompt:
+    """a `prompt` hook that appends each text to `texts` and pops `answers`"""
+
+    def __init__(self, *answers: str) -> None:
+        self.answers = list(answers)
+        self.texts: list[str] = []
+
+    def __call__(self, text: str) -> str:
+        self.texts.append(text)
+        return self.answers.pop(0)

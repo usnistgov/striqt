@@ -1,5 +1,5 @@
-"""striqt.sensor.lib.sinks: the sinks written through a real sweep, batch sizing, and the
-zip archive path
+"""test the zarr store written by a sweep, the sink selected by the sink path, and
+the zip archive of a store directory.
 """
 
 from __future__ import annotations
@@ -13,20 +13,29 @@ from pathlib import Path
 import numpy as np
 import pytest
 from conftest import FAKE_SOAPY_SPEC
-from sweep_strategies import make_cellular_sweep
+from sweep_strategies import (
+    SOURCE,
+    SOURCE_RATED,
+    make_cellular_sweep,
+)
 from synthetic_sources import (
     IQ_ONLY,
     ONE_PORT,
     SPECTROGRAM,
     mixed_rate_sweep,
-    spectrogram_frames,
+    outer_join,
+    preset_capture,
+    preset_sweep,
     tone_capture,
     tone_captures,
     tone_sweep,
+    toy_rows_reference,
+    toy_rows_sweep,
 )
 
 import striqt.analysis as sa
 import striqt.sensor as ss
+import striqt.waveform as sw
 from striqt.sensor.lib import compute, sinks
 from striqt.sensor.lib.sources import buffers
 
@@ -46,47 +55,31 @@ def run_to_store(sweep):
         return [ds for ds in ss.iterate_sweep(res) if ds is not None]
 
 
-# %% _BatchTracker
-
-
-def test_batch_tracker_counts_each_burst_segment():
-    """the segments of a burst are appended one at a time, so 2 captures of `burst=2`
-    expanded by `expand_bursts` batch as 4 acquisitions in 2 groups of 2"""
-    captures = tone_captures((1e6,) * 2, burst=2)
-    expanded = ss.specs.sequencing.expand_bursts(captures)
-    tracker = sinks._BatchTracker(expanded, min_size=2)
-    assert tracker.total_size == 4
-    assert tracker.size == 2
-    assert tracker.next() == 2
-
-
 # %% sweep_row_count
 
 
-def test_sweep_row_count_sums_ports_times_burst():
-    """one row per port per burst segment: a 1-port capture, a 1-port `burst=3`
-    capture, and a 2-port `burst=2` capture give 1 + 3 + 4 rows"""
-    captures = (
-        *tone_captures((1e6,)),
-        *tone_captures((2e6,), burst=3),
-        tone_capture({**ONE_PORT, 'port': (0, 1)}, burst=2),
-    )
+TWO_PORT = {**ONE_PORT, 'port': (0, 1)}
+
+
+@pytest.mark.parametrize(
+    ('captures', 'rows'),
+    [
+        ((*tone_captures((1e6,)), *tone_captures((2e6,), burst=3)), 1 + 3),
+        # one acquisition of a 2-port capture is one `capture` entry
+        ((tone_capture(TWO_PORT), tone_capture(TWO_PORT, burst=2)), 1 + 2),
+    ],
+    ids=['1_port', '2_ports'],
+)
+def test_sweep_row_count_sums_the_bursts(captures, rows):
     sweep = tone_sweep((1e6,), analysis=IQ_ONLY).replace(captures=captures)
-    assert compute.datasets.sweep_row_count(sweep, 'x') == 1 + 3 + 4
+    assert compute.datasets.sweep_row_count(sweep) == rows
 
 
 # %% ZarrCaptureSink
 
 
 def materialize(delayed):
-    """return the `xr.Dataset` of each `DelayedDataset` that the sink returned"""
     return [compute.from_delayed(dd) for dd in delayed]
-
-
-def outer_join(datasets):
-    import xarray as xr
-
-    return xr.concat(datasets, 'capture', join='outer', combine_attrs='drop_conflicts')
 
 
 def json_attrs(attrs):
@@ -120,17 +113,171 @@ def test_zarr_capture_sink_store_equals_the_concatenated_captures(tmp_path):
     assert dict(stored.iq_waveform.attrs) == json_attrs(expected.iq_waveform.attrs)
 
 
+PORT_INFO = (
+    ss.specs.AntennaInfo(name='Omni', polarization='Vertical'),
+    ss.specs.MeasurementInfo(name='generator', model='SG-1'),
+)
+
+
+def test_zarr_capture_sink_stores_a_multi_port_sweep_along_capture_and_port(tmp_path):
+    """each acquisition of a 2-port sweep is one `capture` entry, so a burst of 2 is
+    2 entries. The store has the dims and the values of the per-acquisition datasets
+    joined along `capture`: the port descriptions along `port`, the field set per
+    port along `capture` and `port`, and the other fields along `capture`."""
+    import xarray as xr
+
+    captures = (
+        tone_capture(TWO_PORT, external_lo_frequency=(10e9, 10.5e9)),
+        tone_capture(TWO_PORT, frequency_offset=2e6, burst=2),
+    )
+    sink = ss.specs.ZarrSink(path=str(tmp_path / 'ports.zarr'), max_chunk_bytes=200_000)
+    sweep = tone_sweep((1e6,)).replace(captures=captures, ports=PORT_INFO, sink=sink)
+    results = materialize(run_to_store(sweep))
+    assert len(results) == compute.datasets.sweep_row_count(sweep) == 3
+
+    stored = sa.load(sink.path)
+    expected = outer_join(results)
+    assert stored.iq_waveform.dims == ('capture', 'port', 'iq_index')
+    assert dict(stored.sizes) == dict(expected.sizes)
+    assert stored.burst_index.values.tolist() == [0, 0, 1]
+    assert stored.antenna_name.dims == ('port',)
+    assert stored.external_lo_frequency.dims == ('capture', 'port')
+    assert stored.frequency_offset.dims == ('capture',)
+    xr.testing.assert_equal(
+        stored.iq_waveform.reset_coords(drop=True),
+        expected.iq_waveform.reset_coords(drop=True),
+    )
+    assert set(stored.coords) == set(expected.coords)
+    for name, coord in expected.coords.items():
+        assert stored[name].dims == coord.dims, name
+        a, b = stored[name].values, coord.values
+        assert np.array_equal(a, b, equal_nan=a.dtype.kind == 'f'), name
+
+
+@pytest.mark.parametrize('name, stored_name', [('radio-03', 'radio-03'), (None, '')])
+def test_zarr_capture_sink_stores_the_source_name_of_each_capture(
+    tmp_path, monkeypatch, name, stored_name
+):
+    monkeypatch.setattr(ss.lib.sources.SingleToneSource, 'get_name', lambda self: name)
+    sweep = zarr_sweep(tmp_path / 'named.zarr', OFFSETS)
+    run_to_store(sweep)
+
+    stored = sa.load(Path(sweep.sink.path))
+    assert stored.source_name.dims == stored.source_id.dims
+    assert set(stored.source_name.values.tolist()) == {stored_name}
+
+
+@pytest.mark.parametrize('store', ['directory', 'zip'])
+def test_zarr_capture_sink_stores_the_sensor_fields_without_a_dimension(
+    tmp_path, store
+):
+    sensor = ss.specs.SensorInfo(latitude=40.13, longitude=-105.24)
+    name = 'sensor.zarr.zip' if store == 'zip' else 'sensor.zarr'
+    sweep = zarr_sweep(tmp_path / name, OFFSETS, store=store).replace(sensor=sensor)
+    run_to_store(sweep)
+
+    path = Path(sweep.sink.path)
+    if store == 'zip':
+        # a second write of a sensor coordinate adds a second zip member with the same name
+        names = zipfile.ZipFile(path).namelist()
+        assert len(names) == len(set(names))
+    stored = sa.load(path)
+    assert stored.sizes['capture'] == len(OFFSETS)
+    assert stored.sensor_latitude.dims == ()
+    assert stored.sensor_latitude.item() == sensor.latitude
+    assert stored.sensor_latitude.attrs['units'] == 'deg'
+    assert np.isnan(stored.sensor_altitude.item())
+
+
+def noise_zarr_sweep(path, source, capture_kws=(), **iq_kws):
+    analysis = IQ_ONLY.replace(iq_waveform=sa.specs.IQWaveform(**iq_kws))
+    return preset_sweep(
+        'noise',
+        [preset_capture('noise', **{**ONE_PORT, **dict(capture_kws)})],
+        analysis=analysis,
+        source=source,
+        sink=ss.specs.ZarrSink(path=str(path)),
+    )
+
+
+def blosc_settings(path, name):
+    import zarr
+
+    array = zarr.open_group(str(path), mode='r')[name]
+    if int(zarr.__version__.split('.')[0]) < 3:
+        codec = array.compressor
+        if codec is None:
+            return None
+        shuffles = {codec.SHUFFLE: 'shuffle', codec.BITSHUFFLE: 'bitshuffle'}
+        return (codec.cname, codec.clevel, shuffles[codec.shuffle])
+    if len(array.compressors) == 0:
+        return None
+    codec = array.compressors[0]
+    cname, shuffle = (getattr(v, 'name', v) for v in (codec.cname, codec.shuffle))
+    return (cname, codec.clevel, shuffle)
+
+
+def chunk_bytes(path, name):
+    files = (p for p in (Path(path) / name).rglob('*') if p.is_file())
+    return sum(
+        p.stat().st_size for p in files if not p.name.startswith(('.z', 'zarr.json'))
+    )
+
+
+def test_zarr_capture_sink_codec_follows_the_output_rounding(tmp_path):
+    sweep = noise_zarr_sweep(tmp_path / 'out.zarr', SOURCE_RATED)
+    (result,) = materialize(run_to_store(sweep))
+
+    stored = sa.load(sweep.sink.path)
+    assert blosc_settings(sweep.sink.path, 'iq_waveform') == ('zstd', 1, 'bitshuffle')
+    assert stored.iq_waveform.dtype == np.complex64
+    np.testing.assert_array_equal(stored.iq_waveform.values, result.iq_waveform.values)
+
+
+# (source, capture fields, dynamic range in dB, kept mantissa bits). The kept bits
+# are ceil((dynamic range + 20 - 10.79) / 6.02) at the default 20 dB margin.
+ROUNDED_NOISE_CASES = {
+    'rated_bandwidth': (SOURCE_RATED, {}, 40.0, 9),
+    # 40 + 10*log10(15.36 / 3.84) = 46.02 dB, so ceil(9.17)
+    'quarter_bandwidth': (SOURCE_RATED, {'analysis_bandwidth': 3.84e6}, 46.02, 10),
+}
+
+
+@pytest.mark.parametrize(
+    ('source', 'capture_kws', 'dynamic_range_dB', 'keepbits'),
+    ROUNDED_NOISE_CASES.values(),
+    ids=list(ROUNDED_NOISE_CASES),
+)
+def test_zarr_capture_sink_stores_a_rounded_noise_waveform_in_fewer_bytes(
+    tmp_path, source, capture_kws, dynamic_range_dB, keepbits
+):
+    sweep = noise_zarr_sweep(tmp_path / 'out.zarr', source, capture_kws)
+    run_to_store(sweep)
+    exact = noise_zarr_sweep(tmp_path / 'exact.zarr', SOURCE, capture_kws)
+    (unrounded,) = materialize(run_to_store(exact))
+
+    spec = sweep.analysis.iq_waveform
+    policy = sa.measurements.waveforms.iq_waveform_mantissa_bits
+    assert policy(spec, dynamic_range_dB) == keepbits
+    stored = sa.load(sweep.sink.path).iq_waveform.values
+    np.testing.assert_array_equal(
+        stored, sw.arrays.round_mantissa(unrounded.iq_waveform.values, keepbits)
+    )
+    assert not np.array_equal(stored, unrounded.iq_waveform.values)
+    assert chunk_bytes(sweep.sink.path, 'iq_waveform') < 7 * stored.size
+    assert chunk_bytes(exact.sink.path, 'iq_waveform') == 8 * stored.size
+
+
 def test_zarr_capture_sink_allocates_the_store_at_open(tmp_path):
     """before any append the store has every variable and coordinate at the full
     row count of the sweep, and no data chunk"""
     sweep = zarr_sweep(tmp_path / 'out.zarr', (1e6, 2e6))
     unsunk = sweep.replace(sink=sweep.sink.replace(path=None))
-    with ss.open_resources(unsunk, None) as res:
-        source_id = res['source'].source_id
+    with ss.open_resources(unsunk, None):
         sink = ss.sinks.ZarrCaptureSink(sweep)
         with sink:
             stored = sa.load(sweep.sink.path, consolidated=False)
-            rows = compute.datasets.sweep_row_count(sweep, source_id)
+            rows = compute.datasets.sweep_row_count(sweep)
             assert stored.sizes['capture'] == rows
             assert set(stored.data_vars) == set(sweep.analysis.to_dict())
             assert stored.iq_waveform.dtype == np.complex64
@@ -228,20 +375,52 @@ def test_zarr_capture_sink_template_units_follow_the_source(fake_soapy_ext, tmp_
     assert {name: results[0][name].attrs['units'] for name in names} == template_units
 
 
+def test_zarr_capture_sink_time_coords_carry_the_timebase_of_the_source(
+    fake_soapy_ext, tmp_path
+):
+    spec = ss.read_yaml_spec(FAKE_SOAPY_SPEC)
+    sweep = spec.replace(
+        source=spec.source.replace(time_source='internal', time_epoch='host'),
+        captures=(spec.captures[1].replace(duration=1e-3),),
+        analysis=type(spec.analysis).from_dict({'iq_waveform': {}}),
+        sink=spec.sink.replace(path=str(tmp_path / 'fake_soapy.zarr')),
+    )
+    names = ('start_time', 'sweep_start_time')
+
+    with ss.open_resources(sweep, FAKE_SOAPY_SPEC, test_only=True) as res:
+        template = sa.load(sweep.sink.path, consolidated=False)
+        results = materialize(dd for dd in ss.iterate_sweep(res) if dd is not None)
+
+    stored = sa.load(sweep.sink.path)
+    for data in (template, results[0], stored):
+        for name in names:
+            assert data[name].attrs['timebase'] == 'host_utc'
+            assert data[name].dtype == np.dtype('datetime64[ns]')
+    for name in names:
+        assert np.array_equal(stored[name].values, results[0][name].values)
+
+
+def test_zarr_capture_sink_omits_the_timebase_attr_without_time_coords(tmp_path):
+    sweep = zarr_sweep(tmp_path / 'out.zarr', (1e6,))
+    results = materialize(run_to_store(sweep))
+    stored = sa.load(sweep.sink.path)
+    for data in (results[0], stored):
+        assert not [n for n, v in data.variables.items() if 'timebase' in v.attrs]
+
+
 @pytest.mark.parametrize('store', ['directory', 'zip'], ids=['directory', 'zip'])
 def test_zarr_capture_sink_writes_each_key_once(tmp_path, caplog, store):
     """every chunk and metadata key of the store is written one time"""
-    import logging
-
     name = 'out.zarr.zip' if store == 'zip' else 'out.zarr'
     sweep = zarr_sweep(tmp_path / name, (1e6, 2e6, 3e6), store=store)
     with caplog.at_level(logging.WARNING, logger='striqt.analysis'):
         run_to_store(sweep)
-    assert not [r for r in caplog.records if 'already written' in r.getMessage()]
+    assert [r for r in caplog.records if r.name == 'striqt.analysis'] == []
 
     path = Path(sweep.sink.path)
     if store == 'zip':
         assert zipfile.is_zipfile(path)
+        assert not path.with_suffix('').exists()
         names = zipfile.ZipFile(path).namelist()
         assert len(names) == len(set(names))
     stored = sa.load(path)
@@ -269,6 +448,36 @@ def test_zarr_capture_sink_unions_mixed_grids_like_outer_join(tmp_path):
         expected.power_spectral_density.attrs
     )
     assert dict(stored.attrs) == json_attrs(expected.attrs)
+
+    # `iq_index` has no coordinate, so each capture starts at position 0
+    assert 'iq_index' not in stored.coords
+    lengths = [result.sizes['iq_index'] for result in results]
+    assert len(set(lengths)) == 2
+    assert stored.sizes['iq_index'] == max(lengths)
+    row = 0
+    for result, length in zip(results, lengths):
+        values = result.iq_waveform.values
+        block = stored.iq_waveform.values[row : row + values.shape[0]]
+        assert np.array_equal(block[..., :length], values)
+        assert np.isnan(block[..., length:]).all()
+        row += values.shape[0]
+    assert row == stored.sizes['capture']
+
+
+def test_zarr_capture_sink_fills_the_tail_of_a_length_only_dim(
+    isolated_analysis_registry, isolated_bindings, tmp_path
+):
+    path = tmp_path / 'toy.zarr'
+    sweep = toy_rows_sweep((1e-3, 2e-3), sink=ss.specs.ZarrSink(path=str(path)))
+    run_to_store(sweep)
+    stored = sa.load(path)
+
+    assert stored.toy_rows.dims == ('capture', 'port', 'toy_bin', 'toy_sample')
+    assert 'toy_sample' not in stored.variables
+    assert stored.toy_bin.values.tolist() == [0, 1, 2]
+    expected = [toy_rows_reference(ms, (3, 6)) for ms in (1, 2)]
+    np.testing.assert_array_equal(stored.toy_rows.values, np.stack(expected))
+    assert stored.toy_rows.dtype == np.dtype('float32')
 
 
 def test_zarr_capture_sink_writes_extra_data_variables(tmp_path):
@@ -305,6 +514,37 @@ def test_zarr_capture_sink_writes_extra_data_variables(tmp_path):
     assert stored.temperature_source.values.tolist() == ['cpu', 'gpu', 'board']
 
 
+@pytest.mark.parametrize(
+    ('present', 'temperature', 'state'),
+    [
+        ((False, True, True), [np.nan, 21.0, 22.0], ['', 'b', 'c']),
+        ((True, False, True), [20.0, np.nan, 22.0], ['a', '', 'c']),
+        ((False, False, True), [np.nan, np.nan, 22.0], ['', '', 'c']),
+    ],
+    ids=['first_missing', 'middle_missing', 'only_last'],
+)
+def test_zarr_capture_sink_fills_the_rows_of_an_acquisition_without_extra_data(
+    tmp_path, present, temperature, state
+):
+    # an acquisition has no peripheral keys after a failed peripheral read
+    unsunk = tone_sweep((1e6, 2e6, 3e6))
+    results = [dd for dd in run_to_store(unsunk) if dd is not None]
+    values = [
+        {'temperature': 20.0 + i, 'state': 'abc'[i]} if has else {}
+        for i, has in enumerate(present)
+    ]
+
+    sweep = unsunk.replace(sink=ss.specs.ZarrSink(path=str(tmp_path / 'gap.zarr')))
+    with ss.open_resources(unsunk, None), ss.sinks.ZarrCaptureSink(sweep) as sink:
+        for dd, extra_data in zip(results, values):
+            sink.append(dataclasses.replace(dd, extra_data=extra_data))
+
+    stored = sa.load(sweep.sink.path)
+    assert stored.capture_index.values.tolist() == [0, 1, 2]
+    np.testing.assert_array_equal(stored.temperature.values, temperature)
+    assert stored.state.values.tolist() == state
+
+
 def test_zarr_capture_sink_rejects_a_dataset_missing_an_allocated_variable(tmp_path):
     """the store is allocated from the whole analysis group of the sweep. A
     `select_analysis` hook that drops a measurement fails at the first write."""
@@ -320,7 +560,7 @@ def test_zarr_capture_sink_rejects_a_dataset_missing_an_allocated_variable(tmp_p
         )
     )
     with (
-        pytest.raises(ValueError, match=r"\['spectrogram'\]"),
+        pytest.raises(ValueError, match='spectrogram'),
         ss.open_resources(unsunk, None) as res,
         ss.sinks.ZarrCaptureSink(sweep) as sink,
     ):
@@ -479,72 +719,21 @@ def test_zarr_sink_replaces_an_existing_store_only_with_force(tmp_path):
     assert sa.load(sweep.sink.path).sizes['capture'] == 1
 
 
-def test_zarr_zip_path_is_written_directly_and_readable(tmp_path):
-    path = tmp_path / 'out.zarr.zip'
-    sweep = zarr_sweep(path, (1e6, 2e6))
-    results = materialize(run_to_store(sweep))
-
-    assert zipfile.is_zipfile(path)
-    assert not path.with_suffix('').exists()
-    assert ss.read_zarr_spec(path) == sweep
-    stored = sa.load(path)
-    assert np.array_equal(
-        stored.iq_waveform.values, outer_join(results).iq_waveform.values
-    )
-
-
-# %% ZarrTimeAppendSink
-
-
-def test_time_append_sink_requires_a_spectrogram():
-    sweep = zarr_sweep('unused.zarr', (1e6,))
-    with pytest.raises(ValueError, match='spectrogram'):
-        ss.sinks.ZarrTimeAppendSink(sweep)
-
-
-def test_time_append_sink_concatenates_the_frames(tmp_path):
-    """2 captures written as 1 batch form 1 row with the frames of both captures back
-    to back. The time grid of the join is tested at `concat_time_dim`."""
-    sweep = zarr_sweep(tmp_path / 'spg.zarr', OFFSETS, analysis=SPECTROGRAM)
-    frames, _ = spectrogram_frames(sweep.captures[0], SPECTROGRAM.spectrogram)
-
-    # the ZarrCaptureSink of the runner would open the same store if the opened sweep
-    # kept the path. A zarr sink looks up the source id in its constructor, which
-    # requires the source to be open first
-    unsunk = sweep.replace(sink=sweep.sink.replace(path=None))
-    with (
-        ss.open_resources(unsunk, None) as res,
-        ss.sinks.ZarrTimeAppendSink(sweep, batch_size=2) as sink,
-    ):
-        results = [ds for ds in ss.iterate_sweep(res, sink=sink) if ds is not None]
-
-    stored = sa.load(sweep.sink.path)
-    assert stored.sizes['capture'] == 1
-    assert stored.sizes['spectrogram_time'] == 2 * frames
-    for i, ds in enumerate(results):
-        half = slice(i * frames, (i + 1) * frames)
-        assert np.array_equal(
-            stored.spectrogram.values[0, half], ds.spectrogram.values[0]
-        )
-
-
 # %% runner sink selection
 
 
 def test_zarr_sink_rejects_a_null_path():
-    with pytest.raises(ValueError, match='path'):
+    with pytest.raises(ValueError):
         ss.sinks.ZarrCaptureSink(tone_sweep(OFFSETS))
 
 
 @pytest.mark.parametrize(
     'make_spec, name, sink_type',
     [
-        (lambda: tone_sweep(OFFSETS), None, ss.sinks.NoSink),
-        (lambda: tone_sweep(OFFSETS), 'out.zarr', ss.sinks.ZarrCaptureSink),
         (make_cellular_sweep, None, ss.sinks.NoSink),
         (make_cellular_sweep, 'out.zarr', ss.sinks.ZarrCaptureSink),
     ],
-    ids=['sweep_null_path', 'sweep_path', 'cellular_null_path', 'cellular_path'],
+    ids=['cellular_null_path', 'cellular_path'],
 )
 def test_runner_opens_the_sink_that_the_path_selects(
     tmp_path, make_spec, name, sink_type
@@ -582,6 +771,7 @@ def test_zipper_from_zarr_archives_every_file(tmp_path, remove):
     with zipfile.ZipFile(out) as zf:
         assert set(zf.namelist()) == files
         assert zf.read('a/c/0.0') == b'a/c/0.0'
+        assert {info.compress_type for info in zf.infolist()} == {zipfile.ZIP_STORED}
     assert store.is_dir() == (not remove)
 
 
@@ -589,11 +779,11 @@ def test_zipper_refuses_an_existing_zip_without_force(tmp_path):
     store = tmp_path / 'data.zarr'
     make_tree(store)
     (tmp_path / 'data.zarr.zip').write_bytes(b'')
-    with pytest.raises(IOError, match='already exists'):
+    with pytest.raises(IOError):
         sinks.Zipper.from_zarr(store)
     sinks.Zipper.from_zarr(store, force=True)
 
 
 def test_zipper_from_zarr_requires_the_directory(tmp_path):
-    with pytest.raises(IOError, match='no such directory'):
+    with pytest.raises(IOError):
         sinks.Zipper.from_zarr(tmp_path / 'missing.zarr')

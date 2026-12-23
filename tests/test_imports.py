@@ -15,13 +15,43 @@ LAZY_IMPORT_CHECK = textwrap.dedent(
     import striqt.waveform
     import striqt.analysis
     import striqt.sensor
+    import numpy as np
+
+    # read before any spec is constructed, since construction builds the schema
+    unbuilt_classes = (
+        striqt.analysis.specs.Capture,
+        striqt.analysis.specs.Analysis,
+        striqt.sensor.specs.SoapyCapture,
+        striqt.sensor.specs.Sweep,
+    )
+    built = [cls.__name__ for cls in unbuilt_classes if cls.__pydantic_complete__]
+
+    class ToySpec(striqt.analysis.specs.Analysis):
+        pass
+
+    @striqt.analysis.register.dimension
+    def toy_dim(capture, spec):
+        return 2
+
+    @striqt.analysis.register.measurement(
+        ToySpec,
+        dtype='float32',
+        standard_name='Toy',
+        long_name='Toy',
+        coord_factories=[toy_dim],
+    )
+    def toy(iq, capture, **kwargs):
+        return np.zeros((1, 2), dtype='float32')
+
+    capture = striqt.analysis.specs.Capture(duration=1e-4, sample_rate=1e6)
+    toy(np.zeros((1, 100), dtype='complex64'), capture, as_xarray='delayed')
 
     # zarr is not checked because some pytest plugins reify it
-    names = ('scipy', 'xarray', 'pandas', 'ruamel.yaml', 'dask', 'dask.array')
+    names = ('scipy', 'xarray', 'pandas', 'yaml', 'ruamel.yaml', 'dask', 'dask.array')
     types = {n: repr(type(sys.modules.get(n))) if n in sys.modules else None for n in names}
     # an extension module built without Py_mod_gil re-enables the GIL at import
-    types['gil_enabled'] = getattr(sys, '_is_gil_enabled', lambda: True)()
-    print(json.dumps(types))
+    gil_enabled = getattr(sys, '_is_gil_enabled', lambda: True)()
+    print(json.dumps({**types, 'built spec classes': built, 'gil_enabled': gil_enabled}))
     """
 )
 
@@ -70,8 +100,16 @@ def assert_absent(subtests, types: dict, names):
 
 def test_lazy_import(subtests):
     types = module_types_in_fresh_interpreter(LAZY_IMPORT_CHECK)
-    assert_lazy(subtests, types, ('scipy', 'xarray', 'pandas', 'ruamel.yaml'))
+    assert_lazy(subtests, types, ('scipy', 'xarray', 'pandas', 'yaml', 'ruamel.yaml'))
     assert_absent(subtests, types, ('dask', 'dask.array'))
+
+
+def test_spec_schemas_are_not_built_at_import():
+    # `SpecBase` defers the schema build of a spec class to the first validation,
+    # so the import of the striqt packages does not build the schema of a class in
+    # `unbuilt_classes`
+    types = module_types_in_fresh_interpreter(LAZY_IMPORT_CHECK)
+    assert types['built spec classes'] == []
 
 
 @pytest.mark.free_threaded

@@ -1,9 +1,6 @@
-import fractions
 from typing import Annotated, Literal, TypeVar, Union
 
-import striqt.waveform as sw
-
-from .helpers import PER_PORT, Meta, resolve_hint
+from .helpers import PER_PORT, Fraction, Meta, resolve_hint
 
 _T = TypeVar('_T')
 
@@ -20,12 +17,29 @@ def is_per_port(hint: object) -> bool:
 
 
 AnalysisBandwidth = Annotated[float, Meta('Analysis bandwidth', 'Hz')]
-AsXArray = Literal['delayed', True, False]
-CellSSBSymbolIndexes = Annotated[
-    sw.typing.CellSSBIndexes,
+AsXArray = Union[Literal['delayed'], bool]
+ResolutionMargin = Annotated[
+    Union[float, None],
     Meta(
-        'index locations in the SSB, or a cell search case from 3GPP TS 38.213 Sec. 4.1)'
+        'SNR of the mantissa rounding of the output above the dynamic range of '
+        'the acquisition; None disables the rounding',
+        'dB',
     ),
+]
+CellSSBCase = Annotated[
+    Literal['auto', 'a', 'b', 'c'],
+    Meta(
+        "SSB case 'a', 'b', or 'c' (3GPP TS 38.213 §4.1), or 'auto' to select by band"
+    ),
+]
+CellSSBFrequencyOffset = Annotated[
+    float, Meta('Center of the SSB relative to the center frequency', 'Hz')
+]
+CellGuardBandwidthLower = Annotated[
+    float, Meta('Bandwidth excluded at the lower edge of the analysis band', 'Hz')
+]
+CellGuardBandwidthUpper = Annotated[
+    float, Meta('Bandwidth excluded at the upper edge of the analysis band', 'Hz')
 ]
 CellularFrame = Annotated[
     Union[str, None],
@@ -44,7 +58,11 @@ CellularSubcarrierSpacing = Annotated[
 ]
 CellularSubcarrierSpacingTuple = Annotated[
     Union[float, tuple[float, ...]],
-    Meta('One or more subcarrier spacings (15e3, 30e3, 60e3, etc)', units='Hz'),
+    Meta(
+        'One or more candidate subcarrier spacings (15e3, 30e3, 60e3, etc), or None '
+        'for the subcarrier spacing of the capture',
+        units='Hz',
+    ),
 ]
 CellularCyclicPrefix = Annotated[
     Literal['normal', 'extended'],
@@ -79,17 +97,10 @@ CyclicStatistics = Annotated[
     ),
 ]
 DetectorPeriod = Annotated[
-    fractions.Fraction,
+    Fraction,
     Meta('Power detector bin duration, a whole multiple of the sample period', 's'),
 ]
 Duration = Annotated[float, Meta('Duration of the analysis waveform', 's')]
-GuardBandwidths = Annotated[
-    tuple[float, float],
-    Meta(
-        'Bandwidths excluded at the (low, high) edges of the analysis band',
-        units='Hz',
-    ),
-]
 LOBandstop = Annotated[
     float,
     Meta(
@@ -99,7 +110,13 @@ LOBandstop = Annotated[
 MaxBeams = Annotated[int, Meta('limit the beam count in 5G sync evaluation', gt=0)]
 MaxLagSymbols = Annotated[
     int,
-    Meta('limit the number of symbols of lag in the 5G sync correlator', ge=1, le=6),
+    Meta(
+        'limit the number of symbols of lag in the 5G sync correlator; None selects '
+        '4, or 5 when the candidate blocks of the SSB case are 5 or more symbols '
+        'apart',
+        ge=1,
+        le=6,
+    ),
 ]
 PerPortSync = Annotated[
     bool, Meta('whether to evaluate signal synchronization separately on each port')
@@ -120,4 +137,16 @@ WindowFill = Annotated[
 WindowType = Annotated[
     Union[str, tuple[str, float]],
     Meta('window function specification following `scipy.signal.get_window`'),
+]
+Timebase = Annotated[
+    Literal['elapsed', 'pps_elapsed', 'host_utc', 'pps_utc'],
+    Meta(
+        'Reference of the sample timestamps: time elapsed from a clock reset '
+        '(elapsed), time elapsed from a reset on a PPS edge (pps_elapsed), UTC from '
+        'the host clock (host_utc), or UTC with each second on a PPS edge (pps_utc)'
+    ),
+]
+TriggerStrobe = Annotated[
+    float,
+    Meta('Period of the time grid on which each capture starts', 's', gt=0),
 ]

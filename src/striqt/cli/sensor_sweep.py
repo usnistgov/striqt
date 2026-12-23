@@ -2,7 +2,6 @@
 
 """the ``sensor-sweep`` console entry point"""
 
-import functools
 from typing import TYPE_CHECKING, Any, Callable, Optional, Union
 
 import click
@@ -13,52 +12,6 @@ if TYPE_CHECKING:
     import striqt.sensor as ss
     from striqt.sensor.lib.resources import Resources, SweepCallbacks
     from striqt.sensor.lib.typing import PromptCallback
-
-
-def confirm_labels(
-    spec: 'ss.specs.Sweep',
-    source_id: str,
-    prompt: 'Optional[PromptCallback]' = None,
-) -> None:
-    """block on a y/n prompt that lists the capture adjustments of `spec` at `source_id`.
-
-    Nothing is prompted when `spec.adjust_captures` sets no field. The prompt repeats
-    until the answer is ``y`` or ``n``.
-
-    Args:
-        spec: the sweep with the `adjust_captures` block
-        source_id: the id of the open source, selecting the adjustments
-        prompt: hook called with the prompt text, returning the operator's answer;
-            None reads one line from stdin through `blocking_input`
-
-    Raises:
-        KeyboardInterrupt: if the operator answers ``n``
-    """
-    from pprint import pformat
-
-    import striqt.analysis as sa
-    import striqt.sensor as ss
-
-    labels = ss.specs.sequencing.list_capture_adjustments(spec, source_id)
-    if len(labels) == 0:
-        return
-    if prompt is None:
-        prompt = sa.util.blocking_input
-
-    dict_repr = pformat(labels, indent=2, sort_dicts=False)
-    info = (
-        '▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀\n'
-        'the following unique field values will be set based on adjust_captures:\n'
-        f' {dict_repr[1:-1]} \n'
-        '▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀\n'
-    )
-
-    while True:
-        answer = prompt(f'{info}\nconfirm: are these correct? (y/n) ')
-        if answer.lower() == 'y':
-            break
-        elif answer.lower() == 'n':
-            raise KeyboardInterrupt
 
 
 def log_overloads(dd: 'ss.lib.compute.DelayedDataset') -> None:
@@ -107,13 +60,7 @@ def log_spectrogram_snr(
     )
     logger = sa.util.get_logger('analysis')
     for entry in entries or ():
-        logger.info(
-            summary.describe_spectrogram_snr(
-                entry,
-                source_id=resources['source'].source_id,
-                adjust_spec=sweep.adjust_captures,
-            )
-        )
+        logger.info(summary.describe_spectrogram_snr(entry))
 
 
 def logging_callbacks(
@@ -154,7 +101,6 @@ def run(
     path: 'Union[str, Path]',
     *,
     output_path: Optional[str] = None,
-    check_func: Union[Callable[..., None], None] = None,
     prompt: 'Optional[PromptCallback]' = None,
 ) -> None:
     """run the action spec in the yaml or json file at `path`.
@@ -162,8 +108,6 @@ def run(
     Args:
         path: the yaml or json spec file
         output_path: replaces `sink.path` of the spec when given
-        check_func: hook run once with ``(sweep, source_id, prompt=prompt)`` after
-            the source opens and before the first capture, or None for no hook
         prompt: hook called with the text of each operator prompt, returning the
             operator's answer; None reads one line from stdin through
             `blocking_input`
@@ -173,20 +117,13 @@ def run(
             or ``.json``
     """
     import striqt.sensor as ss
+    from striqt.cli._spec import read_spec_or_exit
 
     path = str(path)
 
-    try:
-        spec = ss.read_spec(path, output_path=output_path)
-    except ValueError as ex:
-        raise click.ClickException(str(ex)) from ex
+    spec = read_spec_or_exit(path, output_path=output_path)
 
-    if check_func is None:
-        on_source_opened = None
-    else:
-        on_source_opened = functools.partial(check_func, prompt=prompt)
-
-    callbacks = logging_callbacks(on_source_opened=on_source_opened, prompt=prompt)
+    callbacks = logging_callbacks(prompt=prompt)
     ctx = ss.open_resources(spec, path).set_callbacks(callbacks)
     with ctx as resources:
         sweep = ss.iterate_sweep(resources, yield_values=False, always_yield=True)
@@ -197,7 +134,7 @@ def run(
 @click.command()
 @click.argument('path', type=click.Path(exists=True, dir_okay=False))
 @click.option(
-    '--debug/',
+    '--debug',
     '-d',
     is_flag=True,
     show_default=True,
@@ -205,15 +142,7 @@ def run(
     help='invoke an IPython debug prompt on exception',
 )
 @click.option(
-    '--skip-confirm/',
-    '-s',
-    is_flag=True,
-    show_default=True,
-    default=False,
-    help='skip y/n confirmation before start',
-)
-@click.option(
-    '--verbose/',
+    '--verbose',
     '-v',
     show_default=True,
     default=False,
@@ -221,7 +150,7 @@ def run(
     help='add detail to messages',
 )
 @click.option(
-    '--output-path/',
+    '--output-path',
     '-o',
     default=None,
     type=click.Path(),
@@ -232,14 +161,12 @@ def cli(
     path: str,
     debug: bool,
     verbose: bool,
-    skip_confirm: bool,
     output_path: Optional[str],
 ) -> None:
     """run the sweep specified at PATH.
 
-    PATH is a YAML or JSON sweep specification. The results are written to the sink
-    path in the specification, or to `--output-path`. A y/n prompt on the capture
-    adjustments precedes a sweep that has any, unless `--skip-confirm` is given.
+    PATH is a YAML or JSON sweep specification. The sink writes the analysis
+    datasets to the sink path in the specification, or to `--output-path`.
     """
     import sys
 
@@ -249,9 +176,7 @@ def cli(
     sys.excepthook = except_handler.run
     ss.util.log_verbosity(verbose)
 
-    func = None if skip_confirm else confirm_labels
-
-    run(path, output_path=output_path, check_func=func)
+    run(path, output_path=output_path)
 
 
 if __name__ == '__main__':

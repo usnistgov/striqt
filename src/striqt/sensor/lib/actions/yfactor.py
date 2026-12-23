@@ -9,13 +9,13 @@ corrections beside the capture fields.
 
 from __future__ import annotations as __
 
-from collections.abc import Generator, Iterable, Sequence
+from collections.abc import Generator, Iterable, Mapping, Sequence
 from pathlib import Path
 from typing import TYPE_CHECKING, Any, Generic
 
 import striqt.analysis as sa
 from striqt.analysis.lib.util import np, pd, xr
-from striqt.analysis.specs.helpers import SpecValidationError
+from striqt.analysis.specs.helpers import error_at
 
 from ... import specs
 from .. import compute, io
@@ -30,6 +30,9 @@ if TYPE_CHECKING:
     from ..typing import PromptCallback
 
 DIODE_FIELD = 'noise_diode_enabled'
+# the capture coordinates set by a `NoiseDiodeInfo` entry of `ports`
+ENR_FIELD = 'noise_diode_enr'
+AMBIENT_FIELD = 'noise_diode_ambient_temperature'
 
 
 def calibration_analysis(
@@ -49,21 +52,12 @@ def calibration_analysis(
     period = spec.calibration.detector_period
 
     if period is None:
-        # a `duration` loop overrides the `duration` of the captures
-        duration_loops = [
-            loop
-            for loop in spec.loops
-            if loop.isin == 'capture' and loop.field == 'duration'
-        ]
-        if duration_loops:
-            durations = set(duration_loops[0].get_points())
-        else:
-            durations = {c.duration for c in spec.captures}
+        durations = set(specs.sequencing.field_values(spec, 'duration'))
         if len(durations) != 1:
-            raise SpecValidationError(
+            raise error_at(
                 'Expected a `detector_period`, since the captures and loops do not '
                 'share one `duration`',
-                ('.calibration', '.detector_period'),
+                ('calibration', 'detector_period'),
             )
         (period,) = durations
 
@@ -89,32 +83,57 @@ def _limit_nyquist_bandwidth(data: xr.DataArray) -> xr.DataArray:
 
 
 def compute_y_factor_corrections(
-    dataset: xr.Dataset, enr_dB: float, Tref: float = 290.0
+    dataset: xr.Dataset, Tref: float = 290.0
 ) -> xr.Dataset:
-    """return the Y-factor noise figure and power correction of each grid point.
+    """return the noise figure (dB) and power correction (mW/FS) at each calibration grid point.
 
-    The variables of `dataset` are `channel_power_time_series` (dB, ``rms`` and
-    ``peak`` detectors over ``time_elapsed``), `analysis_bandwidth` (Hz), and
-    `backend_sample_rate` (S/s). The ``rms`` detector is averaged in linear power over
+    The power from the ``rms`` detector is averaged in linear units over
     ``time_elapsed`` before the Y-factor is formed. An infinite `analysis_bandwidth`
-    counts as the backend sample rate.
+    is replaced by `backend_sample_rate` as the noise bandwidth of `power_correction`.
+
+    The noise temperature of the source with the diode off is the
+    `noise_diode_ambient_temperature` coordinate. The noise temperature with the
+    diode on exceeds that temperature by `Tref` times the linear `noise_diode_enr`
+    coordinate (Agilent AN 57-2 eq. 4-15). The effective input noise temperature is
+    computed from the 2 source temperatures and the Y-factor. The noise figure (dB)
+    is computed from the ratio of that temperature to `Tref` (Arthur 1974 eqs. 74 to
+    80).
 
     Args:
         dataset: the collected captures, with the calibration fields and
-            ``noise_diode_enabled`` as dimensions
-        enr_dB: the excess noise ratio (dB) of the noise diode
+            ``noise_diode_enabled`` as dimensions, the variable
+            `channel_power_time_series` (dB, ``rms`` and ``peak`` detectors over
+            ``time_elapsed``), and the coordinates `analysis_bandwidth` (Hz),
+            `backend_sample_rate` (S/s), `noise_diode_enr` (dB), and
+            `noise_diode_ambient_temperature` (K)
         Tref: the reference temperature (K) of the ENR and the noise figure
 
     Returns:
         a dataset over the calibration fields with `noise_figure` (dB),
-        `temperature` (K), `power_correction` (mW per full-scale power unit), the
-        linear powers `p_on` and `p_off`, and the diagnostics `papr_on` and `papr_off`
-        (dB)
+        `temperature` (K), `power_correction` (mW per full-scale power unit), `p_on`
+        and `p_off` (power with the diode on and off, in full-scale units), and the
+        diagnostics `papr_on` and `papr_off` (dB); the attr `reference_temperature`
+        (K) is `Tref`, and the attr `ambient_temperature` (K) is set when
+        `noise_diode_ambient_temperature` has one finite value
+
+    Raises:
+        KeyError: if `dataset` lacks the `noise_diode_enr` coordinate or the
+            `noise_diode_ambient_temperature` coordinate
+
+    References:
+        Agilent Technologies, "Noise Figure Measurement Accuracy: The Y-Factor
+        Method," Application Note 57-2, 5952-3706E, 2014.
+
+        M. G. Arthur, "The Measurement of Noise Performance Factors: A Metrology
+        Guide," NBS Monograph 142, National Bureau of Standards, 1974.
     """
     from scipy.constants import Boltzmann
 
     k = Boltzmann * 1000  # W/K -> mW/K
-    enr = 10 ** (enr_dB / 10.0)
+    diode_on = dataset.sel({DIODE_FIELD: True}, drop=True)
+    enr = 10 ** (diode_on.coords[ENR_FIELD].reset_coords(drop=True) / 10.0)
+    Tc = diode_on.coords[AMBIENT_FIELD].reset_coords(drop=True)
+    Th = Tref * enr + Tc
 
     pvt = dataset.channel_power_time_series.drop_vars('capture_index')
     power = (
@@ -133,30 +152,38 @@ def compute_y_factor_corrections(
     Poff = power.sel(noise_diode_enabled=False, drop=True)
     Y = Pon / Poff
 
-    noise_figure = enr_dB - 10 * np.log10(Y - 1)
-    noise_figure.name = 'Noise figure'
-    noise_figure.attrs = {'units': 'dB'}
-
-    Te = Tref * (10 ** (noise_figure / 10) - 1)
+    Te = (Th - Y * Tc) / (Y - 1)
     Te.name = 'Effective noise temperature'
     Te.attrs = {'units': 'K'}
 
+    noise_figure = 10 * np.log10(1 + Te / Tref)
+    noise_figure.name = 'Noise figure'
+    noise_figure.attrs = {'units': 'dB'}
+
     B = _limit_nyquist_bandwidth(Te)
 
-    power_correction = (k * (enr * Tref) * B) / (Pon - Poff)
+    power_correction = (k * (Th - Tc) * B) / (Pon - Poff)
     power_correction.name = 'Power scaling correction'
     # FS: the full-scale power unit of the uncalibrated detector, 0 dBFS
     power_correction.attrs = {'units': 'mW/FS'}
 
-    return xr.Dataset({
-        'temperature': Te,
-        'noise_figure': noise_figure,
-        'power_correction': power_correction,
-        'p_on': Pon,
-        'p_off': Poff,
-        'papr_on': papr.sel(noise_diode_enabled=True, drop=True),
-        'papr_off': papr.sel(noise_diode_enabled=False, drop=True),
-    })
+    attrs = {'reference_temperature': float(Tref)}
+    ambient = np.unique(Tc.values[np.isfinite(Tc.values)])
+    if ambient.size == 1:
+        attrs['ambient_temperature'] = float(ambient[0])
+
+    return xr.Dataset(
+        {
+            'temperature': Te,
+            'noise_figure': noise_figure,
+            'power_correction': power_correction,
+            'p_on': Pon,
+            'p_off': Poff,
+            'papr_on': papr.sel(noise_diode_enabled=True, drop=True),
+            'papr_off': papr.sel(noise_diode_enabled=False, drop=True),
+        },
+        attrs=attrs,
+    )
 
 
 _DROP_FIELDS = (
@@ -173,34 +200,36 @@ def save_yfactor_corrections(
     data: Sequence[xr.Dataset],
     calibration_fields: Sequence[str],
     path: Path,
-    *,
-    enr_dB: float,
 ) -> xr.Dataset:
-    """write the Y-factor corrections of the collected captures to `path`.
+    """write the Y-factor corrections computed from the collected captures to `path`.
 
-    The captures are concatenated and re-indexed by `calibration_fields`, one
-    dimension per field. The corrections of `compute_y_factor_corrections` at `enr_dB`
-    are written to `path` as netCDF with a ``calibration_fields`` attr, and a summary
-    per port is printed to stdout.
+    The corrections computed by `compute_y_factor_corrections` are written to `path`
+    as netCDF with a ``calibration_fields`` attr. A summary for each `port` is
+    printed to stdout.
 
     Args:
-        data: one dataset per capture
+        data: one dataset per capture, with the `noise_diode_enr` (dB) and
+            `noise_diode_ambient_temperature` (K) capture coordinates
         calibration_fields: the capture coordinates and data variables that index
             the corrections
         path: the netCDF output path; missing parent directories are created
-        enr_dB: the excess noise ratio (dB) of the noise diode
 
     Returns:
-        the saved corrections
+        the dataset returned by `compute_y_factor_corrections`, with one dimension
+        per calibration field other than ``noise_diode_enabled``, and with the
+        ``calibration_fields`` attr
 
     Raises:
         KeyError: if a calibration field is neither a coordinate nor a data variable
-            of the collected datasets
+            of the collected datasets, or is one of ``sweep_start_time``,
+            ``start_time``, ``delay``, ``host_resample``, ``duration``, and
+            ``sample_rate``, or if the datasets lack the `noise_diode_enr`
+            coordinate or the `noise_diode_ambient_temperature` coordinate
     """
     fields = list(calibration_fields)
 
-    # re-index by radio setting rather than by capture. The diode state is a data
-    # variable from `extra_data`, and the other fields are capture coordinates
+    # set_xindex accepts only coordinates, so a calibration field that is a data
+    # variable (e.g., the diode state) is set as a coordinate
     capture_data = xr.concat(data, compute.CAPTURE_DIM).drop_vars(
         _DROP_FIELDS, errors='ignore'
     )
@@ -208,12 +237,13 @@ def save_yfactor_corrections(
     if missing:
         raise KeyError(f'calibration fields {missing!r} are not in the captures')
     to_coords = [f for f in fields if f in capture_data.data_vars]
-    capture_data = capture_data.set_coords(to_coords).set_xindex(fields)
+    capture_data = capture_data.set_coords(to_coords)
 
-    by_field = capture_data.unstack(compute.CAPTURE_DIM)
+    # `unstack_dataset` skips a calibration field that is a dimension of `capture_data`
+    by_field = compute.unstack_dataset(capture_data, fields)
     by_field[DIODE_FIELD] = by_field[DIODE_FIELD].astype('bool')
 
-    corrections = compute_y_factor_corrections(by_field, enr_dB)
+    corrections = compute_y_factor_corrections(by_field)
     corrections = corrections.assign_attrs(calibration_fields=fields)
 
     io.save_calibration(path, corrections)
@@ -227,41 +257,29 @@ def save_yfactor_corrections(
     return corrections
 
 
-def _is_port_loop(loop: specs.LoopSpec) -> bool:
-    return loop.isin == 'capture' and loop.field == 'port'
-
-
 @sa.util.lru_cache()
 def build_calibration_sweep(
     spec: specs.ManualYFactorCalibration[SS, SP, SC, SA],
 ) -> specs.Sweep[SS, SP, SC, SA]:
     """return the `Sweep` derived from a `ManualYFactorCalibration`.
 
-    The captures, loops, and `adjust_captures` of `spec` are copied. The analysis is
-    `calibration_analysis`, and the options set `reuse_iq`, `loop_only_nyquist`, and
-    `skip_warmup`. The sink is `spec.sink` converted to a `ZarrSink` with default
-    store fields. The result is an instance of the `sweep_cls` of the spec class and
-    is memoized by `spec`.
+    The `Sweep` is the return value of `derive_sweep` for `spec` with 2 fields
+    replaced: the analysis and the options. The analysis is the return value of
+    `calibration_analysis`. The options are `reuse_iq`, `loop_only_nyquist`, and
+    `skip_warmup`, each set to True.
+
+    Returns:
+        a `Sweep` of the type ``type(spec).sweep_cls``, memoized by `spec`
 
     Raises:
-        TypeError: if the class of `spec` is not bound to a sensor
-        msgspec.ValidationError: if `calibration.detector_period` is None and the
-            captures and loops have more than one `duration`, or if `validate_sweep`
-            rejects the sweep
+        TypeError: if the class of `spec` is not bound by `bind_action`
+        SpecValidationError: if `calibration_analysis` rejects `spec`, if
+            `spec.ports` has no `NoiseDiodeInfo` entry for a port returned by
+            `calibration_ports`, or if `derive_sweep` rejects `spec`
     """
-    sweep_cls = type(spec).sweep_cls
-    if sweep_cls is None:
-        raise TypeError('the calibration spec is not bound to a sensor')
-
-    return sweep_cls(
-        description=spec.description,
-        source=spec.source,
-        peripherals=spec.peripherals,
-        extensions=spec.extensions,
-        sink=specs.ZarrSink.from_spec(spec.sink),
-        captures=spec.captures,
-        loops=spec.loops,
-        adjust_captures=spec.adjust_captures,
+    diode_enrs(spec)
+    return core.derive_sweep(
+        spec,
         analysis=calibration_analysis(spec),
         # reuse_iq shares one acquisition across the analysis_bandwidth points of a
         # radio setting. The diode state is not a capture field, so the runner calls
@@ -276,15 +294,31 @@ def calibration_ports(
     spec: specs.ManualYFactorCalibration[Any, Any, Any, Any],
 ) -> tuple[Any, ...]:
     """return the ports to calibrate in the order of the `port` loop or the captures."""
-    for loop in spec.loops:
-        if _is_port_loop(loop):
-            return tuple(loop.get_points())
+    return specs.sequencing.port_values(spec)
 
-    ports: list[Any] = []
-    for capture in spec.captures:
-        if capture.port not in ports:
-            ports.append(capture.port)
-    return tuple(ports)
+
+def diode_enrs(
+    spec: specs.ManualYFactorCalibration[Any, Any, Any, Any],
+) -> dict[int, float]:
+    """return the ENR (dB) of the noise diode at each port index returned by `calibration_ports`.
+
+    Raises:
+        SpecValidationError: if `spec.ports` has no `NoiseDiodeInfo` entry at the
+            index of a port returned by `calibration_ports`
+    """
+    enrs: dict[int, float] = {}
+    for ports in calibration_ports(spec):
+        for port in specs.captures.ensure_tuple(ports):
+            info = spec.ports[port] if port < len(spec.ports) else None
+            if not isinstance(info, specs.NoiseDiodeInfo):
+                raise error_at(
+                    f'Expected a `noise_diode` entry at index {port}, since the '
+                    f'calibration reads the excess noise ratio and the ambient '
+                    f'temperature of port {port} from that entry',
+                    ('ports', port) if info is not None else ('ports',),
+                )
+            enrs[port] = info.enr
+    return enrs
 
 
 def calibration_passes(
@@ -302,12 +336,28 @@ def pass_sweep(
     With a `port` loop, every capture is set to `port`. Without one, the captures at
     other ports are dropped.
     """
-    loops = tuple(loop for loop in sweep.loops if not _is_port_loop(loop))
+    loops = tuple(loop for loop in sweep.loops if loop.field != 'port')
     if len(loops) < len(sweep.loops):
         captures = tuple(c.replace(port=port) for c in sweep.captures)
     else:
         captures = tuple(c for c in sweep.captures if c.port == port)
     return sweep.replace(captures=captures, loops=loops)
+
+
+def calibration_acquisition_count(
+    spec: specs.ManualYFactorCalibration[Any, Any, Any, Any],
+) -> int:
+    """return the number of acquisitions in the passes of the calibration `spec`.
+
+    Each capture at each `port` returned by `calibration_ports` is acquired once with
+    the noise diode off and once with the noise diode on.
+    """
+    sweep = build_calibration_sweep(spec)
+    per_state = sum(
+        len(specs.sequencing.loop_captures(pass_sweep(sweep, port)))
+        for port in calibration_ports(spec)
+    )
+    return 2 * per_state
 
 
 def calibration_fields(
@@ -346,22 +396,26 @@ def corrections_path(
     return Path(path)
 
 
-def confirm_enr(enr: float, prompt: PromptCallback | None = None) -> None:
-    """block on a prompt until the operator confirms the noise diode ENR `enr` (dB).
+def confirm_enr(
+    enrs: Mapping[int, float], prompt: PromptCallback | None = None
+) -> None:
+    """block on a prompt until the operator confirms the ENR of each noise diode.
 
     The prompt repeats until the answer is ``y`` or ``n``.
 
     Args:
-        enr: the excess noise ratio (dB) named in the prompt text
+        enrs: the excess noise ratio (dB) named in the prompt text for each port
+            index
         prompt: hook called with the prompt text, returning the operator's answer;
-            None reads one line from stdin through `blocking_input`
+            None selects `blocking_input`, which reads one line from stdin
 
     Raises:
         RuntimeError: if the operator answers ``n``
     """
     if prompt is None:
         prompt = sa.util.blocking_input
-    text = f'Confirm that the noise diode ENR is {enr} dB (y/n): '
+    listed = ', '.join(f'{enr} dB at port {port}' for port, enr in enrs.items())
+    text = f'Confirm that the noise diode ENR is {listed} (y/n): '
     while True:
         response = prompt(text)
         if response.lower() == 'y':
@@ -405,8 +459,8 @@ class ManualYFactorRunner(Generic[SS, SP, SC, SA, PS, PC]):
         """the `Sweep` built by `build_calibration_sweep` from `spec`.
 
         Raises:
-            TypeError: if the class of `spec` is not bound to a sensor
-            msgspec.ValidationError: if `build_calibration_sweep` rejects `spec`
+            TypeError: if the class of `spec` is not bound by `bind_action`
+            SpecValidationError: if `build_calibration_sweep` rejects `spec`
         """
         return build_calibration_sweep(self.spec)
 
@@ -420,6 +474,16 @@ class ManualYFactorRunner(Generic[SS, SP, SC, SA, PS, PC]):
             force: unused; the in-memory sink has no store to remove
         """
         return MemoryCacheSink(self.sweep)
+
+    def acquisition_count(self) -> int:
+        """return the number of acquisitions in the passes of the calibration `spec`."""
+        return calibration_acquisition_count(self.spec)
+
+    def capture_index_period(self) -> int:
+        """return the number of acquisitions in the passes of the calibration `spec`."""
+        # the indexer numbers the acquisitions of every pass in one sequence, so the
+        # period is the acquisition count
+        return self.acquisition_count()
 
     def iterate(
         self,
@@ -457,17 +521,12 @@ class ManualYFactorRunner(Generic[SS, SP, SC, SA, PS, PC]):
             raise ValueError('a calibration acquires its own capture passes')
 
         prompt = prompt_hook(resources)
-        confirm_enr(self.spec.calibration.enr, prompt)
+        confirm_enr(diode_enrs(self.spec), prompt)
 
-        source_id = resources['source'].source_id
         sweeps = {
             port: pass_sweep(self.sweep, port) for port in calibration_ports(self.spec)
         }
-        count = 2 * sum(
-            len(specs.sequencing.loop_captures(sweep, source_id))
-            for sweep in sweeps.values()
-        )
-        indexer = core.AcquisitionIndexer(count)
+        indexer = core.AcquisitionIndexer(self.capture_index_period())
 
         for port, diode_on in calibration_passes(self.spec):
             switch_diode(port, diode_on, prompt)
@@ -495,5 +554,4 @@ class ManualYFactorRunner(Generic[SS, SP, SC, SA, PS, PC]):
             sink.pop(),
             calibration_fields(self.spec, self.sweep),
             corrections_path(self.sweep, resources['format_path']),
-            enr_dB=self.spec.calibration.enr,
         )

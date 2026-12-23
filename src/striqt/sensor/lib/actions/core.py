@@ -10,6 +10,7 @@ collected in an `ExceptionStack` and raised together at the end of that step.
 from __future__ import annotations as __
 
 import contextlib
+import contextvars
 import itertools
 import threading
 from collections.abc import Generator, Iterable, Mapping, Sized
@@ -18,7 +19,7 @@ from queue import Empty
 from typing import TYPE_CHECKING, Any, Optional, Protocol
 
 import striqt.analysis as sa
-from striqt.analysis.lib.util import pd, xr
+from striqt.analysis.lib.util import np, xr
 
 from ... import specs
 from .. import compute, io, util
@@ -45,11 +46,10 @@ class ActionRunner(Protocol[TA, SS, SP, SC, SA, PS, PC]):
 
     @property
     def sweep(self) -> specs.Sweep[SS, SP, SC, SA]:
-        """the `Sweep` derived from `spec`, for which the source, peripherals, and sink
-        are opened.
+        """the `Sweep` derived from `spec`, with the source, peripherals, and sink to open.
 
         Raises:
-            msgspec.ValidationError: if a field of `spec` is rejected
+            ValidationError: if a field of `spec` is rejected
         """
         ...
 
@@ -65,6 +65,16 @@ class ActionRunner(Protocol[TA, SS, SP, SC, SA, PS, PC]):
                 or None to use the path as written
             force: True removes a store already at the sink path before opening
         """
+        ...
+
+    def acquisition_count(self) -> int:
+        """return the number of acquisitions in one run of `iterate` without `loop`
+        or `captures`."""
+        ...
+
+    def capture_index_period(self) -> int:
+        """return the number of acquisitions after which `capture_index` restarts
+        from 0."""
         ...
 
     def iterate(
@@ -99,6 +109,38 @@ class ActionRunner(Protocol[TA, SS, SP, SC, SA, PS, PC]):
             ValueError: if `captures` is given with `loop` True
         """
         ...
+
+
+def derive_sweep(
+    spec: specs.ActionSpec[SS, SP, SA], **overrides: Any
+) -> specs.Sweep[SS, SP, Any, SA]:
+    """return a `Sweep` with the field values of `spec`.
+
+    A field declared by ``type(spec).sweep_cls`` is copied from the attribute with
+    the same name on `spec`, other than the fields named in `overrides`. A field
+    without such an attribute is set to the default.
+
+    Args:
+        spec: an action spec of a class bound by `bind_action`
+        **overrides: values of `Sweep` fields, keyed by field name
+
+    Returns:
+        a `Sweep` of the type ``type(spec).sweep_cls``
+
+    Raises:
+        TypeError: if the class of `spec` is not bound by `bind_action`, or if
+            `spec` is a `DeployedCapturePlan`
+        SpecValidationError: if the `sweep_cls` rejects the derived sweep
+    """
+    sweep_cls = type(spec).sweep_cls
+    if sweep_cls is None:
+        raise TypeError(f'{type(spec).__name__} is not bound by bind_action')
+    if isinstance(spec, specs.DeployedCapturePlan):
+        raise TypeError(
+            f'{type(spec).__name__} has no captures until '
+            'specs.action.resolve_source_entry returns the plan for a source'
+        )
+    return sa.specs.helpers.convert_spec(spec, sweep_cls, **overrides)
 
 
 def open_capture_sink(
@@ -207,6 +249,25 @@ def iterate_sweep(
     )
 
 
+def _log_stage_times(capture_index: int, capture_count: float) -> None:
+    """remove the `stage` records of `capture_index` from the collector and log the
+    totals at `PERFORMANCE_INFO` on the ``sweep`` logger; nothing without records."""
+    records = sa.util.collector.drain(capture_index)
+    logger = sa.util.get_logger('sweep')
+    if not records or not logger.isEnabledFor(sa.util.PERFORMANCE_INFO):
+        return
+    totals = sa.util.summarize(records)
+    text = ', '.join(f'{name} {1e3 * s:.1f} ms' for name, s in totals.items())
+    with util.log_capture_context(
+        'sweep', capture_index=capture_index, capture_count=capture_count
+    ):
+        logger.log(
+            sa.util.PERFORMANCE_INFO,
+            f'stage times: {text}',
+            {'capture_index': capture_index, 'stage_s': totals},
+        )
+
+
 def iterate_captures(
     resources: Resources[SS, SP, SC, SA, PS, PC],
     *,
@@ -218,12 +279,13 @@ def iterate_captures(
     indexer: AcquisitionIndexer | None = None,
     **replace: Unpack[AnyResources[SS, SP, SC, SA, PS, PC]],
 ) -> Generator[xr.Dataset | compute.DelayedDataset | None]:
-    """run the captures of ``resources['sweep_spec']`` through the capture pipeline.
+    """acquire, analyze, and store the captures of ``resources['sweep_spec']``.
 
     An acquisition thread arms each capture and acquires the `burst` segments of the
-    capture into a queue of ``source.bursts.buffers`` acquisitions. The calling
-    thread takes one acquisition per step, and the N delivered acquisitions take
-    N + 2 steps. Each step ends with one yield:
+    capture into a queue with ``source.bursts.buffers`` slots. The calling thread
+    takes one acquisition per step, and runs N + 2 steps for N delivered
+    acquisitions. With `yield_values` True, each step ends at one yield, in this
+    order:
 
     ```
     0. `(Take 0)` ➔ yield `None`
@@ -234,41 +296,47 @@ def iterate_captures(
     N+1. `(Sink N-1)` ➔ yield `(Result N-1)`
     ```
 
-    `Result i` is the return value of ``sink.append`` for acquisition `i`. With
-    `yield_values` False and `always_yield` True, every step yields None. With both
-    False, the generator yields nothing. The attrs of each result are the fields of
-    ``resources['action_spec']``.
+    `Result i` is the return value of ``sink.append`` for acquisition `i`.
 
-    A burst segment acquired while the queue is full is dropped under
-    ``source.bursts.on_gap='skip'``. Under ``'except'``, `AcquisitionOverrunError` is
-    raised instead. Under ``bursts.trigger_on='first'``, the signal trigger runs on the
-    first delivered segment of each burst and the shifts apply to the rest.
+    A segment of a capture with `burst` above 1 from a source with a live stream is
+    dropped under ``source.bursts.on_gap='skip'`` when the queue is full. Under
+    ``source.bursts.trigger_on='first'``, the signal trigger runs on the first
+    delivered segment of each burst, then the alignment shifts from that segment are
+    set on every segment of the burst.
 
-    The captures are the loop expansion of the sweep for the open source. With a
-    `Repeat` first in `loops`, the expanded captures run `count` times. One `indexer`
-    shared by several calls numbers the captures of all of those calls consecutively.
+    With a `Repeat` first in `loops`, the expanded captures run `count` times.
+
     A `captures` iterable is advanced in the acquisition thread between captures. The
-    generator joins that thread at exit. An iterable that waits between items must
-    return once the run ends.
+    generator
+    joins that thread when closed or exhausted, so an iterable that waits between
+    items must return once the run ends.
+
+    After the sink step of each acquisition, the generator logs on the ``sweep``
+    logger at `PERFORMANCE_INFO`, with the total time (in s) of each `stage` of that
+    acquisition in the ``stage_s`` field of the record.
 
     The `on_analyzed`, `on_sink_cached`, and `select_analysis` hooks of
     ``resources['callbacks']`` run in the calling thread. An exception from a hook
-    ends the run. The `extra_data` of the dataset given to `on_analyzed` has the
-    source and runner entries. The peripheral entries join when a sink resolves
-    `pending_extra_data`.
+    ends the run. The dataset given to `on_analyzed` has the `extra_data` entries
+    from the source and from the `extra_data` argument. The peripheral entries are
+    added when the sink resolves `pending_extra_data`.
+
+    The attrs of the dataset analyzed from each acquisition are the fields of
+    ``resources['action_spec']``.
 
     Args:
-        resources: the open resources of `open_resources`
+        resources: the resources opened by `open_resources`
         always_yield: with `yield_values` False, True yields None at every step and
             False yields nothing
         yield_values: True yields the sink result of every step
-        loop: True cycles through the captures from the first after the last
+        loop: True restarts from the first capture after the last, without end
         captures: the captures to acquire in place of the loop expansion of the
             sweep, finite or endless; None acquires the expansion
-        extra_data: entries merged into the `extra_data` of every acquisition, over
-            the source and peripheral entries with the same key
+        extra_data: entries merged into the `extra_data` of every acquisition, in
+            place of the source and peripheral entries with the same key
         indexer: the counter that stamps `capture_index` and `sweep_index` on each
-            acquisition, or None for a counter over the captures of this sweep
+            acquisition, continued by each call that receives the same counter;
+            None starts a counter over the captures of this sweep
         **replace: entries that replace those of `resources` for this run
 
     Yields:
@@ -279,7 +347,8 @@ def iterate_captures(
 
     Raises:
         ValueError: if `captures` is given with `loop` True
-        AcquisitionOverrunError: if a burst segment finds the queue full under
+        AcquisitionOverrunError: if the queue is full when a segment of a capture
+            with `burst` above 1 is acquired from a source with a live stream under
             ``source.bursts.on_gap='except'``
     """
 
@@ -306,8 +375,7 @@ def iterate_captures(
 
     compute_opts = compute.EvaluationOptions(
         sweep_spec=spec,
-        registry=sa.registry,
-        extra_attrs=resources['action_spec'].to_dict(True, allow_tuple_keys=False),
+        extra_attrs=resources['action_spec'].to_dict(frozen=False),
         cache_callback=cache_callback,
         select_analysis=select_analysis,
         as_xarray='delayed',
@@ -316,10 +384,9 @@ def iterate_captures(
         block_each=True,
     )
 
-    source_id = resources['source'].source_id
     if indexer is None:
         # `sweep_index` advances once per pass of a leading Repeat
-        plan = specs.sequencing.loop_captures(spec, source_id=source_id)
+        plan = specs.sequencing.loop_captures(spec)
         indexer = AcquisitionIndexer(len(plan))
 
     capture_iter: Iterable[SC]
@@ -334,7 +401,7 @@ def iterate_captures(
         else:
             count = float('inf')
     else:
-        expanded = specs.sequencing.repeat_captures(spec, source_id=source_id)
+        expanded = specs.sequencing.repeat_captures(spec)
         if len(expanded) == 0:
             return
         if loop:
@@ -342,7 +409,7 @@ def iterate_captures(
             count = float('inf')
         else:
             capture_iter = expanded
-            count = specs.sequencing.count_acquisitions(spec, source_id)
+            count = specs.sequencing.count_acquisitions(spec)
 
     queue = AcquisitionQueue(spec.source.bursts.buffers)
     stop = threading.Event()
@@ -364,57 +431,61 @@ def iterate_captures(
     analysis: compute.DelayedDataset | None = None
     ended = False
 
-    worker.start()
-    try:
-        for i in itertools.count():
-            with exc:
-                if analysis is None:
-                    sink_future = None  # first 2 iterations
-                else:
-                    sink_future = util.threadpool.submit(sink_append, analysis, i - 2)
-
-                with exc.defer():
-                    if iq is None:
-                        analysis = None  # first and last iterations
+    with sa.util.collector.collecting():
+        worker.start()
+        try:
+            for i in itertools.count():
+                with exc:
+                    if analysis is None:
+                        sink_future = None  # first 2 iterations
                     else:
-                        # cupy/cuda analysis must run in the foreground thread
-                        with util.log_capture_context(
-                            'analysis', capture_index=i - 1, capture_count=count
-                        ):
-                            analysis = compute.analyze(iq, compute_opts)
-                            assert isinstance(analysis, compute.DelayedDataset)
-                            if on_analyzed is not None:
-                                on_analyzed(analysis)
+                        sink_future = util.threadpool.submit(
+                            sink_append, analysis, i - 2
+                        )
 
-                with exc.defer():
-                    if ended:
-                        iq = None
-                    else:
-                        iq = _take(queue)
+                    with exc.defer():
                         if iq is None:
-                            ended = True
+                            analysis = None  # first and last iterations
                         else:
-                            shifts.apply(iq)
+                            # cupy/cuda analysis must run in the foreground thread
+                            with util.log_capture_context(
+                                'analysis', capture_index=i - 1, capture_count=count
+                            ):
+                                analysis = compute.analyze(iq, compute_opts)
+                                assert isinstance(analysis, compute.DelayedDataset)
+                                if on_analyzed is not None:
+                                    on_analyzed(analysis)
 
-                sink_result = None
-                with exc.defer():
-                    if sink_future is not None:
-                        sink_result = sink_future.result()
+                    with exc.defer():
+                        if ended:
+                            iq = None
+                        else:
+                            iq = _take(queue)
+                            if iq is None:
+                                ended = True
+                            else:
+                                shifts.apply(iq)
 
-            if yield_values:
-                yield sink_result
-            elif always_yield:
-                yield None
+                    sink_result = None
+                    with exc.defer():
+                        if sink_future is not None:
+                            sink_result = sink_future.result()
+                            _log_stage_times(i - 2, count)
 
-            util.propagate_thread_interrupts()
+                if yield_values:
+                    yield sink_result
+                elif always_yield:
+                    yield None
 
-            if ended and iq is None and analysis is None:
-                break
-    finally:
-        stop.set()
-        while worker.is_alive():
-            _drain(queue)
-            worker.join(timeout=0.05)
+                util.propagate_thread_interrupts()
+
+                if ended and iq is None and analysis is None:
+                    break
+        finally:
+            stop.set()
+            while worker.is_alive():
+                _drain(queue)
+                worker.join(timeout=0.05)
 
 
 class _End:
@@ -460,15 +531,15 @@ class _BurstShifts:
         burst.
 
         Under ``trigger_on='first'``, the trigger runs on the first delivered segment
-        of a capture with `burst` above 1, and the shifts are set on every segment of
-        that burst. Under ``'all'``, on a capture with `burst` 1, or without a signal
-        trigger, nothing is set.
+        of a capture with `burst` above 1, then the shifts are set on every segment of
+        that burst. `iq.trigger_shifts` is not changed under ``'all'``, on a capture
+        with `burst` 1, or without a signal trigger.
         """
         if self.trigger_on != 'first':
             return
         if not isinstance(iq.capture, specs.SensorCapture) or iq.capture.burst == 1:
             return
-        if corrections._trigger_of(iq) is None:
+        if iq.signal_trigger is None:
             return
         key = (iq.info.sweep_index, iq.info.capture_index)
         if key != self.key or iq.info.burst_index == 0:
@@ -489,22 +560,25 @@ def acquisition_worker(
 ) -> None:
     """arm and acquire `captures` in order into `queue`.
 
-    Each capture is armed on the source and the peripherals, and the `burst` segments
+    Each capture is armed on the source and the peripherals, then the `burst` segments
     are acquired with `Controller.acquire_burst`. The peripherals acquire once per
-    capture, from segment 0 until the end of the burst, and the read is awaited before
-    the next capture is armed. Each segment refers to the read through
+    capture, from segment 0 until the end of the burst. The read by the peripherals is
+    awaited before the next capture is armed. Each segment refers to the read through
     `pending_extra_data`, with the entries of `extra_data` as the `override`.
-    `indexer` stamps the `info` of each segment. After the last capture, or after the
-    capture during which `stop` is set, the source is disarmed and `END` is put. An
-    exception ends the acquisitions and is put in place of `END`.
+    `acquisition_worker` disarms the
+    source and puts `END` after the last capture, or after the burst segment during
+    which `stop` is set. An exception ends the acquisitions and is put in place of
+    `END`.
 
     Args:
-        resources: the open resources
+        resources: the mapping with the open `source` and `peripherals` entries
         captures: the captures to acquire, finite or endless
         queue: the queue that receives the segments, `END`, or the exception
         indexer: the counter applied to the `info` of each segment
-        extra_data: entries merged into every segment, or None
-        stop: set by the consumer to end the acquisitions after the current capture
+        extra_data: entries merged into the `extra_data` of every segment; None
+            selects an empty set of entries
+        stop: set by the consumer to end the acquisitions after the current burst
+            segment
         acquisition_count: the total number of acquisitions in the progress fields
             of the ``source`` logger, or ``inf`` for endless captures
     """
@@ -522,6 +596,7 @@ def acquisition_worker(
                 extra_data,
                 ordinal,
                 acquisition_count,
+                stop,
             )
         resources['source'].disarm()
         queue.put(END)
@@ -537,8 +612,12 @@ def _acquire_capture(
     extra_data: Mapping[str, Any] | None,
     ordinal: int,
     acquisition_count: float,
+    stop: threading.Event,
 ) -> int:
     """arm `capture` and acquire its burst into `queue`.
+
+    The burst policy is the `bursts` of the source of ``resources['sweep_spec']``.
+    The burst ends after the segment during which `stop` is set.
 
     Returns:
         `ordinal` advanced once per finalized segment
@@ -553,9 +632,14 @@ def _acquire_capture(
 
     with contextlib.ExitStack() as stack:
         stack.enter_context(log_context())
+        # a copied context carries `capture_index_var` into the pool threads
         arm = [
-            util.threadpool.submit(lambda: source._arm_spec(capture)),
-            util.threadpool.submit(peripherals.arm, capture),
+            util.threadpool.submit(
+                contextvars.copy_context().run, lambda: source._arm_spec(capture)
+            ),
+            util.threadpool.submit(
+                contextvars.copy_context().run, peripherals.arm, capture
+            ),
         ]
         util.await_and_ignore(arm, 'arm sensor')
         override = {} if extra_data is None else dict(extra_data)
@@ -573,7 +657,12 @@ def _acquire_capture(
             stack.enter_context(log_context())
             return iq
 
-        source.acquire_burst(queue=queue, finalize=finalize)
+        source.acquire_burst(
+            queue=queue,
+            finalize=finalize,
+            bursts=resources['sweep_spec'].source.bursts,
+            should_stop=stop.is_set,
+        )
         # the stream is idle between bursts, so the read is awaited here rather than
         # inside the burst, where the wait would overflow the receive stream
         compute.datasets.peripheral_result(pending)
@@ -599,7 +688,7 @@ class AcquisitionIndexer:
         self.capture_count = captures_per_sweep
         self.sweep_index: int = 0
         self.capture_index: int = 0
-        self.sweep_start_time: pd.Timestamp | None = None
+        self.sweep_start_time: np.datetime64 | None = None
 
     def apply(
         self, info: specs.AcquisitionInfo, capture: specs.SensorCapture
@@ -611,15 +700,18 @@ class AcquisitionIndexer:
         to the `start_time` of the first segment of the first capture of the current
         sweep. The call is not thread-safe and must run once per acquisition, in order.
         """
-        result = info.replace(
-            sweep_index=self.sweep_index, capture_index=self.capture_index
-        )
+        fields: dict[str, Any] = {
+            'sweep_index': self.sweep_index,
+            'capture_index': self.capture_index,
+        }
 
         if isinstance(info, specs.SoapyAcquisitionInfo):
             if self.capture_index == 0 and info.burst_index == 0:
                 self.sweep_start_time = info.start_time
 
-            result = result.replace(sweep_start_time=self.sweep_start_time)
+            fields['sweep_start_time'] = self.sweep_start_time
+
+        result = info.replace(**fields)
 
         if info.burst_index != capture.burst - 1:
             return result

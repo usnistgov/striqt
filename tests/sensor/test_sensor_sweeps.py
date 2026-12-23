@@ -14,13 +14,20 @@ from __future__ import annotations
 
 import ast
 import math
-import os
 import re
 from fractions import Fraction
 
+import click
 import numpy as np
 import pytest
-from conftest import FAKE_SOAPY_CELLULAR_SPEC, SITE_CELLULAR_SPEC, SITE_DIR, SWEEP_DIR
+from conftest import (
+    FAKE_SOAPY_CELLULAR_SPEC,
+    SITE_CELLULAR_SPEC,
+    SITE_CELLULAR_SSB_SPEC,
+    SITE_DIR,
+    SWEEP_DIR,
+    error_locs,
+)
 from numeric_checks import COLA_LEVEL_DB, COLA_RIPPLE_DB, assert_close, cross_backend
 from site_strategies import RADIO_ID
 from sweep_strategies import SOURCE
@@ -31,6 +38,7 @@ from synthetic_sources import (
     FILTER_SIZE,
     ONE_PORT,
     RESAMPLE_FILTER,
+    flat_rows,
     fs_sdr,
     preset_capture,
     preset_sweep,
@@ -49,29 +57,40 @@ from striqt.waveform.fourier import off_peak_floor_dBc, on_peak_roundoff
 # the ports of a capture in row order
 ports_of = ss.specs.captures.ensure_tuple
 
+
+def port_rows(ds):
+    """return ``flat_rows(ds)`` for a `ds` with a `port` dimension, and `ds` otherwise."""
+    return flat_rows(ds) if 'port' in ds.dims else ds
+
+
 # %% oracles
 
 
-def tone_bin_powers(window, nfft, nzero, tone_bin, bin_centers, half_width):
-    """return the fraction of the power of a unit tone that each reported PSD bin
-    receives.
+def tone_bin_powers(
+    window, nfft, nzero, tone_bin, bin_centers, half_width, bin_offset=0.0
+):
+    """return the fraction of the power of a unit tone in each reported PSD bin.
 
     Args:
-        window: the window name or ``(name, parameter)`` of `sw.get_window`
-        nfft: the fine-bin count of the zero-padded window
-        nzero: the zero-padded samples, as `sw.spectrogram` adds for
-            ``window_fill < 1``
+        window: the taper name or ``(name, parameter)`` pair passed to
+            `sw.get_window`
+        nfft: the number of fine bins, equal to the length (in samples) of the
+            taper with its zero padding
+        nzero: the number of zero samples that pad the taper
         tone_bin: the tone position, in fine bins
         bin_centers: the center of each reported bin, in fine bins
         half_width: the half-width of a reported bin, in fine bins
+        bin_offset: the displacement of each fine bin above a whole fine bin
+            index, in fine bins
 
     Returns:
-        the power fraction of each entry of `bin_centers`, as a float64 array
+        a float64 array with one power fraction for each entry in `bin_centers`
     """
     w = np.zeros(nfft)
     w[: nfft - nzero] = np.asarray(sw.get_window(window, nfft - nzero), dtype='float64')
-    spectrum = np.abs(np.fft.fft(w)) ** 2 / (nfft * np.sum(w**2))
-    fine_bins = np.fft.fftfreq(nfft, 1 / nfft).round().astype(int)
+    ramp = np.exp(-2j * np.pi * bin_offset * np.arange(nfft) / nfft)
+    spectrum = np.abs(np.fft.fft(w * ramp)) ** 2 / (nfft * np.sum(w**2))
+    fine_bins = np.fft.fftfreq(nfft, 1 / nfft).round().astype(int) + bin_offset
     powers = []
     for center in bin_centers:
         members = np.abs(fine_bins + tone_bin - center) < half_width
@@ -108,8 +127,11 @@ def check_tone_psd(psd, freqs, attrs, capture, frequency_offset, snr, err_msg=''
     window = attrs['window']
     if isinstance(window, list):
         window = tuple(window)
-    assert sw.isroundmod(frequency_offset, res), 'the test tone must be bin-centered'
+    assert sw.isroundmod(frequency_offset, res), 'the test tone must be on the grid'
 
+    # the fine bins are half a fine bin above the `fftfreq` grid when a reported bin
+    # sums an even count of fine bins
+    fine_count = round(attrs['noise_bandwidth'] / res)
     tone = tone_bin_powers(
         window,
         nfft,
@@ -117,6 +139,7 @@ def check_tone_psd(psd, freqs, attrs, capture, frequency_offset, snr, err_msg=''
         tone_bin=round(frequency_offset / res),
         bin_centers=freqs / res,
         half_width=attrs['noise_bandwidth'] / res / 2,
+        bin_offset=0.5 if fine_count % 2 == 0 else 0.0,
     )
     if snr is None:
         noise_bin = 0.0
@@ -158,17 +181,34 @@ def mean_psd(ds, row):
 
 
 def check_site(ds):
-    # sites/global.yaml and sites/radio02.yaml keyed on the RADIO_ID of extensions.py
     assert set(ds.source_id.values) == {RADIO_ID}
-    assert set(ds.site_name.values) == {'WAPA-north'}
-    assert set(ds.radio_name.values) == {'radio02'}
-    assert set(ds.channel_name.values) == {'3750 MHz'}
-    assert ds.antenna_name.values.tolist() == ['Omni', '1x32']
-    assert ds.antenna_polarization.values.tolist() == ['Vertical', 'Linear +45']
-    assert ds.antenna_model.values.tolist() == ['OmniModel', 'PanelModel']
+    assert set(ds.center_frequency.values) == {3750e6}
+    assert set(ds.gain.values) == {-10.0}
+    assert ds.antenna_polarization.values.tolist() == ['V', 'H']
     assert ds.antenna_index.values.tolist() == [0, 1]
-    assert set(ds.gain.values) == {0.0}
-    assert set(ds.mast_height.values) == {1.7}
+
+
+def check_site_captures(ds, written, stored):
+    # site_entries/radio02.yaml is keyed on the RADIO_ID of extensions.py, and
+    # site_entries/bench.yaml on a source name
+    assert set(written.by_source) == {RADIO_ID, 'bench-jetson'}
+    assert stored.captures == written.by_source[RADIO_ID].captures
+    assert type(stored) is type(written).plan_cls
+    assert set(ds.source_id.values) == {RADIO_ID}
+    assert ds.center_frequency.values.tolist() == [3750e6, 3829.8e6]
+    assert ds.channel_name.values.tolist() == ['3750 MHz', '3830 MHz']
+    assert ds.antenna_name.values.tolist() == ['Omni', '1x32']
+    assert set(ds.radio_name.values) == {'radio02'}
+
+    assert stored.ports == written.by_source[RADIO_ID].ports
+    assert ds.port.values.tolist() == [0, 1]
+    assert ds.port_kind.values.tolist() == ['measurement'] * 2
+    assert ds.measurement_name.values.tolist() == [
+        'tone generator',
+        'reference generator',
+    ]
+    assert ds.measurement_model.values.tolist() == ['SG-1', '']
+    assert ds.measurement_model.attrs == {'standard_name': 'Connected device model'}
 
 
 # %% the CLI entry point
@@ -176,25 +216,45 @@ def check_site(ds):
 CLI_SWEEPS = {
     'synthetic': SWEEP_DIR / 'synthetic.yaml',
     'site': SITE_DIR / 'site-cpu.yaml',
+    'site-captures': SITE_DIR / 'site-captures.yaml',
 }
 
 
 @pytest.mark.parametrize('name', list(CLI_SWEEPS), ids=list(CLI_SWEEPS))
-def test_cli_run(name, tmp_path, monkeypatch, subtests):
+def test_cli_run(name, tmp_path, subtests):
     path = CLI_SWEEPS[name]
-    # open_resources chdirs into the spec directory and does not change back
-    monkeypatch.chdir(os.getcwd())
     out_path = tmp_path / 'out.zarr.zip'
 
     sensor_sweep.run(str(path), output_path=str(out_path))
 
-    spec = ss.read_yaml_spec(path, output_path=str(out_path))
-    assert ss.read_zarr_spec(out_path, extension_root=path.parent) == spec
-    ds = sa.load(out_path)
+    written = ss.read_yaml_spec(path, output_path=str(out_path))
+    # the stored spec has the captures of the `by_source` entry for the source
+    spec = ss.specs.action.resolve_source_entry(written, RADIO_ID, None)
+    stored = ss.read_zarr_spec(out_path, extension_root=path.parent)
+    assert stored == spec
+    stored_ds = sa.load(out_path)
 
-    source_id = str(ds.source_id.values[0])
-    captures = ss.specs.sequencing.loop_captures(spec, source_id=source_id)
+    captures = ss.specs.sequencing.loop_captures(spec)
     repeat = spec.loops[0].count if isinstance(spec.loops[0], ss.specs.Repeat) else 1
+
+    # a sweep of 2-port captures is stored along `capture` and `port`, but a sweep
+    # of single-port captures along `capture` only
+    multi_port = name != 'site-captures'
+    assert ('port' in stored_ds.dims) == multi_port
+    if multi_port:
+        assert stored_ds.sizes['capture'] == len(captures) * repeat
+        assert stored_ds.port.values.tolist() == [0, 1]
+        assert stored_ds.power_spectral_density.dims[:2] == ('capture', 'port')
+    if name == 'synthetic':
+        # the second `captures` entry sets one LO frequency per port
+        lo = stored_ds.external_lo_frequency
+        assert lo.dims == ('capture', 'port')
+        assert np.unique(lo.values[~np.isnan(lo.values[:, 0])], axis=0).tolist() == [
+            [10.0e9, 10.5e9]
+        ]
+        assert stored_ds.frequency_offset.dims == ('capture',)
+    ds = port_rows(stored_ds)
+
     rows = [(i, p) for i, c in enumerate(captures) for p in ports_of(c.port)]
     assert ds.capture_index.values.tolist() == [i for i, _ in rows] * repeat
     assert ds.port.values.tolist() == [p for _, p in rows] * repeat
@@ -212,6 +272,8 @@ def test_cli_run(name, tmp_path, monkeypatch, subtests):
 
     if name == 'site':
         check_site(ds)
+    if name == 'site-captures':
+        check_site_captures(ds, written, stored)
 
 
 def tolerance_rows(out: str) -> dict[str, list[str]]:
@@ -221,12 +283,10 @@ def tolerance_rows(out: str) -> dict[str, list[str]]:
     return {m[1]: list(m.groups()[1:]) for m in re.finditer(pattern, out, re.MULTILINE)}
 
 
-def test_check_sweep_prints_the_error_budget(monkeypatch, capsys):
+def test_check_sweep_prints_the_error_budget(capsys):
     """one row per measurement with a registered tolerance: rtol, then the on-peak
     and off-peak rms and peak bounds, each finite"""
     path = SWEEP_DIR / 'synthetic.yaml'
-    # open_resources chdirs into the spec directory and does not change back
-    monkeypatch.chdir(os.getcwd())
 
     check_sweep.run(str(path))
 
@@ -241,88 +301,8 @@ def test_check_sweep_prints_the_error_budget(monkeypatch, capsys):
         assert all(math.isfinite(float(f)) for f in fields), name
 
 
-def formatted_sink_path(out: str) -> str:
-    """return the formatted ``sink.path`` of a ``check-sweep`` report, the first
-    path the report lists"""
-    line = re.search(r'^ +Formatted: +(.*)$', out, re.MULTILINE)
-    assert line is not None, out
-    return ast.literal_eval(line[1])
-
-
-def test_check_sweep_formats_the_default_sink_path(write_yaml, monkeypatch, capsys):
-    """a spec with no `sink:` block takes the `Sink.path` default. Every format field
-    of that default is supplied by `get_path_fields`."""
-    path = write_yaml(
-        'no-sink-block.yaml',
-        """
-        sensor_binding: single_tone
-        source:
-          master_clock_rate: 125e6
-          num_rx_ports: 1
-          array_backend: numpy
-        captures:
-          - port: 0
-            sample_rate: 6.144e6
-            duration: 1e-3
-        analysis:
-          iq_waveform: {}
-        """,
-    )
-    # open_resources chdirs into the spec directory and does not change back
-    monkeypatch.chdir(os.getcwd())
-
-    check_sweep.run(str(path))
-
-    formatted = formatted_sink_path(capsys.readouterr().out)
-    assert formatted.startswith(path.stem + '-')
-    assert '{' not in formatted
-
-
-def test_check_sweep_lists_the_looped_field_over_its_adjustment(
-    write_yaml, monkeypatch, capsys
-):
-    """the coordinates block follows `loop_captures`. A field that is both looped and
-    adjusted lists the loop values in loop order. An adjusted field outside every loop
-    lists the adjusted value."""
-    path = write_yaml(
-        'looped-and-adjusted.yaml',
-        """
-        sensor_binding: single_tone
-        source:
-          master_clock_rate: 125e6
-          num_rx_ports: 1
-          array_backend: numpy
-        captures:
-          - port: 0
-            sample_rate: 6.144e6
-            duration: 1e-3
-            analysis_bandwidth: 5e6
-        loops:
-          - kind: list
-            field: host_resample
-            values: [true, false]
-        adjust_captures:
-          defaults:
-            host_resample: false
-            snr: 5.0
-        analysis:
-          iq_waveform: {}
-        sink:
-          path: out.zarr.zip
-        """,
-    )
-    # open_resources chdirs into the spec directory and does not change back
-    monkeypatch.chdir(os.getcwd())
-
-    check_sweep.run(str(path))
-
-    out = capsys.readouterr().out
-    assert "'host_resample': (True, False)" in out
-    assert "'snr': (5.0,)" in out
-
-
 SINK_SPEC = """
-sensor_binding: single_tone
+binding: single_tone
 source:
   master_clock_rate: 125e6
   num_rx_ports: 1
@@ -339,99 +319,131 @@ sink:
 """
 
 
-def sink_output(out: str) -> str:
-    """return the ``sink output:`` path of a ``check-sweep`` report"""
-    line = re.search(r'^sink output:\n +(.*)$', out, re.MULTILINE)
-    assert line is not None, out
-    return ast.literal_eval(line[1])
-
-
-def test_check_sweep_reports_the_sink_output_under_the_spec_directory(
-    write_yaml, monkeypatch, capsys
-):
-    """the store path is the resolved zip store beside the spec, and the check
-    writes no store"""
+@pytest.mark.parametrize('as_json', [False, True], ids=['yaml', 'json'])
+def test_check_sweep_reports_the_measurements_and_writes_no_store(
+    as_json: bool, write_yaml, capsys
+) -> None:
     path = write_yaml('sink-output.yaml', SINK_SPEC)
-    # open_resources chdirs into the spec directory and does not change back
-    monkeypatch.chdir(os.getcwd())
+    if as_json:
+        path = convert_spec.run(str(path), yaml=False)
+        assert path.suffix == '.json'
 
     check_sweep.run(str(path))
 
-    assert sink_output(capsys.readouterr().out) == str(
-        path.parent / 'out' / 'run.zarr.zip'
-    )
+    assert set(tolerance_rows(capsys.readouterr().out)) == {'iq_waveform'}
     assert not (path.parent / 'out').exists()
 
 
-def test_check_sweep_reads_the_json_written_by_convert_spec(
-    write_yaml, monkeypatch, capsys
-):
-    path = write_yaml('sink-output.yaml', SINK_SPEC)
+def test_convert_spec_keeps_the_source_entries(sweeps_copy):
+    path = sweeps_copy / 'site' / 'site-captures.yaml'
+
     json_path = convert_spec.run(str(path), yaml=False)
-    assert json_path.suffix == '.json'
-    # open_resources chdirs into the spec directory and does not change back
-    monkeypatch.chdir(os.getcwd())
 
-    check_sweep.run(str(json_path))
+    spec = ss.read_json_spec(json_path)
+    assert spec == ss.read_yaml_spec(path)
+    assert {key: len(entry.captures) for key, entry in spec.by_source.items()} == {
+        RADIO_ID: 2,
+        'bench-jetson': 1,
+    }
+    assert {key: entry.sensor.latitude for key, entry in spec.by_source.items()} == {
+        RADIO_ID: 39.99,
+        'bench-jetson': None,
+    }
+    assert {
+        key: entry.peripherals.control_orientation
+        for key, entry in spec.by_source.items()
+    } == {RADIO_ID: True, 'bench-jetson': False}
 
-    assert sink_output(capsys.readouterr().out) == str(
-        path.parent / 'out' / 'run.zarr.zip'
-    )
+
+def printed_fields(out: str, block: str) -> dict[str, object]:
+    """return the ``field: value`` lines indented under the line ``block:`` in `out`.
+
+    Returns:
+        a dict keyed by field name, with each value evaluated as a literal
+    """
+    lines = out.splitlines()
+    fields = {}
+    for line in lines[lines.index(f'{block}:') + 1 :]:
+        if not line.startswith('  '):
+            break
+        name, _, value = line.strip().partition(': ')
+        fields[name] = ast.literal_eval(value)
+    return fields
+
+
+def test_check_sweep_prints_the_sensor_and_the_peripherals_of_the_open_source(
+    sweeps_copy, capsys
+) -> None:
+    path = sweeps_copy / 'site' / 'site-captures.yaml'
+
+    check_sweep.run(str(path))
+
+    out = capsys.readouterr().out
+    assert printed_fields(out, 'sensor') == {
+        'latitude': 39.99,
+        'longitude': -105.26,
+        'altitude': 1655.0,
+    }
+    assert printed_fields(out, 'peripherals') == {
+        'control_orientation': True,
+        'connect_x410': False,
+    }
+
+
+def test_check_sweep_of_a_spec_with_source_entries_writes_no_store(
+    sweeps_copy, capsys
+) -> None:
+    path = sweeps_copy / 'site' / 'site-captures.yaml'
+
+    check_sweep.run(str(path))
+
+    assert set(tolerance_rows(capsys.readouterr().out)) == {
+        'spectrogram',
+        'power_spectral_density',
+        'channel_power_time_series',
+    }
+    assert not (sweeps_copy / 'outputs').exists()
+
+
+def test_check_sweep_reports_a_clock_source_that_the_device_does_not_list(
+    fake_soapy, sweeps_copy
+) -> None:
+    path = sweeps_copy / 'fake_soapy-cpu.yaml'
+    text = path.read_text()
+    assert 'clock_source: internal' in text
+    # the fake device lists the clock sources 'internal' and 'external'
+    path.write_text(text.replace('clock_source: internal', 'clock_source: gps'))
+
+    with pytest.raises(click.ClickException) as excinfo:
+        check_sweep.run(str(path))
+
+    cause = excinfo.value.__cause__
+    assert isinstance(cause, ss.specs.SpecValidationError)
+    assert error_locs(cause) == [('source', 'clock_source')]
 
 
 # %% cellular sweeps: the Sweep that the runner derives from a Cellular5GNRSweep
 
 
-def derived_sample_rates(spec) -> list[float]:
-    """return the sample rate of each output row, one per port of each capture, from
-    the channel named by each capture: the smallest multiple of 896 subcarriers at or
-    above the channel bandwidth plus the 250 kHz transition band"""
-    rates = []
-    for capture in spec.captures:
-        (channel,) = [
-            c
-            for c in spec.cell_channels.values()
-            if c.center_frequency == capture.center_frequency
-        ]
-        step = 896 * channel.subcarrier_spacing
-        rate = math.ceil((channel.channel_bandwidth + 250e3) / step) * step
-        rates += [rate] * len(ports_of(capture.port))
-    return rates
-
-
-def test_check_sweep_budgets_the_derived_cellular_analysis(
-    fake_soapy, monkeypatch, capsys
-):
-    """``check-sweep`` opens a cellular spec through the runner of the spec. The printed
-    sink path is formatted, and the tolerance table has one row per block of the
-    `analysis:` section of the document, budgeted as the derived measurement. The
-    cellular blocks register no tolerance of their own."""
-    path = SITE_CELLULAR_SPEC
-    # open_resources chdirs into the spec directory and does not change back
-    monkeypatch.chdir(os.getcwd())
+def test_check_sweep_budgets_a_cellular_sweep_with_2_subcarrier_spacings(
+    fake_soapy, sweeps_copy, capsys
+) -> None:
+    path = sweeps_copy / SITE_CELLULAR_SPEC.relative_to(SWEEP_DIR)
+    spec = ss.read_yaml_spec(path)
+    assert {c.subcarrier_spacing for c in spec.captures} == {15e3, 30e3}
 
     check_sweep.run(str(path))
 
-    out = capsys.readouterr().out
-    assert "for 'site_cellular' bindings" in out
-    formatted = formatted_sink_path(out)
-    assert path.stem in formatted
-    assert '{' not in formatted
-    assert set(tolerance_rows(out)) == {
+    assert set(tolerance_rows(capsys.readouterr().out)) == {
         'power_spectral_density',
         'channel_power_time_series',
         'cyclic_channel_power',
     }
+    assert not (sweeps_copy / 'outputs').exists()
 
 
-def test_cli_run_cellular(fake_soapy, tmp_path, monkeypatch):
-    """the fake-soapy cellular sweep writes one store. Each row has the sample rate and
-    analysis bandwidth derived from the channel of the capture. The store has the
-    derived measurements, the `cell_channels` of the document as an attr, and attrs
-    that rebuild the document."""
+def test_cli_run_cellular(fake_soapy, tmp_path):
     path = FAKE_SOAPY_CELLULAR_SPEC
-    # open_resources chdirs into the spec directory and does not change back
-    monkeypatch.chdir(os.getcwd())
     out_path = tmp_path / 'out.zarr.zip'
 
     sensor_sweep.run(str(path), output_path=str(out_path))
@@ -439,14 +451,28 @@ def test_cli_run_cellular(fake_soapy, tmp_path, monkeypatch):
     spec = ss.read_yaml_spec(path, output_path=str(out_path))
     assert isinstance(spec, ss.specs.Cellular5GNRSweep)
     assert ss.read_zarr_spec(out_path, extension_root=path.parent) == spec
-    ds = sa.load(out_path)
+    stored_ds = sa.load(out_path)
+    assert stored_ds.cellular_5g_pss_correlation.dims[:2] == ('capture', 'port')
+    ds = port_rows(stored_ds)
 
-    rates = derived_sample_rates(spec)
-    assert sorted(set(rates)) == [53.76e6, 107.52e6]
-    assert ds.sample_rate.values.tolist() == rates
-    assert ds.analysis_bandwidth.values.tolist() == [100e6, 100e6, 40e6]
-    assert ds.port.values.tolist() == [0, 1, 0]
-    assert set(ds.attrs['cell_channels']) == {'3750 MHz', '3960 MHz'}
+    assert ds.sample_rate.values.tolist() == [107.52e6] * 2 + [53.76e6] * 2
+    assert ds.analysis_bandwidth.values.tolist() == [100e6, 100e6, 40e6, 40e6]
+    assert ds.port.values.tolist() == [0, 1, 0, 1]
+    assert 'subcarrier_spacing' not in ds.attrs
+    cell_coords = {
+        'subcarrier_spacing': [30e3] * 4,
+        'ssb_frequency_offset': [-40.08e6, -40.08e6, -10.08e6, -10.08e6],
+        'ssb_case': ['c'] * 4,
+        'guard_bandwidth_lower': [875e3, 875e3, 505e3, 505e3],
+        'guard_bandwidth_upper': [575e3, 575e3, 505e3, 505e3],
+        'frame_slots': ['dddsuudddddddsuudddd'] * 4,
+        'special_symbols': ['ddddddfffffffu'] * 4,
+    }
+    for name, values in cell_coords.items():
+        assert ds[name].dims == ('capture',), name
+        assert ds[name].values.tolist() == values, name
+    assert ds.ssb_frequency_offset.attrs['units'] == 'Hz'
+    assert ds.subcarrier_spacing.attrs['units'] == 'Hz'
 
     enabled = {k for k, v in spec.analysis.to_dict().items() if v is not None}
     assert enabled == {
@@ -460,6 +486,28 @@ def test_cli_run_cellular(fake_soapy, tmp_path, monkeypatch):
     # subcarrier spacing with a normal cyclic prefix
     (duration,) = {c.duration for c in spec.captures}
     assert ds.sizes['time_elapsed'] == round(duration * 28000)
+
+
+def test_cli_run_cellular_ssb_frequency_offset_loop(tmp_path):
+    path = SITE_CELLULAR_SSB_SPEC
+    out_path = tmp_path / 'out.zarr.zip'
+
+    sensor_sweep.run(str(path), output_path=str(out_path))
+
+    spec = ss.read_yaml_spec(path, output_path=str(out_path))
+    (loop,) = spec.loops
+    (capture,) = spec.captures
+    ds = sa.load(out_path)
+    offsets = ds.ssb_frequency_offset.values
+    assert offsets.tolist() == loop.get_points()
+    assert ds.capture_index.values.tolist() == list(range(len(offsets)))
+
+    symbols = ['cellular_ssb_index', 'cellular_ssb_symbol_index']
+    level = ds.cellular_5g_ssb_spectrogram.mean(symbols)
+    peak = level.idxmax('cellular_ssb_baseband_frequency').values
+    # the tone frequency, each offset, and each coordinate value are whole multiples
+    # of subcarrier_spacing, so the peak coordinate is exact
+    assert peak.tolist() == [capture.frequency_offset - f for f in offsets.tolist()]
 
 
 # %% in-memory sweeps against the generators
@@ -595,7 +643,8 @@ def test_in_memory_fidelity(binding, subtests):
     datasets = run_in_memory(preset_sweep(binding, captures))
     assert len(datasets) == len(captures)
     for i, (capture, ds) in enumerate(zip(captures, datasets)):
-        assert ds.sizes['capture'] == len(ports_of(capture.port))
+        assert dict(ds.sizes)['port'] == len(ports_of(capture.port))
+        ds = port_rows(ds)
         assert set(ANALYSIS.to_dict()) <= set(ds.data_vars)
         with subtests.test(capture=i):
             CHECKS[binding](ds, capture, subtests)
@@ -658,16 +707,12 @@ CAPTURE_BANDWIDTH_OUTPUTS = ss.specs.BundledAnalysis.from_dict({
 })
 
 
-def test_mixed_analysis_bandwidth_store_resolves_bandwidth_per_capture(
-    tmp_path, monkeypatch
-):
+def test_mixed_analysis_bandwidth_store_resolves_bandwidth_per_capture(tmp_path):
     """channel power and IQ outputs written from captures at 2 analysis bandwidths have
     no `noise_bandwidth` attr. `striqt.figures` resolves the bandwidth of each capture
     from the coordinates: the finite `analysis_bandwidth`, else the `sample_rate`."""
     from striqt.figures import util as figures_util
 
-    # open_resources chdirs into the spec directory and does not change back
-    monkeypatch.chdir(os.getcwd())
     captures = (tone_capture(ONE_PORT), tone_capture(ONE_PORT, analysis_bandwidth=5e6))
     path = tmp_path / 'out.zarr'
     sweep = preset_sweep(

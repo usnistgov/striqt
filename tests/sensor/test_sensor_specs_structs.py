@@ -2,71 +2,51 @@
 
 from __future__ import annotations
 
-import json
 import math
-import re
-from typing import Optional
+from typing import ClassVar, Optional
 
-import msgspec
 import pytest
-from conftest import construct_both, raises_on_both_paths
-from hypothesis import given, strategies as st
-from site_strategies import SiteCaptureCls, make_site_capture_kws
+from conftest import error_locs
 from sweep_strategies import (
-    RESOLUTION_MSG,
-    SPG,
-    YFACTOR_ENR_DB,
+    CELL_CHANNEL_FIELDS,
+    SOURCE,
     CalSourceCls,
     CalSweepCls,
     PlanCls,
     SweepCls,
+    cellular_sweep_cls,
     make_calibration_capture,
     make_calibration_sweep,
     make_calibration_sweep_kws,
     make_capture,
-    make_cell_channel,
+    make_cellular_capture,
+    make_cellular_sweep,
+    make_cellular_sweep_kws,
+    make_deployed_sweep,
     make_sweep,
     make_sweep_kws,
+    site_entries,
 )
 
 import striqt.analysis as sa
 import striqt.sensor as ss
-from striqt.analysis.specs.helpers import frozendict
+from striqt.analysis.lib.register import registry as analysis_registry
 from striqt.sensor.specs.types import PerPort
 
 SoapyCapture = ss.specs.SoapyCapture
 FileCapture = ss.specs.FileCapture
 SoapySource = ss.specs.SoapySource
-Air7101BSource = ss.bindings.air7101b.schema.source
 List = ss.specs.List
 Repeat = ss.specs.Repeat
-Remap = ss.specs.CaptureRemap
 
 BASE = {'center_frequency': 1e9, 'duration': 1e-3, 'sample_rate': 1e6}
 MCR = {'master_clock_rate': 1e6}
-TRIGGERS = ('cellular_5g_pss_sync', 'cellular_5g_sss_sync')
-
-SCALAR_GAIN_MSG = 'gain must be a single value'
-GAIN_COUNT_MSG = 'must match port count'
-PORT_UNIQUE_MSG = 'port indices must be unique'
-FILE_RATE_MSG = 'fixed by the file source'
-TRIGGER_MSG = 'signal_trigger must be one of'
-REPEAT_MSG = re.escape('Expected a `repeat` loop only as the outermost')
-DUPLICATE_MSG = 'Expected at most one loop over field'
-COLLISION_MSG = 'looped or set per capture, not both'
-IMPLIED_MSG = re.escape('$.captures:') + '.*implied_loops'
-SOURCE_CAL_MSG = re.escape('$.source.calibration:')
-
-key_pairs = st.tuples(
-    st.integers(min_value=-100, max_value=100),
-    st.integers(min_value=-100, max_value=100),
-)
 
 
 # %% Capture specs
 
 
-class _LabeledCapture(SoapyCapture, frozen=True, kw_only=True):
+class _LabeledCapture(SoapyCapture):
     """a downstream capture with a `PerPort[str]` label, as the site extensions declare"""
 
     label: Optional[PerPort[str]] = None
@@ -74,234 +54,60 @@ class _LabeledCapture(SoapyCapture, frozen=True, kw_only=True):
 
 class TestSoapyCapture:
     @pytest.mark.parametrize(
-        'port, gain',
-        [(0, 1.0), ((0, 1), 1.0), ((0, 1), (1.0, 2.0))],
-        ids=['scalar_port', 'shared_gain', 'gain_per_port'],
-    )
-    def test_consistent_port_gain_accepted(self, port, gain):
-        for capture in construct_both(SoapyCapture, port=port, gain=gain, **BASE):
-            assert (capture.port, capture.gain) == (port, gain)
-
-    @pytest.mark.parametrize(
-        'gain', [(1.0,), (1.0, 2.0)], ids=['one_element', 'two_elements']
-    )
-    def test_tuple_gain_with_scalar_port_rejected(self, gain):
-        raises_on_both_paths(
-            SoapyCapture, ValueError, SCALAR_GAIN_MSG, port=0, gain=gain, **BASE
-        )
-
-    @pytest.mark.parametrize(
-        'gain', [(1.0,), (1.0, 2.0, 3.0)], ids=['shorter', 'longer']
-    )
-    def test_gain_tuple_length_must_match_ports(self, gain):
-        raises_on_both_paths(
-            SoapyCapture, ValueError, GAIN_COUNT_MSG, port=(0, 1), gain=gain, **BASE
-        )
-
-    def test_replace_revalidates_gain(self):
-        capture = SoapyCapture(port=(0, 1), gain=0.0, **BASE)
-        with pytest.raises(ValueError, match=GAIN_COUNT_MSG):
-            capture.replace(gain=(1.0,))
-
-    @pytest.mark.parametrize('port', [(0, 0), (1, 0, 1)], ids=['pair', 'triple'])
-    def test_repeated_port_index_rejected(self, port):
-        raises_on_both_paths(
-            SoapyCapture, ValueError, PORT_UNIQUE_MSG, port=port, gain=0.0, **BASE
-        )
-
-    def test_unordered_distinct_ports_accepted(self):
-        for capture in construct_both(SoapyCapture, port=(1, 0), gain=0.0, **BASE):
-            assert capture.port == (1, 0)
-
-    def test_center_frequency_tuple_length_must_match_ports(self):
-        kws = dict(BASE, center_frequency=(1e9, 2e9, 3e9))
-        raises_on_both_paths(
-            SoapyCapture,
-            ValueError,
-            'center_frequency, when specified as a tuple, must match port count',
-            port=(0, 1),
-            gain=0.0,
-            **kws,
-        )
-
-    @pytest.mark.parametrize('lo', [(1e9,), (1e9, 2e9, 3e9)], ids=['shorter', 'longer'])
-    def test_external_lo_frequency_tuple_length_must_match_ports(self, lo):
-        raises_on_both_paths(
-            SoapyCapture,
-            ValueError,
-            'external_lo_frequency, when specified as a tuple, must match port count',
-            port=(0, 1),
-            gain=0.0,
-            external_lo_frequency=lo,
-            **BASE,
-        )
-
-    def test_external_lo_frequency_tuple_per_port_accepted(self):
-        lo = (1e9, 2e9)
-        for capture in construct_both(
-            SoapyCapture, port=(0, 1), gain=0.0, external_lo_frequency=lo, **BASE
-        ):
-            assert capture.external_lo_frequency == lo
-
-    def test_external_lo_frequency_tuple_with_scalar_port_rejected(self):
-        raises_on_both_paths(
-            SoapyCapture,
-            ValueError,
-            'external_lo_frequency must be a single value',
-            port=0,
-            gain=0.0,
-            external_lo_frequency=(1e9,),
-            **BASE,
-        )
-
-    @pytest.mark.parametrize(
         'port, label',
         [((0, 1), ('omni', 'panel', 'dish')), (0, ('omni',))],
         ids=['wrong_length', 'scalar_port'],
     )
     def test_downstream_per_port_str_field_rejected(self, port, label):
-        raises_on_both_paths(
-            _LabeledCapture,
-            ValueError,
-            'label',
-            port=port,
-            gain=0.0,
-            label=label,
-            **BASE,
-        )
-
-    def test_downstream_per_port_str_field_accepted(self):
-        label = ('omni', 'panel')
-        for capture in construct_both(
-            _LabeledCapture, port=(0, 1), gain=0.0, label=label, **BASE
-        ):
-            assert capture.label == label
-
-    @pytest.mark.xfail(
-        strict=True,
-        reason=(
-            'port is a VarTuple union that SpecBase never freezes on direct '
-            'construction; the capture keeps the list'
-        ),
-    )
-    def test_list_port_direct_is_frozen(self):
-        capture = SoapyCapture(port=[0, 1], gain=0.0, **BASE)
-        assert capture.port == (0, 1)
+        with pytest.raises(sa.specs.ValidationError) as info:
+            _LabeledCapture(port=port, gain=0.0, label=label, **BASE)
+        assert error_locs(info) == [('label',)]
 
 
-class TestFileCapture:
-    def test_backend_sample_rate_rejected(self):
-        raises_on_both_paths(
-            FileCapture,
-            TypeError,
-            FILE_RATE_MSG,
-            port=0,
-            duration=1e-3,
-            sample_rate=1e6,
-            backend_sample_rate=1e6,
-        )
-
-
-class TestExtensionCapture:
-    """Meta bounds and field types on a capture subclass defined out of tree"""
-
-    def test_nan_fails_a_lower_bound(self):
-        with pytest.raises(msgspec.ValidationError, match='mast_height'):
-            SiteCaptureCls.from_dict(make_site_capture_kws(mast_height=math.nan))
-
-    def test_null_analysis_bandwidth_is_rejected(self):
-        # documented as current: inf, not null, disables the analysis filter
-        with pytest.raises(
-            msgspec.ValidationError, match='Expected `float`, got `null`'
-        ):
-            SiteCaptureCls.from_dict(make_site_capture_kws(analysis_bandwidth=None))
+@pytest.mark.parametrize(
+    'cls', [FileCapture, ss.specs.CellFileCapture], ids=['file', 'cell_file']
+)
+def test_a_file_capture_rejects_a_backend_sample_rate(cls: type) -> None:
+    with pytest.raises(sa.specs.ValidationError) as info:
+        cls(**FILE_CAPTURE_KWS, backend_sample_rate=1e6)
+    assert error_locs(info) == [('backend_sample_rate',)]
 
 
 # %% Bursts
 
 
 class TestBursts:
-    def test_capture_burst_defaults_to_one_acquisition(self):
-        for capture in construct_both(SoapyCapture, port=0, gain=0, **BASE):
-            assert capture.burst == 1
-
-    @pytest.mark.parametrize('burst', [0, -1])
-    def test_capture_burst_below_one_is_rejected_on_convert(self, burst):
-        kws = {'port': 0, 'gain': 0, **BASE}
-        with pytest.raises(msgspec.ValidationError, match=r'\$\.burst'):
-            SoapyCapture.from_dict({**kws, 'burst': burst})
-        with pytest.raises(msgspec.ValidationError, match=r'\$\.burst'):
-            SoapyCapture(**kws).replace(burst=burst)
-
-    def test_source_bursts_block_defaults(self):
-        """the defaults tolerate a gap, hold one acquisition ahead of analysis, and
-        run the signal trigger once per burst"""
-        for source in construct_both(SoapySource, **MCR):
-            assert source.bursts == ss.specs.BurstOptions(
-                on_gap='skip', buffers=1, trigger_on='first'
-            )
-
     @pytest.mark.parametrize(
-        'field, value',
-        [('on_gap', 'drop'), ('buffers', 0), ('trigger_on', 'last')],
-        ids=['on_gap', 'buffers', 'trigger_on'],
+        ('build', 'loc'),
+        [
+            (lambda: SoapyCapture(port=0, gain=0, burst=0, **BASE), ('burst',)),
+            (lambda: ss.specs.BurstOptions(buffers=0), ('buffers',)),
+        ],
+        ids=['capture_burst', 'source_buffers'],
     )
-    def test_source_bursts_block_rejects_values_outside_the_contract(
-        self, field, value
-    ):
-        match = re.escape(f'$.{field}')
-        with pytest.raises(msgspec.ValidationError, match=match):
-            ss.specs.BurstOptions.from_dict({field: value})
-        with pytest.raises(msgspec.ValidationError, match=match):
-            ss.specs.BurstOptions().replace(**{field: value})
-
-    def test_source_accepts_the_bursts_block_as_a_dict(self):
-        """the binding call form of a controller passes the fields of `to_dict`"""
-        source = SoapySource(bursts={'buffers': 2}, **MCR)
-        assert source.bursts == ss.specs.BurstOptions(buffers=2)
-        assert hash(source) == hash(SoapySource(**source.to_dict()))
-
-    def test_calibration_rejects_a_capture_burst(self):
-        match = re.escape('$.captures[0].burst: Expected 1')
-        with pytest.raises(msgspec.ValidationError, match=match):
-            make_calibration_sweep(captures=(make_calibration_capture(burst=2),))
+    def test_a_count_below_one_is_rejected(self, build, loc):
+        with pytest.raises(sa.specs.ValidationError) as info:
+            build()
+        assert error_locs(info) == [loc]
 
 
 class TestSignalTrigger:
-    @pytest.mark.parametrize('name', TRIGGERS, ids=list(TRIGGERS))
-    def test_registered_names_accepted(self, name):
-        assert SoapySource(signal_trigger=name, **MCR).signal_trigger == name
-
     def test_unregistered_name_rejected(self):
         name = 'cellular_5g_nope'
-        assert name not in sa.registry.signal_trigger
-        raises_on_both_paths(
-            SoapySource, ValueError, TRIGGER_MSG, signal_trigger=name, **MCR
-        )
+        assert name not in analysis_registry.signal_trigger
+        with pytest.raises(sa.specs.ValidationError):
+            SoapySource(signal_trigger=name, **MCR)
 
-    def test_trigger_bundle_accepted(self, construct):
+    def test_trigger_bundle_accepted(self):
         bundle = sa.specs.BuiltinTriggers(
-            cellular_5g_pss_sync=sa.specs.Cellular5GNPSSSync(subcarrier_spacing=30e3)
+            cellular_5g_pss_sync=sa.specs.Cellular5GNPSSSync()
         )
-        source = construct(SoapySource, signal_trigger=bundle, **MCR)
+        source = SoapySource(signal_trigger=bundle, **MCR)
         assert source.signal_trigger == bundle
 
-    @pytest.mark.parametrize('count', [0, 2], ids=['none_enabled', 'two_enabled'])
-    def test_trigger_bundle_must_enable_exactly_one(self, count):
-        kws = {}
-        if count == 2:
-            kws = {
-                'cellular_5g_pss_sync': sa.specs.Cellular5GNPSSSync(
-                    subcarrier_spacing=30e3
-                ),
-                'cellular_5g_sss_sync': sa.specs.Cellular5GNSSSSync(
-                    subcarrier_spacing=30e3
-                ),
-            }
-        bundle = sa.specs.BuiltinTriggers(**kws)
-        raises_on_both_paths(
-            SoapySource, ValueError, 'exactly one trigger', signal_trigger=bundle, **MCR
-        )
+    def test_trigger_bundle_must_enable_a_trigger(self):
+        with pytest.raises(sa.specs.ValidationError):
+            SoapySource(signal_trigger=sa.specs.BuiltinTriggers(), **MCR)
 
 
 # %% Loops
@@ -310,7 +116,6 @@ class TestSignalTrigger:
 def test_frequency_bin_range_endpoints_are_inclusive():
     loop = ss.specs.FrequencyBinRange(
         field='frequency_offset',
-        isin='analysis',
         start=-46.08e6,
         stop=46.08e6,
         step=1.44e6,
@@ -319,6 +124,372 @@ def test_frequency_bin_range_endpoints_are_inclusive():
     assert len(points) == 65
     assert points[0] == pytest.approx(-46.08e6)
     assert points[-1] == pytest.approx(46.08e6)
+
+
+# %% capture_dynamic_range and has_dynamic_range
+
+
+class _Int16Source(SoapySource):
+    transport_dtype: ss.specs.types.TransportDType = 'int16'
+
+
+@ss.specs.tweak_soapy(dynamic_range=76, dynamic_range_bandwidth=125e6)
+class _RatedSource(SoapySource):
+    pass
+
+
+class _RatedInt16Source(_RatedSource):
+    transport_dtype: ss.specs.types.TransportDType = 'int16'
+
+
+def _rate_capture(analysis_bandwidth=math.inf):
+    return SoapyCapture(
+        port=0,
+        gain=0,
+        center_frequency=1e9,
+        sample_rate=125e6,
+        duration=1e-3,
+        analysis_bandwidth=analysis_bandwidth,
+    )
+
+
+# 10*log10(125e6) = 80.969 and 10*log10(125) = 20.969
+DYNAMIC_RANGE_CASES = {
+    'class_values_at_the_rated_bandwidth': (_RatedSource(**MCR), math.inf, {}, 76.0),
+    'class_values_in_1_MHz': (_RatedSource(**MCR), 1e6, {}, 76 + 20.969),
+    'class_values_before_the_transport': (_RatedInt16Source(**MCR), 1e6, {}, 96.969),
+    # 6.02 * 16 + 1.76
+    'int16_transport': (_Int16Source(**MCR), math.inf, {}, 98.08),
+    'int16_transport_in_1_MHz': (_Int16Source(**MCR), 1e6, {}, 98.08),
+    'float32_transport': (SoapySource(**MCR), math.inf, {}, None),
+    # 10*log10(2 * 0.1) + 160 - 80.969
+    'calibrated': (
+        SoapySource(**MCR),
+        math.inf,
+        {'power_scale': 1e-1, 'system_noise': -160.0},
+        72.041,
+    ),
+    # 10*log10(2 * 0.1) + 160 - 60
+    'calibrated_in_1_MHz': (
+        SoapySource(**MCR),
+        1e6,
+        {'power_scale': 1e-1, 'system_noise': -160.0},
+        93.010,
+    ),
+    'calibrated_2_ports': (
+        SoapySource(**MCR),
+        math.inf,
+        {'power_scale': [1e-1, 1.0], 'system_noise': [-160.0, -157.0]},
+        79.041,
+    ),
+    'calibrated_before_the_class_values': (
+        _RatedInt16Source(**MCR),
+        math.inf,
+        {'power_scale': 1e-1, 'system_noise': -160.0},
+        72.041,
+    ),
+    'power_scale_without_noise': (
+        _RatedSource(**MCR),
+        math.inf,
+        {'power_scale': 1e-1},
+        76.0,
+    ),
+}
+
+
+@pytest.mark.parametrize(
+    ('source', 'analysis_bandwidth', 'calibrated', 'expected'),
+    DYNAMIC_RANGE_CASES.values(),
+    ids=list(DYNAMIC_RANGE_CASES),
+)
+def test_capture_dynamic_range(source, analysis_bandwidth, calibrated, expected):
+    capture = _rate_capture(analysis_bandwidth)
+    result = ss.specs.structs.capture_dynamic_range(source, capture, **calibrated)
+    if expected is None:
+        assert result is None
+    else:
+        assert result == pytest.approx(expected, abs=1e-3)
+
+
+HAS_DYNAMIC_RANGE_CASES = {
+    'class_values': (_RatedSource(**MCR), True),
+    'int16_transport': (_Int16Source(**MCR), True),
+    'calibration_path': (SoapySource(**MCR, calibration='cal.nc'), True),
+    'float32_transport': (SoapySource(**MCR), False),
+    'function': (ss.specs.FunctionSource(**MCR, num_rx_ports=1), False),
+}
+
+
+@pytest.mark.parametrize(
+    ('source', 'expected'),
+    HAS_DYNAMIC_RANGE_CASES.values(),
+    ids=list(HAS_DYNAMIC_RANGE_CASES),
+)
+def test_has_dynamic_range(source, expected):
+    assert ss.specs.structs.has_dynamic_range(source) is expected
+
+
+# %% Source.radio_context
+
+SOAPY_CAPTURE_KWS = {'gain': 0.0, 'duration': 1e-3, 'sample_rate': 1e6}
+FILE_CAPTURE_KWS = {'port': 0, 'duration': 1e-3, 'sample_rate': 1e6}
+RADIO_CONTEXT_CASES = {
+    'function_source_without_strobe': (
+        ss.specs.FunctionSource(num_rx_ports=1, **MCR),
+        make_capture(),
+        sa.specs.RadioContext(timebase='elapsed'),
+    ),
+    'function_source_with_a_zero_strobe': (
+        ss.specs.FunctionSource(num_rx_ports=1, trigger_strobe=0, **MCR),
+        make_capture(),
+        sa.specs.RadioContext(trigger_strobe=None, timebase='elapsed'),
+    ),
+    'soapy_source': (
+        ss.specs.SoapySource(trigger_strobe=20e-3, **MCR),
+        ss.specs.SoapyCapture(port=0, center_frequency=3.5e9, **SOAPY_CAPTURE_KWS),
+        sa.specs.RadioContext(
+            center_frequency=3.5e9, trigger_strobe=20e-3, timebase='host_utc'
+        ),
+    ),
+    'no_source': (
+        ss.specs.NoSource(num_rx_ports=1, **MCR),
+        make_capture(),
+        sa.specs.RadioContext(timebase='host_utc'),
+    ),
+    'soapy_source_cell_capture': (
+        ss.specs.SoapySource(trigger_strobe=20e-3, time_source='external', **MCR),
+        make_cellular_capture(ss.specs.CellCapture, center_frequency=3.5e9),
+        sa.specs.CellularContext(
+            center_frequency=3.5e9,
+            trigger_strobe=20e-3,
+            timebase='pps_utc',
+            **CELL_CHANNEL_FIELDS,
+        ),
+    ),
+    'soapy_source_per_port': (
+        ss.specs.SoapySource(**MCR),
+        ss.specs.SoapyCapture(
+            port=(0, 1),
+            center_frequency=(1e9, 3.5e9),
+            **{**SOAPY_CAPTURE_KWS, 'gain': (0.0, 0.0)},
+        ),
+        sa.specs.RadioContext(center_frequency=(1e9, 3.5e9), timebase='host_utc'),
+    ),
+    'zarr_iq_source_with_a_cell_file_capture': (
+        ss.specs.ZarrIQSource(path='iq.zarr', center_frequency=2e9, **MCR),
+        ss.specs.CellFileCapture(**FILE_CAPTURE_KWS, ssb_case='c'),
+        sa.specs.CellularContext(center_frequency=2e9, ssb_case='c'),
+    ),
+    'mat_source': (
+        ss.specs.MATSource(path='iq.mat', **MCR),
+        ss.specs.CellFileCapture(**FILE_CAPTURE_KWS, ssb_frequency_offset=30e3),
+        sa.specs.CellularContext(ssb_frequency_offset=30e3),
+    ),
+}
+
+
+@pytest.mark.parametrize(
+    'case', list(RADIO_CONTEXT_CASES), ids=list(RADIO_CONTEXT_CASES)
+)
+def test_radio_context_reads_the_source_and_the_capture(case):
+    source, capture, expected = RADIO_CONTEXT_CASES[case]
+    context = source.radio_context(capture)
+    assert type(context) is type(expected)
+    assert context == expected
+
+
+# %% soapy_timebase and the timing rules of SoapySource
+
+
+@pytest.mark.parametrize(
+    ('time_epoch', 'time_source', 'timebase'),
+    [
+        ('elapsed', 'internal', 'elapsed'),
+        ('elapsed', 'external', 'pps_elapsed'),
+        ('elapsed', 'gps', 'pps_elapsed'),
+        ('host', 'internal', 'host_utc'),
+        ('host', 'external', 'pps_utc'),
+        ('host', 'gps', 'pps_utc'),
+    ],
+)
+def test_soapy_timebase_follows_the_epoch_and_the_time_source(
+    time_epoch, time_source, timebase
+):
+    source = SoapySource(
+        time_epoch=time_epoch, time_source=time_source, time_sync_at='open', **MCR
+    )
+    assert ss.specs.structs.soapy_timebase(source) == timebase
+    assert ss.specs.structs.source_timebase(source) == timebase
+    capture = ss.specs.SoapyCapture(port=0, center_frequency=1e9, **SOAPY_CAPTURE_KWS)
+    assert source.radio_context(capture).timebase == timebase
+
+
+def test_a_soapy_source_defaults_to_the_host_clock_without_a_pps():
+    source = SoapySource(**MCR)
+    assert (source.time_source, source.time_epoch) == ('internal', 'host')
+
+
+def test_a_host_time_source_is_rejected_at_the_field():
+    with pytest.raises(sa.specs.ValidationError) as info:
+        SoapySource(time_source='host', **MCR)
+    assert error_locs(info) == [('time_source',)]
+
+
+def _host_time_source_fields(time_source: str = 'host') -> dict:
+    capture = {'port': 0, 'center_frequency': 1e9, **SOAPY_CAPTURE_KWS}
+    return {
+        'binding': 'air7101b',
+        'source': {'time_source': time_source},
+        'captures': [capture],
+    }
+
+
+def test_a_host_time_source_in_a_sweep_dict_is_located_under_the_source():
+    sweep_cls = ss.bindings.air7101b.implementation.action_cls
+    with pytest.raises(sa.specs.ValidationError) as info:
+        sweep_cls.from_dict(_host_time_source_fields())
+    assert error_locs(info) == [('source', 'time_source')]
+
+    sweep = sweep_cls.from_dict(_host_time_source_fields('internal'))
+    assert sweep.source.time_source == 'internal'
+
+
+def test_a_host_time_source_in_a_sweep_file_is_located_under_the_source(tmp_path):
+    import yaml
+
+    path = tmp_path / 'sweep.yaml'
+    path.write_text(yaml.safe_dump(_host_time_source_fields()))
+    with pytest.raises(sa.specs.ValidationError) as info:
+        ss.read_yaml_spec(path)
+    assert error_locs(info) == [('source', 'time_source')]
+
+
+STROBE_ACCEPTED = {
+    'elapsed_at_open': {'time_epoch': 'elapsed', 'time_sync_at': 'open'},
+    'host_internal': {'time_epoch': 'host', 'time_source': 'internal'},
+    'host_external': {'time_epoch': 'host', 'time_source': 'external'},
+    'elapsed_at_acquire_without_strobe': {
+        'time_epoch': 'elapsed',
+        'time_sync_at': 'acquire',
+        'trigger_strobe': None,
+    },
+    'elapsed_at_acquire_with_a_zero_strobe': {
+        'time_epoch': 'elapsed',
+        'time_sync_at': 'acquire',
+        'trigger_strobe': 0,
+    },
+}
+
+
+@pytest.mark.parametrize('case', list(STROBE_ACCEPTED))
+def test_a_trigger_strobe_is_accepted_with_a_clock_that_runs_across_captures(case):
+    fields = {'trigger_strobe': 20e-3, 'time_sync_at': 'acquire'}
+    fields.update(STROBE_ACCEPTED[case])
+    source = SoapySource(**fields, **MCR)
+    assert source.trigger_strobe == fields['trigger_strobe']
+
+
+@pytest.mark.parametrize('time_source', ['internal', 'external', 'gps'])
+def test_a_trigger_strobe_is_rejected_with_a_clock_reset_before_each_capture(
+    time_source,
+):
+    with pytest.raises(sa.specs.ValidationError) as info:
+        SoapySource(
+            trigger_strobe=20e-3,
+            time_epoch='elapsed',
+            time_sync_at='acquire',
+            time_source=time_source,
+            **MCR,
+        )
+    assert error_locs(info) == [('trigger_strobe',)]
+
+
+@ss.specs.tweak_soapy(
+    time_sources=('internal', 'external'), clock_sources=('internal', 'external')
+)
+class _TwoReferenceSource(SoapySource):
+    pass
+
+
+@pytest.mark.parametrize('field', ['time_source', 'clock_source'])
+def test_a_reference_outside_the_tweaks_of_the_class_is_rejected(field):
+    assert getattr(SoapySource(**{field: 'gps'}, **MCR), field) == 'gps'
+    assert getattr(_TwoReferenceSource(**{field: 'external'}, **MCR), field) == (
+        'external'
+    )
+    with pytest.raises(sa.specs.ValidationError) as info:
+        _TwoReferenceSource(**{field: 'gps'}, **MCR)
+    assert error_locs(info) == [(field,)]
+
+
+# %% SourceTweaks, SoapyTweaks, and tweak_soapy
+
+
+@ss.specs.tweak_soapy(rx_enable_delay=0.35, shared_internal_rx_lo=True)
+class _TweakedSource(SoapySource):
+    pass
+
+
+@ss.specs.tweak_soapy(rx_enable_delay=1.4)
+class _TweakedChild(_TweakedSource):
+    pass
+
+
+def test_tweak_soapy_sets_the_named_fields_and_inherits_the_others():
+    defaults = SoapySource.tweaks
+    assert defaults == ss.specs.SoapyTweaks()
+
+    parent = _TweakedSource.tweaks
+    assert (parent.rx_enable_delay, parent.shared_internal_rx_lo) == (0.35, True)
+    assert parent.transient_holdoff_time == defaults.transient_holdoff_time
+
+    child = _TweakedChild.tweaks
+    assert (child.rx_enable_delay, child.shared_internal_rx_lo) == (1.4, True)
+    assert _TweakedChild(**MCR).tweaks is child
+
+
+def test_tweak_soapy_rejects_an_unknown_name_and_another_class():
+    class Plain(SoapySource):
+        pass
+
+    with pytest.raises(TypeError, match='rx_enabel_delay'):
+        ss.specs.tweak_soapy(rx_enabel_delay=0.35)(Plain)  # ty: ignore[unknown-argument]
+    with pytest.raises(TypeError, match='SoapySource'):
+        ss.specs.tweak_soapy(rx_enable_delay=0.35)(ss.specs.FunctionSource)
+    assert Plain.tweaks is SoapySource.tweaks
+
+
+@pytest.mark.parametrize(
+    ('base', 'name'),
+    [
+        (SoapySource, 'rx_enable_delay'),
+        (SoapySource, 'transient_holdoff_time'),
+        (ss.specs.FunctionSource, 'dynamic_range'),
+    ],
+    ids=['soapy_tweak', 'shared_tweak_on_soapy', 'shared_tweak_on_function'],
+)
+def test_a_tweak_name_as_a_class_attribute_is_rejected(base, name):
+    # pydantic rejects an unannotated attribute before `Source` reads the class, but
+    # leaves an attribute annotated as `ClassVar` in the class namespace
+    namespace = {'__annotations__': {name: ClassVar[float]}, name: 0.35}
+    with pytest.raises(TypeError):
+        type(base)('Misplaced', (base,), namespace)
+
+
+def test_tweaks_are_not_spec_fields():
+    plain = SoapySource(**MCR)
+    tweaked = _TweakedSource(**MCR)
+
+    assert 'tweaks' not in plain.to_dict()
+    assert tweaked.to_dict() == plain.to_dict()
+    assert 'tweaks' not in sa.specs.helpers.field_names(SoapySource)
+    assert 'tweaks' not in _TweakedSource.model_json_schema()['properties']
+
+
+def test_transport_dtype_of_a_function_source_is_not_a_field():
+    function = ss.specs.FunctionSource(**MCR, num_rx_ports=1)
+    assert function.transport_dtype == 'complex64'
+    assert 'transport_dtype' not in function.to_dict()
 
 
 # %% Sink and ZarrSink
@@ -330,294 +501,167 @@ ZarrSink = ss.specs.ZarrSink
 def test_sweep_sink_is_a_zarr_sink():
     assert type(make_sweep().sink) is ZarrSink
 
-    # direct construction keeps the base Sink until revalidation widens it
     direct = make_sweep(sink=Sink(path='x'))
-    assert direct.sink == Sink(path='x')
+    assert direct.sink == ZarrSink(path='x')
     cls = type(direct)
     revalidated = (
-        direct.validate(),
         direct.replace(loops=()),
-        cls.from_dict(direct.to_dict(unfreeze=True)),
+        cls.from_dict(direct.to_dict(frozen=False)),
     )
     for spec in revalidated:
         assert spec.sink == ZarrSink(path='x')
 
 
-def test_calibration_spec_keeps_the_base_sink():
-    assert type(make_calibration_sweep().sink) is Sink
+# %% DeployedCapturePlan
 
-    widened = make_calibration_sweep(sink=ZarrSink())
-    with pytest.raises(msgspec.ValidationError, match='store'):
-        widened.validate()
-    with pytest.raises(msgspec.ValidationError, match='store'):
-        widened.replace(loops=())
-
-
-# %% CaptureRemap
-
-
-class TestCaptureRemap:
-    """decoding of multi-field lookup keys"""
-
-    def test_multi_key_tuple_keys_pass_through(self):
-        remap = Remap(key=('a', 'b'), lookup={(1, 2): 5})
-        assert remap.lookup == {(1, 2): 5}
-
-    @given(keys=st.lists(key_pairs, unique=True, max_size=6))
-    def test_multi_key_roundtrip(self, construct, keys):
-        lookup = {json.dumps(list(k)): i for i, k in enumerate(keys)}
-        remap = construct(Remap, key=('a', 'b'), lookup=lookup)
-        assert isinstance(remap.lookup, frozendict)
-        assert remap.lookup == {k: i for i, k in enumerate(keys)}
-        hash(remap)
-
-    @pytest.mark.parametrize('key', ['a', ('a',)])
-    def test_single_field_key_leaves_string_keys(self, construct, key):
-        remap = construct(Remap, key=key, lookup={'[1]': 5})
-        assert remap.lookup == {'[1]': 5}
-
-    @pytest.mark.xfail(
-        strict=True,
-        reason=(
-            'CaptureRemap.__post_init__ leaks msgspec.DecodeError/TypeError from '
-            'json.decode instead of a ValidationError naming the lookup key'
-        ),
-    )
-    @pytest.mark.parametrize('lookup', [{'foo': 5}, {1: 5}], ids=['text', 'int'])
-    def test_multi_key_undecodable_key_is_a_validation_error(self, lookup):
-        with pytest.raises(msgspec.ValidationError, match='lookup'):
-            Remap(key=('a', 'b'), lookup=lookup)
-
-    def test_nested_lookup_values_are_frozen(self, construct):
-        remap = construct(Remap, key='a', lookup={'x': [1, 2]})
-        assert remap.lookup == frozendict({'x': (1, 2)})
-
-    def test_replace_reconverts_keys(self):
-        remap = Remap(key=('a', 'b'), lookup={(1, 2): 5})
-        assert remap.replace(lookup={'[3, 4]': 1}).lookup == {(3, 4): 1}
+SOURCE_ID = '48b02d17a587'
+SOURCE_NAME = 'radio-03'
+AT_ID = ('by_source', SOURCE_ID, 'captures')
+PORT_INFO = (
+    ss.specs.AntennaInfo(name='Omni', polarization='Vertical'),
+    None,
+    ss.specs.NoiseDiodeInfo(enr=14.8, ambient_temperature=294.5),
+)
+PORT_INFO_DICTS = (
+    {'kind': 'antenna', 'name': 'Omni', 'polarization': 'Vertical'},
+    None,
+    {'kind': 'noise_diode', 'enr': 14.8, 'ambient_temperature': 294.5},
+)
 
 
-# %% ActionSpec, CapturePlan, Sweep: the spec chain
+class TestSites:
+    def test_an_entry_is_converted_as_a_capture_list_and_round_trips(self):
+        deployed = {SOURCE_ID: (make_capture(),), SOURCE_NAME: (make_capture(port=1),)}
+        direct = make_deployed_sweep(site_entries(deployed))
 
-
-class TestSpecChain:
-    @pytest.mark.parametrize(
-        'kws, match',
-        [
-            ({'loops': (Repeat(count=2), Repeat(count=3))}, REPEAT_MSG),
-            (
-                {
-                    'loops': (
-                        List(field='snr', values=(0.0,)),
-                        List(field='snr', values=(1.0,)),
-                    )
-                },
-                f'{DUPLICATE_MSG} `snr`',
-            ),
-            (
-                {
-                    'captures': (
-                        make_capture(frequency_offset=-1e6),
-                        make_capture(frequency_offset=1e6),
-                    ),
-                    'loops': (List(field='frequency_offset', values=(0.0,)),),
-                },
-                COLLISION_MSG,
-            ),
-        ],
-        ids=['repeat_not_first', 'duplicate_field', 'capture_collision'],
-    )
-    def test_capture_plan_validates_its_loops(self, kws, match):
-        raises_on_both_paths(
-            PlanCls, msgspec.ValidationError, match, **make_sweep_kws(**kws)
+        assert {k: entry.captures for k, entry in direct.by_source.items()} == deployed
+        assert all(entry.ports == () for entry in direct.by_source.values())
+        assert type(direct).from_dict(direct.to_dict(frozen=False)) == direct
+        assert (
+            direct.to_dict(frozen=False)['by_source'][SOURCE_NAME]['captures'][0][
+                'port'
+            ]
+            == 1
         )
 
-
-# %% Sweep
-
-
-class _ConflictingCapture(ss.specs.SingleToneCapture, frozen=True, kw_only=True):
-    spectrogram: int = 0
-
-
-SNR_LOOP = List(field='snr', values=(0.0, 1.0))
-OFFSET_LOOP = List(field='frequency_offset', values=(0.0, 1e3))
-WINDOW_LOOP = List(field='window', isin='analysis', values=('hann',))
-
-
-class TestSweepLoops:
     @pytest.mark.parametrize(
-        'loops',
-        [
-            (SNR_LOOP, Repeat(count=2)),
-            (SNR_LOOP, Repeat(count=2), WINDOW_LOOP),
-            (SNR_LOOP, OFFSET_LOOP, WINDOW_LOOP, Repeat(count=2)),
-        ],
-        ids=['second_of_two', 'between_loops', 'last_of_four'],
+        'cls',
+        [ss.specs.CapturePlan, ss.specs.Sweep, PlanCls, SweepCls],
+        ids=['unbound_plan', 'unbound_sweep', 'plan', 'bound_sweep'],
     )
-    def test_repeat_must_be_first(self, loops):
-        kws = make_sweep_kws(captures=(make_capture(),), loops=loops)
-        raises_on_both_paths(SweepCls, msgspec.ValidationError, REPEAT_MSG, **kws)
+    def test_a_plain_class_rejects_a_by_source_key(self, cls: type) -> None:
+        kws = make_sweep_kws(captures=(make_capture(),))
+        cls(**kws)
+        entries = site_entries({SOURCE_ID: (make_capture(),)})
+        with pytest.raises(sa.specs.ValidationError) as info:
+            cls(**kws, by_source=entries)
+        assert error_locs(info) == [('by_source',)]
 
     @pytest.mark.parametrize(
-        'loops, first, second',
+        ('plan_cls', 'field', 'value'),
         [
-            ((SNR_LOOP, List(field='snr', values=(2.0, 3.0))), 0, 1),
-            ((SNR_LOOP, WINDOW_LOOP, List(field='snr', values=(2.0, 3.0))), 0, 2),
-            ((Repeat(count=1), SNR_LOOP, List(field='snr', values=(2.0,))), 1, 2),
-            (
-                (OFFSET_LOOP, SNR_LOOP, List(field='frequency_offset', values=(5.0,))),
-                0,
-                2,
+            (PlanCls, 'captures', (make_capture(),)),
+            (SweepCls, 'captures', ()),
+            (SweepCls, 'ports', PORT_INFO),
+            (SweepCls, 'peripherals', {}),
+            (SweepCls, 'sensor', ss.specs.SensorInfo(latitude=40.0)),
+        ],
+        ids=['plan_captures', 'empty_captures', 'ports', 'peripherals', 'sensor'],
+    )
+    def test_a_deployed_class_rejects_a_field_of_the_source_entry(
+        self, plan_cls: type, field: str, value: object
+    ) -> None:
+        entries = site_entries({SOURCE_ID: (make_capture(),)})
+        make_deployed_sweep(entries, cls=plan_cls)
+        with pytest.raises(sa.specs.ValidationError) as info:
+            make_deployed_sweep(entries, cls=plan_cls, **{field: value})
+        assert error_locs(info) == [(field,)]
+
+    @pytest.mark.parametrize('plan_cls', [PlanCls, SweepCls], ids=['plan', 'sweep'])
+    def test_a_deployed_class_rejects_an_empty_by_source(self, plan_cls: type) -> None:
+        with pytest.raises(sa.specs.ValidationError) as info:
+            make_deployed_sweep({}, cls=plan_cls)
+        assert error_locs(info) == [('by_source',)]
+
+    def test_a_field_failure_in_an_entry_is_located_by_key_and_index(self):
+        entry = [
+            make_capture().to_dict(),
+            {**make_capture().to_dict(), 'duration': 'x'},
+        ]
+        kws = {
+            'source': SOURCE,
+            'by_source': site_entries({SOURCE_NAME: (), SOURCE_ID: entry}),
+        }
+
+        with pytest.raises(sa.specs.ValidationError) as info:
+            ss.specs.deployed(SweepCls).from_dict(sa.specs.helpers.to_builtins(kws))
+
+        assert error_locs(info) == [(*AT_ID, 1, 'duration')]
+
+    def test_a_loop_collision_in_an_entry_is_located_at_the_entry(self):
+        deployed = {
+            SOURCE_NAME: (make_capture(frequency_offset=-1e6),),
+            SOURCE_ID: (
+                make_capture(frequency_offset=-1e6),
+                make_capture(frequency_offset=1e6),
             ),
-        ],
-        ids=['adjacent', 'after_an_analysis_loop', 'after_a_repeat', 'other_field'],
-    )
-    def test_duplicate_loop_field_is_rejected_at_the_second_occurrence(
-        self, loops, first, second
-    ):
-        field = loops[second].field
-        match = (
-            re.escape(f'$.loops[{second}]: {DUPLICATE_MSG} `{field}`')
-            + '.*'
-            + re.escape(f'at $.loops[{first}]')
+        }
+        loops = (List(field='frequency_offset', values=(0.0,)),)
+        for cls in (PlanCls, SweepCls):
+            with pytest.raises(sa.specs.ValidationError) as info:
+                make_deployed_sweep(site_entries(deployed), loops, cls=cls)
+            assert error_locs(info) == [
+                ('loops', 0),
+                (*AT_ID, 0, 'frequency_offset'),
+                (*AT_ID, 1, 'frequency_offset'),
+            ]
+
+    def test_a_sweep_check_of_an_entry_is_located_at_the_entry(self):
+        # a 5 MHz analysis bandwidth exceeds the 1 MS/s sample rate of the capture
+        entry = (make_capture(), make_capture(analysis_bandwidth=5e6))
+        with pytest.raises(sa.specs.ValidationError) as info:
+            make_deployed_sweep(site_entries({SOURCE_ID: entry}))
+
+        assert error_locs(info) == [(*AT_ID, 1, 'analysis_bandwidth')]
+
+    def test_the_calibration_rules_apply_to_each_entry(self):
+        kws = make_calibration_sweep_kws()
+        captures, ports = kws.pop('captures'), {SOURCE_ID: kws.pop('ports')}
+        kws['cls'] = CalSweepCls
+        accepted = make_deployed_sweep(
+            site_entries({SOURCE_ID: captures}, ports), **kws
         )
-        kws = make_sweep_kws(loops=loops)
-        raises_on_both_paths(SweepCls, msgspec.ValidationError, match, **kws)
+        resolved = ss.specs.action.resolve_source_entry(accepted, SOURCE_ID, None)
+        assert resolved == make_calibration_sweep()
 
-    @pytest.mark.parametrize('lead_repeat', [False, True])
-    def test_loop_over_a_field_that_captures_disagree_on_rejected(self, lead_repeat):
-        captures = (
-            make_capture(frequency_offset=-1e6),
-            make_capture(frequency_offset=1e6),
-        )
-        loops = [List(field='frequency_offset', values=(0.0, 5e5, 1e6))]
-        if lead_repeat:
-            loops.insert(0, Repeat(count=2))
-        index = 1 if lead_repeat else 0
-        match = (
-            re.escape(f'$.loops[{index}]:')
-            + f'.*{COLLISION_MSG}.*'
-            + re.escape('$.captures[0] on $.captures[1]')
-        )
-        kws = make_sweep_kws(captures=captures, loops=tuple(loops))
-        raises_on_both_paths(SweepCls, msgspec.ValidationError, match, **kws)
+        entry = (make_calibration_capture(), make_calibration_capture(gain=-10))
+        with pytest.raises(sa.specs.ValidationError) as info:
+            make_deployed_sweep(site_entries({SOURCE_ID: entry}, ports), **kws)
+        assert error_locs(info) == [AT_ID]
 
-    @pytest.mark.parametrize(
-        'captures, loops',
-        [
-            (
-                (make_capture(frequency_offset=-1e6),),
-                (List(field='frequency_offset', values=(0.0, 1e6)),),
-            ),
-            (
-                (
-                    make_capture(frequency_offset=-1e6, snr=3.0),
-                    make_capture(frequency_offset=-1e6, snr=10.0),
-                ),
-                (List(field='frequency_offset', values=(0.0, 1e6)),),
-            ),
-            (
-                (make_capture(snr=3.0), make_capture(snr=10.0)),
-                (List(field='snr', isin='analysis', values=(0.0, 1.0)),),
-            ),
-        ],
-        ids=['single_capture_sets_the_field', 'captures_agree', 'analysis_loop'],
-    )
-    def test_non_colliding_loops_accepted(self, captures, loops):
-        sweep = SweepCls(**make_sweep_kws(captures=captures, loops=loops))
-        assert sweep.captures == captures
+        entry = (make_calibration_capture(burst=2),)
+        with pytest.raises(sa.specs.ValidationError) as info:
+            make_deployed_sweep(site_entries({SOURCE_ID: entry}, ports), **kws)
+        assert error_locs(info) == [(*AT_ID, 0, 'burst')]
 
+        with pytest.raises(sa.specs.ValidationError) as info:
+            make_deployed_sweep(site_entries({SOURCE_ID: captures}), **kws)
+        assert error_locs(info) == [('by_source', SOURCE_ID, 'ports')]
 
-class TestSweepCaptures:
-    def test_capture_field_conflicting_with_measurement_name(self):
-        capture = _ConflictingCapture(port=0, sample_rate=1e6, duration=1e-3)
-        match = re.escape('$.analysis:') + '.*`spectrogram`.*shadows'
-        with pytest.raises(msgspec.ValidationError, match=match):
-            make_sweep(captures=(capture,))
+    def test_the_cellular_rules_apply_to_each_entry(self):
+        kws = make_cellular_sweep_kws()
+        captures = kws.pop('captures')
+        kws['cls'] = cellular_sweep_cls()
+        accepted = make_deployed_sweep(site_entries({SOURCE_ID: captures}), **kws)
+        resolved = ss.specs.action.resolve_source_entry(accepted, SOURCE_ID, None)
+        assert resolved == make_cellular_sweep()
 
-
-# %% Sweep: (capture, analysis) validation
-
-# (capture, loops, message tail): each row breaks SPG's resolution rule at a different
-# origin, and the error names the compared values and then that origin
-INVALID_RESOLUTION_ORIGINS = {
-    'looped_capture': (
-        make_capture(),
-        (List(field='sample_rate', values=(1e6, 1.005e6)),),
-        (
-            '(sample_rate: 1005000.0, frequency_resolution: 10000.0) '
-            "- at $.loops: {'sample_rate': 1005000.0} on $.captures[0]"
-        ),
-    ),
-    'adjust_analysis': (
-        make_capture(adjust_analysis={'frequency_resolution': 3e4}),
-        (),
-        '(sample_rate: 1000000.0, frequency_resolution: 30000.0) - at $.captures[0]',
-    ),
-    'analysis_loop': (
-        make_capture(),
-        (List(field='frequency_resolution', isin='analysis', values=(1e4, 3e4)),),
-        (
-            '(sample_rate: 1000000.0, frequency_resolution: 30000.0) '
-            "- at $.loops: {'frequency_resolution': 30000.0} on $.captures[0]"
-        ),
-    ),
-}
-
-
-class TestSweepAnalysisValidation:
-    @pytest.mark.parametrize(
-        'origin', list(INVALID_RESOLUTION_ORIGINS), ids=list(INVALID_RESOLUTION_ORIGINS)
-    )
-    def test_an_invalid_combination_names_its_origin(self, origin):
-        capture, loops, location = INVALID_RESOLUTION_ORIGINS[origin]
-        kws = make_sweep_kws(captures=(capture,), loops=loops, analysis=SPG)
-        match = re.escape(f'$.analysis.spectrogram: {RESOLUTION_MSG} {location}')
-        raises_on_both_paths(SweepCls, msgspec.ValidationError, match, **kws)
-
-
-class TestSweepAdjustCaptures:
-    def test_lookup_keys_are_converted_before_freezing(self, construct):
-        remap = Remap(key='frequency_offset', lookup={'1': 2.0})
-        adjust = {'defaults': {'snr': remap}}
-        sweep = construct(SweepCls, **make_sweep_kws(adjust_captures=adjust))
-        assert isinstance(sweep.adjust_captures, frozendict)
-        lookup = sweep.adjust_captures['defaults']['snr'].lookup
-        assert lookup == {1.0: 2.0}
-        assert isinstance(next(iter(lookup)), float)
-
-    @pytest.mark.parametrize(
-        'adjust, match',
-        [
-            (
-                {'zz': {'snr': 1.0}},
-                re.escape("$.adjust_captures['zz']"),
-            ),
-            (
-                {'defaults': {'duration': 1.0}},
-                re.escape('Object contains reserved capture field `duration`'),
-            ),
-            (
-                {'defaults': {'port': 3}},
-                re.escape('Object contains reserved capture field `port`'),
-            ),
-            (
-                {'defaults': ['snr', 1.0]},
-                # msgspec names the path after the message, SpecValidationError before
-                r'(?s)Expected `object`.*adjust_captures\[|adjust_captures\[.*Expected `object`',
-            ),
-        ],
-        ids=[
-            'unknown source id',
-            'reserved field',
-            'reserved port',
-            'per-source list not mapping',
-        ],
-    )
-    def test_invalid_adjustments_rejected(self, adjust, match):
-        kws = make_sweep_kws(adjust_captures=adjust)
-        raises_on_both_paths(SweepCls, msgspec.ValidationError, match, **kws)
+        entry = (*captures, make_cellular_capture(sample_rate=1e6))
+        with pytest.raises(sa.specs.ValidationError) as info:
+            make_deployed_sweep(site_entries({SOURCE_NAME: entry}), **kws)
+        assert error_locs(info) == [
+            ('by_source', SOURCE_NAME, 'captures', 1, 'sample_rate')
+        ]
 
 
 # %% ManualYFactorCalibration
@@ -627,118 +671,134 @@ class TestManualYFactorCalibration:
     def test_multiple_captures_need_implied_loops(self):
         captures = (make_calibration_capture(), make_calibration_capture(gain=-10))
         kws = make_calibration_sweep_kws(captures=captures)
-        raises_on_both_paths(CalSweepCls, msgspec.ValidationError, IMPLIED_MSG, **kws)
+        with pytest.raises(sa.specs.ValidationError) as info:
+            CalSweepCls(**kws)
+        assert error_locs(info) == [('captures',)]
 
-        peripheral = ss.specs.ManualYFactorPeripheral(
-            enr=10, ambient_temperature=290, implied_loops=('gain',)
-        )
+        peripheral = ss.specs.ManualYFactorSpec(implied_loops=('gain',))
         kws = make_calibration_sweep_kws(captures=captures, calibration=peripheral)
-        for sweep in construct_both(CalSweepCls, **kws):
-            assert len(sweep.captures) == 2
+        assert len(CalSweepCls(**kws).captures) == 2
 
     def test_source_calibration_must_be_none(self):
         kws = make_calibration_sweep_kws(source=CalSourceCls(calibration='cal.nc'))
-        raises_on_both_paths(
-            CalSweepCls, msgspec.ValidationError, SOURCE_CAL_MSG, **kws
+        with pytest.raises(sa.specs.ValidationError) as info:
+            CalSweepCls(**kws)
+        assert error_locs(info) == [('source', 'calibration')]
+
+    def test_calibration_rejects_a_capture_burst(self):
+        with pytest.raises(sa.specs.ValidationError) as info:
+            make_calibration_sweep(captures=(make_calibration_capture(burst=2),))
+        assert error_locs(info) == [('captures', 0, 'burst')]
+
+    def test_a_calibration_requires_a_noise_diode_at_each_port(self):
+        kws = make_calibration_sweep_kws(
+            loops=(List(field='port', values=(0, 1)),),
+            ports=(PORT_INFO[2], PORT_INFO[0]),
         )
-
-    def test_legacy_analysis_block_is_ignored_with_a_warning(self):
-        """a calibration file with an `analysis` block decodes with a
-        `DeprecationWarning`, and the block is discarded. The runner generates the
-        analysis."""
-        tree = make_calibration_sweep().to_dict(unfreeze=True)
-        tree['analysis'] = {
-            'channel_power_time_series': {'detector_period': 0.01},
-        }
-        with pytest.warns(DeprecationWarning, match='analysis'):
-            sweep = CalSweepCls.from_dict(tree)
-        assert sweep.analysis is None, 'discarded, so the spec stays hashable'
-        assert hash(sweep) == hash(CalSweepCls.from_dict(sweep.to_dict(unfreeze=True)))
-        assert sweep.calibration.enr == pytest.approx(YFACTOR_ENR_DB)
+        with pytest.raises(sa.specs.ValidationError) as info:
+            CalSweepCls(**kws)
+        assert error_locs(info) == [('ports', 1)]
 
 
-# %% CellChannel and Cellular5GNRSweep
-
-CellChannel = ss.specs.CellChannel
-CellularSweepCls = ss.bindings.air7101b_cellular.sensor.sweep_spec_cls
-CELL_FREQ = 3750e6
+# %% Cellular5GNRSweep
 
 
-def make_cell_capture(**kws):
-    kws = {'center_frequency': CELL_FREQ, 'port': (0, 1), 'gain': -10, **kws}
-    return ss.specs.SoapyCapture(duration=0.1, **kws)
+def test_cellular_sweep_accepts_a_15_khz_spacing_with_a_channel_of_that_spacing():
+    # The minimum guard band of a 20 MHz channel is 452.5 kHz at a subcarrier spacing
+    # of 15 kHz (3GPP TS 38.101-1 Table 5.3.3-1). A radio frame has 10 slots at that
+    # subcarrier spacing.
+    capture = make_cellular_capture(
+        ss.specs.CellCapture,
+        port=(0, 1),
+        duration=0.1,
+        analysis_bandwidth=20e6,
+        sample_rate=26.88e6,
+        guard_bandwidth_lower=452.5e3,
+        guard_bandwidth_upper=452.5e3,
+        subcarrier_spacing=15e3,
+        frame_slots='dddsuuddds',
+    )
+    sweep_cls = ss.bindings.air7101b_cellular.implementation.action_cls
+    sweep = sweep_cls(source=ss.bindings.air7101b.schema.source(), captures=(capture,))
+    assert sweep.captures == (capture,)
+
+    # a radio frame has 20 slots at a subcarrier spacing of 30 kHz
+    with pytest.raises(sa.specs.ValidationError) as info:
+        capture.replace(subcarrier_spacing=30e3)
+    assert error_locs(info) == [('frame_slots',)]
 
 
-def air_cellular_sweep_kws(**kws):
-    return {
+def test_cellular_sweep_rejects_a_root_subcarrier_spacing():
+    kws = {
         'source': ss.bindings.air7101b.schema.source(),
-        'captures': (make_cell_capture(),),
-        'cell_channels': {'a': make_cell_channel()},
-        **kws,
+        'captures': (make_cellular_capture(ss.specs.CellCapture, port=(0, 1)),),
     }
+    sweep_cls = ss.bindings.air7101b_cellular.implementation.action_cls
+    sweep_cls(**kws)
+    with pytest.raises(sa.specs.ValidationError):
+        sweep_cls(subcarrier_spacing=30e3, **kws)
 
 
-class TestCellChannel:
-    def test_only_30khz_spacing_is_accepted(self):
-        raises_on_both_paths(
-            CellChannel,
-            msgspec.ValidationError,
-            r'subcarrier_spacing',
-            center_frequency=CELL_FREQ,
-            channel_bandwidth=100e6,
-            subcarrier_spacing=15e3,
+# %% CapturePlan.ports
+
+
+class TestPortInfo:
+    def test_an_entry_is_decoded_by_kind_and_round_trips(self):
+        kws = make_sweep_kws(captures=(make_capture(),))
+        sweep = SweepCls.from_dict(
+            sa.specs.helpers.to_builtins({**kws, 'ports': PORT_INFO_DICTS})
         )
+        assert sweep.ports == PORT_INFO
+        assert SweepCls(**kws, ports=PORT_INFO) == sweep
+        stored = sweep.to_dict(frozen=False)['ports']
+        assert [e and e['kind'] for e in stored] == ['antenna', None, 'noise_diode']
+        assert SweepCls.from_dict(sweep.to_dict(frozen=False)) == sweep
 
-    @pytest.mark.parametrize('count', [1, 20], ids=['every_slot', 'frame'])
-    def test_tdd_frame_slots_is_one_slot_or_a_frame(self, count):
-        """3GPP TS 38.211 Table 4.3.2-1: 20 slots per 10 ms frame at 30 kHz"""
-        channel = make_cell_channel(tdd_frame_slots='d' * count)
-        assert len(channel.tdd_frame_slots) == count
+    @pytest.mark.parametrize(
+        ('entry', 'loc'),
+        [
+            ({'kind': 'dish'}, ('ports', 0)),
+            (
+                {'kind': 'noise_diode', 'enr': 3.0, 'ambient_temperature': 0},
+                ('ports', 0, 'noise_diode', 'ambient_temperature'),
+            ),
+        ],
+        ids=['unknown kind', 'bound'],
+    )
+    def test_an_invalid_entry_is_located_by_index(self, entry, loc):
+        kws = make_sweep_kws(captures=(make_capture(),), ports=(entry,))
+        with pytest.raises(sa.specs.ValidationError) as info:
+            SweepCls.from_dict(sa.specs.helpers.to_builtins(kws))
+        assert error_locs(info) == [loc]
 
-    def test_tdd_frame_slots_rejects_a_partial_frame(self):
-        raises_on_both_paths(
-            CellChannel,
-            msgspec.ValidationError,
-            r'tdd_frame_slots.*1 or 20',
-            center_frequency=CELL_FREQ,
-            channel_bandwidth=100e6,
-            tdd_frame_slots='d' * 19,
+    def test_the_ports_of_a_source_entry_are_validated_with_the_captures_of_the_entry(
+        self,
+    ):
+        entries = site_entries(
+            {SOURCE_ID: (make_capture(port=2),), SOURCE_NAME: (make_capture(),)},
+            {SOURCE_ID: PORT_INFO[:2], SOURCE_NAME: PORT_INFO[:1]},
         )
+        with pytest.raises(sa.specs.ValidationError) as info:
+            make_deployed_sweep(entries)
+        assert error_locs(info) == [
+            ('by_source', SOURCE_ID, 'ports'),
+            (*AT_ID, 0, 'port'),
+        ]
 
 
-class TestCellular5GNRSweep:
-    def test_channels_must_have_distinct_center_frequencies(self):
-        channels = {
-            'a': make_cell_channel(),
-            'b': make_cell_channel(channel_bandwidth=20e6),
-        }
-        raises_on_both_paths(
-            CellularSweepCls,
-            msgspec.ValidationError,
-            r"cell_channels\['b'\]\.center_frequency.*'a' and 'b'",
-            **air_cellular_sweep_kws(cell_channels=channels),
-        )
-
-    def test_capture_without_a_channel_is_rejected(self):
-        captures = (make_cell_capture(center_frequency=3800e6),)
-        raises_on_both_paths(
-            CellularSweepCls,
-            msgspec.ValidationError,
-            r'captures\[0\]\.center_frequency',
-            **air_cellular_sweep_kws(captures=captures),
-        )
+def test_a_field_failure_in_a_loop_is_located_under_the_kind_tag():
+    loop = {'kind': 'range', 'field': 'gain', 'start': 'x', 'stop': 1, 'step': 1}
+    kws = make_sweep_kws(captures=(make_capture(),), loops=(loop,))
+    with pytest.raises(sa.specs.ValidationError) as info:
+        SweepCls.from_dict(sa.specs.helpers.to_builtins(kws))
+    assert error_locs(info) == [('loops', 0, 'range', 'start')]
 
 
-# %% ZarrSink
+# %% AcquisitionInfo
+def test_an_acquisition_info_to_dict_is_built_once():
+    info = ss.specs.AcquisitionInfo(source_id='beef', capture_index=7)
 
+    result = info.to_dict()
 
-def test_zarr_sink_batched_write_count_is_deprecated():
-    """a non-default count warns; the default is silent and the value is kept"""
-    import warnings
-
-    with warnings.catch_warnings():
-        warnings.simplefilter('error')
-        ss.specs.ZarrSink(path='x.zarr')
-    with pytest.warns(DeprecationWarning, match='batched_write_count'):
-        sink = ss.specs.ZarrSink(path='x.zarr', batched_write_count=24)
-    assert sink.batched_write_count == 24
+    assert result == {**info.__dict__}
+    assert info.to_dict() is result

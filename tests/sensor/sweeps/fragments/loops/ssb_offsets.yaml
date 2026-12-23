@@ -1,0 +1,5 @@
+- field: ssb_frequency_offset
+  kind: frequencybinrange
+  start: -2.88e6
+  stop: 2.88e6
+  step: 1.44e6

@@ -10,35 +10,37 @@ from __future__ import annotations
 import asyncio
 import copy
 import dataclasses
+import functools
+import json
 import logging
 import os
 import socket
+import struct
 import threading
 from contextlib import asynccontextmanager
 from pathlib import Path
-from typing import TYPE_CHECKING, Any, Optional, cast
+from typing import TYPE_CHECKING, Any, Optional
 
-import msgspec
 from fastapi import FastAPI, WebSocket, WebSocketDisconnect
-from fastapi.responses import FileResponse, HTMLResponse
+from fastapi.responses import FileResponse
 from fastapi.staticfiles import StaticFiles
 
 import striqt.analysis as sa
 
+from .._spec import binding_name
 from . import logs, session as session_
 from .session import StudioSession
 
 if TYPE_CHECKING:
     from collections.abc import AsyncGenerator
 
+    import numpy as np
     import plotly.graph_objects as go
+    import xarray as xr
 
     import striqt.sensor as ss
     from striqt.figures.backend import PlotlyBackend
 
-
-_json_encoder = msgspec.json.Encoder(enc_hook=sa.specs.helpers._enc_hook_no_tuple_keys)
-_json_decoder = msgspec.json.Decoder()
 
 _STATIC_DIR = Path(__file__).parent / 'static'
 
@@ -72,8 +74,7 @@ def capture_options(choices: ss.specs.sequencing.PlanChoices | None) -> dict[str
     return {
         'captures': list(choices.captures),
         'loops': [
-            {'field': loop.field, 'isin': loop.isin, 'labels': list(loop.labels)}
-            for loop in choices.loops
+            {'field': loop.field, 'labels': list(loop.labels)} for loop in choices.loops
         ],
     }
 
@@ -82,7 +83,7 @@ def capture_selection(session: StudioSession) -> dict[str, Any]:
     """return the selections of `session` as indexes into `capture_options`."""
     loops: list[int | None] = []
     for loop in () if session.open is None else session.open.choices.loops:
-        key = (loop.isin, loop.field)
+        key = loop.field
         if key in session.selected_loops:
             loops.append(loop.values.index(session.selected_loops[key]))
         else:
@@ -93,15 +94,16 @@ def capture_selection(session: StudioSession) -> dict[str, Any]:
 def coordinates_message(
     dd: ss.lib.compute.DelayedDataset, varying: frozenset[str] | None = None
 ) -> dict[str, Any]:
-    """return the capture fields of `dd` as the ``coordinates`` field.
+    """return the ``coordinates`` message field for `dd`.
 
     Args:
         dd: the analyzed acquisition
         varying: the field names to keep, or None to keep every field
 
     Returns:
-        a dict with ``num_ports`` and ``fields`` (the kept capture fields in
-        declaration order, one value per port)
+        a dict with ``num_ports``, ``port_labels`` (the return value of
+        `port_labels`), and ``fields`` (the kept capture fields in declaration
+        order, one value per port)
     """
     import striqt.sensor as ss
     from striqt.sensor.lib.compute import summary
@@ -113,8 +115,94 @@ def coordinates_message(
         if varying is None or f.name in varying
     ]
     return {
-        'num_ports': len(ss.specs.captures.split_capture_ports(dd.capture)),
+        'num_ports': ss.specs.captures.port_count(dd.capture),
+        'port_labels': port_labels(dd),
         'fields': fields,
+    }
+
+
+def port_labels(dd: ss.lib.compute.DelayedDataset) -> list[str]:
+    """return the display label of each receiver port of `dd.capture`.
+
+    The label of receiver port ``i`` is ``'<name> (port <i>)'`` when entry ``i`` in
+    the `ports` of ``dd.config.sweep_spec`` has a non-empty `name`, and
+    ``'Port <i>'`` otherwise.
+
+    Returns:
+        one label per receiver port, in `split_capture_ports` order
+    """
+    import striqt.sensor as ss
+
+    sweep = dd.config.sweep_spec
+    entries = () if sweep is None else getattr(sweep, 'ports', ())
+    labels = []
+    for capture in ss.specs.captures.split_capture_ports(dd.capture):
+        port = capture.port
+        assert isinstance(port, int)
+        entry = entries[port] if port < len(entries) else None
+        name = getattr(entry, 'name', '')
+        labels.append(f'{name} (port {port})' if name else f'Port {port}')
+    return labels
+
+
+def flags_message(
+    dd: ss.lib.compute.DelayedDataset, dropped_segments: int = 0
+) -> dict[str, Any]:
+    """return the ``flags`` field of the ``plot_data`` message for `dd`.
+
+    Args:
+        dd: the analyzed acquisition
+        dropped_segments: the number of burst segments dropped since the previous
+            ``plot_data`` message
+
+    Returns:
+        a dict with ``overload`` (one ``{'port', 'adc', 'if'}`` dict per receiver
+        port in `split_capture_ports` order: the receiver port index, True for an
+        ADC overload, and True for an IF overload onto 1 or more sweep captures;
+        both False when `summary.overloads` does not return an entry for the
+        receiver port) and ``dropped_segments``
+    """
+    import striqt.sensor as ss
+    from striqt.sensor.lib.compute import summary
+
+    ports = ss.specs.captures.split_capture_ports(dd.capture)
+    states = summary.overloads(dd)
+    overload = []
+    for i, capture in enumerate(ports):
+        state = states[i] if i < len(states) else None
+        overload.append({
+            'port': capture.port,
+            'adc': state is not None and state.adc,
+            'if': state is not None and len(state.im3_victims) > 0,
+        })
+    return {'overload': overload, 'dropped_segments': int(dropped_segments)}
+
+
+def radio_message(session: StudioSession) -> dict[str, Any]:
+    """return the ``radio`` field of the state message: the state of the source.
+
+    Returns:
+        a dict with ``status`` (``'opening'`` or ``'error'`` in the mode of the
+        same name, ``'closed'`` in mode ``'closed'`` or when ``session.open`` is
+        None, and ``'open'`` otherwise), ``source_id`` and
+        ``source_name`` (from the open source; None unless ``status`` is
+        ``'open'``), and ``error`` (``session.radio_error``; None unless ``status``
+        is ``'error'``)
+    """
+    opened = session.open
+    if session.mode in ('opening', 'error', 'closed') or opened is None:
+        status = session.mode if session.mode in ('opening', 'error') else 'closed'
+        return {
+            'status': status,
+            'source_id': None,
+            'source_name': None,
+            'error': session.radio_error if status == 'error' else None,
+        }
+    return {
+        'status': 'open',
+        'source_id': opened.source_id,
+        'source_name': opened.source_name,
+        'error': None,
     }
 
 
@@ -123,11 +211,9 @@ def run_message(session: StudioSession) -> dict[str, Any]:
     run = session.run
     opened = session.open
     path = None if opened is None else opened.sink_path
-    adjustments = {} if opened is None else opened.adjustments
     message: dict[str, Any] = {
         'sink_path': path,
         'exists': path is not None and Path(path).exists(),
-        'adjustments': {k: list(v) for k, v in adjustments.items()},
     }
     if run is not None:
         message.update({
@@ -144,9 +230,11 @@ def run_message(session: StudioSession) -> dict[str, Any]:
 
 
 def state_message(session: StudioSession) -> dict[str, Any]:
-    """return the ``state`` message: the mode, variables, selections, and progress.
+    """return the ``state`` message for `session`.
 
-    ``coordinates`` is None until the first acquisition is analyzed.
+    ``coordinates`` is None until the first acquisition is analyzed, and while the
+    source is not open. ``action_class`` is the name of the action binding for the
+    spec returned by `current_spec`, and None when `current_spec` returns None.
     """
     opened = session.open
     coordinates: dict[str, Any] | None = None
@@ -157,8 +245,9 @@ def state_message(session: StudioSession) -> dict[str, Any]:
     return {
         'type': 'state',
         'mode': session.mode,
+        'radio': radio_message(session),
         'spec_filename': Path(session.spec_path).name,
-        'action_class': None if spec is None else type(spec).__name__,
+        'action_class': None if spec is None else binding_name(spec),
         'available_variables': []
         if opened is None
         else list(opened.available_variables),
@@ -216,12 +305,9 @@ def spec_message(session: StudioSession) -> dict[str, Any]:
 
 
 def json_tree(node: Any) -> Any:
-    """return `node` with every mapping key that is not a string replaced by `str(key)`.
+    """return a copy of `node` with string keys in each dict and a list for each tuple.
 
-    A sequence-valued YAML key (``[0, 1]: 0`` in an `adjust_captures` lookup) is a
-    tuple in the merged tree and ``'(0, 1)'`` in the provenance pointers.
-    `_enc_hook_no_tuple_keys`, which encodes the spec defaults and the zarr attrs,
-    writes the same key as ``'[0, 1]'``.
+    A dict key that is not a string is replaced by `str(key)`.
     """
     if isinstance(node, dict):
         return {
@@ -239,8 +325,8 @@ def schema_message(session: StudioSession) -> dict[str, Any]:
 
 
 def _encode(message: dict[str, Any]) -> str:
-    # msgspec encodes to bytes. The page parses text frames with JSON.parse.
-    return _json_encoder.encode(message).decode()
+    builtins = sa.specs.helpers.to_builtins(message)
+    return json.dumps(sa.specs.helpers.to_jsonable(builtins), allow_nan=False)
 
 
 # %% FastAPI application
@@ -262,12 +348,24 @@ app = FastAPI(
     lifespan=lifespan,
 )
 
-app.mount('/static', StaticFiles(directory=str(_STATIC_DIR)), name='static')
+
+class _RevalidatedFiles(StaticFiles):
+    """static files that a browser checks against the server at each load."""
+
+    def file_response(self, *args: Any, **kwargs: Any) -> Any:
+        response = super().file_response(*args, **kwargs)
+        # a module cached from another striqt version does not decode the messages
+        # from this server
+        response.headers['Cache-Control'] = 'no-cache'
+        return response
 
 
-@app.get('/', response_class=HTMLResponse)
-async def get_index() -> str:
-    return (_STATIC_DIR / 'index.html').read_text()
+app.mount('/static', _RevalidatedFiles(directory=str(_STATIC_DIR)), name='static')
+
+
+@app.get('/')
+async def get_index() -> FileResponse:
+    return FileResponse(_STATIC_DIR / 'index.html')
 
 
 @app.get('/vendor/plotly.min.js')
@@ -279,12 +377,23 @@ async def get_plotly_js() -> FileResponse:
     return FileResponse(path, media_type='application/javascript')
 
 
-async def _send_all(message: str) -> None:
-    """send `message` to every client, dropping each client on a send error."""
+async def _send_all(message: str | bytes) -> None:
+    """send `message` to every client.
+
+    A client with a failed send is removed from `CLIENTS.websockets`.
+
+    Args:
+        message: the text of a text frame, or the payload of a binary frame
+    """
     disconnected = set()
-    for ws in CLIENTS.websockets:
+    # the loop iterates a copy, because `CLIENTS.websockets` changes when a client
+    # connects or disconnects during the await of a send
+    for ws in list(CLIENTS.websockets):
         try:
-            await ws.send_text(message)
+            if isinstance(message, str):
+                await ws.send_text(message)
+            else:
+                await ws.send_bytes(message)
         except Exception:
             disconnected.add(ws)
     CLIENTS.websockets -= disconnected
@@ -348,11 +457,11 @@ async def handle_edit(websocket: WebSocket, msg: dict[str, Any]) -> None:
 
 
 async def handle_revert(websocket: WebSocket, msg: dict[str, Any]) -> None:
-    """restore one top-level section of the files to the applied values.
+    """restore one section of the files to the applied values.
 
     Args:
         websocket: the client that sent the message
-        msg: ``{'section': <top-level key>}``
+        msg: ``{'section': <name>}``, with a name from `changed_sections`
     """
     from striqt.analysis.lib import yaml as spec_yaml
 
@@ -372,8 +481,22 @@ async def handle_revert(websocket: WebSocket, msg: dict[str, Any]) -> None:
     await broadcast_state()
 
 
-async def handle_message(websocket: WebSocket, msg: dict[str, Any]) -> None:
-    """act on one message from a client."""
+async def handle_message(websocket: WebSocket, msg: Any) -> None:
+    """run the command named by the ``type`` key of one client message.
+
+    A message with a missing or malformed key is answered with an ``error`` message.
+    """
+    try:
+        await _dispatch(websocket, msg)
+    except (KeyError, ValueError, TypeError) as ex:
+        kind = msg.get('type') if isinstance(msg, dict) else None
+        command = kind if isinstance(kind, str) else None
+        await _error(
+            websocket, f'malformed message: {type(ex).__name__}: {ex}', command
+        )
+
+
+async def _dispatch(websocket: WebSocket, msg: dict[str, Any]) -> None:
     kind = msg['type']
     if kind == 'get_state':
         await websocket.send_text(_encode(state_message(SESSION)))
@@ -385,6 +508,10 @@ async def handle_message(websocket: WebSocket, msg: dict[str, Any]) -> None:
         SESSION.selected_variable = msg['variable']
         await asyncio.to_thread(_reset_plotter)
         await broadcast_plot_update()
+    elif kind == 'reset_limits':
+        await asyncio.to_thread(_reset_plotter)
+        if SESSION.dataset is not None:
+            await broadcast_plot_update()
     elif kind == 'select_captures':
         session_.apply_capture_selection(SESSION, msg)
         await broadcast_state()
@@ -405,6 +532,11 @@ async def handle_message(websocket: WebSocket, msg: dict[str, Any]) -> None:
             if SESSION.provenance is not None:
                 tree = copy.deepcopy(SESSION.provenance.tree)
             SESSION.commands.put(session_.Apply(SESSION.edited_spec, tree))
+    elif kind == 'reopen':
+        if SESSION.mode in ('running', 'prompting'):
+            await _error(websocket, 'stop the run before reopening the source', kind)
+        else:
+            SESSION.commands.put(session_.Reopen())
     elif kind == 'run_start':
         if SESSION.mode != 'preview':
             await _error(
@@ -437,7 +569,7 @@ async def websocket_endpoint(websocket: WebSocket) -> None:
 
     try:
         while True:
-            msg = _json_decoder.decode(await websocket.receive_text())
+            msg = json.loads(await websocket.receive_text())
             await handle_message(websocket, msg)
     except WebSocketDisconnect:
         CLIENTS.websockets.discard(websocket)
@@ -453,7 +585,7 @@ async def broadcast_plot_update() -> None:
     """send the current plot to every connected websocket.
 
     During a broadcast in progress, the function sets `data_updated` and returns,
-    and one more broadcast follows the current one.
+    so one more broadcast follows the current one.
     """
     if CLIENTS.broadcast_pending:
         CLIENTS.data_updated = True
@@ -502,16 +634,97 @@ def _reset_plotter() -> None:
             SESSION.open.plotter.reset(limits=True)
 
 
+_PREPARED_LIMIT = 8
+
+
+def _plot_selection(ds: xr.Dataset, data_select: dict[str, Any]) -> xr.Dataset:
+    """return `ds` indexed on ``port`` and limited to `data_select`.
+
+    A ``capture`` dimension with 1 entry is dropped from a dataset with a ``port``
+    dimension.
+
+    Args:
+        ds: the return value of `from_delayed`
+        data_select: the `PlotOptions.data.select` selection; keys that are not
+            indexes of `ds` are dropped
+    """
+    from striqt.sensor.lib import compute
+
+    ds = compute.index_dataset(ds, ['port'])
+
+    # `select` may name indexes of other variables
+    if data_select:
+        valid_indexes = set(ds.indexes.keys())
+        filtered_select = {k: v for k, v in data_select.items() if k in valid_indexes}
+        if filtered_select:
+            ds = ds.sel(filtered_select)
+
+    # the capture fields of a multi-port dataset are coordinates along `capture`, but
+    # `label_by_coord` formats a capture field only from a coordinate along `port` or
+    # from a scalar coordinate
+    if 'port' in ds.dims and ds.sizes.get('capture') == 1:
+        ds = ds.isel(capture=0)
+    return ds
+
+
+def _plot_dataset(
+    result: ss.lib.compute.DelayedDataset,
+    variable: str,
+    data_select: dict[str, Any],
+    prepared: dict[Any, Any],
+) -> xr.Dataset:
+    """return `_plot_selection` of the dataset of `variable` in `result`.
+
+    The dataset of an earlier call with the same `variable`, capture, and
+    `data_select` is refilled with the values of `result` and returned, so the
+    return value is valid until the next call. The function blocks until the
+    delayed dataset is materialized.
+
+    Args:
+        result: the delayed dataset of the analyzed capture
+        variable: the name of the data variable to plot
+        data_select: the `PlotOptions.data.select` selection
+        prepared: the `RefillableDataset` of each earlier call, modified in place
+            and limited to 8 entries
+    """
+    from striqt.sensor.lib import compute
+
+    delayed = _select_delayed_variable(result, variable)
+    selection = tuple(sorted((k, repr(v)) for k, v in data_select.items()))
+    key = (variable, result.capture, selection)
+
+    target = prepared.get(key)
+    if target is not None:
+        ds = compute.refill(target, delayed)
+        if ds is not None:
+            return ds
+
+    select = functools.partial(_plot_selection, data_select=data_select)
+    if key in prepared and target is None:
+        return select(compute.from_delayed(delayed))
+
+    target = compute.refillable(delayed, select)
+    # the assignment after `pop` moves the key behind the other keys
+    prepared.pop(key, None)
+    prepared[key] = target
+    while len(prepared) > _PREPARED_LIMIT:
+        del prepared[next(iter(prepared))]
+    if target is None:
+        return select(compute.from_delayed(delayed))
+    return target.dataset
+
+
 def _prepare_plot_data_sync(
     result: ss.lib.compute.DelayedDataset,
     plotter: PlotlyBackend,
     variable: str,
     data_select: dict[str, Any],
+    prepared: Optional[dict[Any, Any]] = None,
 ) -> list[go.Figure]:
     """return the figures of `variable` in `result`.
 
     The function blocks until the delayed dataset is materialized, and holds the
-    plotter lock while drawing.
+    plotter lock from the preparation of the dataset to the end of the drawing.
 
     Args:
         result: the delayed dataset of the analyzed capture
@@ -519,6 +732,8 @@ def _prepare_plot_data_sync(
         variable: the name of the data variable to plot
         data_select: the `PlotOptions.data.select` selection; keys that are not
             indexes of the dataset are dropped
+        prepared: the `prepared` mapping of the `OpenSpec`; None prepares the
+            dataset without reuse
 
     Returns:
         the figures from `plotter` in drawing order
@@ -528,42 +743,172 @@ def _prepare_plot_data_sync(
 
     plot_func = sf.data_var_plotters()[variable]
 
-    delayed = _select_delayed_variable(result, variable)
-    ds = compute.from_delayed(delayed).set_xindex('port')
-
-    # `select` may name indexes of other variables
-    if data_select:
-        valid_indexes = set(ds.indexes.keys())
-        filtered_select = {k: v for k, v in data_select.items() if k in valid_indexes}
-        if filtered_select:
-            ds = ds.sel(filtered_select)
-
     with _PLOT_LOCK:
+        if prepared is None:
+            delayed = _select_delayed_variable(result, variable)
+            ds = _plot_selection(compute.from_delayed(delayed), data_select)
+        else:
+            ds = _plot_dataset(result, variable, data_select, prepared)
         plotter.reset()
         plot_func(ds, plotter)
         return plotter.get_plot_data()
+
+
+# the dtype code in a typed array spec for each numpy dtype sent as array bytes.
+# plotly.js has no ``f2``, so `static/frames.js` widens an ``f2`` array to ``f4``.
+_TYPED_ARRAY_CODES = {
+    'float16': 'f2',
+    'int8': 'i1',
+    'uint8': 'u1',
+    'int16': 'i2',
+    'uint16': 'u2',
+    'int32': 'i4',
+    'uint32': 'u4',
+    'float32': 'f4',
+    'float64': 'f8',
+}
+_NARROW_INTS = {
+    'int64': ('int8', 'int16', 'int32'),
+    'uint64': ('uint8', 'uint16', 'uint32'),
+}
+# plotly does not convert an array under one of these keys to a typed array
+_LIST_KEYS = frozenset({'geojson', 'layer', 'layers', 'range'})
+_FRAME_ALIGNMENT = 8
+
+
+def _typed_array(values: np.ndarray) -> np.ndarray | None:
+    """return `values` in a dtype that the page reads as a typed array, or None.
+
+    An ``int64`` or ``uint64`` array is narrowed to the smallest of the 8, 16, and
+    32-bit types that holds its values, as in `Figure.to_dict`.
+
+    Returns:
+        a C-contiguous array with a dtype in `_TYPED_ARRAY_CODES`; None for an empty
+        array and for a dtype with no code
+    """
+    import numpy as np
+
+    if values.size == 0:
+        return None
+    name = str(values.dtype)
+    if name in _NARROW_INTS:
+        low, high = values.min(), values.max()
+        for narrow in _NARROW_INTS[name]:
+            info = np.iinfo(narrow)
+            if info.min <= low and high <= info.max:
+                values = values.astype(narrow)
+                break
+        else:
+            return None
+    if str(values.dtype) not in _TYPED_ARRAY_CODES:
+        return None
+    return np.ascontiguousarray(values)
+
+
+def _detach_arrays(obj: Any, arrays: list[np.ndarray]) -> Any:
+    """return a copy of `obj` with each typed array replaced by a typed array spec.
+
+    The ``bdata`` of the spec is the index of the array in `arrays`.
+
+    Args:
+        obj: a value in the return value of `_figure_tree`
+        arrays: the list to which each typed array is appended
+    """
+    import numpy as np
+
+    if isinstance(obj, np.ndarray):
+        values = _typed_array(obj)
+        if values is None:
+            return obj
+        spec: dict[str, Any] = {
+            'dtype': _TYPED_ARRAY_CODES[str(values.dtype)],
+            'bdata': len(arrays),
+        }
+        if values.ndim > 1:
+            spec['shape'] = str(values.shape)[1:-1]
+        arrays.append(values)
+        return spec
+    if isinstance(obj, dict):
+        return {
+            key: value if key in _LIST_KEYS else _detach_arrays(value, arrays)
+            for key, value in obj.items()
+        }
+    if isinstance(obj, (list, tuple)):
+        return [_detach_arrays(value, arrays) for value in obj]
+    return obj
+
+
+def _figure_tree(fig: go.Figure) -> dict[str, Any]:
+    """return the trace dicts and the layout dict of `fig`, with a numpy array left
+    as an array.
+
+    Returns:
+        keyed ``'data'`` and ``'layout'``, as in `Figure.to_dict`, without the
+        ``uid`` of each trace
+    """
+    # `to_plotly_json` returns a copy of `fig._data` and `fig._layout`. A numpy copy
+    # releases the GIL, so beside a thread that holds the GIL, the thread that calls
+    # `_figure_tree` waits up to 5 ms for the GIL after the copy of each array.
+    traces = getattr(fig, '_data', None)
+    layout = getattr(fig, '_layout', None)
+    if not isinstance(traces, list) or not isinstance(layout, dict):
+        traces = [trace.to_plotly_json() for trace in fig.data]
+        layout = fig.layout.to_plotly_json()
+    traces = [{k: v for k, v in trace.items() if k != 'uid'} for trace in traces]
+    return {'data': traces, 'layout': layout}
 
 
 def _serialize_plot_message(
     plot_data: list[go.Figure],
     coordinates: dict[str, Any],
     session: StudioSession,
-) -> str:
-    """return the ``plot_data`` message as JSON text.
+    flags: Optional[dict[str, Any]] = None,
+) -> bytes:
+    """return the ``plot_data`` message as the payload of one binary frame.
 
-    Numpy arrays in each figure are encoded as base64 typed arrays by
-    `Figure.to_json`. ``selected_variable`` names the variable the figures show.
+    The payload has 4 parts:
+
+    - the byte length of the header, as a little-endian ``uint32``;
+    - the header, the message as UTF-8 JSON;
+    - zero bytes up to a multiple of 8 bytes;
+    - the bytes of the arrays, each at a multiple of 8 bytes after the first.
+
+    ``data`` in the header lists the figures in the form of `Figure.to_json`. The
+    typed array spec of a ``float16`` array has the dtype ``f2``. The
+    ``bdata`` of each typed array spec is an index into ``buffers`` of the header.
+    Each entry of ``buffers`` is the offset from the first array byte and the byte
+    length of one array. A nan or inf float outside an array is encoded as null.
+    ``selected_variable`` names the variable shown by the figures. ``flags`` is
+    `flags`, or ``{'overload': [], 'dropped_segments': 0}`` when `flags` is None or empty.
     """
-    serialized_plots = [
-        _json_decoder.decode(cast(str, fig.to_json())) for fig in plot_data
-    ]
+    from plotly.utils import PlotlyJSONEncoder
 
-    return _encode({
+    arrays: list[np.ndarray] = []
+    message = {
         'type': 'plot_data',
-        'data': serialized_plots,
-        'coordinates': coordinates,
+        'data': [_detach_arrays(_figure_tree(fig), arrays) for fig in plot_data],
+        'coordinates': sa.specs.helpers.to_jsonable(
+            sa.specs.helpers.to_builtins(coordinates)
+        ),
         'selected_variable': session.selected_variable,
-    })
+        'flags': flags or {'overload': [], 'dropped_segments': 0},
+        'buffers': [],
+    }
+
+    # each part is a memoryview, because `bytes.join` of `bytes` parts over 1 MiB
+    # releases the GIL and then waits up to the switch interval to take it again
+    parts: list[memoryview] = []
+    offset = 0
+    for values in arrays:
+        message['buffers'].append([offset, values.nbytes])
+        padding = -values.nbytes % _FRAME_ALIGNMENT
+        parts += [values.data.cast('B'), memoryview(bytes(padding))]
+        offset += values.nbytes + padding
+
+    header = json.dumps(message, cls=PlotlyJSONEncoder, separators=(',', ':')).encode()
+    padding = -(4 + len(header)) % _FRAME_ALIGNMENT
+    head = struct.pack('<I', len(header)) + header + bytes(padding)
+    return b''.join([memoryview(head), *parts])
 
 
 async def _do_broadcast() -> None:
@@ -580,7 +925,12 @@ async def _do_broadcast() -> None:
 
     try:
         plot_data = await asyncio.to_thread(
-            _prepare_plot_data_sync, result, plotter, variable, opened.data_select
+            _prepare_plot_data_sync,
+            result,
+            plotter,
+            variable,
+            opened.data_select,
+            opened.prepared,
         )
 
         if not plot_data:
@@ -593,8 +943,9 @@ async def _do_broadcast() -> None:
         coordinates = await asyncio.to_thread(
             coordinates_message, result, opened.varying_fields
         )
+        flags = flags_message(result, SESSION.dropped.take())
         message = await asyncio.to_thread(
-            _serialize_plot_message, plot_data, coordinates, SESSION
+            _serialize_plot_message, plot_data, coordinates, SESSION, flags
         )
         await _send_all(message)
 
@@ -644,7 +995,7 @@ def session_events(
 ) -> session_.SessionEvents:
     """return the `SessionEvents` that schedule the broadcasts on `loop`.
 
-    `server` is the uvicorn server, which exits when the worker thread ends.
+    The `closed` event sets `should_exit` on `server`.
     """
 
     def schedule(coro: Any) -> None:
@@ -673,36 +1024,43 @@ def session_events(
     )
 
 
+def _server_config(host: str, port: int) -> Any:
+    """return the `uvicorn.Config` of the studio server at `host` and `port`."""
+    import uvicorn
+
+    # permessage-deflate of one 20 MB plot message takes 470 to 620 ms on the event
+    # loop thread (zlib level 6, Python 3.9 and 3.15)
+    return uvicorn.Config(
+        app, host=host, port=port, loop='asyncio', ws_per_message_deflate=False
+    )
+
+
 def run_server(path: str, host: str = '0.0.0.0', port: int = 8000) -> None:
     """run the web server and the worker thread for the spec at `path`.
 
-    The server exits when the worker thread ends, and the worker thread ends after
-    the capture in progress when the server exits. The URLs
-    of `serving_urls` are logged at INFO on the ``sweep`` logger once the server
-    starts, and the ``uvicorn.error`` logger level is set to WARNING.
+    The server keeps running after the source fails to open or the preview raises.
+    The worker thread ends after the capture in progress when the server exits. The URLs returned by `serving_urls`
+    for `host` and `port` are logged at INFO on the ``sweep`` logger once the server
+    starts. The level of the ``uvicorn.error`` logger is set to WARNING.
 
     Raises:
-        click.ClickException: if `path` has a suffix other than ``.yaml``, ``.yml``,
-            or ``.json``
+        click.ClickException: if `read_spec` raises a `ValueError`, an `OSError`,
+            an `ImportError`, or a `TypeError` for `path`, e.g., for a file that
+            does not exist or does not validate
     """
-    import click
     import uvicorn
 
-    import striqt.sensor as ss
+    from .._spec import read_spec_or_exit
 
     SESSION.spec_path = str(Path(path).resolve())
-    try:
-        spec = ss.read_spec(SESSION.spec_path)
-    except ValueError as ex:
-        raise click.ClickException(str(ex)) from ex
+    spec = read_spec_or_exit(SESSION.spec_path)
     SESSION.applied_spec = spec
     session_.revalidate(SESSION)
     if SESSION.provenance is not None:
         SESSION.applied_tree = copy.deepcopy(SESSION.provenance.tree)
 
     loop = asyncio.new_event_loop()
-    config = uvicorn.Config(app, host=host, port=port, loop='asyncio')
-    server = uvicorn.Server(config)
+    server = uvicorn.Server(_server_config(host, port))
     # the uvicorn startup line names only the bind address, 0.0.0.0 by default.
     # serve() logs the reachable URLs instead, and WARNING still passes uvicorn errors
     logging.getLogger('uvicorn.error').setLevel(logging.WARNING)

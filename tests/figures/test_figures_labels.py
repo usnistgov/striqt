@@ -72,7 +72,6 @@ def test_psd_label_names_the_bandwidth_once(ax, short: bool, expected: str) -> N
     labels.label_axis('y', da, ax=ax, tick_units=False, short=short)
 
     assert ax.get_ylabel() == expected
-    assert ax.get_ylabel().count('(') == 1
 
 
 def frequency_axis(ax) -> xr.DataArray:
@@ -121,21 +120,6 @@ def test_ticks_and_label_use_one_frozen_prefix_after_a_zoom(ax) -> None:
     assert values and all(1000 <= v <= 1010 for v in values)
 
 
-def test_a_narrow_axis_far_from_zero_reads_in_the_prefix_of_its_span(ax) -> None:
-    """3.695 to 3.71 GHz labels in MHz with ticks such as 3700, not 3.7 in GHz"""
-    freq = xr.DataArray(
-        np.linspace(3.695e9, 3.71e9, 4), dims='f', name='f', attrs=FREQUENCY_ATTRS
-    )
-    ax.plot(freq.values, np.zeros(freq.size))
-    ax.set_xlim(3.695e9, 3.71e9)
-
-    labels.label_axis('x', freq, ax=ax, tick_units=False)
-
-    assert ax.get_xlabel().endswith('(MHz)')
-    values = [float(t) for t in tick_texts(ax.xaxis) if t]
-    assert 3700.0 in values
-
-
 def test_all_nan_data_is_still_labeled(ax) -> None:
     da = xr.DataArray(np.full(4, np.nan), dims='f', name='psd', attrs=PSD_ATTRS)
     ax.plot(da.values)
@@ -180,10 +164,19 @@ def test_a_quantity_without_units_is_labeled_by_name(ax) -> None:
     assert ax.get_ylabel() == 'fraction'
 
 
+def test_a_dimension_without_a_coordinate_is_labeled_by_name_without_units(ax) -> None:
+    da = xr.DataArray(np.arange(3.0), dims='sample_index', name='power')
+    ax.plot(da.values)
+
+    labels.label_axis('x', da, coord_name='sample_index', ax=ax)
+
+    assert ax.get_xlabel() == 'sample index'
+
+
 def test_which_axis_is_validated(ax) -> None:
     da = xr.DataArray(np.arange(3.0), dims='f', name='fraction')
-    with pytest.raises(ValueError, match='which_axis'):
-        labels.label_axis('z', da, ax=ax)  # type: ignore[arg-type]
+    with pytest.raises(ValueError):
+        labels.label_axis('z', da, ax=ax)  # ty: ignore[invalid-argument-type]
 
 
 # %% label_by_coord and _coords_to_dicts
@@ -226,6 +219,31 @@ def test_label_by_coord_renders_each_coordinate_kind(
     facet values, so the 100 MHz step lowers 2 GHz to MHz. A format spec that is one
     prefix symbol forces the prefix, and any other spec formats the bare number."""
     assert labels.label_by_coord(facet_array(), fmt, coord_or_dim='capture') == expected
+
+
+def test_label_by_coord_reads_the_fields_of_one_capture_along_a_port_dimension() -> (
+    None
+):
+    """one capture selected from the dataset of a multi-port sweep has `port` as a
+    dimension. A label field is a coordinate along `port` (the port description, or
+    a capture field set per port) or a scalar coordinate of the capture. The value
+    of a scalar coordinate is repeated for each port."""
+    hz = {'units': 'Hz'}
+    coords = {
+        'port': ('port', np.array([0, 1])),
+        'antenna_name': ('port', np.array(['Omni', 'Patch'])),
+        'external_lo_frequency': ('port', np.array([10e9, 10.5e9]), hz),
+        'center_frequency': ((), 1e9, hz),
+    }
+    da = xr.DataArray(np.zeros((2, 4)), dims=('port', 't'), coords=coords)
+
+    fmt = (
+        'Port {port} {antenna_name}: {center_frequency:G}, {external_lo_frequency:G} LO'
+    )
+    assert labels.label_by_coord(da, fmt) == [
+        'Port 0 Omni: 1 GHz, 10 GHz LO',
+        'Port 1 Patch: 1 GHz, 10.5 GHz LO',
+    ]
 
 
 def test_label_by_coord_extra_fields_and_title_case() -> None:

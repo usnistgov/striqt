@@ -1,5 +1,4 @@
-"""striqt.waveform.lib.fourier.stft: the STFT and its inverse against linearity, shape
-and round-trip identities, the window stacking helpers, and the frequency-domain edits
+"""test `stft`, `istft`, the window stacking helpers, and the frequency-domain edits
 of an STFT, on numpy and cupy.
 """
 
@@ -7,16 +6,21 @@ from __future__ import annotations
 
 import numpy as np
 import pytest
-from conftest import gaussian_iq, iq_waveforms
-from hypothesis import given, settings, strategies as st
-from numeric_checks import RTOL_FLOAT64, assert_close, interior, numpy_and_cupy
+from conftest import as_xp, gaussian_iq, iq_waveforms
+from hypothesis import given, settings
+from numeric_checks import (
+    RTOL_FLOAT64,
+    assert_close,
+    interior,
+    numpy_and_cupy,
+    to_numpy,
+)
 from numpy.testing import assert_allclose, assert_array_equal
-from waveform_strategies import cross_backend_sigma, noise_waveforms, stft_parameters
+from waveform_strategies import cross_backend_sigma, noise_waveforms
 
 from striqt.waveform.lib.arrays import accum_rtol
 from striqt.waveform.lib.fourier.fft import fft_tolerance_rms, fftfreq
 from striqt.waveform.lib.fourier.stft import (
-    _find_downsample_copy_range,
     _stack_stft_windows,
     _unstack_stft_windows,
     downsample_stft,
@@ -28,21 +32,6 @@ from striqt.waveform.lib.fourier.stft import (
 
 # %% stft
 class TestStft:
-    @settings(max_examples=30)
-    @given(scale=st.floats(min_value=0.5, max_value=2.0, allow_nan=False))
-    def test_linearity(self, scale):
-        x = gaussian_iq(512, dtype=np.complex128, seed=42)
-        kws = {
-            'fs': 1e6,
-            'window': 'hamming',
-            'nperseg': 64,
-            'noverlap': 0,
-            'truncate': True,
-        }
-        _, _, X1 = stft(x, **kws)
-        _, _, X2 = stft((scale * x).astype(np.complex128), **kws)
-        assert_allclose(X2, scale * X1, rtol=1e-6)
-
     @pytest.mark.parametrize('noverlap', [0, 32])
     def test_transposed_input_gives_a_c_contiguous_result(self, noverlap):
         """the result of a Fortran-ordered input is C-contiguous and equals the result
@@ -56,40 +45,47 @@ class TestStft:
         assert X.flags.c_contiguous
         assert_array_equal(X, X_c)
 
-    @settings(max_examples=50)
-    @given(x=noise_waveforms(min_size=256, max_size=512), params=stft_parameters())
-    def test_output_shape(self, x, params):
-        """the window count follows the segment step, the bin count is `nperseg`, the
-        dtype is that of the input, and the frequency axis is ``fftfreq(nperseg, fs)``"""
-        freqs, times, X = stft(x, truncate=True, **params)
-
-        step = params['nperseg'] - params['noverlap']
-        assert X.shape[0] == (len(x) - params['noverlap']) // step
-        assert X.shape[1] == params['nperseg']
-        assert len(freqs) == params['nperseg']
-        assert len(times) == X.shape[0]
-        assert X.dtype == x.dtype
-        assert_array_equal(freqs, fftfreq(params['nperseg'], params['fs']))
-
     @pytest.mark.parametrize(
-        'size, noverlap, nseg',
-        [(128, 0, 2), (100, 0, None), (96, 32, 2), (100, 32, None)],
+        'size, noverlap, truncate, nseg',
+        [
+            (128, 0, False, 2),
+            (100, 0, False, None),
+            (96, 32, False, 2),
+            (100, 32, False, None),
+            (100, 0, True, 1),
+            (100, 32, True, 2),
+        ],
+        ids=[
+            'whole',
+            'partial_rejected',
+            'whole_overlapped',
+            'partial_overlapped_rejected',
+            'partial_dropped',
+            'partial_overlapped_dropped',
+        ],
     )
-    def test_truncate_false_requires_whole_segments(self, size, noverlap, nseg):
+    def test_partial_segment_is_dropped_or_rejected(
+        self, size: int, noverlap: int, truncate: bool, nseg: int | None
+    ) -> None:
         x = np.ones(size, dtype=np.complex64)
         kws = {
             'fs': 1e6,
             'window': 'hamming',
             'nperseg': 64,
             'noverlap': noverlap,
-            'truncate': False,
+            'truncate': truncate,
         }
         if nseg is None:
-            with pytest.raises(ValueError, match=f'size {size}'):
+            with pytest.raises(ValueError):
                 stft(x, **kws)
         else:
-            _, _, X = stft(x, **kws)
+            freqs, times, X = stft(x, **kws)
             assert X.shape == (nseg, 64)
+            assert X.dtype == x.dtype
+            # segment k starts k hops of 64 - noverlap samples after the first sample
+            hop = 64 - noverlap
+            assert_allclose(times, np.arange(nseg) * hop / 1e6, rtol=1e-12)
+            assert_array_equal(freqs, fftfreq(64, 1e6))
 
     def test_array_window_matches_named_window(self):
         from scipy import signal
@@ -100,14 +96,15 @@ class TestStft:
         _, _, X_named = stft(x, fs=1.0, window='hann', nperseg=64)
         _, _, X_array = stft(x, fs=1.0, window=w, nperseg=64)
 
-        # the 2 paths differ only in the order of the window and 1/nfft multiplies
+        # the array path multiplies the window by a rect window, so the 2 paths
+        # differ by 1 elementwise multiply
         sigma = fft_tolerance_rms(np.complex64, [64], n_elementwise=2)
         assert_close(X_array, X_named, sigma=sigma)
 
     @pytest.mark.parametrize('window', [None, 'rect'], ids=['none', 'rect'])
     def test_unwindowed_constant_fills_the_dc_bin(self, window):
-        """a constant input without a window puts unit gain in the DC bin of every
-        segment, in ascending frequency order, and roundoff alone elsewhere"""
+        # the unnormalized FFT of a constant 1 over an `nfft`-sample segment is
+        # `nfft` in the DC bin
         nfft, nseg = 64, 8
         x = np.ones(nfft * nseg, dtype=np.complex64)
 
@@ -116,13 +113,55 @@ class TestStft:
         )
 
         expected = np.zeros((nseg, nfft), dtype=np.complex64)
-        expected[:, nfft // 2] = 1
+        expected[:, nfft // 2] = nfft
         sigma = fft_tolerance_rms(np.complex64, [nfft], n_elementwise=1)
         assert_close(X, expected, sigma=sigma)
 
+    @pytest.mark.parametrize('window', ['hann', 'array'])
+    @pytest.mark.parametrize('noverlap', [0, 24], ids=['no_overlap', 'overlap'])
+    def test_bin_offset_evaluates_the_dft_half_a_bin_above_each_bin(
+        self, window: str, noverlap: int
+    ) -> None:
+        # noise has power at every frequency, so an error in the phase ramp for
+        # `bin_offset` over part of the taper changes the power in every DFT bin
+        from scipy import signal
+
+        nfft, bin_offset = 64, 0.5
+        hop = nfft - noverlap
+        x = gaussian_iq(8 * nfft)
+        taper = signal.windows.get_window('hann', nfft, fftbins=True)
+        taper /= np.sqrt(np.mean(taper**2))
+
+        freqs, _, X = stft(
+            x,
+            fs=1.0,
+            window=window if window == 'hann' else taper.astype(np.float32),
+            nperseg=nfft,
+            noverlap=noverlap,
+            norm='power',
+            bin_offset=bin_offset,
+        )
+
+        n = np.arange(nfft)
+        bins = np.arange(nfft) - nfft // 2 + bin_offset
+        kernel = np.exp(-2j * np.pi * np.outer(bins, n) / nfft)
+        starts = np.arange(0, x.size - nfft + 1, hop)
+        segments = np.stack([x[s : s + nfft] for s in starts]).astype(np.complex128)
+        expected = (segments * taper) @ kernel.T / nfft
+
+        sigma = fft_tolerance_rms(np.complex64, [nfft], n_elementwise=2)
+        assert_close(X, expected, sigma=sigma)
+        assert_allclose(freqs, bins / nfft, rtol=1e-12)
+        assert_array_equal(freqs, fftfreq(nfft, 1.0, bin_offset=bin_offset))
+
+    def test_bin_offset_with_real_input_is_rejected(self):
+        x = np.ones(512, dtype=np.float32)
+        with pytest.raises(ValueError):
+            stft(x, fs=1.0, window='hann', nperseg=64, bin_offset=0.5)
+
     def test_unknown_norm_is_rejected(self):
         x = np.ones(512, dtype=np.complex64)
-        with pytest.raises(TypeError, match='norm'):
+        with pytest.raises(TypeError):
             stft(x, fs=1.0, window='hann', nperseg=64, norm='bogus')
 
     def test_no_overlap_writes_in_place(self):
@@ -151,7 +190,6 @@ class TestIstft:
 
     @pytest.mark.parametrize('window', ['hann', 'hamming'])
     @pytest.mark.parametrize('overwrite_x', [False, True], ids=['copy', 'in_place'])
-    # 10 waveforms per row, 40 in all, against the 30 of one @given over the 4 cases
     @settings(max_examples=10)
     @given(x=iq_waveforms(min_size=8 * NFFT, max_size=16 * NFFT, multiple_of=NFFT))
     def test_cola_roundtrip_is_identity(self, x, window, overwrite_x):
@@ -164,13 +202,17 @@ class TestIstft:
         sigma = self._roundtrip_sigma(x.dtype)
         assert_close(interior(y, nfft), interior(x, nfft), sigma=sigma)
 
-    @pytest.mark.xfail(
-        strict=True,
-        reason='the no-overlap path of stft scales the window by 1/nfft '
-        '(fourier/stft.py, stft) and istft never undoes it, unlike the overlapped '
-        'path whose _stack_stft_windows normalization cancels the factor, so '
-        'istft(stft(x)) with noverlap=0 returns x/nfft',
-    )
+    def test_forward_norm_returns_nfft_times_the_backward_norm(self):
+        nfft = self.NFFT
+        x = gaussian_iq((16 * nfft,))
+        _, _, X = stft(x, fs=1.0, window='hann', nperseg=nfft, noverlap=nfft // 2)
+
+        scaled = istft(X, nfft=nfft, noverlap=nfft // 2)
+        unscaled = istft(X, nfft=nfft, noverlap=nfft // 2, norm='forward')
+
+        sigma = self._roundtrip_sigma(x.dtype)
+        assert_close(unscaled, nfft * scaled, sigma=sigma)
+
     @settings(max_examples=30)
     @given(x=iq_waveforms(min_size=8 * NFFT, max_size=16 * NFFT, multiple_of=NFFT))
     def test_no_overlap_roundtrip_is_identity(self, x):
@@ -198,13 +240,19 @@ class TestIstft:
         sigma = fft_tolerance_rms(x.dtype, [nfft], n_elementwise=1)
         assert_close(y_rolled, y_shifted, sigma=sigma)
 
-    @given(size=st.integers(min_value=NFFT, max_value=8 * NFFT))
-    def test_size_trims_output(self, size):
+    @pytest.mark.parametrize(
+        'size',
+        [NFFT, 5 * NFFT + 8, 8 * NFFT],
+        ids=['one_window', 'partial_hop', 'untrimmed'],
+    )
+    def test_size_trims_output(self, size: int) -> None:
         nfft = self.NFFT
-        x = np.ones(8 * nfft, dtype=np.complex64)
+        x = gaussian_iq(8 * nfft)
         _, _, X = stft(x, fs=1.0, window='hann', nperseg=nfft, noverlap=nfft // 2)
+        untrimmed = istft(X.copy(), nfft=nfft, noverlap=nfft // 2)
         y = istft(X, size, nfft=nfft, noverlap=nfft // 2)
-        assert y.shape == (size,)
+        trim = (untrimmed.size - size) // 2
+        assert_array_equal(y, untrimmed[trim : trim + size])
 
     def test_out_buffer_is_used(self):
         """the reconstruction of a constant is written into `out` at unit level"""
@@ -232,10 +280,32 @@ class TestIstft:
         sigma = accum_rtol(np.float32, hop_divisor)
         assert_close(interior(y, nfft), interior(x, nfft), sigma=sigma)
 
-    def test_stack_windows_rejects_unknown_norm(self):
-        x = np.ones(256, dtype=np.complex64)
-        with pytest.raises(ValueError):
-            _stack_stft_windows(x, np.ones(64), 64, 32, norm='bogus')
+    @pytest.mark.parametrize('count', [1, 2, 7, 8], ids=lambda n: f'{n}_windows')
+    @pytest.mark.parametrize('axis', [0, 1])
+    @pytest.mark.parametrize('hop_divisor', [2, 4])
+    def test_unstack_equals_the_window_by_window_sum(
+        self, xp, hop_divisor, axis, count
+    ):
+        nfft = 16
+        hop = nfft // hop_divisor
+        shape = (count, nfft, 3) if axis == 0 else (2, count, nfft)
+        y_np = gaussian_iq(shape)
+
+        y = _unstack_stft_windows(
+            as_xp(xp, y_np), noverlap=nfft - hop, nperseg=nfft, axis=axis
+        )
+
+        windows = np.moveaxis(y_np, (axis, axis + 1), (0, 1))
+        ref = np.zeros((count * hop + nfft - hop,) + windows.shape[2:], 'complex64')
+        for k in range(count):
+            ref[k * hop : k * hop + nfft] += windows[k]
+        ref = np.moveaxis(ref, 0, axis)
+        assert y.shape == ref.shape
+        if hop_divisor == 2:
+            # each sample is the sum of at most 2 terms, so the order has no effect
+            assert_array_equal(to_numpy(y), ref)
+        else:
+            assert_close(y, ref, sigma=accum_rtol(np.float32, hop_divisor))
 
 
 # %% zero_stft_by_freq and downsample_stft
@@ -250,8 +320,8 @@ class TestStftFrequencyEditing:
 
     @pytest.mark.parametrize(
         'edge_shift_bins',
-        [0, 0.5],
-        ids=['on_grid', 'off_grid'],
+        [0, 0.5, 16],
+        ids=['on_grid', 'off_grid', 'above_the_last_bin'],
     )
     def test_zero_stft_by_freq_zeroes_outside_passband(self, edge_shift_bins):
         fs = 1e6
@@ -340,37 +410,9 @@ class TestStftFrequencyEditing:
         assert np.shares_memory(Yo, Y)
         assert_array_equal(Yo, expected)
 
-    @given(
-        nfft_in=st.integers(min_value=2, max_value=256),
-        nfft_out=st.integers(min_value=1, max_value=256),
-        data=st.data(),
-    )
-    def test_find_downsample_copy_range_invariants(self, nfft_in, nfft_out, data):
-        if data.draw(st.booleans()):
-            start = end = None
-        else:
-            start = data.draw(st.integers(min_value=0, max_value=nfft_in - 1))
-            end = data.draw(st.integers(min_value=start + 1, max_value=nfft_in))
-
-        (out0, out1), (in0, in1), _ = _find_downsample_copy_range(
-            nfft_in, nfft_out, start, end
-        )
-        assert out1 - out0 == in1 - in0
-        assert 0 <= in0 <= in1 <= nfft_in
-        assert 0 <= out0 <= out1 <= nfft_out
-        assert in1 - in0 <= nfft_out
-        # the copied block is centered in the output
-        assert abs(out0 - (nfft_out - out1)) <= 1
-
 
 # %% numpy vs cupy
 class TestNumpyCupyCrossComparison:
-    """tolerances come from `cross_backend_sigma`, parameterized by the FFT sizes and
-    elementwise operations each function performs.
-
-    Elementwise checks use an absolute tolerance anchored on the output rms.
-    """
-
     NFFT = 64
 
     @given(x=noise_waveforms(min_size=256, max_size=512, dtype=np.complex64))

@@ -15,10 +15,11 @@ import functools
 import os
 import shutil
 import tempfile
-import threading
 import typing
 from collections.abc import Sequence
 from pathlib import Path
+
+import jsonpointer
 
 from .. import specs
 from . import util
@@ -82,19 +83,6 @@ def merge_included(contents: list[typing.Any]) -> typing.Any:
 # %% PyYAML loader
 
 
-class _YAMLFrozenLoader(yaml.SafeLoader):
-    def _construct_sequence(
-        self, node: yaml.SequenceNode, deep: bool = False
-    ) -> tuple[typing.Any, ...]:
-        return tuple(super().construct_sequence(node, deep))
-
-
-_YAMLFrozenLoader.add_constructor(
-    yaml.resolver.BaseResolver.DEFAULT_SEQUENCE_TAG,
-    _YAMLFrozenLoader._construct_sequence,
-)
-
-
 def _glob_include_patterns(patterns: str | Sequence[str], root_dir: Path) -> list[str]:
     """expand ``!include`` glob patterns into paths, sorted within each pattern.
 
@@ -150,46 +138,39 @@ def _expand_paths(node: yaml.Node, root_dir: Path) -> list[str]:
     return _glob_include_patterns(patterns, root_dir)
 
 
-class _YAMLIncludeConstructor(yaml.Loader):
-    _lock = threading.RLock()
+def _construct_include(loader: yaml.Loader, node: yaml.Node) -> typing.Any:
+    # PyYAML sets `loader.name` to the path of a file stream. The name of a string
+    # or of a stream without a path has no directory, so a relative pattern is then
+    # globbed under the working directory.
+    name = loader.name
+    root_dir = Path(name).parent if isinstance(name, str) else Path()
 
-    def __init__(self, path: str | Path) -> None:
-        self.nested_paths: list[Path] = [Path(path)]
+    content = []
+    for path in _expand_paths(node, root_dir=root_dir):
+        with open(path, 'rb') as stream:
+            content.append(yaml.load(stream, _frozen_loader()))
 
-    def __enter__(self) -> None:
-        self._lock.acquire()
-        yaml.add_constructor(_INCLUDE_TAG, self, Loader=_YAMLFrozenLoader)
+    return merge_included(content)
 
-    def __exit__(self, *args: object) -> None:
-        self._lock.release()
 
-    def get_include_path(self, s: str) -> Path:
-        """push and return the path of an included file.
+@functools.cache
+def _frozen_loader() -> type[yaml.SafeLoader]:
+    """return the PyYAML loader class that loads a sequence as a tuple and expands ``!include``"""
 
-        A relative `s` is kept relative to the working directory, not to the
-        including file.
-        """
-        p = Path(s)
-        self.nested_paths.append(p)
-        return p
+    # the class is defined at the first call, because a class statement at module
+    # level would import PyYAML at the import of this module
+    class YAMLFrozenLoader(yaml.SafeLoader):
+        def _construct_sequence(
+            self, node: yaml.SequenceNode, deep: bool = False
+        ) -> tuple[typing.Any, ...]:
+            return tuple(super().construct_sequence(node, deep))
 
-    def pop_include_path(self) -> None:
-        self.nested_paths.pop()
-
-    def __call__(self, loader: _YAMLFrozenLoader, node: yaml.Node) -> typing.Any:
-        if not node.tag.startswith(_INCLUDE_TAG):
-            raise ValueError(f'unknown tag {node.tag!r}')
-
-        values = _expand_paths(node, root_dir=self.nested_paths[-1].parent)
-
-        content = []
-        for v in values:
-            path = self.get_include_path(v)
-            with open(path, 'rb') as stream:
-                content.append(yaml.load(stream, _YAMLFrozenLoader))
-            self.pop_include_path()
-
-        return merge_included(content)
+    YAMLFrozenLoader.add_constructor(
+        yaml.resolver.BaseResolver.DEFAULT_SEQUENCE_TAG,
+        YAMLFrozenLoader._construct_sequence,
+    )
+    YAMLFrozenLoader.add_constructor(_INCLUDE_TAG, _construct_include)
+    return YAMLFrozenLoader
 
 
 _S = typing.TypeVar('_S', bound=specs.SpecBase)
@@ -214,9 +195,9 @@ def decode_from_yaml_file(
     contains the tag. YAML sequences decode as tuples.
 
     Args:
-        path: the YAML file
-        type: `dict` for the mapping as decoded, or a `specs.SpecBase` subclass to
-            convert the mapping into
+        path: the YAML file with the top-level mapping
+        type: `dict` selects the mapping as decoded; a `specs.SpecBase` subclass
+            selects an instance of that class converted from the mapping
 
     Returns:
         the decoded dict, or an instance of `type`
@@ -225,11 +206,11 @@ def decode_from_yaml_file(
         TypeError: when `type` is neither `dict` nor a `specs.SpecBase` subclass
         FileNotFoundError: when `path` or an ``!include`` pattern matches no file
         yaml.YAMLError: when the document is malformed
-        msgspec.ValidationError: when the document does not match `type`
+        ValidationError: when the document does not match `type`
     """
 
-    with open(path) as f, _YAMLIncludeConstructor(path):
-        obj = yaml.load(f, _YAMLFrozenLoader)
+    with open(path) as f:
+        obj = yaml.load(f, _frozen_loader())
 
     if issubclass(type, dict):
         return obj
@@ -247,27 +228,6 @@ def yaml_flow_text(value: typing.Any) -> str:
     """
     text = yaml.safe_dump(value, default_flow_style=True, width=float('inf'))
     return text.strip().removesuffix('\n...').strip()
-
-
-# %% JSON pointers (RFC 6901)
-
-
-def escape_pointer_token(token: str) -> str:
-    """return `token` with ``~`` written as ``~0`` and ``/`` as ``~1``"""
-    return token.replace('~', '~0').replace('/', '~1')
-
-
-def unescape_pointer_token(token: str) -> str:
-    """return `token` with ``~1`` read as ``/`` and ``~0`` as ``~``"""
-    return token.replace('~1', '/').replace('~0', '~')
-
-
-def json_pointer(parts: Sequence[typing.Any]) -> str:
-    """return the JSON pointer of the path `parts`, one escaped `str` token per part.
-
-    An empty `parts` gives the empty pointer, which names the whole document.
-    """
-    return ''.join(f'/{escape_pointer_token(str(part))}' for part in parts)
 
 
 # %% provenance
@@ -307,9 +267,9 @@ class ProvenanceTree:
     """every file read, keyed by absolute path, in first-read order"""
 
     origin: dict[str, tuple[Path, str]]
-    """JSON pointer in `tree` to the file that holds the value and the JSON
-    pointer within that file's document; a key set by several files of a merged
-    include maps to the last of them"""
+    """the file that holds the value and the JSON pointer within the document of
+    that file, keyed by JSON pointer in `tree`; a key set in several files of a
+    merged include maps to the last file in merge order"""
 
     regions: dict[str, tuple[Path, ...]]
     """JSON pointer of each node that an ``!include`` tag produced to the files
@@ -383,16 +343,17 @@ def apply_yaml_edits(
     """write edits to the merged document back into the files that hold the values.
 
     Each edit is applied to the round-trip document of the file named by
-    `prov.origin` for its pointer, and the touched files are rewritten with
+    `prov.origin` for its pointer, then the touched files are rewritten with
     comments, anchors, quotes, key order, and untouched ``!include`` tags kept.
     A value is parsed from `value_text` as YAML, so ``3750e6`` is written as
     ``3750e6`` and ``[0, 1]`` as a flow sequence. A ``set`` on a key that does
-    not exist appends the key to the mapping of the parent pointer; when the
-    parent is a merged ``!include``, the last file of the region receives the
-    key. An ``insert`` appends to the sequence at the pointer, into the last
-    file of the region when the sequence came from a merge. A ``delete`` removes
-    the key or element. Each file is replaced atomically by `os.replace` of a
-    temporary file in the same directory. `prov` is not updated, so the caller
+    not exist appends the key to the mapping at the parent pointer; when an
+    ``!include`` tag produced the parent, the last file merged at the parent
+    receives the key. An ``insert`` appends to the sequence at the pointer, or
+    to the last file merged at the pointer when an ``!include`` tag produced the
+    sequence. A ``delete`` removes the key or element. Each file is replaced
+    atomically by `os.replace` of a temporary file in the same directory. The
+    `tree`, `origin`, and `regions` of `prov` are not updated, so the caller
     reloads with `load_yaml_provenance` before further edits.
 
     Args:
@@ -445,12 +406,12 @@ def tree_edits(
     """
     if isinstance(current, dict) and isinstance(target, dict):
         edits = [
-            YAMLEdit(pointer + json_pointer([key]), 'delete', None)
+            YAMLEdit(f'{pointer}/{jsonpointer.escape(str(key))}', 'delete', None)
             for key in current
             if key not in target
         ]
         for key, value in target.items():
-            child = pointer + json_pointer([key])
+            child = f'{pointer}/{jsonpointer.escape(str(key))}'
             if key not in current:
                 edits.append(YAMLEdit(child, 'set', yaml_flow_text(value)))
             else:
@@ -463,7 +424,7 @@ def tree_edits(
     ):
         edits = []
         for i, (a, b) in enumerate(zip(current, target)):
-            edits.extend(tree_edits(a, b, pointer + json_pointer([i])))
+            edits.extend(tree_edits(a, b, f'{pointer}/{i}'))
         return edits
     if current == target and type(current) is type(target):
         return []
@@ -503,7 +464,7 @@ def _convert_node(
     if isinstance(node, comments.CommentedMap):
         mapping: dict[typing.Any, typing.Any] = {}
         for key, value in node.items():
-            child = f'{pointer}/{escape_pointer_token(_key_token(key))}'
+            child = f'{pointer}/{jsonpointer.escape(_key_token(key))}'
             load.origin[child] = (source.path, child)
             mapping[_plain_key(key)] = _convert_node(
                 value, child, source, load, files, rt
@@ -554,7 +515,7 @@ def _convert_include(
     elif isinstance(result, dict):
         for sub in loads:
             for key in sub.tree:
-                token = escape_pointer_token(_key_token(key))
+                token = jsonpointer.escape(_key_token(key))
                 _adopt_subtree(load, sub, f'/{token}', f'{pointer}/{token}')
     else:
         offset = 0
@@ -568,8 +529,11 @@ def _convert_include(
 
 
 def _adopt_subtree(load: _FileLoad, sub: _FileLoad, old: str, new: str) -> None:
-    """move the origins and regions of `sub` under `old` into `load` under `new`,
-    replacing the entries of an earlier file below `new`"""
+    """copy the `origin` and `regions` entries of `sub` at or below `old` into `load`.
+
+    Each copied key has the prefix `old` replaced by `new`. The entries of `load`
+    below `new` are deleted before the copy.
+    """
     for entries in (load.origin, load.regions):
         for key in [k for k in entries if k.startswith(new + '/')]:
             del entries[key]
@@ -627,7 +591,7 @@ def _split_pointer(pointer: str) -> tuple[str, str]:
     if not pointer.startswith('/'):
         raise KeyError(pointer)
     parent, _, token = pointer.rpartition('/')
-    return parent, unescape_pointer_token(token)
+    return parent, jsonpointer.unescape(token)
 
 
 def _mapping_key(node: typing.Any, token: str) -> typing.Any:
@@ -661,8 +625,8 @@ def _child_node(node: typing.Any, token: str) -> typing.Any:
 def _resolve_pointer(doc: typing.Any, pointer: str) -> typing.Any:
     """return the node of the round-trip document `doc` at the JSON pointer"""
     node = doc
-    for token in pointer.split('/')[1:]:
-        node = _child_node(node, unescape_pointer_token(token))
+    for token in jsonpointer.JsonPointer(pointer).parts:
+        node = _child_node(node, token)
     return node
 
 

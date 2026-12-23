@@ -7,28 +7,31 @@ import logging
 import sys
 import threading
 import time
-from collections.abc import Iterable
+from collections.abc import Generator, Iterable
 from pathlib import Path
-from typing import TYPE_CHECKING, Any, ClassVar, cast
+from typing import TYPE_CHECKING, Any, cast
 
 import striqt.analysis as sa
+from striqt.analysis.lib.util import cached_property as cached_property
 from striqt.waveform.lib.util import lazy_import as lazy_import
 
 if TYPE_CHECKING:
     import concurrent.futures
     from typing import Callable
 
-    import exceptiongroup
-
     from .typing import P, PassThroughWrapper, R, TypeVar
-
-    cached_property = property
 
     _T = TypeVar('_T')
 
-else:
-    from functools import cached_property as cached_property
 
+# `exceptiongroup` is annotated `Any`, because the `exceptiongroup` package is not
+# installed on Python 3.11 and later
+exceptiongroup: Any
+if sys.version_info >= (3, 11):
+    import builtins
+
+    exceptiongroup = builtins
+else:
     exceptiongroup = sa.util.lazy_import('exceptiongroup')
 
 
@@ -49,11 +52,25 @@ def share_thread_interrupts():
         _cancel_threads.clear()
 
 
-def cancel_threads():
+def cancel_threads() -> None:
+    """request that each worker thread stop at its next interrupt check.
+
+    `propagate_thread_interrupts` does not raise in the main thread, so the request
+    does not end a sweep iterated in the main thread. The request is cleared on exit
+    from the enclosing `share_thread_interrupts` context.
+    """
     _cancel_threads.set()
 
 
-def propagate_thread_interrupts():
+def propagate_thread_interrupts() -> None:
+    """raise `ThreadInterruptRequest` in a worker thread after `cancel_threads`.
+
+    A call in the main thread returns without raising.
+
+    Raises:
+        ThreadInterruptRequest: in a worker thread, while a request from
+            `cancel_threads` is set
+    """
     if threading.current_thread() == threading.main_thread():
         return
 
@@ -130,7 +147,7 @@ class ExceptionStack:
         if len(non_ints) == 1:
             raise non_ints[0]
         elif len(non_ints) > 1:
-            raise exceptiongroup.ExceptionGroup(self.group_label, non_ints)  # ty: ignore[invalid-argument-type]
+            raise exceptiongroup.ExceptionGroup(self.group_label, non_ints)
         else:
             for int in ints:
                 # prefer keyboardinterrupts
@@ -336,7 +353,19 @@ def log_record(name_suffix: str, level: int, msg: str, **fields: Any) -> None:
 
 
 @contextlib.contextmanager
-def log_capture_context(name_suffix, /, capture_index=0, capture_count=None):
+def log_capture_context(
+    name_suffix: str, /, capture_index: int = 0, capture_count: float | None = None
+) -> Generator[None, None, None]:
+    """tag the log records and `sa.util.stage` records of the block with a capture.
+
+    The `extra` dict of the `name_suffix` logger carries `capture_index`,
+    `capture_count`, and the progress text for the block, and
+    `sa.util.capture_index_var` holds `capture_index` in the calling thread or task.
+    Both are restored on exit.
+
+    Yields:
+        None, once, for the body of the ``with`` block
+    """
     logger = sa.util.get_logger(name_suffix)
 
     if isinstance(logger.extra, dict):
@@ -349,23 +378,21 @@ def log_capture_context(name_suffix, /, capture_index=0, capture_count=None):
     if capture_count is not None:
         extra['capture_count'] = capture_count
 
-    if capture_count is None:
-        capture_count = extra.get('capture_count', 'unknown')
-        extra['capture_count'] = capture_count
-
-    extra['capture_progress'] = f'{capture_index + 1}/{capture_count}'
+    count_text = extra.get('capture_count', 'unknown')
+    extra['capture_count'] = count_text
+    extra['capture_progress'] = f'{capture_index + 1}/{count_text}'
 
     unchanged = logger.extra
     logger.extra = extra
+    token = sa.util.capture_index_var.set(capture_index)
     try:
         yield
     finally:
+        sa.util.capture_index_var.reset(token)
         logger.extra = unchanged
 
 
 class _JSONFormatter(logging.Formatter):
-    _last: ClassVar[list] = []
-
     def __init__(self):
         super().__init__(style='{')
         self.t0 = time.time()
@@ -410,8 +437,6 @@ class _JSONFormatter(logging.Formatter):
 
             msg['exception'] = traceback.format_exception_only(etype, einst)[0].rstrip()
             msg['traceback'] = ''.join(traceback.format_tb(exc_tb)).splitlines()
-
-        self._last.append((record, msg))
 
         return json.dumps(msg, indent=True, default=self.json_serialize_dates)
 

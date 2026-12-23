@@ -2,16 +2,15 @@
 // marks, the value cells and their controls, and the per-port cells of a capture.
 //
 // Every function takes the `ctx` built by spec.js: `tree`, `origin`, `regions`,
-// `files`, `errors`, `editable`, `changed`, `busy`, `review`, `schema`, `send`, and
-// `revert(section)`.
+// `files`, `errors`, `editable`, `changed`, `busy`, `review`, `schema`, `radio`,
+// `view` (`sourceKey`, the `by_source` key selected in a per-source section),
+// `render`, `send`, and `revert(section)`.
 
-import { el, addTitle, iconButton, preOf } from './util.js';
+import { el, isObject, addTitle, iconButton, lockIcon } from './util.js';
 import {
     pointer, child, parentPointer, valueAt, shortName, scalarText, flowText, displayText,
     typedText, setEdit, commit, resizePorts,
 } from './spec_yaml.js';
-
-export const READ_ONLY_GLYPH = '\u{1F512}';
 
 // %% schema fields
 
@@ -80,12 +79,20 @@ export function markProvenance(node, ptr, ctx) {
 export function errorsAt(ptr, ctx, exact = false) {
     const found = [];
     for (const error of ctx.errors) {
-        const where = [error.path, ...(error.locations || [])];
-        if (where.some((w) => w && (w === ptr || (!exact && w.startsWith(`${ptr}/`))))) {
+        const where = error.path;
+        if (where && (where === ptr || (!exact && where.startsWith(`${ptr}/`)))) {
             found.push(error.message);
         }
     }
     return found;
+}
+
+// the line of the message list for `error`: the pointer, the message, and the file
+// that holds the pointer in a spec with included files
+export function errorText(error, ctx) {
+    const index = error.path ? fileOf(error.path, ctx) : null;
+    const file = index !== null && ctx.files.length > 1 ? ` (${ctx.files[index]})` : '';
+    return (error.path ? `${error.path}: ` : '') + error.message + file;
 }
 
 export function markErrors(node, ptr, ctx, exact = false) {
@@ -98,31 +105,135 @@ export function markErrors(node, ptr, ctx, exact = false) {
 
 // %% sections and grids
 
+// the keys of `by_source` in the tree; empty for a spec without the mapping
+export function sourceKeys(ctx) {
+    const mapping = ctx.tree.by_source;
+    return isObject(mapping) ? Object.keys(mapping) : [];
+}
+
+// the key of the entry for the open source: the source id, else the source name
+export function openSourceKey(keys, radio) {
+    if (!radio) {
+        return null;
+    }
+    for (const key of [radio.source_id, radio.source_name]) {
+        if (key !== null && key !== undefined && keys.includes(String(key))) {
+            return String(key);
+        }
+    }
+    return null;
+}
+
+// The source shown in every per-source section: `ctx.view.sourceKey` while that key
+// is in `by_source`, else the key of the open source, else the first key; null
+// for a spec without a key.
+export function currentSource(ctx) {
+    const keys = sourceKeys(ctx);
+    if (keys.includes(ctx.view.sourceKey)) {
+        return ctx.view.sourceKey;
+    }
+    const open = openSourceKey(keys, ctx.radio);
+    return open !== null ? open : keys.length ? keys[0] : null;
+}
+
+// the pointer of the value of `section`: the field of the `by_source` entry for
+// `key` (the current source by default) for a per-source section, else the
+// top-level field; null for a per-source section of a spec without a key
+export function sectionPointer(section, ctx, key = currentSource(ctx)) {
+    if (!section.per_source) {
+        return pointer([section.name]);
+    }
+    return key === null ? null : pointer(['by_source', key, section.name]);
+}
+
+// the pointers of the values of `section` for every source
+export function sectionPointers(section, ctx) {
+    if (!section.per_source) {
+        return [pointer([section.name])];
+    }
+    return sourceKeys(ctx).map((key) => sectionPointer(section, ctx, key));
+}
+
+// One tab per key of `by_source`, the key of the open source first. A click
+// selects the source shown in every per-source section.
+function sourceSelector(section, ctx) {
+    const keys = sourceKeys(ctx);
+    const open = openSourceKey(keys, ctx.radio);
+    const ordered = open === null ? keys : [open, ...keys.filter((k) => k !== open)];
+    const current = currentSource(ctx);
+    const row = el('div', 'source-select');
+    const tabs = el('div', 'source-tabs');
+    tabs.setAttribute('role', 'tablist');
+    tabs.setAttribute('aria-label', 'source');
+    row.append(el('span', 'source-label', 'source'), tabs);
+    markErrors(row, pointer(['by_source']), ctx, true);
+    for (const key of ordered) {
+        const tab = el('button', 'source-tab');
+        tab.type = 'button';
+        tab.dataset.key = key;
+        tab.setAttribute('role', 'tab');
+        tab.setAttribute('aria-selected', String(key === current));
+        tab.append(el('span', 'source-key', key));
+        if (key === open) {
+            tab.classList.add('open');
+            tab.append(el('span', 'source-open', 'open'));
+            tab.title = 'the entry for the open source';
+        }
+        if (key === current) {
+            tab.classList.add('active');
+        }
+        markProvenance(tab, pointer(['by_source', key]), ctx);
+        markErrors(tab, pointer(['by_source', key]), ctx, true);
+        markErrors(tab, sectionPointer(section, ctx, key), ctx);
+        tab.addEventListener('click', () => {
+            ctx.view.sourceKey = key;
+            ctx.render();
+        });
+        tabs.append(tab);
+    }
+    if (open === null && ctx.radio && ctx.radio.source_id) {
+        const names = [ctx.radio.source_id, ctx.radio.source_name].filter(Boolean).join(' / ');
+        row.append(el('span', 'note warn', `no entry for the open source (${names})`));
+    }
+    return row;
+}
+
+// the heading of `section` with the Revert button and the marks of the section
+// value, and the source selector of a per-source section
 export function sectionShell(section, ctx) {
     const wrap = el('section', 'spec-section');
     const header = el('header', 'section-header');
-    const ptr = pointer([section.name]);
+    const ptr = sectionPointer(section, ctx);
     header.append(el('h2', '', section.name));
+    // the server lists a per-source section as changed when the value for any
+    // source differs, and a revert restores the value for every source
     if (ctx.changed.has(section.name) && ctx.editable) {
         const revert = el('button', 'revert-button button outline', 'Revert');
         revert.type = 'button';
-        revert.title = 'discard the edits to this section since the last apply';
+        revert.title = section.per_source
+            ? 'discard the edits to this section since the last apply, for every source'
+            : 'discard the edits to this section since the last apply';
         revert.disabled = ctx.busy;
         revert.addEventListener('click', () => ctx.revert(section.name));
         header.append(revert);
     }
     if (section.read_only) {
-        header.append(el('span', 'lock-glyph', READ_ONLY_GLYPH), el('span', 'note', 'read-only'));
+        header.append(lockIcon(), el('span', 'note', 'read-only'));
     }
     addTitle(header, fieldTip(section.field));
-    markProvenance(header, ptr, ctx);
-    markErrors(header, ptr, ctx);
+    if (ptr !== null) {
+        markProvenance(header, ptr, ctx);
+        markErrors(header, ptr, ctx);
+    }
     wrap.append(header);
+    if (section.per_source) {
+        wrap.append(sourceSelector(section, ctx));
+    }
     return wrap;
 }
 
-// One table: the rows of `fields` grouped by owner with a vertical class label,
-// and one value column per entry of `columns` ({pointer, label, span, capture,
+// One table: the rows of `fields` grouped by owner under a heading row with the
+// class name, and one value column per entry of `columns` ({pointer, label, span, capture,
 // removable}); a column with `span` > 1 has one sub-column per port, which the
 // split per-port fields of a capture occupy one cell each. `options.heads` adds
 // the column heading row, `options.add` a trailing column with an add button,
@@ -136,7 +247,7 @@ export function renderGrid(fields, columns, ctx, options = {}) {
     if (options.heads) {
         const thead = el('thead');
         const tr = el('tr');
-        tr.append(el('th', 'group-label'), el('th', 'field-name'));
+        tr.append(el('th', 'field-name'));
         for (const column of columns) {
             const th = el('th', 'column-head');
             th.colSpan = column.span || 1;
@@ -163,18 +274,29 @@ export function renderGrid(fields, columns, ctx, options = {}) {
     }
     const tbody = el('tbody');
     rows.forEach((row, index) => {
-        const tr = el('tr');
         if (index === 0 || rows[index - 1].owner !== row.owner) {
-            let span = 1;
-            while (index + span < rows.length && rows[index + span].owner === row.owner) {
-                span += 1;
-            }
+            // the heading row of a group; the cell under each column keeps the
+            // provenance bar of the column unbroken
+            const head = el('tr', 'group-start group-head');
             const th = el('th', 'group-label');
-            th.rowSpan = span;
-            th.append(el('span', 'vertical', shortName(row.owner)));
+            th.append(el('span', 'group-name', shortName(row.owner)));
             th.title = row.owner;
-            tr.append(th);
+            head.append(th);
+            for (const column of columns) {
+                const td = el('td', 'group-fill');
+                td.colSpan = column.span || 1;
+                const file = fileOf(column.pointer, ctx);
+                if (file !== null) {
+                    td.dataset.file = String(file);
+                }
+                head.append(td);
+            }
+            if (options.add) {
+                head.append(el('td', 'column-add'));
+            }
+            tbody.append(head);
         }
+        const tr = el('tr');
         const name = el('th', 'field-name');
         name.style.paddingLeft = `${0.5 + row.depth}rem`;
         name.append(document.createTextNode(row.field.name));
@@ -242,11 +364,52 @@ export function valueCell(field, ptr, ctx, custom = null) {
         td.append(custom(field, ptr, value, present, ctx));
     } else if (isReadOnly(field)) {
         td.classList.add('read-only');
-        td.append(preOf(present ? value : field.default));
+        td.append(readOnlyValue(present ? value : field.default));
     } else {
         td.append(control(field, ptr, value, present, ctx));
     }
     return td;
+}
+
+// One line of JSON with the lock mark, at the height of an input. The tooltip has
+// the indented JSON, and a click on a value of more than 48 characters shows the
+// indented JSON in the cell.
+function readOnlyValue(value) {
+    const shown = value === undefined ? null : value;
+    const line = Array.isArray(shown) || isObject(shown) ? flowText(shown) : String(shown);
+    const full = JSON.stringify(shown, null, 1);
+    const box = el('div', 'read-only-value');
+    const text = el('span', 'read-only-text', line);
+    box.append(lockIcon(), text);
+    box.title = `${full}\nread-only: edited in the file`;
+    if (line.length > 48) {
+        box.classList.add('expandable');
+        box.tabIndex = 0;
+        const toggle = () => {
+            const expanded = box.classList.toggle('expanded');
+            text.textContent = expanded ? full : line;
+        };
+        box.addEventListener('click', toggle);
+        box.addEventListener('keydown', (event) => {
+            if (event.key === 'Enter' || event.key === ' ') {
+                event.preventDefault();
+                toggle();
+            }
+        });
+    }
+    return box;
+}
+
+// the placeholder of an empty control: the default of `field`, `null` for a default
+// of None
+function defaultText(field) {
+    if (field.required) {
+        return 'required';
+    }
+    if (field.default === null) {
+        return 'null';
+    }
+    return field.default === '' ? '""' : displayText(field.default, field);
 }
 
 export function textInput(ptr, text) {
@@ -273,7 +436,9 @@ function control(field, ptr, value, present, ctx) {
         select.dataset.pointer = ptr;
         const index = choices.findIndex((c) => c === shown);
         if (field.optional || index < 0) {
-            select.append(el('option', '', ''));
+            const none = el('option', '', field.required ? '' : 'null');
+            none.value = '';
+            select.append(none);
         }
         choices.forEach((choice, i) => {
             const option = el('option', '', String(choice));
@@ -291,12 +456,8 @@ function control(field, ptr, value, present, ctx) {
         });
         return select;
     }
-    const text = present ? displayText(value, field)
-        : (field.default === null ? '' : displayText(field.default, field));
-    const input = textInput(ptr, text);
-    if (field.kind === 'list') {
-        input.placeholder = '[a, b]';
-    }
+    const input = textInput(ptr, present ? displayText(value, field) : '');
+    input.placeholder = defaultText(field);
     input.addEventListener('change', () => commit(field, ptr, present, input.value, ctx));
     return input;
 }

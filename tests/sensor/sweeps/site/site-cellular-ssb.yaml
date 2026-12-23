@@ -1,0 +1,35 @@
+# Site-style 5G NR sweep of one channel over a loop of SSB frequency offsets. The
+# tone at frequency_offset is on a subcarrier center of the SSB band at each offset.
+
+binding: site_cellular
+
+extensions:
+  import_path: ../src
+  import_name: extensions
+
+options:
+  skip_warmup: true
+
+source: !include [../fragments/source/tone.yaml, ../fragments/source/tone_unsync.yaml]
+
+captures:
+  - port: 0
+    center_frequency: 3750e6 # Hz
+    gain: -10 # dB
+    duration: 10e-3 # s
+    sample_rate: 26.88e6 # S/s
+    analysis_bandwidth: 20e6 # Hz
+    ssb_case: c
+    frequency_offset: 600e3 # Hz
+    antenna_index: 0
+
+loops: !include ../fragments/loops/ssb_offsets.yaml
+
+
+analysis:
+  cellular_5g_ssb_spectrogram:
+    discovery_periodicity: 10e-3 # s
+
+sink:
+  path: "../outputs/{spec_name}_{start_time}.zarr.zip"
+  max_threads: 1

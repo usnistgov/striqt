@@ -13,6 +13,7 @@ from math import isfinite
 from typing import TYPE_CHECKING
 
 import striqt.analysis as sa
+from striqt.analysis.lib import register as sa_register
 
 from ... import specs
 from .. import util
@@ -142,41 +143,45 @@ def capture_tolerances(
 ) -> dict[str, sa.specs.Tolerance]:
     """budget the roundoff error of each measurement in `analysis` for one capture.
 
-    The `correction_error` of the capture is the `input_error` of every measurement's
-    tolerance function.
+    The `correction_error` of the capture is passed as the `input_error` to the
+    tolerance function of each measurement.
 
     Args:
         array_backend: the backend with the roundoff model that applies, or None for
             `source.array_backend`
 
     Returns:
-        a `Tolerance` per measurement, keyed by measurement name, with a measurement
-        without a tolerance function omitted
+        a `Tolerance` keyed by measurement name, for each enabled measurement
+        registered with a tolerance function
     """
     if array_backend is None:
         array_backend = source.array_backend
     input_error = correction_error(
         capture, source, analysis, array_backend=array_backend
     )
-    return sa.registry.tolerances(
-        capture, analysis, array_backend=array_backend, input_error=input_error
+    return sa_register.group_tolerances(
+        capture,
+        analysis,
+        array_backend=array_backend,
+        input_error=input_error,
+        radio=source.radio_context(capture),
     )
 
 
 def sweep_tolerances(
-    sweep: specs.Sweep, source_id: specs.types.SourceID | None = None
+    sweep: specs.Sweep,
 ) -> list[tuple[specs.SensorCapture, dict[str, sa.specs.Tolerance]]]:
-    """budget the roundoff error of every capture the sweep runs, in run order.
+    """budget the roundoff error of each capture planned by `sweep`, in run order.
 
-    The captures are those that `specs.sequencing.loop_captures` expands for
-    `source_id`, with a `Repeat` loop listed once.
+    The captures are those returned by `specs.sequencing.loop_captures` for
+    `sweep`. A leading `Repeat` loop does not multiply the captures.
 
     Returns:
         ``(capture, tolerances)`` pairs, with `tolerances` as `capture_tolerances`
         returns for the backend of `sweep.source`
     """
     result = []
-    for capture in specs.sequencing.loop_captures(sweep, source_id=source_id):
+    for capture in specs.sequencing.loop_captures(sweep):
         result.append((
             capture,
             capture_tolerances(capture, sweep.source, sweep.analysis),

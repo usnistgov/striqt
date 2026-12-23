@@ -33,13 +33,47 @@ def _split_preroll(start_index: int, count: int) -> tuple[int, int, int]:
     return fill, max(start_index, 0), count - fill
 
 
-class TDMSSource(base.VirtualSource[specs.TDMSSource, specs.FileCapture]):
-    """a source of IQ waveforms from a TDMS file"""
+class _FileInfoMixin:
+    """a mixin for a source with radio settings read from a file"""
+
+    _file_info: specs.FileAcquisitionInfo
+
+    def package_iq(
+        self,
+        iq: specs.AcquiredIQ,
+        samples: Array,
+        time_ns: int | None,
+    ) -> specs.AcquiredIQ:
+        """set `iq.info` in place to the radio settings read from the file.
+
+        The `source_id`, `source_name`, and `burst_index` of `iq.info` are kept.
+
+        Returns:
+            `iq`
+        """
+        iq.info = self._file_info.replace(
+            source_id=iq.info.source_id,
+            source_name=iq.info.source_name,
+            burst_index=iq.info.burst_index,
+        )
+        return iq
+
+
+class TDMSSource(
+    _FileInfoMixin, base.VirtualSource[specs.TDMSSource, specs.FileCapture]
+):
+    """a source of IQ waveforms from a TDMS file.
+
+    Raises:
+        ImportError: if `nptdms` is not installed
+        ValueError: if `spec.center_frequency` is not None and differs from the
+            `carrier_frequency` header of the file, or if `spec.master_clock_rate`
+            differs from the `IQ_samples_per_second` header of the file
+    """
 
     acquisition_info_cls: ClassVar[type[specs.AcquisitionInfo]] = (
         specs.FileAcquisitionInfo
     )
-    _file_info: specs.FileAcquisitionInfo
 
     def __init__(self, spec):
         super().__init__(spec)
@@ -53,9 +87,25 @@ class TDMSSource(base.VirtualSource[specs.TDMSSource, specs.FileCapture]):
         header_fd, iq_fd = fd.groups()
         self._handle = {'header_fd': header_fd, 'iq_fd': iq_fd}
 
+        stored = float(header_fd['carrier_frequency'][0])
+        declared = spec.center_frequency
+        if declared is not None and not np.isclose(stored, declared, rtol=1e-9, atol=0):
+            raise ValueError(
+                f'the center_frequency of the source ({declared!r} Hz) must equal '
+                f'the carrier_frequency header of the file ({stored!r} Hz)'
+            )
+
+        stored_rate = float(header_fd['IQ_samples_per_second'][0])
+        if not np.isclose(stored_rate, spec.master_clock_rate, rtol=1e-9, atol=0):
+            raise ValueError(
+                f'the master_clock_rate of the source ({spec.master_clock_rate!r} '
+                'S/s) must equal the IQ_samples_per_second header of the file '
+                f'({stored_rate!r} S/s)'
+            )
+
         self._file_info = specs.FileAcquisitionInfo(
-            backend_sample_rate=header_fd['IQ_samples_per_second'][0],
-            center_frequency=header_fd['carrier_frequency'][0],
+            backend_sample_rate=stored_rate,
+            center_frequency=stored,
         )
 
     def get_id(self) -> str:
@@ -96,35 +146,16 @@ class TDMSSource(base.VirtualSource[specs.TDMSSource, specs.FileCapture]):
 
         return (iq * float_dtype.type(scale)).view(dtype)
 
-    def package_iq(
-        self,
-        iq: specs.AcquiredIQ,
-        samples: Array,
-        time_ns: int | None,
-    ) -> specs.AcquiredIQ:
-        iq.info = self._file_info
-        return iq
-
-    def get_resampler(self, capture: specs.FileCapture) -> sw.ResamplerDesign:
-        from ..compute import design_resampler
-
-        return design_resampler(
-            capture,
-            master_clock_rate=self.setup_spec.master_clock_rate,
-            backend_sample_rate=self._file_info.backend_sample_rate,
-        )
-
     def close(self) -> None:
         pass
 
 
-class MATSource(base.VirtualSource[specs.MATSource, specs.FileCapture]):
+class MATSource(_FileInfoMixin, base.VirtualSource[specs.MATSource, specs.FileCapture]):
     """returns IQ waveforms from a .mat file"""
 
     acquisition_info_cls: ClassVar[type[specs.AcquisitionInfo]] = (
         specs.FileAcquisitionInfo
     )
-    _file_info: specs.FileAcquisitionInfo
     _file_stream: FileStream
 
     def __init__(self, spec):
@@ -139,8 +170,8 @@ class MATSource(base.VirtualSource[specs.MATSource, specs.FileCapture]):
             spec.path,
             format=spec.file_format,
             dtype='complex64',
-            # the receive buffer is host memory on every backend, and `cast_iq`
-            # moves the acquisition to the device as for a radio
+            # the file is read into host memory under either `array_backend`, because
+            # `cast_iq` copies the acquisition to cupy when `array_backend` is 'cupy'
             xp=np,
             loop=spec.loop,
             backend_sample_rate=spec.master_clock_rate,
@@ -199,36 +230,27 @@ class MATSource(base.VirtualSource[specs.MATSource, specs.FileCapture]):
         iq[:, fill:] = ret
         return iq
 
-    def package_iq(
-        self,
-        iq: specs.AcquiredIQ,
-        samples: Array,
-        time_ns: int | None,
-    ) -> specs.AcquiredIQ:
-        iq.info = self._file_info
-        return iq
 
-    def get_resampler(self, capture) -> sw.ResamplerDesign:
-        from ..compute import design_resampler
+class ZarrIQSource(
+    _FileInfoMixin, base.VirtualSource[specs.ZarrIQSource, specs.FileCapture]
+):
+    """a source of IQ samples from the `iq_waveform` variable of a zarr store.
 
-        return design_resampler(
-            capture,
-            master_clock_rate=self._file_info.backend_sample_rate,
-            backend_sample_rate=self._file_info.backend_sample_rate,
-        )
-
-
-class ZarrIQSource(base.VirtualSource[specs.ZarrIQSource, specs.FileCapture]):
-    """a source of IQ samples from the `iq_waveform` variable of a zarr store"""
+    Raises:
+        ValueError: if the selection of `spec` has a number of dimensions other
+            than 2 after a ``capture`` dimension with 1 entry is dropped, if the
+            `center_frequency` coordinate of the selection differs from
+            `spec.center_frequency`, or if the `sample_rate` coordinate of the
+            selection differs from `spec.master_clock_rate`
+    """
 
     acquisition_info_cls: ClassVar[type[specs.AcquisitionInfo]] = (
         specs.FileAcquisitionInfo
     )
     _waveform: xr.DataArray
-    _capture_info: specs.FileAcquisitionInfo
 
     def __init__(self, spec):
-        """set the waveform from an xarray.DataArray containing a single capture of IQ samples"""
+        """store `spec`, and load the `iq_waveform` variable from `spec.path`."""
         super().__init__(spec)
 
         waveform = sa.io.load(spec.path).iq_waveform
@@ -237,8 +259,30 @@ class ZarrIQSource(base.VirtualSource[specs.ZarrIQSource, specs.FileCapture]):
             waveform = waveform.set_xindex(list(spec.select.keys()))
             waveform = waveform.sel(**spec.select)
 
+        if waveform.ndim == 3 and waveform.sizes.get('capture', 0) == 1:
+            # the `capture` dimension is dropped so that the first dimension is `port`
+            waveform = waveform.isel(capture=0)
+
         if waveform.ndim != 2:
-            raise ValueError('expected 2 dimensions (capture, iq_sample)')
+            raise ValueError(
+                f'expected 2 dimensions (ports, IQ samples), got {waveform.dims!r}'
+            )
+
+        stored = np.atleast_1d(waveform['center_frequency'])
+        if not np.allclose(stored, spec.center_frequency, rtol=1e-9, atol=0):
+            raise ValueError(
+                f'the center_frequency of the source ({spec.center_frequency!r} Hz) '
+                'must equal the center_frequency coordinate of the selected '
+                f'capture ({stored.tolist()!r} Hz)'
+            )
+
+        stored_rate = np.atleast_1d(waveform['sample_rate'])
+        if not np.allclose(stored_rate, spec.master_clock_rate, rtol=1e-9, atol=0):
+            raise ValueError(
+                f'the master_clock_rate of the source ({spec.master_clock_rate!r} '
+                'S/s) must equal the sample_rate coordinate of the selected '
+                f'capture ({stored_rate.tolist()!r} S/s)'
+            )
 
         self._waveform = waveform
 
@@ -260,11 +304,6 @@ class ZarrIQSource(base.VirtualSource[specs.ZarrIQSource, specs.FileCapture]):
     def close(self) -> None:
         pass
 
-    def get_resampler(self, capture) -> sw.ResamplerDesign:
-        from ..compute import design_resampler
-
-        return design_resampler(capture, self._read_coord('sample_rate'))
-
     def arm(self, capture):
         super().arm(capture)
 
@@ -274,7 +313,7 @@ class ZarrIQSource(base.VirtualSource[specs.ZarrIQSource, specs.FileCapture]):
             # stores that name the port coordinate `channel`
             port = self._read_coord('channel', single=False)
 
-        self._capture_info = specs.FileAcquisitionInfo(
+        self._file_info = specs.FileAcquisitionInfo(
             center_frequency=self._read_coord('center_frequency'),
             gain=self._read_coord('gain', single=False),
             port=port,
@@ -298,7 +337,8 @@ class ZarrIQSource(base.VirtualSource[specs.ZarrIQSource, specs.FileCapture]):
 
         if offset == 0:
             # `start_time` of the store is the time of file index 0
-            start_time_ns = int(self._waveform.start_time[0].data)
+            start_time = np.atleast_1d(self._waveform.start_time.data)[0]
+            start_time_ns = int(start_time.astype('datetime64[ns]').astype('int64'))
             time_ns = start_time_ns + self._sample_time_ns(start_index)
         else:
             time_ns = 0
@@ -335,15 +375,6 @@ class ZarrIQSource(base.VirtualSource[specs.ZarrIQSource, specs.FileCapture]):
         )
         return iq
 
-    def package_iq(
-        self,
-        iq: specs.AcquiredIQ,
-        samples: Array,
-        time_ns: int | None,
-    ) -> specs.AcquiredIQ:
-        iq.info = self._capture_info
-        return iq
-
     @overload
     def _read_coord(self, name: str, single: Literal[True] = True) -> Any:
         pass
@@ -354,8 +385,11 @@ class ZarrIQSource(base.VirtualSource[specs.ZarrIQSource, specs.FileCapture]):
 
     def _read_coord(self, name: str, single: bool = True):
         assert self._waveform is not None
-        result = np.atleast_1d(self._waveform[name])
+        coord = self._waveform[name]
+        result = np.atleast_1d(coord)
         if single:
             return result[0]
-        else:
-            return tuple(result.tolist())
+        if coord.ndim == 0:
+            # a scalar coordinate has the same value at every receiver port
+            result = np.repeat(result, self._waveform.shape[0])
+        return tuple(result.tolist())

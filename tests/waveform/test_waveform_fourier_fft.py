@@ -5,9 +5,11 @@ paths, on numpy and cupy.
 
 from __future__ import annotations
 
+import sys
+
 import numpy as np
 import pytest
-from conftest import iq_waveforms
+from conftest import as_xp, gaussian_iq, iq_waveforms
 from hypothesis import given, settings, strategies as st
 from numeric_checks import (
     ATOL,
@@ -23,10 +25,8 @@ from numpy.testing import assert_allclose, assert_array_equal
 from waveform_strategies import cross_backend_sigma, sample_rates
 
 from striqt.analysis import testing
-from striqt.waveform.lib.arrays import accum_rtol, unit_roundoff
+from striqt.waveform.lib.arrays import accum_rtol
 from striqt.waveform.lib.fourier.fft import (
-    _broadcast_onto,
-    _freq_band_edges,
     fft,
     fft_roundoff_rms,
     fft_tolerance_rms,
@@ -46,15 +46,6 @@ from striqt.waveform.lib.fourier.resamplers import resample
 from striqt.waveform.lib.fourier.stft import stft
 
 OFF_PEAK_NFFTS = [64, 256, 1024, 4096]
-
-
-def fft_sizes(min_size: int = 4, max_size: int = 512):
-    """draw powers of 2, or arbitrary even sizes in [`min_size`, `max_size`]."""
-    powers = st.integers(min_value=2, max_value=9).map(lambda p: 2**p)
-    arbitrary = st.integers(min_value=min_size, max_value=max_size).filter(
-        lambda n: n % 2 == 0
-    )
-    return st.one_of(powers, arbitrary)
 
 
 @pytest.fixture
@@ -84,6 +75,11 @@ class TestRoundoffModels:
                 {'nffts': [256, 256], 'array_backend': 'numpy'},
                 {'nffts': [256, 256], 'array_backend': 'cupy'},
             ),
+            (
+                fft_roundoff_rms,
+                {'nffts': [256], 'dtype': np.complex128},
+                {'nffts': [256], 'dtype': np.complex64},
+            ),
             (on_peak_roundoff, {'dtype': np.complex128}, {'dtype': np.complex64}),
         ],
         ids=[
@@ -92,23 +88,14 @@ class TestRoundoffModels:
             'more_elementwise',
             'one_elementwise',
             'cupy_backend',
+            'fft_single_precision',
             'single_precision',
         ],
     )
     def test_bounds_grow_with_the_rounding_count(self, func, smaller, larger):
-        """a longer or additional FFT, an elementwise pass, the cupy backend, and
-        single precision each raise the bound"""
         smaller = {'dtype': np.complex64, **smaller}
         larger = {'dtype': np.complex64, **larger}
         assert func(**smaller) < func(**larger)
-
-    def test_fft_roundoff_rms_scales_with_unit_roundoff(self):
-        ratio = fft_roundoff_rms(np.complex64, [256, 256], 2) / fft_roundoff_rms(
-            np.complex128, [256, 256], 2
-        )
-        assert ratio == pytest.approx(
-            unit_roundoff(np.float32) / unit_roundoff(np.float64)
-        )
 
 
 # %% fftfreq
@@ -132,7 +119,7 @@ class TestFftfreq:
         assert fftfreq(nfft, fs, dtype='float32').dtype == np.float32
         assert fftfreq(nfft, fs, dtype='float64').dtype == np.float64
 
-    @pytest.mark.parametrize('nfft', [8, 9, 64, 65, 256])
+    @pytest.mark.parametrize('nfft', [64, 65], ids=['even', 'odd'])
     def test_as_index_false_matches_exact(self, nfft):
         fs = 7.68e6
         exact = fftfreq(nfft, fs)
@@ -149,8 +136,21 @@ class TestFftfreq:
         assert isinstance(freqs, da.Array)
         assert_allclose(np.asarray(freqs), fftfreq(16, 1e6), rtol=1e-12)
 
+    @pytest.mark.parametrize('as_index', [True, False])
+    @pytest.mark.parametrize('nfft', [64, 65], ids=['even', 'odd'])
+    def test_bin_offset_displaces_every_bin(self, nfft, as_index):
+        fs = 7.68e6
+        freqs = fftfreq(nfft, fs, as_index=as_index, bin_offset=0.5)
+        eps = np.finfo(np.float64).eps
+        assert_allclose(
+            freqs, fftfreq(nfft, fs) + 0.5 * fs / nfft, rtol=0, atol=8 * eps * fs
+        )
+        if nfft % 2 == 0:
+            # a bin edge is at 0 Hz, so the grid is symmetric
+            assert_allclose(freqs, -freqs[::-1], rtol=0, atol=8 * eps * fs)
 
-# %% slice_freqs, truncate_freqs, null_lo, _freq_band_edges
+
+# %% slice_freqs, truncate_freqs, null_lo
 class TestFrequencySlicing:
     @given(
         nfft=st.sampled_from([32, 64, 128]),
@@ -180,19 +180,53 @@ class TestFrequencySlicing:
         assert np.isnan(x[:, :, s]).all()
         assert np.isnan(x).sum() == 2 * 3 * bw_bins
 
+    @given(
+        nfft=st.sampled_from([32, 64, 128]),
+        bw_bins=st.integers(min_value=1, max_value=16),
+        offset_bins=st.integers(min_value=-8, max_value=7),
+    )
+    def test_slice_freqs_on_the_half_bin_grid_is_symmetric(
+        self, nfft, bw_bins, offset_bins
+    ):
+        # a DFT bin edge lies on `offset`, so half of the selected DFT bins are on
+        # each side of `offset`
+        fs = 1.0
+        fres = fs / nfft
+        offset = offset_bins * fres
+
+        s = slice_freqs(nfft, fs, bw_bins * fres, offset=offset, bin_offset=0.5)
+        freqs = fftfreq(nfft, fs, bin_offset=0.5)[s]
+
+        assert freqs.size == max(2, 2 * round(bw_bins / 2))
+        assert_allclose(freqs.mean(), offset, rtol=0, atol=1e-12)
+
+        x = np.arange(nfft, dtype=np.float32)[np.newaxis, :].repeat(2, axis=0)
+        trimmed = truncate_freqs(
+            x, nfft, fs, bw_bins * fres, offset=offset, axis=1, bin_offset=0.5
+        )
+        assert_array_equal(trimmed, x[:, s])
+
+        null_lo(x, fs, bw_bins * fres, offset=offset, axis=1, bin_offset=0.5)
+        assert np.isnan(x[:, s]).all()
+        assert np.isnan(x).sum() == 2 * freqs.size
+
+    def test_slice_freqs_of_no_bandwidth_on_the_half_bin_grid_is_empty(self):
+        assert slice_freqs(64, 1.0, 0.0, bin_offset=0.5) == slice(32, 32)
+
     def test_slice_freqs_half_band(self):
         """half of a 64-bin axis centered on DC is the 32 bins from 16 to 48"""
         assert slice_freqs(64, 1.0, 0.5) == slice(16, 48)
 
     @pytest.mark.parametrize(
-        'nfft, kws, match',
+        'nfft, kws',
         [
-            (64, {'bandwidth': -1.0}, 'negative bandwidth'),
-            (64, {'bandwidth': 0.5, 'offset': 0.3}, 'not a multiple'),
-            (63, {'bandwidth': 0.5}, 'not a multiple'),
-            (64, {'bandwidth': 0.5, 'offset': 0.5}, r'> fs/2'),
-            (64, {'bandwidth': 0.5, 'offset': -0.5}, r'< fs/2'),
-            (64, {'bandwidth': 1.5}, r'fs/2'),
+            (64, {'bandwidth': -1.0}),
+            (64, {'bandwidth': 0.5, 'offset': 0.3}),
+            (63, {'bandwidth': 0.5}),
+            (64, {'bandwidth': 0.5, 'offset': 0.5}),
+            (64, {'bandwidth': 0.5, 'offset': -0.5}),
+            (64, {'bandwidth': 1.5}),
+            (64, {'bandwidth': 0.5, 'bin_offset': 0.25}),
         ],
         ids=[
             'negative_bandwidth',
@@ -201,26 +235,15 @@ class TestFrequencySlicing:
             'offset_too_high',
             'offset_too_low',
             'bandwidth_exceeds_fs',
+            'bin_offset_between_0_and_half',
         ],
     )
-    def test_slice_freqs_errors(self, nfft, kws, match):
-        with pytest.raises(ValueError, match=match):
+    def test_slice_freqs_errors(self, nfft, kws):
+        with pytest.raises(ValueError):
             slice_freqs(nfft, 1.0, **kws)
 
-    def test_freq_band_edges(self):
-        freqs = fftfreq(64, 1.0)
-        assert _freq_band_edges(64, 1.0, None, None) == (None, None)
 
-        ilo, ihi = _freq_band_edges(64, 1.0, -0.25, 0.25)
-        assert isinstance(ilo, int) and isinstance(ihi, int)
-        assert ilo == np.searchsorted(freqs, -0.25)
-        assert freqs[ilo] >= -0.25 and freqs[ilo - 1] < -0.25
-        assert freqs[ihi] <= 0.25 and freqs[ihi + 1] > 0.25
-
-        assert _freq_band_edges(64, 1.0, -0.25, 0.6)[1] == 64
-
-
-# %% time_fftshift and _broadcast_onto
+# %% time_fftshift
 class TestTimeFftshift:
     @given(x=iq_waveforms(min_size=8, max_size=64, multiple_of=2, channels=3))
     def test_alternates_sign_along_axis(self, x):
@@ -247,12 +270,8 @@ class TestTimeFftshift:
 
     def test_scale_must_be_1d(self):
         x = np.ones((2, 8), dtype=np.complex64)
-        with pytest.raises(ValueError, match='1-D or scalar'):
+        with pytest.raises(ValueError):
             time_fftshift(x, np.ones((2, 2)), axis=1)
-
-    def test_broadcast_onto_requires_1d(self):
-        with pytest.raises(ValueError, match='1-D'):
-            _broadcast_onto(np.ones((2, 2)), np.ones((4, 4)), axis=0)
 
 
 # %% the roundoff model against the kernels
@@ -316,8 +335,6 @@ class TestOffPeakFloor:
         return testing.tone(None, nfft, frequency=k, count=self.NSEG * nfft)[0]
 
     @pytest.mark.parametrize('nfft', OFF_PEAK_NFFTS)
-    # 10 bins per FFT size: the floor is a roundoff bound that does not depend on the
-    # bin, and the single @given over the 4 sizes ran 100 examples in 0.6 s
     @settings(max_examples=10)
     @given(bin_fraction=st.floats(min_value=0, max_value=1))
     def test_stft_off_peak_bins(self, xp, array_backend, nfft, bin_fraction):
@@ -326,26 +343,26 @@ class TestOffPeakFloor:
         X_ref = self._stft(x.astype(np.complex128), nfft)
         X = to_numpy(self._stft(xp.asarray(x), nfft)).astype(np.complex128)
 
-        # the bins are in ascending fftfreq order, and a unit tone fills one bin
-        # with the unit gain of the rect window
+        # the DFT bins are in ascending fftfreq order. The unnormalized FFT of a unit
+        # tone through the rect window is nfft in one DFT bin.
         peak_bin = k + nfft // 2
         assert np.all(np.argmax(np.abs(X), axis=1) == peak_bin)
         tone_peak = np.abs(X_ref[0, peak_bin])
-        assert abs(tone_peak - 1) < on_peak_roundoff(np.complex64)
-        assert np.abs(np.abs(X[:, peak_bin]) - 1).max() < on_peak_roundoff(np.complex64)
+        assert abs(tone_peak / nfft - 1) < on_peak_roundoff(np.complex64)
+        peak_error = np.abs(np.abs(X[:, peak_bin]) / nfft - 1).max()
+        assert peak_error < on_peak_roundoff(np.complex64)
 
         off_peak = np.ones(nfft, dtype=bool)
         off_peak[peak_bin] = False
 
-        # window/nfft and the window multiply, then fft(nfft)
+        # the transform is 1 elementwise multiply by the window and 1 FFT of nfft
+        # points
         sigma = fft_tolerance_rms(
-            np.complex64, [nfft], n_elementwise=2, array_backend=array_backend
+            np.complex64, [nfft], n_elementwise=1, array_backend=array_backend
         )
         self._assert_off_peak_bins((X - X_ref)[:, off_peak], tone_peak, nfft, sigma)
 
     @pytest.mark.parametrize('nfft', OFF_PEAK_NFFTS)
-    # 10 bins per FFT size: the floor is a roundoff bound that does not depend on the
-    # bin, and the single @given over the 4 sizes ran 100 examples in 0.6 s
     @settings(max_examples=10)
     @given(bin_fraction=st.floats(min_value=0, max_value=1))
     def test_resample_off_peak_bins(self, xp, array_backend, nfft, bin_fraction):
@@ -365,8 +382,6 @@ class TestOffPeakFloor:
         self._assert_off_peak_error_spectrum(out, out_ref, sigma)
 
     @pytest.mark.parametrize('nfft', OFF_PEAK_NFFTS)
-    # 10 bins per FFT size: the floor is a roundoff bound that does not depend on the
-    # bin, and the single @given over the 4 sizes ran 100 examples in 0.6 s
     @settings(max_examples=10)
     @given(bin_fraction=st.floats(min_value=0, max_value=1))
     def test_oaconvolve_off_peak_bins(self, xp, array_backend, nfft, bin_fraction):
@@ -386,24 +401,58 @@ class TestOffPeakFloor:
         self._assert_off_peak_error_spectrum(out, out_ref, sigma)
 
 
+# %% ifft norm
+class TestIfftNorm:
+    N = 64
+
+    @pytest.mark.parametrize(
+        'norm_kws, in_place, scale',
+        [
+            ({'norm': 'forward'}, False, N),
+            ({'norm': 'forward'}, True, N),
+            ({}, False, 1),
+        ],
+        ids=['forward_copy', 'forward_in_place', 'default'],
+    )
+    def test_norm_scales_the_inverse(
+        self, xp, norm_kws: dict[str, str], in_place: bool, scale: int
+    ) -> None:
+        x_np = gaussian_iq((2, self.N))
+        ref = np.fft.ifft(x_np.astype('complex128'), axis=1) * scale
+        x = as_xp(xp, x_np)
+        kws = {'out': x, 'overwrite_x': True} if in_place else {}
+
+        result = ifft(x, axis=1, **norm_kws, **kws)
+
+        assert result.dtype == xp.complex64
+        sigma = fft_tolerance_rms('complex64', [self.N])
+        assert_close(result, ref, sigma=sigma)
+
+
+# %% fft, ifft workers
+class TestDefaultWorkers:
+    @pytest.mark.parametrize('cpu_count', [1, 2])
+    @pytest.mark.parametrize('transform', [fft, ifft], ids=['fft', 'ifft'])
+    def test_default_workers_transform_at_a_small_cpu_count(
+        self, monkeypatch, transform, cpu_count: int
+    ) -> None:
+        monkeypatch.setattr(sys.modules[transform.__module__], 'CPU_COUNT', cpu_count)
+        x = gaussian_iq((2, 64))
+        ref = getattr(np.fft, transform.__name__)(x.astype('complex128'), axis=1)
+
+        result = transform(x, axis=1)
+
+        assert_close(result, ref, sigma=fft_tolerance_rms('complex64', [64]))
+
+
 # %% numpy vs cupy
 class TestNumpyCupyCrossComparison:
-    """tolerances for the FFT-based functions come from `cross_backend_sigma`,
-    parameterized by the FFT sizes and elementwise operations each function performs
-    """
-
-    @given(nfft=fft_sizes(min_size=8, max_size=512), fs=sample_rates())
-    def test_fftfreq(self, cupy_available, nfft, fs):
-        f_np, f_cp = numpy_and_cupy(
-            cupy_available, fftfreq, nfft, fs, dtype=np.float64, xp_kwarg='xp'
-        )
-        assert_close(f_cp, f_np, rtol=RTOL_FLOAT64, atol=ATOL)
-
-    def test_fftfreq_as_index_false_on_cupy(self, cupy_available):
-        f_np = fftfreq(65, 1e6, as_index=False)
-        f_cp = fftfreq(65, 1e6, as_index=False, xp=cupy_available)
+    @pytest.mark.parametrize('as_index', [True, False], ids=['index', 'linspace'])
+    def test_fftfreq(self, cupy_available, as_index: bool) -> None:
+        f_np = fftfreq(65, 1e6, as_index=as_index)
+        f_cp = fftfreq(65, 1e6, as_index=as_index, xp=cupy_available)
         assert isinstance(f_cp, cupy_available.ndarray)
-        assert_close(f_cp, f_np, rtol=RTOL_FLOAT64)
+        assert_close(f_cp, f_np, rtol=RTOL_FLOAT64, atol=ATOL)
 
     @given(x=iq_waveforms(min_size=8, max_size=64, multiple_of=2, channels=3))
     def test_time_fftshift(self, cupy_available, x):

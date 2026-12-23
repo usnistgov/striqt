@@ -1,7 +1,7 @@
 from __future__ import annotations as __
 
 import time
-from typing import TYPE_CHECKING, Any
+from typing import TYPE_CHECKING, Any, ClassVar
 
 from striqt.analysis.lib.util import np
 
@@ -10,6 +10,7 @@ from .. import util
 from ..typing import SC, SS, SourceBackend
 
 if TYPE_CHECKING:
+    from collections.abc import Callable
     from types import ModuleType
 
     import striqt.waveform as sw
@@ -23,8 +24,18 @@ class ReceiveStreamError(IOError):
 
 
 class AcquisitionOverrunError(RuntimeError):
-    """the acquisition queue has no free slot for a burst segment under
-    ``bursts.on_gap='except'``."""
+    """the acquisition queue has no free slot for a burst segment from a source with
+    a live stream under ``bursts.on_gap='except'``."""
+
+
+def has_live_stream(source: SourceBackend[Any, Any]) -> bool:
+    """return whether the samples read from `source` depend on the time of the read.
+
+    Returns:
+        the `live_stream` class attribute of the class of `source`; True for a
+        class without the attribute
+    """
+    return getattr(type(source), 'live_stream', True)
 
 
 def acquisition_info_cls(
@@ -45,7 +56,11 @@ def acquisition_info_cls(
 class NoSource(SourceBackend[specs.NoSource, specs.SensorCapture]):
     """fast paths to acquire empty buffers"""
 
+    live_stream: ClassVar[bool] = False
     _samples_elapsed = 0
+    post_acquire_hook: Callable[[specs.AcquiredIQ, Array], None] | None = None
+    """the function called by `package_iq` with the acquisition and the acquired
+    samples; None selects no call"""
 
     def __init__(self, spec: specs.NoSource):
         self.spec = spec
@@ -102,19 +117,36 @@ class NoSource(SourceBackend[specs.NoSource, specs.SensorCapture]):
         mcr = self.spec.master_clock_rate
         return design_resampler(capture, mcr)
 
+    def package_iq(
+        self,
+        iq: specs.AcquiredIQ,
+        samples: Array,
+        time_ns: int | None,
+    ) -> specs.AcquiredIQ:
+        """call `post_acquire_hook` with `iq` and `samples`, when the hook is not None.
+
+        Returns:
+            `iq`
+        """
+        if self.post_acquire_hook is not None:
+            self.post_acquire_hook(iq, samples)
+        return iq
+
 
 class VirtualSource(SourceBackend[SS, SC]):
     """a source that reads samples from `get_waveform` on a synthetic time base.
 
-    The time base is 0 at the first `arm`, and `_sync_time_ns` is the time of
-    corrected sample 0 of the armed capture. A re-arm continues the time base: the
-    first sample read after `arm` is stamped at the end time of the samples read
-    before the re-arm.
+    The time base is 0 at corrected sample 0 of the first armed capture. A re-arm
+    continues the time base: the first sample read after `arm` is stamped at the end
+    time of the samples read before the re-arm.
     """
+
+    live_stream: ClassVar[bool] = False
 
     setup_spec: SS
     _samples_elapsed = 0
     _sync_time_ns = 0
+    """the time (in ns) of corrected sample 0 of the armed capture"""
     _stream_end_ns = 0
     _origin_pending = False
     _overlaps: tuple[int, int] = (0, 0)
@@ -185,10 +217,7 @@ class VirtualSource(SourceBackend[SS, SC]):
     ) -> tuple[int, int]:
         assert self._capture is not None
 
-        if not isinstance(self._capture.port, tuple):
-            ports = (self._capture.port,)
-        else:
-            ports = self._capture.port
+        ports = specs.captures.ensure_tuple(self._capture.port)
 
         start_index = self._samples_elapsed - self._overlaps[0]
 

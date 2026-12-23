@@ -19,7 +19,6 @@ system libstdc++ is preloaded (``LD_PRELOAD=/usr/lib/aarch64-linux-gnu/libstdc++
 
 from __future__ import annotations
 
-import contextlib
 import dataclasses
 import logging
 import math
@@ -28,7 +27,7 @@ import resource
 import statistics
 import sys
 import time
-from collections.abc import Callable, Generator
+from collections.abc import Callable
 from fractions import Fraction
 from types import ModuleType
 from typing import Any, cast
@@ -37,10 +36,20 @@ import numpy as np
 
 import striqt.analysis as sa
 import striqt.sensor as ss
-import striqt.waveform as sw
+from striqt.waveform.lib import tuning
 
 cp: Any = None
 """the cupy module after `select_backend('cupy')`, None on numpy"""
+
+# the `CellCapture` fields of fragments/captures/denver-3750.yaml
+CELL_FIELDS = {
+    'ssb_frequency_offset': -40.08e6,
+    'ssb_case': 'c',
+    'guard_bandwidth_lower': 875e3,
+    'guard_bandwidth_upper': 575e3,
+    'frame_slots': 'dddsuudddddddsuudddd',
+    'special_symbols': 'ddddddfffffffu',
+}
 
 # fragments/captures/denver-3750.yaml
 CAPTURE = {
@@ -50,12 +59,7 @@ CAPTURE = {
     'port': (0, 1),
     'gain': -10,
     'duration': 0.1,
-    'adjust_analysis': {
-        'frequency_offset': -40.08e6,
-        'guard_bandwidths': (875e3, 575e3),
-        'frame_slots': 'dddsuudddddddsuudddd',
-        'special_symbols': 'ddddddfffffffu',
-    },
+    **CELL_FIELDS,
 }
 
 # fragments/analysis/cellular.yaml, with the YAML anchors expanded
@@ -73,7 +77,6 @@ _SYMBOL_PERIOD = Fraction(1, 28000)
 ANALYSIS = {
     'spectrogram': _SPECTROGRAM,
     'cellular_resource_power_histogram': {
-        'subcarrier_spacing': _SCS,
         'window': _SPECTROGRAM['window'],
         'power_low': -150,
         'power_high': 0,
@@ -82,28 +85,18 @@ ANALYSIS = {
         'average_slots': False,
         'cyclic_prefix': 'normal',
         'lo_bandstop': _SPECTROGRAM['lo_bandstop'],
-        'frame_slots': 'dddsuudddddddsuudddd',
-        'special_symbols': 'ddddddfffffffu',
-        'guard_bandwidths': (875e3, 875e3),
     },
     'cellular_5g_pss_correlation': {
-        'subcarrier_spacing': _SCS,
         'delay': 0,
         'discovery_periodicity': 20e-3,
-        'frequency_offset': 0,
-        'symbol_indexes': 'c',
     },
     'cellular_5g_pss_sync': {
-        'subcarrier_spacing': _SCS,
         'delay': 0,
-        'symbol_indexes': 'c',
         'discovery_periodicity': 20e-3,
         'per_port': True,
         'max_beams': 4,
     },
     'cellular_5g_ssb_spectrogram': {
-        'frequency_offset': 0,
-        'subcarrier_spacing': _SCS,
         'lo_bandstop': _SPECTROGRAM['lo_bandstop'],
         'window': _SPECTROGRAM['window'],
     },
@@ -118,7 +111,6 @@ ANALYSIS = {
     ),
     'cellular_cyclic_autocorrelation': {
         'subcarrier_spacings': (_SCS,),
-        'frame_slots': 'dddsuudddddddsuudddd',
         'frame_range': (0, 1),
     },
     'cyclic_channel_power': {
@@ -145,23 +137,26 @@ ANALYSIS = {
 def select_backend(name: str) -> tuple[ModuleType, str]:
     """return the array namespace and the device name selected by `name`.
 
-    The banner line of `print_banner` is printed.
+    For ``'cupy'``, the module global `cp` is set to cupy. For ``'cupy'``,
+    `configure_cupy` in waveform/lib/tuning.py is also called. `print_banner` prints one
+    line for the selection.
 
     Args:
-        name: ``'cupy'`` imports cupy, configures it through
-            `striqt.waveform.arrays.configure_cupy`, and sets the module `cp`;
-            ``'numpy'`` leaves `cp` None
+        name: ``'cupy'`` or ``'numpy'``, the name of the returned array namespace
 
     Returns:
         the array namespace (`cupy` or `numpy`) and the CUDA device name, ``'none'``
         on numpy
+
+    Raises:
+        ValueError: when `name` is neither ``'cupy'`` nor ``'numpy'``
     """
     global cp
     if name == 'cupy':
-        import cupy  # ty: ignore[unresolved-import]
+        import cupy  # ty: ignore[import-not-found]
 
         cp = cupy
-        sw.arrays.configure_cupy()
+        tuning.configure_cupy()
         xp: ModuleType = cupy
         device = cp.cuda.runtime.getDeviceProperties(0)['name'].decode()
     elif name == 'numpy':
@@ -187,6 +182,12 @@ def device_synchronize() -> None:
     """block until the device is idle; nothing on numpy."""
     if cp is not None:
         cp.cuda.Device().synchronize()
+
+
+def sync_perf_counter() -> float:
+    """return `time.perf_counter` after the device is idle; the benchmark timer on cupy."""
+    device_synchronize()
+    return time.perf_counter()
 
 
 def time_call(func: Callable[[], Any]) -> tuple[float, float, Any]:
@@ -255,13 +256,6 @@ def peak_pool_bytes(func: Callable[[], Any]) -> int:
     return peak[0] - base
 
 
-def pool_used_bytes() -> int:
-    """return the bytes of the cupy pool in use by live arrays; 0 on numpy."""
-    if cp is None:
-        return 0
-    return int(cp.get_default_memory_pool().used_bytes())
-
-
 def pool_total_bytes() -> int:
     """return the bytes the cupy pool holds from the driver, in use or free; 0 on
     numpy."""
@@ -292,53 +286,34 @@ def rss_bytes() -> int:
         return usage if sys.platform == 'darwin' else usage * 1024
 
 
-@contextlib.contextmanager
-def nvtx_range(name: str) -> Generator[None, None, None]:
-    """mark the enclosed block as an NVTX range named `name` for ``nsys``; nothing
-    without cupy or without NVTX."""
-    nvtx: Any = getattr(cp.cuda, 'nvtx', None) if cp is not None else None
-    pushed = False
-    if nvtx is not None:
-        try:
-            nvtx.RangePush(name)
-            pushed = True
-        except (RuntimeError, AttributeError):
-            pushed = False
-    try:
-        yield
-    finally:
-        if pushed:
-            nvtx.RangePop()
-
-
-class StopwatchCollector(logging.Handler):
-    """a logging handler that sums the `stopwatch` time of each named block while
-    `enabled` is True"""
+class StageTimesCollector(logging.Handler):
+    """a logging handler that sums the ``stage_s`` field of each per-capture timing
+    record of `iterate_captures` while `enabled` is True"""
 
     def __init__(self) -> None:
-        super().__init__(level=sa.util.PERFORMANCE_DETAIL)
+        super().__init__(level=sa.util.PERFORMANCE_INFO)
         self.times: dict[str, float] = {}
-        """the summed time (in s) of each block, by `stopwatch` name"""
+        """the summed time (in s) of each stage, by name"""
         self.enabled = False
         """False drops every record"""
 
     def emit(self, record: logging.LogRecord) -> None:
-        # `stopwatch` passes the timing dict as the message argument of the record
-        fields: dict[str, Any] = (
-            record.args if isinstance(record.args, dict) else vars(record)
-        )
-        name = fields.get('stopwatch_name')
-        if not self.enabled or not isinstance(name, str):
+        if not self.enabled or not isinstance(record.args, dict):
             return
-        self.times[name] = self.times.get(name, 0.0) + float(fields['stopwatch_time'])
+        stage_s = record.args.get('stage_s')
+        if not isinstance(stage_s, dict):
+            return
+        for name, seconds in stage_s.items():
+            self.times[name] = self.times.get(name, 0.0) + float(seconds)
 
 
-def attach_stopwatch_collector() -> StopwatchCollector:
-    """return a `StopwatchCollector` added to the ``analysis`` logger, with the logger
-    level lowered to `PERFORMANCE_DETAIL`."""
-    collector = StopwatchCollector()
-    logger = sa.util.get_logger('analysis').logger
-    logger.setLevel(min(logger.level, sa.util.PERFORMANCE_DETAIL))
+def attach_stage_times_collector() -> StageTimesCollector:
+    """return a `StageTimesCollector` added to the ``sweep`` logger, with the logger
+    level lowered to `PERFORMANCE_INFO`; the level of the screen handler is unchanged.
+    """
+    collector = StageTimesCollector()
+    logger = sa.util.get_logger('sweep').logger
+    logger.setLevel(min(logger.level, sa.util.PERFORMANCE_INFO))
     logger.addHandler(collector)
     return collector
 
@@ -346,12 +321,14 @@ def attach_stopwatch_collector() -> StopwatchCollector:
 # %% ADA specs and the input buffer
 @dataclasses.dataclass(frozen=True)
 class Setup:
-    capture: ss.specs.SoapyCapture
+    capture: ss.specs.CellCapture
     """the ADA 3750 MHz capture, with `duration` from the command line"""
     source: ss.specs.Source
     """the air7201b source spec, with `signal_trigger` and `array_backend` set"""
     analysis: sa.specs.AnalysisGroup
-    """the cellular analysis after `adjust_analysis` of the capture"""
+    """the cellular analysis"""
+    radio: sa.specs.RadioContext
+    """the radio context of `capture` from `source`"""
     trigger: sa.Trigger | None
     """the trigger that `attach_corrections` installs, or None"""
 
@@ -366,16 +343,15 @@ def build_setup(duration: float, backend: str, trigger: bool) -> Setup:
             strobe on the source
     """
     binding = ss.bindings.air7201b
-    capture = binding.schema.capture(**dict(CAPTURE, duration=duration))
+    capture = ss.specs.CellCapture(**dict(CAPTURE, duration=duration))
     source = binding.schema.source(
         signal_trigger='cellular_5g_pss_sync' if trigger else None,
         trigger_strobe=20e-3,
         array_backend=backend,
     )
     analysis = ss.specs.BundledAnalysis.from_dict(ANALYSIS)
-    analysis = ss.specs.sequencing.adjust_analysis(analysis, capture.adjust_analysis)
     trig = ss.lib.compute.get_trigger_from_spec(source, analysis)
-    return Setup(capture, source, analysis, trig)
+    return Setup(capture, source, analysis, source.radio_context(capture), trig)
 
 
 def source_sample_count(setup: Setup) -> int:
@@ -407,9 +383,11 @@ def build_raw(setup: Setup, xp: ModuleType) -> ss.specs.AcquiredIQ:
         source_spec=setup.source,
         # the air7201b source without a calibration file
         power_units='FS',
+        dynamic_range_dB=None,
         resampler=ss.lib.compute.design_resampler(
             setup.capture, setup.source.master_clock_rate
         ),
+        radio=setup.radio,
     )
 
 
@@ -441,11 +419,6 @@ def to_numpy(a: Any) -> np.ndarray:
     if cp is not None and isinstance(a, cp.ndarray):
         return cp.asnumpy(a)
     return np.asarray(a)
-
-
-def fmt_mb(nbytes: int) -> str:
-    """return `nbytes` as whole MiB with the unit."""
-    return f'{nbytes / 2**20:.0f} MB'
 
 
 def print_row(name: str, host: float, device: float, nbytes: int, extra: str) -> None:

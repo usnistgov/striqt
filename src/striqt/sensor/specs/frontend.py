@@ -1,23 +1,19 @@
-"""the schema of an action spec class for the page editor: each field with its owning
-class, kind, choices, per-port flag, default, units, constraints, and nesting.
+"""the schema of the fields, defaults, and nesting of an action spec class.
 
-Field hints are read from `msgspec.structs.fields`, which holds the resolved
-`Annotated` hints with the `PER_PORT` marker and the `Meta` extras (`standard_name`,
-`units`).
+Each field hint is read from `helpers.spec_fields` with the `Annotated` wrappers of
+the hint.
 """
 
 from __future__ import annotations as __
 
 import dataclasses
 import fractions
-import math
 import typing
 from typing import Any, Literal, Optional, Union, get_args, get_origin
 
-import msgspec
+from pydantic.fields import FieldInfo
 
-import striqt.analysis as sa
-from striqt.analysis.specs import helpers
+from striqt.analysis.specs import SpecBase, helpers
 from striqt.analysis.specs.helpers import field_owners, qualname, resolve_hint
 
 from . import captures, structs
@@ -35,21 +31,18 @@ Kind = Literal[
     'opaque',
 ]
 SectionKind = Literal[
-    'struct', 'struct_list', 'tagged_list', 'optional_struct_dict', 'dict', 'opaque'
+    'struct',
+    'struct_list',
+    'tagged_list',
+    'optional_struct_dict',
+    'opaque',
 ]
 
-# the generic parameters of `ActionSpec` and `CapturePlan`, which an unbound action
-# class leaves in its field hints; `striqt.sensor.lib.typing` declares each bound as
-# a string, which `resolve_hint` does not evaluate
-_TYPEVAR_BOUNDS: dict[str, type] = {
-    'SS': structs.Source,
-    'SC': structs.SensorCapture,
-    'SP': structs.Peripherals,
-    'SA': sa.specs.AnalysisGroup,
-}
-
 # top-level fields that an editor shows but does not edit, whatever the hint
-_OPAQUE_SECTIONS = frozenset({'adjust_captures', 'plot_hint', 'mock_source'})
+_OPAQUE_SECTIONS = frozenset({'mock_source'})
+
+# fields of a ``'struct'`` section that an editor shows but does not edit, by section
+_READ_ONLY_FIELDS: dict[str, tuple[str, ...]] = {'plot_hint': ('data',)}
 
 
 @dataclasses.dataclass(frozen=True)
@@ -97,7 +90,8 @@ class FieldSchema:
     variants: tuple[StructSchema, ...] = ()
     """the structs of a tagged union, in declaration order"""
     read_only: bool = False
-    """True for kind ``'opaque'``"""
+    """True for a field that an editor shows but does not edit: a field of kind
+    ``'opaque'``, or the ``data`` field of the ``plot_hint`` section"""
 
 
 @dataclasses.dataclass(frozen=True)
@@ -109,18 +103,12 @@ class StructSchema:
     tag_value: Optional[str]
     """the tag of a tagged struct, else None"""
     fields: tuple[FieldSchema, ...]
-    """the field schemas in `__struct_fields__` order"""
+    """the field schemas in declaration order"""
 
 
 @dataclasses.dataclass(frozen=True)
 class SectionSchema:
-    """one top-level field of an action spec as an editor section.
-
-    `schema` describes the element for ``'struct_list'`` (a `StructSchema`),
-    ``'tagged_list'`` (a `FieldSchema` with `tag` and `variants`), and ``'dict'`` (a
-    `FieldSchema`); the struct for ``'struct'`` and ``'optional_struct_dict'`` (a
-    `StructSchema`); and the field itself for ``'opaque'`` (a `FieldSchema`).
-    """
+    """one top-level field of an action spec as an editor section."""
 
     name: str
     """field name on the action spec"""
@@ -132,6 +120,9 @@ class SectionSchema:
     """the element or struct schema selected by `kind`"""
     read_only: bool
     """True for kind ``'opaque'``"""
+    per_source: bool = False
+    """True for a field that a `DeployedCapturePlan` class sets for each source, with
+    the value at ``by_source[<key>][<name>]``"""
 
 
 @dataclasses.dataclass(frozen=True)
@@ -140,10 +131,10 @@ class SpecSchema:
 
     action_cls: str
     """qualified name of the action spec class"""
-    sensor_binding: Optional[str]
-    """the ``sensor_binding`` tag of a bound class; None for an unbound class"""
+    binding: Optional[str]
+    """the ``binding`` tag of a bound class; None for an unbound class"""
     sections: tuple[SectionSchema, ...]
-    """the sections in `__struct_fields__` order"""
+    """the sections in declaration order"""
 
 
 @dataclasses.dataclass(frozen=True)
@@ -165,7 +156,7 @@ def _is_class(hint: Any) -> bool:
 
 
 def _is_struct(hint: Any) -> bool:
-    return _is_class(hint) and issubclass(hint, msgspec.Struct)
+    return _is_class(hint) and issubclass(hint, SpecBase)
 
 
 def _literal_choices(members: tuple[Any, ...]) -> Optional[tuple[Any, ...]]:
@@ -181,16 +172,16 @@ def _literal_choices(members: tuple[Any, ...]) -> Optional[tuple[Any, ...]]:
 
 def _tagged_union(
     members: tuple[Any, ...],
-) -> Optional[tuple[str, tuple[type[msgspec.Struct], ...]]]:
+) -> Optional[tuple[str, tuple[type[SpecBase], ...]]]:
     """return the tag field and the structs of a tagged union, else None."""
     if len(members) < 2 or not all(_is_struct(m) for m in members):
         return None
-    tag_fields = {m.__struct_config__.tag_field for m in members}
-    tags = [m.__struct_config__.tag for m in members]
-    if len(tag_fields) != 1 or None in tag_fields or None in tags:
+    tags = [helpers.tag_of(m) for m in members]
+    tag_fields = {None if tag is None else tag[0] for tag in tags}
+    if len(tag_fields) != 1 or None in tag_fields:
         return None
-    structs_ = typing.cast('tuple[type[msgspec.Struct], ...]', tuple(members))
-    return tag_fields.pop(), structs_
+    structs_ = typing.cast('tuple[type[SpecBase], ...]', tuple(members))
+    return typing.cast(str, tag_fields.pop()), structs_
 
 
 def _element(hint: Any, owner: type) -> FieldSchema:
@@ -222,9 +213,9 @@ def _shape_one(hint: Any, owner: type) -> _Shape:
         return _Shape('opaque')
     if origin is list and args:
         return _Shape('list', item=_element(args[0], owner))
-    if origin is dict and len(args) == 2:
+    if origin in (dict, helpers.frozendict) and len(args) == 2:
         key, value = args
-        if resolve_hint(key, bounds=_TYPEVAR_BOUNDS).members != (str,) or value is Any:
+        if resolve_hint(key).members != (str,) or value is Any:
             return _Shape('opaque')
         return _Shape('dict', item=_element(value, owner))
     return _Shape('opaque')
@@ -261,47 +252,31 @@ def _shape(members: tuple[Any, ...], owner: type) -> _Shape:
     return _Shape('opaque')
 
 
-def _first(metas: tuple[msgspec.Meta, ...], attr: str) -> Any:
+def _first(metas: tuple[FieldInfo, ...], attr: str) -> Any:
     for meta in metas:
-        value = getattr(meta, attr, None)
+        if attr == 'description':
+            value = meta.description
+        else:
+            value = helpers.meta_constraints(meta).get(attr)
         if value is not None:
             return value
     return None
 
 
-def _first_extra(metas: tuple[msgspec.Meta, ...], key: str) -> Optional[str]:
-    for meta in metas:
-        if meta.extra and meta.extra.get(key) is not None:
-            return meta.extra[key]
-    return None
-
-
-def _jsonable(value: Any) -> Any:
-    """return `value` with each tuple as a list and each non-finite float as a string."""
-    if isinstance(value, (list, tuple)):
-        return [_jsonable(v) for v in value]
-    if isinstance(value, dict):
-        return {k: _jsonable(v) for k, v in value.items()}
-    if isinstance(value, float) and not math.isfinite(value):
-        # msgspec.json writes inf and nan as null
-        return str(value)
-    return value
-
-
 def _json_default(value: Any) -> Any:
-    if value is None or value is msgspec.NODEFAULT:
+    if value is None or value is helpers.NODEFAULT:
         return None
-    builtins = msgspec.to_builtins(value, enc_hook=helpers._enc_hook_no_tuple_keys)
-    return _jsonable(builtins)
+    builtins = helpers.to_builtins(value)
+    return helpers.to_jsonable(builtins, nonfinite='str')
 
 
-def _raw_default(info: msgspec.structs.FieldInfo) -> Any:
+def _raw_default(info: helpers.SpecField) -> Any:
     """return the default of `info`, from the default factory when one is set.
 
-    A factory that raises `TypeError` or `ValueError` gives None, and a required
-    field gives `msgspec.NODEFAULT`.
+    The return value is None for a factory that raises `TypeError` or `ValueError`,
+    and is `helpers.NODEFAULT` for a required field.
     """
-    if info.default_factory is not msgspec.NODEFAULT:
+    if info.default_factory is not helpers.NODEFAULT:
         factory = typing.cast('typing.Callable[[], Any]', info.default_factory)
         try:
             return factory()
@@ -318,10 +293,10 @@ def _field_schema(
 
     Args:
         name: the field name; empty for the element of a list or dict
-        hint: the field annotation from `msgspec.structs.fields`, with its
+        hint: the field annotation from `helpers.spec_fields`, with its
             `Annotated` wrappers
         owner: the class that first declares the field
-        default: the default value, or None
+        default: the default value of the field; not read when `required` is True
         required: True when the field has no default
 
     Returns:
@@ -329,9 +304,10 @@ def _field_schema(
         a None member, `kind` and the nested schemas from the remaining members, and
         the units, names, and bounds from the outermost `Meta` that sets each
     """
-    resolved = resolve_hint(hint, bounds=_TYPEVAR_BOUNDS)
+    resolved = resolve_hint(hint)
     shape = _shape(resolved.members, owner)
-    standard_name = _first_extra(resolved.metas, 'standard_name')
+    attrs = helpers.hint_attrs(hint)
+    standard_name = attrs.get('standard_name')
     description = _first(resolved.metas, 'description')
     if description == standard_name:
         description = None
@@ -344,7 +320,7 @@ def _field_schema(
         optional=resolved.optional,
         required=required,
         default=None if required else _json_default(default),
-        units=_first_extra(resolved.metas, 'units'),
+        units=attrs.get('units'),
         standard_name=standard_name,
         description=description,
         ge=_first(resolved.metas, 'ge'),
@@ -360,14 +336,15 @@ def _field_schema(
     )
 
 
-def struct_schema(cls: type[msgspec.Struct]) -> StructSchema:
+def struct_schema(cls: type[SpecBase]) -> StructSchema:
     """return the editor schema of the fields of the struct class `cls`.
 
     Returns:
-        a `StructSchema` with one `FieldSchema` per entry of `__struct_fields__`,
-        each with the owner from `field_owners`
+        a `StructSchema` with one `FieldSchema` per field of `cls` other than the
+        tag field, each with the owner from `field_owners`
     """
     owners = field_owners(cls)
+    tag = helpers.tag_of(cls)
     fields = tuple(
         _field_schema(
             info.name,
@@ -376,12 +353,12 @@ def struct_schema(cls: type[msgspec.Struct]) -> StructSchema:
             default=_raw_default(info),
             required=info.required,
         )
-        for info in msgspec.structs.fields(cls)
+        for info in helpers.spec_fields(cls)
+        if tag is None or info.name != tag[0]
     )
-    tag = cls.__struct_config__.tag
     return StructSchema(
         cls=qualname(cls),
-        tag_value=None if tag is None else str(tag),
+        tag_value=None if tag is None else tag[1],
         fields=fields,
     )
 
@@ -393,10 +370,10 @@ def _is_optional_struct_dict(struct: StructSchema) -> bool:
     )
 
 
-def _struct_of(hint: Any) -> Optional[type[msgspec.Struct]]:
-    members = resolve_hint(hint, bounds=_TYPEVAR_BOUNDS).members
+def _struct_of(hint: Any) -> Optional[type[SpecBase]]:
+    members = resolve_hint(hint).members
     if len(members) == 1 and _is_struct(members[0]):
-        return typing.cast('type[msgspec.Struct]', members[0])
+        return typing.cast('type[SpecBase]', members[0])
     return None
 
 
@@ -408,11 +385,11 @@ def _section(spec_cls: type, name: str, hint: Any, field: FieldSchema) -> Sectio
     - a name in `_OPAQUE_SECTIONS`, or a field of kind ``'opaque'``: ``'opaque'``
     - a struct with one or more fields, all optional structs (an analysis group):
       ``'optional_struct_dict'``
-    - any other struct: ``'struct'``
+    - any other struct: ``'struct'``, with `read_only` set on the ``data`` field of
+      ``plot_hint``
     - a list of a tagged union: ``'tagged_list'``
     - a list of one struct: ``'struct_list'``, with the capture type of `spec_cls`
       for ``captures``
-    - a dict: ``'dict'``
     - any other field: ``'opaque'``
     """
     opaque = SectionSchema(name, 'opaque', field, field, True)
@@ -426,6 +403,12 @@ def _section(spec_cls: type, name: str, hint: Any, field: FieldSchema) -> Sectio
         struct = struct_schema(cls)
         if _is_optional_struct_dict(struct):
             return SectionSchema(name, 'optional_struct_dict', field, struct, False)
+        locked = _READ_ONLY_FIELDS.get(name, ())
+        fields = tuple(
+            dataclasses.replace(f, read_only=True) if f.name in locked else f
+            for f in struct.fields
+        )
+        struct = dataclasses.replace(struct, fields=fields)
         return SectionSchema(name, 'struct', field, struct, False)
 
     if field.kind == 'list' and field.item is not None and field.item.kind == 'struct':
@@ -434,38 +417,26 @@ def _section(spec_cls: type, name: str, hint: Any, field: FieldSchema) -> Sectio
         if name == 'captures':
             element: Any = captures.get_capture_type(typing.cast('Any', spec_cls))
         else:
-            element = get_args(resolve_hint(hint, bounds=_TYPEVAR_BOUNDS).members[0])[0]
+            element = get_args(resolve_hint(hint).members[0])[0]
         cls = _struct_of(element)
         if cls is None:
             return opaque
         return SectionSchema(name, 'struct_list', field, struct_schema(cls), False)
 
-    if field.kind == 'dict' and field.item is not None:
-        return SectionSchema(name, 'dict', field, field.item, False)
-
     return opaque
 
 
-def spec_schema(spec_cls: type[structs.ActionSpec]) -> SpecSchema:
-    """return the editor schema of the action spec class `spec_cls`.
-
-    Args:
-        spec_cls: a bound action class from a sensor binding, or an unbound class
-            such as `Sweep`; a generic parameter of an unbound class resolves to
-            the bound of the parameter (`Source`, `SensorCapture`, `Peripherals`,
-            `AnalysisGroup`), and a field with a struct default resolves to the
-            class of the default
-
-    Returns:
-        a `SpecSchema` with one section per top-level field in declaration order
-        and `sensor_binding` from the tag of `spec_cls`
-    """
+def _sections(spec_cls: type[structs.ActionBase]) -> dict[str, SectionSchema]:
+    """return the section of each field of `spec_cls` other than the tag field, by field name."""
     owners = field_owners(spec_cls)
-    sections = []
-    for info in msgspec.structs.fields(spec_cls):
+    tag = helpers.tag_of(spec_cls)
+    sections = {}
+    for info in helpers.spec_fields(spec_cls):
+        if tag is not None and info.name == tag[0]:
+            continue
         default = _raw_default(info)
         hint = info.type
-        if isinstance(hint, typing.TypeVar) and isinstance(default, msgspec.Struct):
+        if isinstance(hint, typing.TypeVar) and isinstance(default, SpecBase):
             hint = type(default)
         field = _field_schema(
             info.name,
@@ -474,21 +445,59 @@ def spec_schema(spec_cls: type[structs.ActionSpec]) -> SpecSchema:
             default=default,
             required=info.required,
         )
-        sections.append(_section(spec_cls, info.name, hint, field))
-    tag = spec_cls.__struct_config__.tag
+        sections[info.name] = _section(spec_cls, info.name, hint, field)
+    return sections
+
+
+def spec_schema(spec_cls: type[structs.ActionBase]) -> SpecSchema:
+    """return the editor schema of the action spec class `spec_cls`.
+
+    A field of an unbound class that is annotated with a type variable resolves to
+    the class of the field default when the default is a spec instance, and to the
+    bound of the type variable (`Source`, `SensorCapture`, `Peripherals`,
+    `AnalysisGroup`) otherwise.
+
+    The schema of a class returned by `action.deployed` has the sections of the
+    `plan_cls` of that class, in the same order, and has no ``by_source`` section.
+    The sections ``captures``, ``ports``, ``peripherals``, and ``sensor`` of that
+    schema have `per_source` True. The schema of any other class has one section
+    for each top-level field other than the ``binding`` tag field, in declaration
+    order.
+
+    Args:
+        spec_cls: a bound action class from an action binding, an unbound class
+            such as `Sweep`, or a class returned by `action.deployed`
+
+    Returns:
+        a `SpecSchema`; `binding` is the tag of `spec_cls`, or None for a class
+        without a tag
+    """
+    tag = helpers.tag_of(spec_cls)
+    plan_cls = getattr(spec_cls, 'plan_cls', None)
+    if plan_cls is None:
+        sections = _sections(spec_cls)
+    else:
+        # the fields that `action.deployed` copies from `plan_cls` have the deployed
+        # class as owner, so each section is read from `plan_cls`
+        sections = {}
+        for name, section in _sections(plan_cls).items():
+            if name in structs.SourceEntry.model_fields:
+                sections[name] = dataclasses.replace(section, per_source=True)
+            elif name in spec_cls.model_fields:
+                sections[name] = section
     return SpecSchema(
         action_cls=qualname(spec_cls),
-        sensor_binding=None if tag is None else str(tag),
-        sections=tuple(sections),
+        binding=None if tag is None else tag[1],
+        sections=tuple(sections.values()),
     )
 
 
-def schema_json(spec_cls: type[structs.ActionSpec]) -> dict[str, Any]:
+def schema_json(spec_cls: type[structs.ActionBase]) -> dict[str, Any]:
     """return `spec_schema(spec_cls)` as a dict of JSON-able values.
 
     Returns:
-        the `dataclasses.asdict` form of the schema after a round trip through
-        `msgspec.json`, so tuples are lists and every leaf is a JSON value
+        the `dataclasses.asdict` form of the schema, with a list in place of each
+        tuple and a `str` in place of each non-finite float
     """
-    encoded = msgspec.json.encode(dataclasses.asdict(spec_schema(spec_cls)))
-    return msgspec.json.decode(encoded)
+    schema = dataclasses.asdict(spec_schema(spec_cls))
+    return helpers.to_jsonable(schema, nonfinite='str')

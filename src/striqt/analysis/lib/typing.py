@@ -12,9 +12,10 @@ from typing import (
 
 from typing_extensions import TypeVar
 
+from ..specs.types import AsXArray
+
 # %% dataarrays.py
-AnalysisReturnFlag = Literal[True, False, 'delayed']
-TAR = TypeVar('TAR', bound=AnalysisReturnFlag)
+TAR = TypeVar('TAR', bound=AsXArray)
 
 if TYPE_CHECKING:
     from typing import Callable
@@ -39,6 +40,7 @@ if TYPE_CHECKING:
     R = TypeVar('R', infer_variance=True)
     TC = TypeVar('TC', bound=specs.Capture, infer_variance=True)
     TM = TypeVar('TM', bound=specs.Analysis, infer_variance=True)
+    TR = TypeVar('TR', bound=specs.RadioContext, infer_variance=True)
 
     # %% io.py
 
@@ -68,7 +70,7 @@ if TYPE_CHECKING:
     # %% register.py
     Measurement: TypeAlias = Union[Array, tuple[Array, dict[str, Any]]]
 
-    class ToleranceKws(TypedDict, total=False):
+    class ToleranceKws(TypedDict, total=False, closed=True):
         array_backend: ArrayBackend
         input_error: float
 
@@ -80,6 +82,7 @@ if TYPE_CHECKING:
         def __call__(
             self,
             x: Array,
+            /,
             capture: specs.Capture,
             *args: P.args,
             **kwargs: P.kwargs,
@@ -94,6 +97,7 @@ if TYPE_CHECKING:
             iq: Union[Array, dataarrays.AcquiredIQ],
             capture: specs.Capture,
             as_xarray: Literal[True] = ...,
+            radio: Optional[specs.RadioContext] = ...,
             *args: P.args,
             **kwargs: P.kwargs,
         ) -> xr.DataArray: ...
@@ -104,6 +108,7 @@ if TYPE_CHECKING:
             iq: Union[Array, dataarrays.AcquiredIQ],
             capture: specs.Capture,
             as_xarray: Literal[False],
+            radio: Optional[specs.RadioContext] = ...,
             *args: P.args,
             **kwargs: P.kwargs,
         ) -> R: ...
@@ -114,6 +119,7 @@ if TYPE_CHECKING:
             iq: Union[Array, dataarrays.AcquiredIQ],
             capture: specs.Capture,
             as_xarray: Literal['delayed'],
+            radio: Optional[specs.RadioContext] = ...,
             *args: P.args,
             **kwargs: P.kwargs,
         ) -> dataarrays.DelayedDataArray: ...
@@ -123,6 +129,7 @@ if TYPE_CHECKING:
             iq: Union[Array, dataarrays.AcquiredIQ],
             capture: specs.Capture,
             as_xarray: specs.types.AsXArray = True,
+            radio: Optional[specs.RadioContext] = None,
             *args: P.args,
             **kwargs: P.kwargs,
         ) -> R | dataarrays.DelayedDataArray | xr.DataArray: ...
@@ -139,3 +146,18 @@ if TYPE_CHECKING:
         def __call__(self, capture: TC, spec: TM, /) -> R: ...
 
     CoordFuncWrapper: TypeAlias = Callable[[CoordFunc[TC, TM, R]], CoordFunc[TC, TM, R]]
+
+    class RadioCoordFunc(Protocol[TC, TM, TR, R]):
+        __name__: str
+
+        def __call__(self, capture: TC, spec: TM, radio: TR, /) -> R: ...
+
+    RadioCoordFuncWrapper: TypeAlias = Callable[
+        [RadioCoordFunc[TC, TM, TR, R]], RadioCoordFunc[TC, TM, TR, R]
+    ]
+
+    AnyCoordFunc: TypeAlias = Union[CoordFunc[TC, TM, R], RadioCoordFunc[TC, TM, TR, R]]
+
+    SpecConverter: TypeAlias = Callable[[TM, TR], specs.Analysis]
+
+    DimFunc: TypeAlias = CoordFunc[TC, TM, int]

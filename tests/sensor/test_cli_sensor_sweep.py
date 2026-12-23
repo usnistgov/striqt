@@ -11,12 +11,17 @@ import types
 import click
 import pytest
 from soapy_factories import soapy_capture
-from sweep_strategies import air_sweep, make_delayed, spectrogram_result
-from synthetic_sources import tone_sweep
+from sweep_strategies import (
+    RecordingPrompt,
+    air_sweep,
+    make_delayed,
+    spectrogram_result,
+)
 
 import striqt.sensor as ss
 from striqt.cli import sensor_sweep
-from striqt.cli.sensor_sweep import confirm_labels, log_overloads, log_spectrogram_snr
+from striqt.cli._spec import binding_name, read_spec_or_exit
+from striqt.cli.sensor_sweep import log_overloads, log_spectrogram_snr
 
 AIR = ss.bindings.air7101b
 CAPTURE = soapy_capture(port=(0, 1), center_frequency=(1e9, 2e9), gain=0.0)
@@ -78,50 +83,64 @@ def test_log_spectrogram_snr_is_silent_for_another_cache(calibration_nc, caplog)
     assert caplog.records == []
 
 
-# %% confirm_labels
+# %% _spec.read_spec_or_exit
 
 
-class _RecordingPrompt:
-    """a `prompt` hook that appends each text to `texts` and pops `answers`"""
+def test_read_spec_or_exit_returns_the_spec_of_read_spec(synthetic_spec_path):
+    assert read_spec_or_exit(synthetic_spec_path) == ss.read_spec(synthetic_spec_path)
 
-    def __init__(self, *answers):
-        self.answers = list(answers)
-        self.texts = []
-
-    def __call__(self, text):
-        self.texts.append(text)
-        return self.answers.pop(0)
+    spec = read_spec_or_exit(synthetic_spec_path, output_path='elsewhere/run')
+    assert spec == ss.read_spec(synthetic_spec_path, output_path='elsewhere/run')
+    assert spec.sink.path == 'elsewhere/run'
 
 
-ADJUSTED = tone_sweep((1e6,), adjust_captures={'defaults': {'snr': 5.0}})
+def test_read_spec_or_exit_raises_a_click_exception_for_another_suffix(tmp_path):
+    with pytest.raises(click.ClickException):
+        read_spec_or_exit(tmp_path / 'spec.txt')
 
 
-def test_confirm_labels_lists_the_adjustments_until_answered():
-    prompt = _RecordingPrompt('maybe', 'y')
-    confirm_labels(ADJUSTED, 'beef', prompt)
-    assert len(prompt.texts) == 2
-    assert "'snr': (5.0,)" in prompt.texts[0]
+@pytest.mark.parametrize(
+    'extensions',
+    [
+        {'import_path': '../nope', 'import_name': 'missing_ext'},
+        {'import_path': '.', 'import_name': 'missing_ext'},
+    ],
+    ids=['missing_directory', 'missing_module'],
+)
+def test_read_spec_or_exit_raises_a_click_exception_for_a_failed_extension(
+    tmp_path, isolated_extension_import, extensions
+):
+    import yaml
+
+    tree = {'binding': 'single_tone', 'extensions': extensions}
+    path = tmp_path / 'spec.yaml'
+    path.write_text(yaml.safe_dump(tree))
+
+    with pytest.raises(click.ClickException):
+        read_spec_or_exit(path)
 
 
-def test_confirm_labels_rejection_interrupts():
-    with pytest.raises(KeyboardInterrupt):
-        confirm_labels(ADJUSTED, 'beef', _RecordingPrompt('n'))
+# %% _spec.binding_name
 
 
-def test_confirm_labels_is_silent_without_adjustments():
-    # an empty answer list fails on the first prompt
-    confirm_labels(tone_sweep((1e6,)), 'beef', _RecordingPrompt())
+def test_binding_name_of_a_deployed_spec_is_the_name_of_its_plan_class():
+    from conftest import SITE_DIR
+
+    deployed = read_spec_or_exit(SITE_DIR / 'site-captures.yaml')
+    assert isinstance(deployed, ss.specs.DeployedCapturePlan)
+    plan = ss.specs.action.resolve_source_entry(deployed, None, 'bench-jetson')
+
+    # the `binding` key of both files is `site_single_tone`
+    assert binding_name(deployed) == binding_name(plan) == 'site_single_tone'
+    assert binding_name(read_spec_or_exit(SITE_DIR / 'site-cpu.yaml')) == (
+        'site_single_tone'
+    )
 
 
-def test_confirm_labels_reads_stdin_without_a_hook(scripted_input):
-    scripted_input['answers'] += ['y']
-    confirm_labels(ADJUSTED, 'beef')
-    assert len(scripted_input['prompts']) == 1
+# %% run
 
 
-def test_run_binds_the_prompt_into_the_check_hook(monkeypatch, synthetic_spec_path):
-    """`run` sets `prompt` on the callbacks of the manager and partially applies it
-    to `check_func`, so that the hook keeps the ``(sweep, source_id)`` signature"""
+def test_run_sets_the_prompt_on_the_callbacks(monkeypatch, synthetic_spec_path):
     seen = {}
 
     class FakeManager:
@@ -130,24 +149,15 @@ def test_run_binds_the_prompt_into_the_check_hook(monkeypatch, synthetic_spec_pa
             raise _Stop
 
     monkeypatch.setattr(ss, 'open_resources', lambda spec, path: FakeManager())
-    prompt = _RecordingPrompt('y')
-
-    def check(sweep, source_id, prompt=None):
-        seen['check'] = (sweep, source_id, prompt)
+    prompt = RecordingPrompt('y')
 
     with pytest.raises(_Stop):
-        sensor_sweep.run(synthetic_spec_path, check_func=check, prompt=prompt)
+        sensor_sweep.run(synthetic_spec_path, prompt=prompt)
 
     callbacks = seen['callbacks']
     assert callbacks.prompt is prompt
-    callbacks.on_source_opened('sweep', 'beef')
-    assert seen['check'] == ('sweep', 'beef', prompt)
+    assert callbacks.on_source_opened is None
 
 
 class _Stop(Exception):
     pass
-
-
-def test_run_rejects_another_suffix(tmp_path):
-    with pytest.raises(click.ClickException, match=r'\.txt'):
-        sensor_sweep.run(tmp_path / 'spec.txt')

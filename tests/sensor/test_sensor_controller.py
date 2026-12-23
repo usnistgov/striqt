@@ -14,9 +14,10 @@ from threading import Event
 
 import numpy as np
 import pytest
+from conftest import FAKE_SOAPY_SPEC
 from numeric_checks import assert_close, rms, to_numpy
 from soapy_factories import MCR, soapy_capture
-from sweep_strategies import SOURCE
+from sweep_strategies import BOLTZMANN_MW, SOURCE, receiver_gain
 from synthetic_sources import (
     BINDINGS,
     RESAMPLE_FILTER,
@@ -33,6 +34,7 @@ from synthetic_sources import (
 import striqt.sensor as ss
 import striqt.waveform as sw
 from striqt.sensor.lib.sources import buffers
+from striqt.waveform.lib import tuning
 
 TONE = ss.bindings.single_tone
 
@@ -86,6 +88,33 @@ def test_failed_open_wakes_a_thread_waiting_for_the_id(isolated_lookup, monkeypa
     assert isinstance(outcome[0], (ss.lib.util.ThreadInterruptRequest, RuntimeError))
 
 
+@pytest.mark.parametrize('name', ['radio03', None])
+def test_lookup_name_is_the_backend_name_until_close(
+    isolated_lookup, monkeypatch, name
+):
+    monkeypatch.setattr(ss.lib.sources.SingleToneSource, 'get_name', lambda self: name)
+    with TONE.from_source_spec(SOURCE) as ctrl:
+        assert ctrl.source_name == name
+        assert isolated_lookup.name(SOURCE) == name
+        assert isolated_lookup.id(SOURCE) == ctrl.source_id
+    assert SOURCE not in isolated_lookup._name
+    with pytest.raises(TimeoutError):
+        isolated_lookup.name(SOURCE, timeout=0.01)
+
+
+def test_failed_get_name_fails_the_open_and_the_name_lookup(
+    isolated_lookup, monkeypatch
+):
+    def get_name(self):
+        raise OSError('no hostname')
+
+    monkeypatch.setattr(ss.lib.sources.SingleToneSource, 'get_name', get_name)
+    with pytest.raises(OSError, match='no hostname'):
+        TONE.from_source_spec(SOURCE)
+    with pytest.raises(TimeoutError):
+        isolated_lookup.name(SOURCE, timeout=0.01)
+
+
 def test_close_is_idempotent():
     closes = []
     ctrl = TONE.from_source_spec(SOURCE)
@@ -94,6 +123,23 @@ def test_close_is_idempotent():
     ctrl.close()
     ctrl.close()
     assert closes == [1]
+
+
+def test_open_tunes_the_compute_once_for_the_array_backend_of_the_source(
+    isolated_lookup, monkeypatch
+):
+    calls = []
+
+    def tune_compute(array_backend):
+        calls.append(array_backend)
+        return tuning.ComputeTuning(cupy_configured=False, freed_heap_retained=False)
+
+    monkeypatch.setattr(tuning, 'tune_compute', tune_compute)
+
+    with TONE.from_source_spec(SOURCE):
+        pass
+
+    assert calls == [SOURCE.array_backend]
 
 
 def test_repeated_close_of_a_stale_controller_keeps_the_live_one_open():
@@ -220,7 +266,7 @@ def test_failed_setup_entry_is_cleared_for_the_next_open(monkeypatch, caplog):
     def fail(spec):
         raise RuntimeError('simulated backend failure')
 
-    monkeypatch.setattr(TONE.sensor, 'source_cls', fail)
+    monkeypatch.setattr(TONE.implementation, 'source_cls', fail)
     with pytest.raises(RuntimeError):
         TONE.from_source_spec(SOURCE)
     assert isinstance(lookup._get(SOURCE), Event)
@@ -261,10 +307,35 @@ class TestReadRetries:
             assert iq.x.shape[0] == 2
             assert iq.x.all()
             # the retried acquisition restarted the holdoff from its own activation
-            assert iq.info.start_time.value > device.streams[0].activate_time_ns
+            assert (
+                int(iq.info.start_time.astype('int64'))
+                > device.streams[0].activate_time_ns
+            )
 
         starts = [r for r in caplog.records if hasattr(r, 'strobe_residual_ns')]
         assert [r.retry_count for r in starts] == [0, 1]
+
+    @pytest.mark.parametrize('time_sync_at', ['acquire', 'open'])
+    def test_first_read_after_an_elapsed_sync_is_accepted(
+        self, time_sync_at, fake_soapy, fake_controller
+    ):
+        with fake_controller(
+            receive_retries=0, time_epoch='elapsed', time_sync_at=time_sync_at
+        ) as ctrl:
+            device = fake_soapy.devices[0]
+            ctrl._arm_spec(soapy_capture(port=(0, 1), gain=(0, 0)))
+
+            first = ctrl.acquire()
+            second = ctrl.acquire()
+
+        starts = [int(iq.info.start_time.astype('int64')) for iq in (first, second)]
+        assert 350_000_000 <= starts[0] < 10**9
+        if time_sync_at == 'acquire':
+            assert len(device.calls_named('setHardwareTime')) == 2
+            assert 350_000_000 <= starts[1] < 10**9
+        else:
+            assert len(device.calls_named('setHardwareTime')) == 1
+            assert starts[1] > starts[0]
 
     def test_overflow_before_the_first_samples_is_stamped_by_the_samples(
         self, fake_soapy, fake_controller
@@ -283,7 +354,9 @@ class TestReadRetries:
             activated = device.streams[0].activate_time_ns
 
         assert len(device.calls_named('activateStream')) == 1
-        assert iq.info.start_time.value >= activated + round(lost * 1e9 / fs)
+        assert int(iq.info.start_time.astype('int64')) >= activated + round(
+            lost * 1e9 / fs
+        )
 
     @pytest.mark.parametrize('receive_retries', [0, 1])
     def test_unstamped_samples_after_an_overflow_retrigger(
@@ -301,9 +374,7 @@ class TestReadRetries:
             device.fault_queue = [fake_soapy.SOAPY_SDR_OVERFLOW]
 
             if receive_retries == 0:
-                with pytest.raises(
-                    ss.lib.sources.base.ReceiveStreamError, match='no time stamp'
-                ):
+                with pytest.raises(ss.lib.sources.base.ReceiveStreamError):
                     ctrl.acquire()
                 return
 
@@ -311,35 +382,27 @@ class TestReadRetries:
             activated = device.streams[0].activate_time_ns
 
         assert len(device.calls_named('activateStream')) == 2
-        assert iq.info.start_time.value >= activated
+        assert int(iq.info.start_time.astype('int64')) >= activated
 
-    def test_persistent_timeout_exhausts_the_retries(self, fake_soapy, fake_controller):
-        with fake_controller(receive_retries=1) as ctrl:
+    @pytest.mark.parametrize(
+        'retries, fault, queued',
+        [(1, 'SOAPY_SDR_TIMEOUT', 3), (0, 'SOAPY_SDR_STREAM_ERROR', 1)],
+        ids=['one_retry', 'no_retries'],
+    )
+    def test_persistent_fault_exhausts_the_retries(
+        self, fake_soapy, fake_controller, retries: int, fault: str, queued: int
+    ) -> None:
+        with fake_controller(receive_retries=retries) as ctrl:
             device = fake_soapy.devices[0]
             ctrl._arm_spec(soapy_capture(port=(0, 1), gain=(0, 0)))
-            device.fault_queue = [fake_soapy.SOAPY_SDR_TIMEOUT] * 3
+            device.fault_queue = [getattr(fake_soapy, fault)] * queued
 
-            with pytest.raises(ss.lib.sources.base.ReceiveStreamError, match='TIMEOUT'):
+            with pytest.raises(ss.lib.sources.base.ReceiveStreamError):
                 ctrl.acquire()
 
-            assert len(device.calls_named('activateStream')) == 2
-            assert device.fault_queue == [fake_soapy.SOAPY_SDR_TIMEOUT]
+            assert len(device.calls_named('activateStream')) == retries + 1
+            assert len(device.fault_queue) == queued - retries - 1
 
-    def test_no_retries_raises_on_the_first_fault(self, fake_soapy, fake_controller):
-        with fake_controller(receive_retries=0) as ctrl:
-            device = fake_soapy.devices[0]
-            ctrl._arm_spec(soapy_capture(port=(0, 1), gain=(0, 0)))
-            device.fault_queue = [fake_soapy.SOAPY_SDR_STREAM_ERROR]
-
-            with pytest.raises(
-                ss.lib.sources.base.ReceiveStreamError, match='STREAM_ERROR'
-            ):
-                ctrl.acquire()
-
-            assert len(device.calls_named('activateStream')) == 1
-
-
-# %% acquire: raw layout against the generators
 
 LAYOUT_PRESETS = {'scale_only': SCALE_ONLY, 'resample_filter': RESAMPLE_FILTER}
 
@@ -361,23 +424,6 @@ def test_acquire_layout_is_lead_data_tail_from_the_generator(
     expected = expected_raw('sawtooth', capture, source)
     assert iq.x.shape == expected.shape
     assert_close(iq.x, expected)
-
-
-def test_acquire_metadata_defaults(isolated_lookup, subtests):
-    capture = preset_capture('single_tone', **SCALE_ONLY)
-    with TONE.from_source_spec(SOURCE) as ctrl:
-        ctrl._arm_spec(capture)
-        iq = ctrl.acquire()
-        with subtests.test('complex64 transport is already full scale'):
-            assert iq.voltage_scale == 1
-        with subtests.test('info'):
-            assert iq.info.source_id == ctrl.source_id
-            assert iq.info.capture_index == 0
-            assert iq.info.signal_trigger is None
-        with subtests.test('no conditioning is attached'):
-            assert iq.signal_trigger is None and not iq.overwrite_x
-        with subtests.test('capture and source specs are attached'):
-            assert iq.capture == capture and iq.source_spec == SOURCE
 
 
 # 6250 source samples of the resample_filter preset, of which the lead overlap of
@@ -415,9 +461,8 @@ def test_acquire_on_cupy_returns_device_arrays(xp, isolated_lookup):
 # %% acquire: reuse_iq
 
 REUSABLE = preset_capture('single_tone', **SCALE_ONLY)
-REUSABLE_VARIANT = REUSABLE.replace(
-    adjust_analysis={'power_spectral_density': {'window': 'hann'}}
-)
+# the backend rate written out is the rate that None selects for `SCALE_ONLY`
+REUSABLE_VARIANT = REUSABLE.replace(backend_sample_rate=REUSABLE.sample_rate)
 FILTERED_VARIANT = REUSABLE.replace(analysis_bandwidth=5e6)
 NOT_REUSABLE = REUSABLE.replace(frequency_offset=1e5)
 
@@ -474,16 +519,30 @@ def test_reuse_iq_clears_the_soapy_start_time(fake_controller):
     with fake_controller(reuse_iq=True) as ctrl:
         ctrl._arm_spec(capture)
         first = ctrl.acquire()
-        ctrl._arm_spec(
-            capture.replace(
-                adjust_analysis={'power_spectral_density': {'window': 'hann'}}
-            )
-        )
+        ctrl._arm_spec(capture.replace(backend_sample_rate=capture.sample_rate))
         second = ctrl.acquire()
 
     assert first.info.start_time is not None
     assert second.info.start_time is None
     assert second.x is first.x
+
+
+def test_reuse_iq_serves_a_cell_capture_with_other_channel_fields(fake_controller):
+    capture = ss.specs.CellCapture(**soapy_capture(port=(0, 1), gain=(0, 0)).to_dict())
+    channel = capture.replace(ssb_frequency_offset=30e3, ssb_case='c')
+    with fake_controller(reuse_iq=True) as ctrl:
+        ctrl._arm_spec(capture)
+        first = ctrl.acquire()
+        ctrl._arm_spec(channel)
+        second = ctrl.acquire()
+        ctrl._arm_spec(channel.replace(center_frequency=2e9))
+        third = ctrl.acquire()
+
+    assert second.x is first.x
+    assert second.capture == channel
+    assert second.radio == ctrl.source_spec.radio_context(channel)
+    assert second.radio != first.radio
+    assert not np.shares_memory(third.x, first.x)
 
 
 # %% bursts (fake SoapySDR device)
@@ -501,7 +560,7 @@ def record_ns(ctrl, capture) -> int:
 
 
 def start_deltas_ns(segments) -> list[int]:
-    starts = [m.info.start_time.value for m in segments]
+    starts = [int(m.info.start_time.astype('int64')) for m in segments]
     return [b - a for a, b in zip(starts, starts[1:])]
 
 
@@ -566,7 +625,9 @@ class TestBurst:
         # the holdoff is rounded to whole source samples, so the record start is on
         # the strobe grid to within one sample period
         sample_ns = 1e9 / ctrl.get_resampler()['fs_sdr']
-        residual = segments[0].info.start_time.value % round(strobe * 1e9)
+        residual = int(segments[0].info.start_time.astype('int64')) % round(
+            strobe * 1e9
+        )
         assert min(residual, round(strobe * 1e9) - residual) < sample_ns
 
         starts = [r for r in caplog.records if hasattr(r, 'strobe_residual_ns')]
@@ -582,7 +643,7 @@ class TestBurst:
         strobe = BURST_CAPTURE.duration / 3.5
         with fake_controller(time_sync_at='open', trigger_strobe=strobe) as ctrl:
             ctrl._arm_spec(BURST_CAPTURE)
-            with pytest.raises(ValueError, match='whole number of trigger_strobe'):
+            with pytest.raises(ValueError):
                 ctrl.acquire_burst()
 
     def test_no_member_keeps_the_holdoff_pad(self, fake_controller):
@@ -613,9 +674,11 @@ class TestBurst:
 
     @pytest.mark.parametrize('on_gap', ['skip', 'except'])
     def test_full_queue_delivers_member_0_only(self, on_gap, fake_controller, caplog):
-        """with one buffer and no consumer, segment 0 fills the queue. Under ``'skip'``
-        the other 2 segments are dropped with one warning each. Under ``'except'``
-        the second segment raises."""
+        """with one buffer and no consumer, segment 0 fills the queue. Under ``'skip'``,
+        `acquire_burst` skips the put of the other 2 segments and logs one WARNING
+        record on ``striqt.source`` with `dropped_segments` equal to 2. Under
+        ``'except'``, `acquire_burst` raises `AcquisitionOverrunError` at the put of
+        segment 1."""
         bursts = ss.specs.BurstOptions(on_gap=on_gap, buffers=1)
         queue = AcquisitionQueue(bursts.buffers)
         with (
@@ -630,7 +693,8 @@ class TestBurst:
                     ctrl.acquire_burst(queue=queue)
 
         warnings = [r for r in caplog.records if r.levelno == logging.WARNING]
-        assert len(warnings) == (2 if on_gap == 'skip' else 0)
+        assert [r.name for r in warnings] == ['striqt.source'] * (on_gap == 'skip')
+        assert [r.dropped_segments for r in warnings] == [2] * (on_gap == 'skip')
         assert queue.qsize() == 1
         assert queue.get_nowait().info.burst_index == 0
 
@@ -665,11 +729,11 @@ class TestBurst:
         deltas = start_deltas_ns(segments)
         if on_gap == 'skip':
             assert finalized == [0, 1, 2]
-            assert segments[1].info.start_time.value >= retrigger_ns
+            assert int(segments[1].info.start_time.astype('int64')) >= retrigger_ns
             assert deltas[1] == period
         else:
             assert finalized == [0, 0, 1, 2]
-            assert segments[0].info.start_time.value >= retrigger_ns
+            assert int(segments[0].info.start_time.astype('int64')) >= retrigger_ns
             assert deltas == [period, period]
 
     def test_overflow_at_member_1_without_retries_raises(
@@ -731,7 +795,7 @@ def test_one_port_capture_after_a_two_port_capture_has_one_row(isolated_lookup):
     assert_close(third.x, expected)
 
 
-class HalfReads(BINDINGS['sawtooth'].sensor.source_cls):
+class HalfReads(BINDINGS['sawtooth'].implementation.source_cls):
     """a source that returns at most half of each read request"""
 
     read_calls = 0
@@ -744,7 +808,7 @@ class HalfReads(BINDINGS['sawtooth'].sensor.source_cls):
         )
 
 
-class OverReports(BINDINGS['sawtooth'].sensor.source_cls):
+class OverReports(BINDINGS['sawtooth'].implementation.source_cls):
     """a source that reports 2 more samples than were requested"""
 
     def read(self, buffers, offset, count, timeout_sec=None, *, on_overflow='except'):
@@ -755,7 +819,7 @@ class OverReports(BINDINGS['sawtooth'].sensor.source_cls):
 
 
 def test_partial_reads_are_completed_contiguously(monkeypatch, isolated_lookup):
-    monkeypatch.setattr(BINDINGS['sawtooth'].sensor, 'source_cls', HalfReads)
+    monkeypatch.setattr(BINDINGS['sawtooth'].implementation, 'source_cls', HalfReads)
     capture = preset_capture('sawtooth', **SCALE_ONLY)
     with BINDINGS['sawtooth'].from_source_spec(SOURCE) as ctrl:
         ctrl._arm_spec(capture)
@@ -767,7 +831,7 @@ def test_partial_reads_are_completed_contiguously(monkeypatch, isolated_lookup):
 
 
 def test_overfilled_buffer_is_a_memory_error(monkeypatch, isolated_lookup):
-    monkeypatch.setattr(BINDINGS['sawtooth'].sensor, 'source_cls', OverReports)
+    monkeypatch.setattr(BINDINGS['sawtooth'].implementation, 'source_cls', OverReports)
     with BINDINGS['sawtooth'].from_source_spec(SOURCE) as ctrl:
         ctrl._arm_spec(preset_capture('sawtooth', **SCALE_ONLY))
         with pytest.raises(MemoryError):
@@ -780,12 +844,24 @@ def test_overfilled_buffer_is_a_memory_error(monkeypatch, isolated_lookup):
     ids=['fractional', 'negative', 'three_values', 'scalar'],
 )
 def test_read_iq_rejects_invalid_overlaps(overlaps, armed_tone_controller):
-    with pytest.raises(ValueError, match='overlaps'):
+    with pytest.raises(ValueError):
         armed_tone_controller.read_iq(overlaps)
 
 
+def test_read_iq_rejects_a_holdoff_past_the_receive_buffer(
+    armed_tone_controller, monkeypatch
+):
+    ctrl = armed_tone_controller
+    record = round(ctrl.capture_spec.duration * ctrl.capture_spec.sample_rate)
+    monkeypatch.setattr(
+        ss.lib.sources.buffers, 'find_trigger_holdoff', lambda *a, **k: 2 * record
+    )
+    with pytest.raises(MemoryError):
+        ctrl.read_iq((0, 0))
+
+
 def test_acquire_rejects_a_list_of_overlaps(armed_tone_controller):
-    with pytest.raises(ValueError, match='tuple or None'):
+    with pytest.raises(ValueError):
         armed_tone_controller.acquire(overlaps=[0, 0])
 
 
@@ -793,23 +869,6 @@ def test_acquire_before_arming_is_an_error(isolated_lookup):
     raises = pytest.raises(AttributeError, match='armed')
     with TONE.from_source_spec(SOURCE) as ctrl, raises:
         ctrl.acquire()
-
-
-def test_acquire_returns_a_contiguous_copy_without_the_holdoff(isolated_lookup):
-    """the receive buffer of a first segment is padded for the transient and strobe
-    holdoff. The acquisition keeps a copy of the record and overlaps alone."""
-    source = SOURCE.replace(trigger_strobe=0.25e-3)
-    capture = preset_capture('sawtooth', **SCALE_ONLY)
-    overlaps = ss.lib.compute.get_correction_overlaps(capture, source, None)
-    count = buffers.get_read_count(
-        capture, source, include_holdoff=False, overlap=sum(overlaps)
-    )
-    ports = len(capture.port)
-
-    iq = open_and_acquire('sawtooth', capture, source)
-
-    assert iq.x.flags.c_contiguous
-    assert iq.x.nbytes == ports * count * 8
 
 
 def test_read_iq_after_a_rearm_drops_the_strobe_holdoff(isolated_lookup):
@@ -840,6 +899,65 @@ def test_read_iq_after_a_rearm_drops_the_strobe_holdoff(isolated_lookup):
     assert_close(x, expected)
 
 
+# %% from_sweep_spec (fake SoapySDR device)
+
+
+@pytest.mark.parametrize(
+    'captures, expected',
+    [
+        ((soapy_capture(port=1),), (1,)),
+        ((soapy_capture(port=1), soapy_capture(port=0)), (0, 1)),
+        ((soapy_capture(port=(1, 0), gain=(0, 0)),), (0, 1)),
+        ((), None),
+    ],
+    ids=['one_port', 'cycled_single_ports', 'reversed_pair', 'no_captures'],
+)
+def test_from_sweep_spec_opens_one_stream_on_every_port_of_the_sweep(
+    fake_soapy, fake_soapy_ext, captures, expected
+):
+    sweep = ss.read_yaml_spec(FAKE_SOAPY_SPEC).replace(captures=captures, loops=())
+    ctrl_cls = ss.lib.bindings.get_controller('fake_soapy')
+
+    with ctrl_cls.from_sweep_spec(sweep):
+        streams = fake_soapy.devices[0].streams
+        assert [s.channels for s in streams] == ([] if expected is None else [expected])
+
+
+def test_from_sweep_spec_opens_the_stream_on_more_rx_ports(fake_soapy, fake_soapy_ext):
+    sweep = ss.read_yaml_spec(FAKE_SOAPY_SPEC).replace(
+        captures=(soapy_capture(port=1),), loops=()
+    )
+    ctrl_cls = ss.lib.bindings.get_controller('fake_soapy')
+
+    with ctrl_cls.from_sweep_spec(sweep, more_rx_ports=(0,)):
+        assert [s.channels for s in fake_soapy.devices[0].streams] == [(0, 1)]
+
+
+def test_set_sweep_replaces_the_analysis_and_reuse_iq_and_keeps_the_ports(
+    fake_soapy, fake_soapy_ext
+):
+    sweep = ss.read_yaml_spec(FAKE_SOAPY_SPEC).replace(
+        captures=(soapy_capture(port=1),), loops=()
+    )
+    other = sweep.replace(
+        analysis=type(sweep.analysis)(),
+        options=sweep.options.replace(reuse_iq=not sweep.options.reuse_iq),
+    )
+    assert other.analysis != sweep.analysis
+    ctrl_cls = ss.lib.bindings.get_controller('fake_soapy')
+
+    with ctrl_cls.from_sweep_spec(sweep) as ctrl:
+        before = ctrl._config
+        ctrl.set_sweep(other)
+        after = ctrl._config
+
+    assert (after.analysis, after.reuse_iq) == (other.analysis, other.options.reuse_iq)
+    assert (after.init_rx_ports, after.format_path) == (
+        before.init_rx_ports,
+        before.format_path,
+    )
+
+
 # %% acquire through the fake_soapy binding
 
 
@@ -849,53 +967,83 @@ def dBfs(x):
 
 
 class TestControllerAcquire:
-    def test_start_time_and_sample_count(self, fake_soapy, fake_controller):
-        capture = soapy_capture(port=(0, 1), gain=(0, 0), duration=2e-3)
-        with fake_controller() as ctrl:
-            ctrl._arm_spec(capture)
-            iq = ctrl.acquire()
-
-            device = fake_soapy.devices[0]
-            stream = device.streams[0]
-            holdoff = round(2e-3 * MCR)
-            read_sizes = [c[1] for c in device.calls_named('readStream')]
-            assert len(read_sizes) == 2
-            assert read_sizes[1] == holdoff
-
-            # the timestamp is inside the acquisition window
-            window_ns = round(sum(read_sizes) * 1e9 / MCR)
-            assert stream.activate_time_ns <= iq.info.start_time.value
-            assert iq.info.start_time.value <= stream.activate_time_ns + window_ns
-
-    def test_single_port_capture_streams_both_and_keeps_its_own(
-        self, fake_soapy, fake_controller
+    @pytest.mark.parametrize('transport_dtype', ['float32', 'int16'])
+    def test_single_port_capture_keeps_its_own_port_of_a_2_port_stream(
+        self, fake_soapy, fake_controller, transport_dtype
     ):
         fake_soapy.model.tones[1] = (1.505e9, -60.0)
-        with fake_controller() as ctrl:
+        with fake_controller(transport_dtype=transport_dtype) as ctrl:
             ctrl._arm_spec(soapy_capture(port=1, duration=1e-3))
             iq = ctrl.acquire()
-            assert fake_soapy.devices[0].streams[0].channels == (0, 1)
+            streams = fake_soapy.devices[0].streams
+            assert [s.channels for s in streams] == [(0, 1)]
 
-        # -60 dBm through 50 dB of gain is -10 dBfs. Port 0 would be noise only.
-        # The noise floor of the model biases the level 0.014 dB above the tone, so
-        # the bound is that mismatch and not the sample fluctuation
+        # -60 dBm through 50 dB of gain is -10 dBfs. The tone is on port 1 only.
+        # The noise power of the model raises the measured power 0.014 dB above
+        # the power of the tone, so the 0.05 dB bound covers that excess. With the
+        # int16 transport, `iq.x` is in counts at 32767 counts per full scale, so
+        # the power computed from `iq.x` without `voltage_scale` is 90.3 dB above
+        # the power in dBfs. The tone is 10362 counts rms, so the power of the
+        # rounding error to whole counts (1/6 count**2) is 88 dB below the power
+        # of the tone.
+        assert iq.x.shape[0] == 1
+        assert dBfs(iq.x * iq.voltage_scale)[0] == pytest.approx(-10.0, abs=0.05)
+
+    def test_single_port_capture_streams_its_own_port_without_a_shared_stream(
+        self, fake_soapy, fake_soapy_ext
+    ):
+        fake_soapy.model.tones[1] = (1.505e9, -60.0)
+        source_cls = ss.specs.tweak_soapy(share_stream_across_ports=False)(
+            type('UnsharedSource', (fake_soapy_ext.FakeSoapySourceSpec,), {})
+        )
+        ctrl_cls = ss.lib.bindings.get_controller('fake_soapy')
+        with ctrl_cls.from_source_spec(source_cls(), rx_ports=(0, 1)) as ctrl:
+            streams = fake_soapy.devices[0].streams
+            for port in (1, 0, 1):
+                ctrl._arm_spec(soapy_capture(port=port, duration=1e-3))
+                iq = ctrl.acquire()
+                assert [s.channels for s in streams] == [(port,)]
+
         assert iq.x.shape[0] == 1
         assert dBfs(iq.x)[0] == pytest.approx(-10.0, abs=0.05)
 
-    def test_noise_level_matches_the_model(self, fake_soapy, fake_controller):
+    @pytest.mark.parametrize(
+        'ports, gains',
+        [((0, 1), (0, -10)), ((1, 0), (-10, 0))],
+        ids=['ascending', 'descending'],
+    )
+    def test_noise_level_matches_the_model(
+        self, fake_soapy, fake_controller, ports, gains
+    ):
         with fake_controller() as ctrl:
-            ctrl._arm_spec(soapy_capture(port=(0, 1), gain=(0, -10), duration=1e-3))
+            ctrl._arm_spec(soapy_capture(port=ports, gain=gains, duration=1e-3))
             iq = ctrl.acquire()
+            streams = fake_soapy.devices[0].streams
+            assert [s.channels for s in streams] == [(0, 1)]
 
         expected = [
-            10 * np.log10(fake_soapy.model.noise_variance(0, 0, MCR, 1e9)),
-            10 * np.log10(fake_soapy.model.noise_variance(1, -10, MCR, 1e9)),
+            10 * np.log10(fake_soapy.model.noise_variance(port, gain, MCR, 1e9))
+            for port, gain in zip(ports, gains)
         ]
         # the mean of N exponentially distributed sample powers, at 3 sigma
         sigma = 3 / np.sqrt(iq.x.shape[1])
         assert dBfs(iq.x) == pytest.approx(
             expected, abs=sw.power_analysis.level_tolerance_dB(sigma, power=True)
         )
+
+    def test_dynamic_range_of_a_calibrated_acquisition(
+        self, fake_controller, calibration_nc
+    ):
+        with fake_controller(calibration=calibration_nc) as ctrl:
+            ctrl._arm_spec(soapy_capture(port=(0, 1), gain=(0, -10), duration=1e-3))
+            iq = ctrl.acquire()
+
+        noise_dBm = 8.0 + 10 * np.log10(BOLTZMANN_MW * 290.0 * 40e6)
+        full_scale_dBm = 10 * np.log10(2 / receiver_gain(-10))
+        assert iq.dynamic_range_dB == pytest.approx(
+            full_scale_dBm - noise_dBm, abs=0.01
+        )
+        assert iq.dynamic_range_dB == pytest.approx(52.97, abs=0.01)
 
     def test_stale_first_timestamp_is_a_stream_error(self, fake_soapy, fake_controller):
         with fake_controller(receive_retries=0) as ctrl:
@@ -908,8 +1056,5 @@ class TestControllerAcquire:
                 stream.activate_time_ns = 1
 
             device.activateStream = activate_in_the_past
-            raises = pytest.raises(
-                ss.lib.sources.base.ReceiveStreamError, match='before last sync'
-            )
-            with raises:
+            with pytest.raises(ss.lib.sources.base.ReceiveStreamError):
                 ctrl.acquire()

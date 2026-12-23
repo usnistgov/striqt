@@ -33,23 +33,7 @@ worker_ctx: WorkerData | None = None
     required=False,
     default=None,
 )
-@click.option(
-    '--interactive/',
-    '-i',
-    type=click.Choice(['sixel', 'kitty']),
-    default=None,
-    show_default=True,
-    help='render the plots in the terminal through this graphics protocol',
-)
-@click.option(
-    '--no-save/',
-    '-n',
-    is_flag=True,
-    show_default=True,
-    default=False,
-    help="don't save the resulting plots",
-)
-def cli(zarr_path: str, yaml_path: str, interactive=None, no_save=False):
+def cli(zarr_path: str, yaml_path: str | None) -> None:
     """plot the analysis results in the dataset at ZARR_PATH.
 
     ZARR_PATH is a `.zarr` directory or `.zarr.zip` archive written by a sweep.
@@ -59,31 +43,23 @@ def cli(zarr_path: str, yaml_path: str, interactive=None, no_save=False):
     run(**locals())
 
 
-def run(
-    zarr_path: str,
-    yaml_path: str | None,
-    interactive: sf.backend.TerminalGraphics | None = None,
-    no_save=False,
-):
-    import multiprocessing
-
-    import msgspec
-
+def run(zarr_path: str, yaml_path: str | None) -> None:
     from striqt import figures as sf
 
     if yaml_path is None:
         import striqt.analysis as sa
 
         attrs = sa.io.load_attrs(zarr_path)
-        plot_hint = attrs.get('plot_hint', None)
-        if plot_hint is None:
+        tree = attrs.get('plot_hint', None)
+        if tree is None:
             raise click.ClickException(
                 'this dataset has no plot settings, specify them via YAML_PATH'
             )
-        opts = sf.specs.PlotOptions.from_dict(plot_hint)
     else:
-        yaml_text = Path(yaml_path).read_bytes()
-        opts = msgspec.yaml.decode(yaml_text, type=sf.specs.PlotOptions, strict=False)
+        import yaml
+
+        tree = yaml.safe_load(Path(yaml_path).read_bytes())
+    opts = sf.specs.PlotOptions.from_dict(tree)
 
     import os
     from concurrent import futures
@@ -94,13 +70,11 @@ def run(
         ncores = os.cpu_count() or 1
 
     assert ncores is not None
-    manager = multiprocessing.Manager()
-    sf.backend.term_graphics_notice(interactive)
 
     executor = futures.ProcessPoolExecutor(
         max(1, ncores - 1),
         initializer=worker_init,
-        initargs=(zarr_path, opts, interactive, no_save, manager.Lock()),
+        initargs=(zarr_path, opts),
     )
 
     dataset = load_data(zarr_path, opts, index=False)
@@ -148,30 +122,26 @@ def load_data(zarr_path: str, opts: sf.specs.PlotOptions, index=True) -> xr.Data
     )
 
     if opts.data.query is not None:
-        dataset = dataset.query({'capture': opts.data.query})
+        dataset = sf.util.query_captures(dataset, opts.data.query)
 
     if index:
         idx_coords = sf.util.guess_index_coords(dataset, opts) + [opts.plotter.col]
-        dataset = dataset.set_xindex(idx_coords)
+        # `set_xindex` raises for a name that is a dimension of `dataset`
+        idx_coords = [name for name in idx_coords if name not in dataset.dims]
+        if idx_coords:
+            dataset = dataset.set_xindex(idx_coords)
 
     return dataset
 
 
-def worker_init(
-    zarr_path,
-    opts: sf.specs.PlotOptions,
-    interactive: sf.backend.TerminalGraphics | None,
-    no_save: bool,
-    lock,
-):
+def worker_init(zarr_path: str, opts: sf.specs.PlotOptions) -> None:
     from pathlib import Path
     from warnings import filterwarnings
 
-    import striqt.analysis as sa
     import striqt.figures as sf
     import striqt.sensor as ss
 
-    sf.backend.select_mpl_backend(opts.plotter.style, interactive)
+    sf.backend.select_mpl_backend(opts.plotter.style)
 
     filterwarnings('ignore', r'.*figure layout has changed.*', UserWarning)
     filterwarnings('ignore', '.*artists with labels.*', UserWarning)
@@ -179,16 +149,11 @@ def worker_init(
     dataset = load_data(zarr_path, opts)
     dataset = dataset.sel(**opts.data.select)
 
-    if no_save:
-        output_path = None
-    else:
-        output_name = Path(zarr_path).name.split('.', 1)[0]
-        output_path = (Path(zarr_path).parent / output_name).with_suffix('.plots')
-        output_path.mkdir(exist_ok=True)
+    output_name = Path(zarr_path).name.split('.', 1)[0]
+    output_path = (Path(zarr_path).parent / output_name).with_suffix('.plots')
+    output_path.mkdir(exist_ok=True)
 
-    plotter = sf.backend.MatplotlibBackend(
-        opts.plotter, output_dir=output_path, interactive=interactive, lock=lock
-    )
+    plotter = sf.backend.MatplotlibBackend(opts.plotter, output_dir=output_path)
 
     for name in ss.lib.compute.get_looped_coords(dataset):
         if name in (opts.plotter.col, opts.plotter.row):
@@ -199,12 +164,7 @@ def worker_init(
         plotter_options = opts.plotter.replace(
             filename_fmt=f'{p.stem} {name}={{{name}}}{p.suffix}'
         )
-        opts_dict = {
-            'data': opts.data,
-            'variables': sa.specs.helpers.unfreeze(opts.variables),
-            'plotter': plotter_options,
-        }
-        opts = opts.from_dict(sa.specs.helpers.freeze(opts_dict, 10))
+        opts = opts.replace(plotter=plotter_options)
 
     global worker_ctx
     worker_ctx = WorkerData(data=dataset, plotter=plotter, opts=opts)

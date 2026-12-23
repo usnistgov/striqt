@@ -1,23 +1,29 @@
 # Y-factor calibration sweep against the fake SoapySDR device
 # (tests/sensor/fake_soapy.py). The runner acquires each port with the diode off and on.
 
-sensor_binding: fake_soapy_calibration
+binding: fake_soapy_calibration
 extensions:
   import_path: src
   import_name: fake_soapy_bindings
 
 source:
   array_backend: numpy
-  time_source: host
+  time_source: internal
   time_sync_at: acquire
   clock_source: internal
   receive_retries: 3
   adc_overload_limit: -1
 
 calibration:
-  enr: 20.87
-  ambient_temperature: 290.0
   detector_period: 1e-3
+
+# the noise diode moved to each port in turn
+ports:
+  - &diode
+    kind: noise_diode
+    enr: 20.87 # dB
+    ambient_temperature: 290.0 # K
+  - *diode
 
 captures:
   - port: 0

@@ -57,7 +57,7 @@ def attach_corrections(
 
     Args:
         signal_trigger: the trigger run by `preprocess` for alignment, or None
-            for `iq.info.signal_trigger`
+            for `iq.signal_trigger`
         overwrite_x: True lets the resampling stage consume `iq.x` in place and
             replace `x` of the copy with a `ConsumedBuffer`
 
@@ -65,6 +65,8 @@ def attach_corrections(
         TypeError: if `iq.capture` is not a `SensorCapture`
     """
     _sensor_capture(iq)
+    if signal_trigger is None:
+        signal_trigger = iq.signal_trigger
     return dataclasses.replace(
         iq, signal_trigger=signal_trigger, overwrite_x=overwrite_x
     )
@@ -125,8 +127,8 @@ class Preprocessor(sa.Preprocessor):
     """the sensor signal path of one acquisition, memoized stage by stage.
 
     An instance holds a weak reference to the acquisition and memoizes the stages of
-    that acquisition alone. Each stage runs on the first call that needs the stage,
-    and `x` of the acquisition must not change after that call.
+    only that acquisition. Each stage runs only on the first call that needs the
+    stage, so `x` of the acquisition must not change after that call.
     """
 
     def __init__(self, iq: specs.AcquiredIQ) -> None:
@@ -150,35 +152,47 @@ class Preprocessor(sa.Preprocessor):
     def __call__(
         self, *, prefer_filtered: bool = True, prefer_aligned: bool = True
     ) -> Array:
-        """return `x` of the acquisition conditioned as the preferences allow.
+        """return the waveform conditioned from `x` of the acquisition.
 
-        The stages, in order: resample to `capture.sample_rate`, conjugate the ports
-        in `conjugate`, low-pass to `capture.analysis_bandwidth`, trim to
-        `capture.duration`, and shift by the trigger lags.
+        The waveform is `x` of the acquisition multiplied by `voltage_scale`,
+        resampled to `capture.sample_rate` when `capture.host_resample` is set, and
+        conjugated at the receiver ports in `conjugate`. The resampled waveform is
+        low-passed to a finite `capture.analysis_bandwidth` for either value of
+        `prefer_filtered` when 2 conditions hold: `needs_resample` returns True for
+        the capture, and the environment variable ``STRIQT_USE_OARESAMPLE`` is not 0.
+
+        2 calls that select the same waveform return the same array object.
 
         Args:
-            prefer_filtered: True selects the waveform low-passed to
-                `capture.analysis_bandwidth`, or the unfiltered waveform when
-                `needs_analysis_filter` is false
-            prefer_aligned: True selects the waveform shifted by the trigger lags, or
-                the unaligned waveform when no trigger is set
+            prefer_filtered: True selects the FIR low-pass to
+                `capture.analysis_bandwidth` when `needs_analysis_filter` returns
+                True for the acquisition
+            prefer_aligned: True selects the span that starts at the trigger shift of
+                each receiver port when the acquisition has a trigger; otherwise the
+                span starts at the first IQ sample after the lead overlap
 
         Returns:
-            shape (port, sample) array of ``round(duration * sample_rate)`` samples
-            per port at `capture.sample_rate`, in the namespace of `x`. Repeated calls
-            with the same effective conditioning return the same object.
+            shape (receiver port, IQ sample) array of
+            ``round(capture.duration * capture.sample_rate)`` IQ samples per receiver
+            port, in the units of `x` multiplied by `voltage_scale` and in the
+            namespace of `x`
 
         Raises:
-            TypeError: if `capture` is not a `SensorCapture`
-            RuntimeError: if called with `prefer_aligned` True from inside the trigger
-                measurement, or if the acquisition has been garbage collected
-            ValueError: if the acquisition is shorter than the resampler or the
-                trigger shifts require
+            TypeError: if `capture` of the acquisition is not a `SensorCapture`
+            RuntimeError: if the trigger measurement calls the preprocessor with
+                `prefer_aligned` True during alignment, or if the acquisition has
+                been garbage collected
+            ValueError: if `x` has fewer IQ samples than the STFT resampler requires
+                for the capture and the overlaps, if the whole-record resampler reads
+                a record that does not resample to a whole number of IQ samples or an
+                LO offset that is not a whole number of DFT bins of the record, or if
+                the resampled waveform has fewer IQ samples than the largest trigger
+                shift plus the returned span
         """
         iq = self.iq
         capture = _sensor_capture(iq)
         filtered = prefer_filtered and needs_analysis_filter(iq)
-        aligned = prefer_aligned and _trigger_of(iq) is not None
+        aligned = prefer_aligned and iq.signal_trigger is not None
         key = (filtered, aligned)
 
         if key in self.outputs:
@@ -221,12 +235,6 @@ def _sensor_capture(iq: specs.AcquiredIQ) -> specs.SensorCapture:
     return iq.capture
 
 
-def _trigger_of(iq: specs.AcquiredIQ) -> sa.Trigger | None:
-    if iq.signal_trigger is not None:
-        return iq.signal_trigger
-    return iq.info.signal_trigger
-
-
 def _resampled_stage(pp: Preprocessor) -> tuple[Array, int | None]:
     """return the resampled `x` and the lead pad in output samples.
 
@@ -242,18 +250,14 @@ def _resampled_stage(pp: Preprocessor) -> tuple[Array, int | None]:
     iq = pp.iq
     x = iq.x
     capture = _sensor_capture(iq)
-    max_lag = _get_max_trigger_lag(iq.source_spec, capture, _trigger_of(iq))
+    max_lag = _get_max_trigger_lag(iq.source_spec, capture, iq.radio, iq.signal_trigger)
     resample_kws = {
         'overwrite_x': iq.overwrite_x,
         'min_overlap': max_lag,
         'axis': _TIME_AXIS,
     }
 
-    with sa.util.stopwatch(
-        'resampling filter',
-        threshold=capture.duration / 3,
-        logger_level=sa.util.PERFORMANCE_INFO,
-    ):
+    with sa.util.stage('resampling filter'):
         if not needs_resample(iq.resampler, capture):
             y, offs = _scale_only(iq, **resample_kws)
         elif USE_OARESAMPLE:
@@ -289,9 +293,8 @@ def _unfiltered_stage(pp: Preprocessor) -> Array:
 def _filtered_stage(pp: Preprocessor) -> Array:
     """return the low-passed waveform from the lead offset, with the tail overlap.
 
-    The FIR runs on the full resampled record, and the transient lies within the lead
-    overlap. When `needs_analysis_filter` is false, the return value is the
-    unfiltered stage object.
+    When `needs_analysis_filter` returns False for the acquisition, the return value
+    is the array returned by `_unfiltered_stage`.
     """
     if pp.filtered is not None:
         return pp.filtered
@@ -311,11 +314,7 @@ def _filtered_stage(pp: Preprocessor) -> Array:
         numtaps=FILTER_SIZE,
         xp=xp,
     )
-    with sa.util.stopwatch(
-        'analysis filter',
-        threshold=capture.duration / 3,
-        logger_level=sa.util.PERFORMANCE_INFO,
-    ):
+    with sa.util.stage('analysis filter'):
         z = sw.oaconvolve(y, h[xp.newaxis, :], 'same', axes=_TIME_AXIS)
     if offs is not None:
         z = sw.axis_slice(z, offs, None, axis=_TIME_AXIS)
@@ -324,10 +323,10 @@ def _filtered_stage(pp: Preprocessor) -> Array:
 
 
 def trigger_shifts(iq: specs.AcquiredIQ) -> Array:
-    """return the per-port alignment shift of `iq`, in samples at the capture rate.
+    """return the alignment shift of `iq` at each receiver port, in output samples.
 
-    `iq.trigger_shifts` is returned when set. Otherwise the trigger of the
-    acquisition runs, and `iq.preprocess` memoizes the result.
+    `iq.trigger_shifts` is returned when set. Otherwise the return value is the shift
+    memoized by `iq.preprocess` from the trigger of the acquisition.
 
     Raises:
         TypeError: if `iq.capture` is not a `SensorCapture`
@@ -335,7 +334,7 @@ def trigger_shifts(iq: specs.AcquiredIQ) -> Array:
     """
     if iq.trigger_shifts is not None:
         return iq.trigger_shifts
-    if _trigger_of(iq) is None:
+    if iq.signal_trigger is None:
         raise ValueError('the acquisition has no signal trigger')
     return _trigger_shifts(iq.preprocess)
 
@@ -354,12 +353,12 @@ def _trigger_shifts(pp: Preprocessor) -> Array:
         pp.shifts = iq.trigger_shifts
         return pp.shifts
     capture = _sensor_capture(iq)
-    trigger = _trigger_of(iq)
+    trigger = iq.signal_trigger
     assert trigger is not None
 
     pp.aligning = True
     try:
-        lags = trigger(iq, capture)
+        lags = trigger(iq, capture, iq.radio)
     finally:
         pp.aligning = False
 
@@ -368,7 +367,9 @@ def _trigger_shifts(pp: Preprocessor) -> Array:
     return pp.shifts
 
 
-@sa.specs.helpers.lru_cache_on_converted(specs.SensorCapture, maxsize=30000)
+# `lru_cache` keys on the capture without conversion to `SensorCapture`, because
+# `setup.radio_context` reads fields of the capture subclass
+@sa.util.lru_cache(maxsize=30000)
 def get_correction_overlaps(
     capture: specs.SensorCapture,
     setup: specs.Source,
@@ -401,11 +402,11 @@ def get_correction_overlaps(
     from .analyze import get_trigger_from_spec
 
     trigger = get_trigger_from_spec(setup, analysis)
-    max_trigger_lag = _get_max_trigger_lag(setup, capture, trigger)
+    radio = setup.radio_context(capture)
+    max_trigger_lag = _get_max_trigger_lag(setup, capture, radio, trigger)
     return _get_resampler_overlaps(capture, setup, min_overlap=max_trigger_lag)
 
 
-@sa.specs.helpers.lru_cache_on_converted(specs.SensorCapture, maxsize=30000)
 def _get_resampler_overlaps(
     capture: specs.SensorCapture, setup: specs.Source, min_overlap: int = 0
 ) -> tuple[int, int]:
@@ -426,6 +427,51 @@ def _get_resampler_overlaps(
         return _get_resample_overlap(capture, setup, min_overlap)
 
 
+def radio_frequency_offsets(
+    capture: specs.SoapyCapture, master_clock_rate: float
+) -> tuple[float, ...]:
+    """return the signed frequency (Hz) from each port's RF band to its external LO.
+
+    The value for a port is ``lo - (center_frequency - lo_offset)``. `lo` is the
+    `external_lo_frequency` of the port, or 0 for None, and `lo_offset` is the
+    `lo_offset` of the resampler design. The value is positive for an
+    `external_lo_frequency` above ``center_frequency - lo_offset``.
+
+    Args:
+        capture: the capture with the per-port `center_frequency` and
+            `external_lo_frequency`
+        master_clock_rate: the master clock rate (S/s) of the source, an input of
+            the resampler design
+
+    Returns:
+        one value per port, in the order of `capture.port`
+    """
+    lo_offset = design_resampler(capture, master_clock_rate)['lo_offset']
+    return tuple(
+        cast(float, c.external_lo_frequency or 0.0)
+        - (cast(float, c.center_frequency) - lo_offset)
+        for c in specs.captures.split_capture_ports(capture)
+    )
+
+
+def radio_frequencies(
+    capture: specs.SoapyCapture, master_clock_rate: float
+) -> tuple[float, ...]:
+    """return the frequency (Hz) requested from the radio for each port of `capture`.
+
+    Args:
+        capture: the capture with the per-port `center_frequency` and
+            `external_lo_frequency`
+        master_clock_rate: the master clock rate (S/s) of the source, an input of
+            the resampler design
+
+    Returns:
+        the magnitude of each `radio_frequency_offsets` value, in the order of
+        `capture.port`
+    """
+    return tuple(abs(f) for f in radio_frequency_offsets(capture, master_clock_rate))
+
+
 def needs_resample(
     analysis_filter: sw.ResamplerDesign, capture: specs.SensorCapture
 ) -> bool:
@@ -438,16 +484,36 @@ def needs_resample(
 
 
 # %% compute resampling parameters based on a given capture and MCR
-@sa.specs.helpers.lru_cache_on_converted(specs.SensorCapture, maxsize=30000)
 def design_resampler(
     capture: specs.SensorCapture,
     master_clock_rate: float,
     backend_sample_rate: float | None = None,
     **kwargs: Unpack[ResamplerKws],
 ) -> sw.ResamplerDesign:
-    """design a filter specified by the capture for a radio with the specified MCR.
+    """design the resampler from the source sample rate to `capture.sample_rate`.
 
-    For the return value, see `striqt.waveform.fourier.design_cola_resampler`
+    The source sample rate `fs_sdr` is `capture.backend_sample_rate` when that field
+    is set, otherwise `backend_sample_rate`. With `capture.host_resample` False, the
+    design is a pass-through at `capture.sample_rate`.
+
+    Args:
+        capture: the capture with the `sample_rate`, `analysis_bandwidth`,
+            `lo_shift`, `host_resample`, and `backend_sample_rate` of the design
+        master_clock_rate: the base sample rate (S/s) of the source, an integer
+            multiple of `fs_sdr`; None selects `capture.backend_sample_rate`
+        backend_sample_rate: the source sample rate (S/s); None selects
+            `master_clock_rate` for a `FileCapture`, and otherwise the rate
+            selected by `striqt.waveform.fourier.design_cola_resampler`
+
+    Returns:
+        the design returned by `striqt.waveform.fourier.design_cola_resampler`
+
+    Raises:
+        ValueError: if `analysis_bandwidth` is finite and above `sample_rate`, or
+            if `host_resample` is False with an `lo_shift` or with a `sample_rate`
+            above `master_clock_rate`
+        TypeError: if `master_clock_rate` and `capture.backend_sample_rate` are
+            both None
     """
     kwargs.setdefault('bw_lo', 0.25e6)
     kwargs.setdefault('min_oversampling', 1.1)
@@ -469,8 +535,9 @@ def design_resampler(
         capture.analysis_bandwidth != float('inf')
         and capture.analysis_bandwidth > capture.sample_rate
     ):
+        projected = sa.specs.helpers.convert_spec_cached(capture, specs.SensorCapture)
         raise ValueError(
-            f'analysis bandwidth must be smaller than sample rate in {capture}'
+            f'analysis bandwidth must be smaller than sample rate in {projected}'
         )
 
     if master_clock_rate is not None:
@@ -482,10 +549,14 @@ def design_resampler(
             'must specify source.master_clock_rate or capture.backend_sample_rate'
         )
 
-    if capture.backend_sample_rate is None:
-        fs_sdr = backend_sample_rate
-    else:
+    if capture.backend_sample_rate is not None:
         fs_sdr = capture.backend_sample_rate
+    elif backend_sample_rate is None and isinstance(capture, specs.FileCapture):
+        # `TDMSSource` and `ZarrIQSource` require a `master_clock_rate` equal to the
+        # sample rate of the file
+        fs_sdr = mcr
+    else:
+        fs_sdr = backend_sample_rate
 
     if capture.host_resample:
         # use GPU DSP to resample from integer divisor of the MCR
@@ -625,10 +696,7 @@ def _scale_only(
     x = iq.x
     xp = sw.array_namespace(x)
     source_spec = iq.source_spec
-    capture = iq.capture
-
-    if not isinstance(capture, specs.SensorCapture):
-        raise TypeError('iq.capture must be a capture specification')
+    capture = _sensor_capture(iq)
 
     vscale = iq.voltage_scale
     if not isinstance(iq.voltage_scale, (int, float)):
@@ -647,24 +715,24 @@ def _scale_only(
 def _resample(
     iq: specs.AcquiredIQ, overwrite_x: bool, min_overlap: int, axis: int
 ) -> tuple[Array, int | None]:
-    """return `iq.x` resampled to `capture.sample_rate` and the lead pad.
+    """return `iq.x` resampled to `capture.sample_rate`, with the lead pad.
 
-    The waveform begins with the lead pad and ends with the resampled tail pad, and
-    the returned lead is in output samples. The `lo_offset` of the resampler design
-    is shifted to 0 Hz. `iq.x` is consumed in place when `overwrite_x` is set.
+    The resampled waveform is shifted in frequency by the `lo_offset` of
+    `iq.resampler`. `iq.x` is consumed in place when `overwrite_x` is set.
+
+    Returns:
+        the resampled waveform and the lead pad of that waveform (in output samples)
 
     Raises:
-        ValueError: if the record does not resample to a whole number of output
-            samples, or the LO offset is not a whole number of bins of the record
+        ValueError: if `iq.x` does not resample to a whole number of output samples,
+            or the `lo_offset` of `iq.resampler` is not a whole number of DFT bins
+            of `iq.x` at the source sample rate
     """
     x = iq.x
     source_spec = iq.source_spec
-    capture = iq.capture
     fs = iq.resampler['fs_sdr']
     lo_offset = iq.resampler['lo_offset']
-
-    if not isinstance(capture, specs.SensorCapture):
-        raise TypeError('iq.capture must be a capture specification')
+    capture = _sensor_capture(iq)
 
     if not sw.isroundmod(x.shape[1] * capture.sample_rate, fs):
         raise ValueError(
@@ -704,12 +772,9 @@ def _oaresample(
     """
     x = iq.x
     source_spec = iq.source_spec
-    capture = iq.capture
     design = iq.resampler
     fs = design['fs_sdr']
-
-    if not isinstance(capture, specs.SensorCapture):
-        raise TypeError('iq.capture must be a capture specification')
+    capture = _sensor_capture(iq)
 
     lead, tail = _get_oaresample_overlaps(
         capture, source_spec.master_clock_rate, min_overlap
@@ -753,18 +818,20 @@ def _get_filter_overlap(capture: specs.SensorCapture) -> int:
 
 
 def _get_max_trigger_lag(
-    setup: specs.Source, capture: specs.SensorCapture, trigger: sa.Trigger | None = None
+    setup: specs.Source,
+    capture: specs.SensorCapture,
+    radio: sa.specs.RadioContext,
+    trigger: sa.Trigger | None = None,
 ) -> int:
     if trigger is None:
         return 0
 
-    max_lag = trigger.max_lag(capture)
+    max_lag = trigger.max_lag(capture, radio)
     lag_pad = ceil(setup.master_clock_rate * max_lag)
 
     return lag_pad
 
 
-@sa.util.lru_cache()
 def _get_oaresample_overlaps(
     capture: specs.SensorCapture, master_clock_rate: float, min_overlap: int = 0
 ) -> tuple[int, int]:
@@ -780,8 +847,8 @@ def _get_oaresample_overlaps(
     nfft = design['nfft']
     nfft_out = design['nfft_out']
 
-    # the call to design_oafilter supplies the COLA overlap fraction alone, and the
-    # size argument sizes only the padding internal to design_oafilter
+    # only the COLA overlap fraction is read from design_oafilter. The array_size
+    # argument sets only the zero pad, so nfft is passed in place of the record size
     overlap_scale = sw.fourier.design_oafilter(
         nfft, window=design['window'], nfft_out=nfft_out, nfft=nfft, extend=True
     )[2]
@@ -813,20 +880,20 @@ def source_record_size(capture: specs.SensorCapture, design: sw.ResamplerDesign)
     return (2 * samples_out * nfft + nfft_out) // (2 * nfft_out)
 
 
-@sa.specs.helpers.lru_cache_on_converted(specs.SensorCapture, maxsize=30000)
 def _get_resample_overlap(
     capture: specs.SensorCapture, setup: specs.Source, min_overlap: int = 0
 ) -> tuple[int, int]:
     """return the (lead, tail) source-rate pad around the record of `capture`.
 
-    The padded record is a whole number of resampler FFTs, and that number is a fast
-    FFT length for `setup.array_backend`. The lead is a whole number of output
+    The padded record is a whole number of blocks, with a block count that is a fast
+    FFT length for `setup.array_backend`. A block is a whole number of resampler
+    FFTs. The lead is a whole number of output
     samples after resampling. The FIR transient is counted at `capture.sample_rate`
     and converted to source-rate samples through the ``nfft / nfft_out`` ratio of
     the resampler.
 
     Args:
-        min_overlap: tail (in source-rate samples) reserved beyond the filter
+        min_overlap: tail (in source-rate samples) reserved beyond the FIR
             transient for a trigger shift
 
     Returns:
@@ -860,8 +927,8 @@ def _get_resample_overlap(
         if tail >= tail_min:
             return (lead, tail)
 
-        # rounding the lead to a multiple of q leaves the tail short, and one more
-        # block adds at least q
+        # rounding the lead up to a multiple of q leaves the tail short by less than
+        # q samples, but one more block adds at least q samples
         min_blocks = pad_blocks + 1
 
 

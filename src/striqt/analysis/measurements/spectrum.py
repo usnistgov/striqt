@@ -1,16 +1,16 @@
 from __future__ import annotations as __
 
+import dataclasses
 import math
 import typing
-from typing import Any, Literal, NamedTuple, Optional
+from typing import Any, Literal, Optional
 
 import striqt.waveform as sw
 
-from .. import specs
-from ..lib import dataarrays, register
+from .. import register, specs
+from ..lib import dataarrays
 from ..lib.util import np
 from . import power, shared
-from .shared import hint_keywords, registry
 
 if typing.TYPE_CHECKING:
     from typing_extensions import Unpack
@@ -19,7 +19,8 @@ if typing.TYPE_CHECKING:
 
 
 # %% STFT sizing and the shared spectrogram cache
-class SpectrogramSizing(NamedTuple):
+@dataclasses.dataclass(frozen=True)
+class SpectrogramSizing:
     """the STFT sizing of one capture under a spectrogram spec."""
 
     nfft: int
@@ -34,6 +35,9 @@ class SpectrogramSizing(NamedTuple):
     """time (in s) between consecutive window starts"""
     frequency_bin_averaging: Optional[int]
     """bins summed per `integration_bandwidth`, or None when that field is unset"""
+    bin_offset: float
+    """displacement (in DFT bins) of the STFT frequency grid above the `fftfreq`
+    grid: 0.5 when `frequency_bin_averaging` is even, and 0 otherwise"""
     time_bin_averaging: Optional[int]
     """windows averaged per `time_aperture`, or None when that field is unset"""
     noise_bandwidth: float
@@ -83,14 +87,43 @@ def validated_spectrogram_sizing(
             f'samples: {samples}, nfft: {nfft})'
         )
 
+    if spec.integration_bandwidth is None:
+        frequency_bin_averaging = None
+    elif sw.isroundmod(spec.integration_bandwidth, spec.frequency_resolution):
+        frequency_bin_averaging = round(
+            spec.integration_bandwidth / spec.frequency_resolution
+        )
+    else:
+        raise ValueError(
+            'when specified, integration_bandwidth must be a multiple of frequency_resolution '
+            f'(integration_bandwidth: {spec.integration_bandwidth}, '
+            f'frequency_resolution: {spec.frequency_resolution})'
+        )
+
+    # A block with an even count of DFT bins has no center DFT bin. With the STFT
+    # frequency grid displaced by half a DFT bin, each block is centered on a
+    # multiple of `integration_bandwidth`.
+    even_count = (
+        frequency_bin_averaging is not None and frequency_bin_averaging % 2 == 0
+    )
+    bin_offset = 0.5 if even_count else 0.0
+
     if spec.lo_bandstop is not None:
         shared.check_frequency_band(
-            'lo_bandstop', nfft, capture.sample_rate, spec.lo_bandstop
+            'lo_bandstop',
+            nfft,
+            capture.sample_rate,
+            spec.lo_bandstop,
+            bin_offset=bin_offset,
         )
 
     if spec.trim_stopband and math.isfinite(capture.analysis_bandwidth):
         kept_bins = shared.check_frequency_band(
-            'analysis_bandwidth', nfft, capture.sample_rate, capture.analysis_bandwidth
+            'analysis_bandwidth',
+            nfft,
+            capture.sample_rate,
+            capture.analysis_bandwidth,
+            bin_offset=bin_offset,
         )
     else:
         kept_bins = nfft
@@ -107,19 +140,6 @@ def validated_spectrogram_sizing(
             f'(1-window_fill)*nfft: {nzero})'
         )
     nzero = nzero.numerator
-
-    if spec.integration_bandwidth is None:
-        frequency_bin_averaging = None
-    elif sw.isroundmod(spec.integration_bandwidth, spec.frequency_resolution):
-        frequency_bin_averaging = round(
-            spec.integration_bandwidth / spec.frequency_resolution
-        )
-    else:
-        raise ValueError(
-            'when specified, integration_bandwidth must be a multiple of frequency_resolution '
-            f'(integration_bandwidth: {spec.integration_bandwidth}, '
-            f'frequency_resolution: {spec.frequency_resolution})'
-        )
 
     if frequency_bin_averaging is not None and frequency_bin_averaging > kept_bins:
         raise ValueError(
@@ -164,6 +184,7 @@ def validated_spectrogram_sizing(
         dtype=np.dtype('complex64'),
         norm=True,
         fftshift=True,
+        bin_offset=bin_offset,
     )
 
     if spec.integration_bandwidth is None:
@@ -185,6 +206,7 @@ def validated_spectrogram_sizing(
         hop_size=hop_size,
         hop_period=hop_period,
         frequency_bin_averaging=frequency_bin_averaging,
+        bin_offset=bin_offset,
         time_bin_averaging=time_bin_averaging,
         noise_bandwidth=noise_bandwidth,
         resolution_bandwidth=resolution_bandwidth,
@@ -197,27 +219,18 @@ def evaluate_spectrogram(
     spec: specs.Spectrogram,
     *,
     dtype: Literal['float16', 'float32'] = 'float32',
-    limit_digits: Optional[int] = None,
-    dB=True,
+    dB: bool = True,
 ) -> tuple[Array, dict]:
     spg, attrs = _cached_spectrogram(iq, capture, spec=spec)
-    xp = sw.array_namespace(iq)
 
-    copied = False
     if dB:
         spg = sw.powtodB(spg, bounded=True)
-        copied = True
-
-    if limit_digits is not None:
-        spg = xp.round(spg, limit_digits, out=spg if copied else None)
-        copied = True
 
     if dtype == 'float16':
-        spg = spg.astype(dtype, copy=not copied)
+        spg = spg.astype(dtype)
 
-    attrs = attrs | {'limit_digits': limit_digits}
-
-    return spg, attrs
+    # `attrs` is the dict held by `spectrogram_cache`, so the caller receives a copy
+    return spg, dict(attrs)
 
 
 spectrogram_cache = register.KwArgCache([dataarrays.CAPTURE_DIM, 'spec'])
@@ -229,7 +242,6 @@ def _cached_spectrogram(
     capture: specs.Capture,
     spec: specs.Spectrogram,
 ) -> tuple[Array, dict]:
-    spec = spec.validate()
     sizing = validated_spectrogram_sizing(capture, spec)
 
     spg = sw.spectrogram(
@@ -241,10 +253,17 @@ def _cached_spectrogram(
         nzero=sizing.nzero,
         axis=1,
         return_axis_arrays=False,
+        bin_offset=sizing.bin_offset,
     )
 
     if spec.lo_bandstop is not None:
-        sw.fourier.null_lo(spg, capture.sample_rate, spec.lo_bandstop, axis=2)
+        sw.fourier.null_lo(
+            spg,
+            capture.sample_rate,
+            spec.lo_bandstop,
+            axis=2,
+            bin_offset=sizing.bin_offset,
+        )
 
     if spec.trim_stopband and np.isfinite(capture.analysis_bandwidth):
         spg = sw.fourier.truncate_freqs(
@@ -253,6 +272,7 @@ def _cached_spectrogram(
             capture.sample_rate,
             bandwidth=capture.analysis_bandwidth,
             axis=2,
+            bin_offset=sizing.bin_offset,
         )
 
     if sizing.frequency_bin_averaging is not None:
@@ -280,11 +300,16 @@ def spectrogram_freqs(capture: specs.Capture, spec: specs.Spectrogram) -> np.nda
 
     # sw.fftfreq is exact. Spectra with different sampling parameters then merge
     # without rounding mismatches in the frequency coordinates.
-    freqs = sw.fftfreq(nfft, capture.sample_rate)
+    freqs = sw.fftfreq(nfft, capture.sample_rate, bin_offset=sizing.bin_offset)
 
     if spec.trim_stopband and np.isfinite(capture.analysis_bandwidth):
         freqs = sw.fourier.truncate_freqs(
-            freqs, nfft, capture.sample_rate, capture.analysis_bandwidth, axis=0
+            freqs,
+            nfft,
+            capture.sample_rate,
+            capture.analysis_bandwidth,
+            axis=0,
+            bin_offset=sizing.bin_offset,
         )
 
     if spec.integration_bandwidth is not None:
@@ -293,13 +318,13 @@ def spectrogram_freqs(capture: specs.Capture, spec: specs.Spectrogram) -> np.nda
     return freqs.astype('float64').round(16)
 
 
-@registry.coordinates(dtype='float64', standard_name='Baseband frequency', units='Hz')
+@register.coordinates(dtype='float64', standard_name='Baseband frequency', units='Hz')
 def spectrogram_baseband_frequency(
     capture: specs.Capture, spec: specs.Spectrogram
 ) -> np.ndarray:
-    """baseband frequency of each bin, in steps of `frequency_resolution` about DC
-    or of `integration_bandwidth` when set, truncated to a finite
-    `analysis_bandwidth` when `trim_stopband` is set"""
+    """baseband frequency of each bin, at multiples of `frequency_resolution`, or
+    of `integration_bandwidth` when set, truncated to a finite `analysis_bandwidth`
+    when `trim_stopband` is set"""
     return spectrogram_freqs(capture, spec)
 
 
@@ -317,7 +342,6 @@ def spectrogram_level_tolerance(
     array_backend: sw.typing.ArrayBackend = 'numpy',
     input_error: float = 0.0,
     dtype: Literal['float16', 'float32'] = 'float32',
-    limit_digits: int | None = None,
     statistic_count: int = 1,
 ) -> specs.Tolerance:
     """bound the error (in dB) of a dB spectrogram evaluated by `evaluate_spectrogram`.
@@ -328,7 +352,6 @@ def spectrogram_level_tolerance(
         array_backend: selects the FFT roundoff model of `sw.fourier.fft_tolerance_rms`
         input_error: relative rms error of the IQ amplitude (linear, unitless)
         dtype: the storage dtype of the output
-        limit_digits: the number of decimals kept in the output; None keeps all
         statistic_count: number of windows averaged after the spectrogram, or 1
             when no windows are averaged
 
@@ -345,7 +368,9 @@ def spectrogram_level_tolerance(
     if sizing.frequency_bin_averaging is not None:
         power_rms = sw.arrays.accum_rms(np.float32, sizing.frequency_bin_averaging)
         bins //= sizing.frequency_bin_averaging
-    # the frequency bins are the contiguous axis, and the window axis is strided
+    # `accum_rms` models a sum along a contiguous axis and `accum_rtol` a sum along a
+    # strided axis. The DFT bins are the contiguous axis of the spectrogram, while the
+    # DFT windows are a strided axis
     if sizing.time_bin_averaging is not None:
         power_rtol += sw.arrays.accum_rtol(np.float32, sizing.time_bin_averaging)
         n_windows //= sizing.time_bin_averaging
@@ -364,12 +389,12 @@ def spectrogram_level_tolerance(
         log_tol=sw.power_analysis.log_conversion_tol(
             np.float32, 10, complex_input=True
         ),
-        quantization=shared.quantization_dB(dtype, limit_digits),
+        quantization=shared.quantization_dB(dtype),
     )
 
 
 # %% spectrogram
-@registry.coordinates(dtype='float32', standard_name='Time elapsed', units='s')
+@register.coordinates(dtype='float32', standard_name='Time elapsed', units='s')
 @specs.helpers.lru_cache_on_converted(specs.Capture)
 def spectrogram_time(capture: specs.Capture, spec: specs.Spectrogram) -> np.ndarray:
     """start time of each STFT window from the start of the capture, in steps of the
@@ -391,13 +416,11 @@ def spectrogram_time(capture: specs.Capture, spec: specs.Spectrogram) -> np.ndar
 def spectrogram_tolerance(
     capture: specs.Capture, spec: specs.Spectrogram, **kwargs: Unpack[ToleranceKws]
 ) -> specs.Tolerance:
-    return spectrogram_level_tolerance(
-        capture, spec, dtype='float16', limit_digits=2, **kwargs
-    )
+    return spectrogram_level_tolerance(capture, spec, dtype='float16', **kwargs)
 
 
-@hint_keywords(specs.Spectrogram)
-@registry.measurement(
+@register.hint_keywords(specs.Spectrogram)
+@register.measurement(
     coord_factories=[spectrogram_time, spectrogram_baseband_frequency],
     spec_type=specs.Spectrogram,
     dtype='float16',
@@ -406,7 +429,7 @@ def spectrogram_tolerance(
     long_name='Spectrogram',
     validate=validated_spectrogram_sizing,
     tolerance=spectrogram_tolerance,
-    prefer_filtered=False,
+    hooks=register.UNFILTERED_HOOKS,
 )
 def spectrogram(x: Array, capture: specs.Capture, **kwargs: Any) -> Measurement:
     """evaluate a power spectrogram of the IQ by STFT.
@@ -428,22 +451,18 @@ def spectrogram(x: Array, capture: specs.Capture, **kwargs: Any) -> Measurement:
             nonzero samples of `window`; a CW tone has
             ``frequency_resolution / resolution_bandwidth`` of the tone power in one
             bin
-          * `limit_digits`: 2, the decimal places of the rounding
 
     Args:
     {args}
     """
-    spec = specs.Spectrogram.from_dict(kwargs).validate()
-    spg, attrs = evaluate_spectrogram(
-        x, capture, spec, dB=True, limit_digits=2, dtype='float16'
-    )
+    spec = specs.Spectrogram.from_dict(kwargs)
+    spg, attrs = evaluate_spectrogram(x, capture, spec, dB=True, dtype='float16')
 
     return spg, attrs
 
 
 # %% power_spectral_density
-@registry.coordinates(dtype='str', standard_name='Time statistic')
-@specs.helpers.lru_cache_on_converted(specs.Capture)
+@register.coordinates(dtype='str', standard_name='Time statistic')
 def time_statistic(
     capture: specs.Capture, spec: specs.PowerSpectralDensity
 ) -> np.ndarray:
@@ -452,12 +471,11 @@ def time_statistic(
     return np.asarray(time_statistic, dtype=object)
 
 
-@registry.coordinates(dtype='float64', standard_name='Baseband frequency', units='Hz')
-@specs.helpers.lru_cache_on_converted(specs.Capture, specs.Spectrogram)
+@register.coordinates(dtype='float64', standard_name='Baseband frequency', units='Hz')
 def baseband_frequency(capture: specs.Capture, spec: specs.Spectrogram) -> np.ndarray:
-    """baseband frequency of each bin, in steps of `frequency_resolution` about DC
-    or of `integration_bandwidth` when set, truncated to a finite
-    `analysis_bandwidth` when `trim_stopband` is set"""
+    """baseband frequency of each bin, at multiples of `frequency_resolution`, or
+    of `integration_bandwidth` when set, truncated to a finite `analysis_bandwidth`
+    when `trim_stopband` is set"""
     return spectrogram_baseband_frequency(capture, spec)
 
 
@@ -480,19 +498,18 @@ def power_spectral_density_tolerance(
     spec: specs.PowerSpectralDensity,
     **kwargs: Unpack[ToleranceKws],
 ) -> specs.Tolerance:
-    spg_spec = specs.Spectrogram.from_spec(spec)
-    sizing = validated_spectrogram_sizing(capture, spg_spec)
+    sizing = validated_spectrogram_sizing(capture, spec)
     if any(s in ('mean', 'rms') for s in spec.time_statistic):
         statistic_count = spectrogram_window_count(capture, sizing)
     else:
         statistic_count = 1
     return spectrogram_level_tolerance(
-        capture, spg_spec, dtype='float32', statistic_count=statistic_count, **kwargs
+        capture, spec, dtype='float32', statistic_count=statistic_count, **kwargs
     )
 
 
-@hint_keywords(specs.PowerSpectralDensity)
-@registry.measurement(
+@register.hint_keywords(specs.PowerSpectralDensity)
+@register.measurement(
     depends=spectrogram,
     coord_factories=[time_statistic, baseband_frequency],
     spec_type=specs.PowerSpectralDensity,
@@ -501,7 +518,7 @@ def power_spectral_density_tolerance(
     long_name='Power spectral density',
     validate=validated_psd_sizing,
     tolerance=power_spectral_density_tolerance,
-    prefer_filtered=False,
+    hooks=register.UNFILTERED_HOOKS,
 )
 def power_spectral_density(
     x: Array, capture: specs.Capture, **kwargs: Any
@@ -509,7 +526,7 @@ def power_spectral_density(
     """estimate the power spectral density from time statistics of the spectrogram.
 
     The input is the IQ before the `analysis_bandwidth` filter and after trigger
-    alignment. Each `time_statistic` reduces the unrounded linear-power
+    alignment. Each `time_statistic` reduces the float32 linear-power
     `spectrogram` output over the STFT windows at each frequency bin. ``'mean'`` is
     the Welch estimate (Welch, 1967). A float in ``[0, 1]`` is a quantile.
 
@@ -536,7 +553,7 @@ def power_spectral_density(
     """
 
     spec = specs.PowerSpectralDensity.from_dict(kwargs)
-    spg_spec = specs.Spectrogram.from_spec(spec)
+    spg_spec = specs.helpers.convert_spec_cached(spec, specs.Spectrogram)
 
     from striqt.waveform.lib.power import stat_ufunc_from_shorthand
 
@@ -559,13 +576,12 @@ def power_spectral_density(
     newshape[axis] = len(spec.time_statistic)
     psd = xp.empty(newshape, dtype=working_dtype)
 
-    q = [spec.time_statistic[i] for i, flag in enumerate(findquantile) if flag]
-    psd[:, findquantile] = (
-        xp
-        .quantile(spg, q, axis=axis)
-        .swapaxes(0, axis)  # quantile moves the statistic axis to axis 0
-        .astype(working_dtype)
-    )
+    q = [float(spec.time_statistic[i]) for i, flag in enumerate(findquantile) if flag]
+    # `evaluate_spectrogram` with ``dB=False`` returns linear power, so the values of
+    # `spg` are not negative
+    quantiles = sw.arrays.nonnegative_quantile(spg, q, axis=axis)
+    # the quantiles are along axis 0
+    psd[:, findquantile] = quantiles.swapaxes(0, axis).astype(working_dtype)
 
     i_isnt_quantile = np.where(~np.array(findquantile))[0]
     for i in i_isnt_quantile:
@@ -585,7 +601,7 @@ def power_spectral_density(
 
 
 # %% spectrogram_histogram
-@registry.coordinates(
+@register.coordinates(
     dtype='float32',
     standard_name='Spectrogram bin power',
     units=sw.units.DB_POWER,
@@ -601,11 +617,7 @@ def spectrogram_power_bin(
         the bin centers, and attrs with ``'units'`` and the ``'noise_bandwidth'``
         and ``'resolution_bandwidth'`` (in Hz) of the spectrogram
     """
-    bins = power.make_power_bins(
-        power_low=spec.power_low,
-        power_high=spec.power_high,
-        power_resolution=spec.power_resolution,
-    )
+    bins = power.spec_power_bins(spec)
 
     sizing = validated_spectrogram_sizing(capture, spec)
     attrs = shared.bandwidth_attrs(
@@ -617,8 +629,8 @@ def spectrogram_power_bin(
     return bins, attrs
 
 
-@hint_keywords(specs.SpectrogramHistogram)
-@registry.measurement(
+@register.hint_keywords(specs.SpectrogramHistogram)
+@register.measurement(
     depends=spectrogram,
     coord_factories=[spectrogram_power_bin],
     spec_type=specs.SpectrogramHistogram,
@@ -626,7 +638,7 @@ def spectrogram_power_bin(
     standard_name='Fraction of counts',
     long_name='Spectrogram histogram',
     validate=validated_spectrogram_sizing,
-    prefer_filtered=False,
+    hooks=register.UNFILTERED_HOOKS,
 )
 def spectrogram_histogram(
     x: Array, capture: specs.Capture, **kwargs: Any
@@ -634,7 +646,7 @@ def spectrogram_histogram(
     """evaluate the fraction of spectrogram pixels that fall in each power bin.
 
     The input is the IQ before the `analysis_bandwidth` filter and after trigger
-    alignment. The pixels are the unrounded dB spectrogram of the same STFT fields
+    alignment. The pixels are the float32 dB spectrogram of the same STFT fields
     as `spectrogram`, flattened over time and frequency. Values sum to 1 per port.
     The ``-inf`` and ``inf`` entries collect the pixels more than half a bin below
     `power_low` or above `power_high`.
@@ -648,13 +660,12 @@ def spectrogram_histogram(
             `frequency_resolution` or `integration_bandwidth` when set
           * `resolution_bandwidth`: the equivalent noise bandwidth (in Hz) of the
             nonzero samples of `window`
-          * `limit_digits`: None; the pixels are not rounded
 
     Args:
     {args}
     """
     spec = specs.SpectrogramHistogram.from_dict(kwargs)
-    spg_spec = specs.Spectrogram.from_spec(spec)
+    spg_spec = specs.helpers.convert_spec_cached(spec, specs.Spectrogram)
 
     spg, metadata = evaluate_spectrogram(
         x,
@@ -667,12 +678,7 @@ def spectrogram_histogram(
     metadata.pop('units')
 
     xp = sw.array_namespace(x)
-    bin_edges = power.make_power_histogram_bin_edges(
-        power_low=spec.power_low,
-        power_high=spec.power_high,
-        power_resolution=spec.power_resolution,
-        xp=xp,
-    )
+    bin_edges = power.spec_power_histogram_bin_edges(spec, xp=xp)
 
     count_dtype = xp.finfo(x.dtype).dtype
     counts = xp.asarray(
@@ -686,7 +692,7 @@ def spectrogram_histogram(
 
 
 # %% spectrogram_ratio_histogram
-@registry.coordinates(
+@register.coordinates(
     dtype='float32',
     standard_name='Spectrogram cross-channel power ratio',
     units='dB',
@@ -707,8 +713,8 @@ def spectrogram_ratio_power_bin(
     return bins, {'units': 'dB'}
 
 
-@hint_keywords(specs.SpectrogramHistogramRatio)
-@registry.measurement(
+@register.hint_keywords(specs.SpectrogramHistogramRatio)
+@register.measurement(
     depends=spectrogram,
     coord_factories=[spectrogram_ratio_power_bin],
     spec_type=specs.SpectrogramHistogramRatio,
@@ -716,7 +722,7 @@ def spectrogram_ratio_power_bin(
     standard_name='Fraction of counts',
     long_name='Spectrogram ratio histogram',
     validate=validated_spectrogram_sizing,
-    prefer_filtered=False,
+    hooks=register.UNFILTERED_HOOKS,
 )
 def spectrogram_ratio_histogram(
     x: Array, capture: specs.Capture, **kwargs: Any
@@ -724,7 +730,7 @@ def spectrogram_ratio_histogram(
     """evaluate a histogram of the spectrogram power ratio between 2 ports.
 
     The input is the IQ before the `analysis_bandwidth` filter and after trigger
-    alignment. The spectrograms are the unrounded dB spectrograms of the same STFT
+    alignment. The spectrograms are the float32 dB spectrograms of the same STFT
     fields as `spectrogram`. The ratio is the pixel-by-pixel difference of the 2
     spectrograms in dB. The first output port is the ratio of the first input port
     to the second. The second output port is the negative of the first. Values sum
@@ -735,8 +741,6 @@ def spectrogram_ratio_histogram(
         - Array dtype: {dtype}
         - Dimensions: {dims}
         - Coordinates: {coords}
-        - Attributes: {attrs}
-          * `limit_digits`: None; the pixels are not rounded
 
     Raises:
         ValueError: if the capture has a port count other than 2
@@ -745,7 +749,7 @@ def spectrogram_ratio_histogram(
     {args}
     """
     spec = specs.SpectrogramHistogramRatio.from_dict(kwargs)
-    spg_spec = specs.Spectrogram.from_spec(spec)
+    spg_spec = specs.helpers.convert_spec_cached(spec, specs.Spectrogram)
 
     spg, metadata = evaluate_spectrogram(
         x,
@@ -768,12 +772,7 @@ def spectrogram_ratio_histogram(
     for key in ('units', 'noise_bandwidth', 'resolution_bandwidth'):
         metadata.pop(key)
 
-    bin_edges = power.make_power_histogram_bin_edges(
-        power_low=spec.power_low,
-        power_high=spec.power_high,
-        power_resolution=spec.power_resolution,
-        xp=xp,
-    )
+    bin_edges = power.spec_power_histogram_bin_edges(spec, xp=xp)
 
     count_dtype = xp.finfo(x.dtype).dtype
     counts = xp.asarray(

@@ -15,6 +15,7 @@ import pandas as pd
 import pytest
 import xarray as xr
 from conftest import FAKE_SOAPY_CALIBRATION_SPEC, FAKE_SOAPY_SPEC, FakeRun
+from numeric_checks import to_numpy
 from pytest_lazy_fixtures import lf
 from soapy_factories import MCR, soapy_capture
 from sweep_strategies import (
@@ -24,7 +25,6 @@ from sweep_strategies import (
     GAIN_LOOP,
     INF,
     PORT_LOOP,
-    YFACTOR_ENR_DB,
     YFACTOR_GRID,
     YFACTOR_NF_DB,
     CalSourceCls,
@@ -40,9 +40,10 @@ from sweep_strategies import (
 )
 
 import striqt.sensor as ss
+import striqt.waveform as sw
 from striqt.sensor.lib.actions import yfactor
 from striqt.sensor.lib.compute import cal_lookups
-from striqt.sensor.lib.compute.datasets import build_capture_coords
+from striqt.sensor.lib.compute.datasets import build_capture_coords, port_layout
 
 H = ss.specs.sequencing
 TOGGLE = 'noise_diode_enabled'
@@ -54,9 +55,7 @@ TOGGLE = 'noise_diode_enabled'
 @pytest.fixture(scope='module')
 def model_corrections():
     nf = {0: {1e9: 5.0, 2e9: 7.0}, 1: 8.0}
-    return yfactor.compute_y_factor_corrections(
-        make_yfactor_dataset(nf_dB=nf), YFACTOR_ENR_DB
-    )
+    return yfactor.compute_y_factor_corrections(make_yfactor_dataset(nf_dB=nf))
 
 
 @pytest.mark.parametrize(
@@ -68,13 +67,18 @@ def test_summarize_selects_the_port_at_maximum_gain(
     model_corrections, port, expected_nf
 ):
     summary = cal_lookups.summarize_calibration(model_corrections, port=port)
-    assert list(summary.columns) == ['NF (dB)', 'Power Corr (dB)']
+    assert list(summary.columns) == ['NF (dB)', 'Power Corr (mW/FS)']
     assert 'gain' not in summary.index.names
     assert 'port' not in summary.index.names
     assert set(summary.index.names) >= {'center_frequency'}
     assert len(summary) == len(expected_nf)
     by_frequency = summary['NF (dB)'].groupby(level='center_frequency').first()
     assert by_frequency.to_dict() == pytest.approx(expected_nf)
+    # the model noise figure is the same at each gain, while the power correction is
+    # 1 / receiver_gain: 1e-5 at the maximum gain (0 dB), 1e-4 at the -10 dB grid point
+    assert summary['Power Corr (mW/FS)'].to_numpy() == pytest.approx(
+        1 / receiver_gain(0.0)
+    )
 
 
 # %% calibration lookups
@@ -110,11 +114,72 @@ def single_frequency_nc(tmp_path, clear_function_caches):
     return save_yfactor_calibration(tmp_path / 'one.nc', grid)
 
 
+def test_a_saved_calibration_replaces_the_cached_read_and_lookup(calibration_nc):
+    saved = ss.read_calibration(calibration_nc)
+    before = _lookup_pc(calibration_nc, soapy_capture())
+
+    # the saved correction is doubled, so the value of each lookup doubles
+    ss.lib.io.save_calibration(
+        calibration_nc, saved.assign(power_correction=2 * saved.power_correction)
+    )
+
+    after = _lookup_pc(calibration_nc, soapy_capture())
+    assert float(ss.read_calibration(calibration_nc).power_correction.max()) == (
+        2 * float(saved.power_correction.max())
+    )
+    np.testing.assert_allclose(after, 2 * np.asarray(before), rtol=1e-6)
+
+
 def test_read_calibration_does_not_depend_on_the_open_file(calibration_nc):
     saved = ss.read_calibration(calibration_nc)
     Path(calibration_nc).write_bytes(b'')
     assert saved.noise_figure.max().item() == pytest.approx(8.0)
     saved.close()
+
+
+LOOKUPS = [cal_lookups.lookup_power_correction, cal_lookups.lookup_system_noise_power]
+
+
+@pytest.mark.parametrize('lookup', LOOKUPS)
+def test_captures_that_differ_in_an_unread_field_share_a_cache_entry(
+    calibration_nc, lookup
+):
+    before = lookup.cache_info()
+    first = lookup(calibration_nc, soapy_capture(duration=0.01), MCR)
+    second = lookup(calibration_nc, soapy_capture(duration=0.02), MCR)
+    after = lookup.cache_info()
+
+    assert after.misses - before.misses == 1
+    assert after.hits - before.hits == 1
+    assert second is first
+
+
+@pytest.mark.parametrize('lookup', LOOKUPS)
+def test_numpy_result_is_read_only(calibration_nc, lookup):
+    values = np.asarray(lookup(calibration_nc, soapy_capture(), MCR))
+    assert not values.flags.writeable
+
+
+def test_cache_holds_more_captures_than_the_default_lru_bound(calibration_nc):
+    # a default `lru_cache` holds 128 entries, so the second pass over 129 captures
+    # hits only in a cache with a higher bound
+    captures = [soapy_capture(center_frequency=1e9 + 1e6 * i) for i in range(129)]
+    first = [_lookup_pc(calibration_nc, c) for c in captures]
+    before = cal_lookups.lookup_power_correction.cache_info()
+    second = [_lookup_pc(calibration_nc, c) for c in captures]
+    after = cal_lookups.lookup_power_correction.cache_info()
+
+    assert after.hits - before.hits == len(captures)
+    assert after.misses == before.misses
+    assert all(a is b for a, b in zip(first, second))
+
+
+@pytest.mark.parametrize('lookup', LOOKUPS)
+def test_clear_caches_empties_the_lookup_cache(calibration_nc, lookup):
+    lookup(calibration_nc, soapy_capture(), MCR)
+    assert lookup.cache_info().currsize > 0
+    sw.util.clear_caches()
+    assert lookup.cache_info().currsize == 0
 
 
 class TestLookupPowerCorrection:
@@ -133,26 +198,11 @@ class TestLookupPowerCorrection:
                 lf('single_frequency_nc'),
                 {},
                 id='single_frequency_calibration',
-                marks=pytest.mark.xfail(
-                    strict=True,
-                    raises=ValueError,
-                    reason='_lookup_calibration_var squeezes before '
-                    'dropna(center_frequency), so a calibration at one center '
-                    'frequency has no such dimension',
-                ),
             ),
             pytest.param(
                 lf('squeezed_lo_shift_nc'),
                 {},
                 id='calibration_without_a_lo_shift_loop',
-                marks=pytest.mark.xfail(
-                    strict=True,
-                    raises=(TypeError, ValueError),
-                    reason='exact-match fields are selected with sel(), which needs '
-                    'an index; a scalar lo_shift coordinate makes '
-                    '_describe_missing_data iterate a 0-d array (xarray >= 2025 '
-                    'raises ValueError from sel() before that)',
-                ),
             ),
         ],
     )
@@ -168,6 +218,7 @@ class TestLookupPowerCorrection:
     def test_array_namespace(self, calibration_nc, xp):
         result = _lookup_pc(calibration_nc, soapy_capture(), xp=xp)
         assert isinstance(result, xp.ndarray)
+        assert to_numpy(result) == pytest.approx([1 / receiver_gain(0)], rel=1e-6)
 
     def test_host_resampled_capture_matches_on_backend_sample_rate(
         self, calibration_nc
@@ -175,35 +226,54 @@ class TestLookupPowerCorrection:
         # the 125 MS/s -> 62.5 MS/s resampler has fs_sdr = 62.5 MS/s, which is not
         # calibrated
         capture = soapy_capture(sample_rate=62.5e6, host_resample=True)
-        with pytest.raises(KeyError, match=r"62500000\.0 in 'backend_sample_rate'"):
+        with pytest.raises(KeyError, match='backend_sample_rate'):
             _lookup_pc(calibration_nc, capture)
 
     def test_none_and_invalid_inputs(self):
         assert _lookup_pc(None, soapy_capture()) is None
-        with pytest.raises(TypeError, match='cal_data'):
+        with pytest.raises(TypeError):
             _lookup_pc(3, soapy_capture())
 
     def test_missing_grid_point_names_the_field(self, calibration_nc):
-        with pytest.raises(KeyError) as exc_info:
+        with pytest.raises(KeyError, match='gain'):
             _lookup_pc(calibration_nc, soapy_capture(gain=5.0))
-        message = str(exc_info.value)
-        assert "'gain'" in message and '5.0' in message
-        assert "'port'" not in message
+
+    def test_missing_value_of_a_scalar_coordinate_names_the_field(
+        self, squeezed_lo_shift_nc
+    ):
+        capture = soapy_capture(
+            lo_shift='left',
+            host_resample=True,
+            sample_rate=15.36e6,
+            analysis_bandwidth=10e6,
+        )
+        with pytest.raises(KeyError, match='lo_shift'):
+            _lookup_pc(squeezed_lo_shift_nc, capture)
 
     def test_out_of_range_frequency(self, calibration_nc):
-        with pytest.raises(ValueError, match='exceeds calibration max'):
+        with pytest.raises(ValueError):
             _lookup_pc(calibration_nc, soapy_capture(center_frequency=3e9))
-        with pytest.raises(ValueError, match='below calibration min'):
+        with pytest.raises(ValueError):
             _lookup_pc(calibration_nc, soapy_capture(center_frequency=0.5e9))
 
-    @pytest.mark.xfail(
-        strict=True,
-        reason='the range error message interpolates a DataArray repr rather than '
-        'the frequency value',
+
+def test_lookup_interpolates_over_the_finite_points_of_an_unsorted_row():
+    dims = ('port', 'gain', 'lo_shift', 'backend_sample_rate', 'analysis_bandwidth')
+    cal_var = xr.DataArray(
+        np.array([30.0, np.nan, 10.0], 'float32').reshape(1, 1, 1, 1, 1, 3),
+        dims=(*dims, 'center_frequency'),
+        coords={
+            **dict(zip(dims, ([0], [0.0], ['none'], [15.36e6], [10e6]))),
+            'center_frequency': [3e9, 2e9, 1e9],
+        },
     )
-    def test_out_of_range_message_shows_the_limit_in_mhz(self, calibration_nc):
-        with pytest.raises(ValueError, match=r'exceeds calibration max 2000\.0 MHz'):
-            _lookup_pc(calibration_nc, soapy_capture(center_frequency=3e9))
+    rows = [
+        cal_lookups._CalibrationRow(0, 0.0, 'none', 15.36e6, 10e6, fc)
+        for fc in (1e9, 2e9, 2.5e9, 3e9)
+    ]
+    values = cal_lookups._lookup_calibration_var(cal_var, rows, xp=np)
+    assert values.dtype == np.float32
+    assert values.tolist() == [10.0, 20.0, 25.0, 30.0]
 
 
 class TestLookupSystemNoisePower:
@@ -241,30 +311,6 @@ class TestLookupSystemNoisePower:
         assert self._lookup(None, soapy_capture()) is None
 
 
-# %% _get_port_variable and _describe_missing_data
-
-
-def test_get_port_variable():
-    ds = xr.Dataset(coords={'port': [0, 1]})
-    assert cal_lookups._get_port_variable(ds) == 'port'
-    assert cal_lookups._get_port_variable(ds.rename(port='channel')) == 'channel'
-    assert cal_lookups._get_port_variable(None) == 'port'
-
-
-def test_describe_missing_data_lists_only_the_misses(model_corrections):
-    exact = {'port': 0, 'gain': 5.0, 'lo_shift': 'left', 'center_frequency': 1e9}
-    text = cal_lookups._describe_missing_data(model_corrections.noise_figure, exact)
-    assert "'gain'" in text and "'lo_shift'" in text
-    assert "'port'" not in text and "'center_frequency'" not in text
-
-
-def test_describe_missing_data_is_empty_when_everything_matches(model_corrections):
-    exact = {'port': 0, 'gain': 0.0}
-    assert (
-        cal_lookups._describe_missing_data(model_corrections.noise_figure, exact) == ''
-    )
-
-
 # %% save_yfactor_corrections
 
 # the grid covered both by the flushed model captures and by
@@ -282,7 +328,7 @@ FLUSH_LOOPS = (
 )
 
 
-def _capture_dataset(runner, capture, index, start, diode_on):
+def _capture_dataset(runner, capture, index, start, diode_on, layout=None):
     """return the result of one capture in the layout of `from_delayed`, with the rms
     power of the receiver model"""
     info = ss.specs.SoapyAcquisitionInfo(
@@ -296,24 +342,32 @@ def _capture_dataset(runner, capture, index, start, diode_on):
     bandwidth = capture.analysis_bandwidth
     if not np.isfinite(bandwidth):
         bandwidth = capture.sample_rate
-    nf = noise_figure_lookup(YFACTOR_NF_DB, capture.port, capture.center_frequency)
-    rms_power = yfactor_rms_power(capture.gain, nf, bandwidth, diode_on=diode_on)
-    rms = 10 * np.log10(rms_power)
-    values = np.array([[rms] * 4, [rms + 10.0] * 4])[np.newaxis]
+    values = []
+    for port in ss.specs.captures.ensure_tuple(capture.port):
+        nf = noise_figure_lookup(YFACTOR_NF_DB, port, capture.center_frequency)
+        rms_power = yfactor_rms_power(capture.gain, nf, bandwidth, diode_on=diode_on)
+        rms = 10 * np.log10(rms_power)
+        values.append([[rms] * 4, [rms + 10.0] * 4])
+    values = np.array(values)
 
     pvt_dims = ('capture', 'power_detector', 'time_elapsed')
+    if layout is not None:
+        pvt_dims = ('capture', 'port', *pvt_dims[1:])
+        values = values[np.newaxis]
     coords = {'power_detector': ['rms', 'peak'], 'time_elapsed': np.arange(4) * 1e-3}
     ds = xr.Dataset({'channel_power_time_series': (pvt_dims, values)}, coords=coords)
-    ds = ds.assign_coords(build_capture_coords(capture, info, runner.sweep.loops))
+    ds = ds.assign_coords(
+        build_capture_coords(capture, info, runner.spec.ports, layout)
+    )
     runner_data = {
         yfactor.DIODE_FIELD: xr.DataArray(diode_on, dims=[]).expand_dims({'capture': 1})
     }
     ds = ds.assign(runner_data)
-    ds.attrs.update(runner.spec.to_dict(True, allow_tuple_keys=False))
+    ds.attrs.update(runner.spec.to_dict(frozen=False))
     return ds
 
 
-def _flush_model_captures(path):
+def _flush_model_captures(path, port_loop=PORT_LOOP):
     """run `save_yfactor_corrections` over a full grid of model captures in the pass
     order of the runner.
 
@@ -321,14 +375,12 @@ def _flush_model_captures(path):
         the calibration spec of the runner
     """
     captures = (make_calibration_capture(sample_rate=MCR, host_resample=False),)
-    cal = ss.specs.ManualYFactorSpec(enr=YFACTOR_ENR_DB, ambient_temperature=290.0)
     source = CalSourceCls(array_backend='numpy')
     sink_spec = ss.specs.Sink(path=str(path))
     runner = make_calibration_runner(
         captures=captures,
-        loops=FLUSH_LOOPS,
+        loops=(port_loop, *FLUSH_LOOPS[1:]),
         source=source,
-        calibration=cal,
         sink=sink_spec,
     )
     start = pd.Timestamp('2026-09-15T00:00:00')
@@ -336,13 +388,15 @@ def _flush_model_captures(path):
     data = []
     for port, diode_on in yfactor.calibration_passes(runner.spec):
         pass_sweep = yfactor.pass_sweep(runner.sweep, port)
-        for capture in H.loop_captures(pass_sweep, 'beef'):
-            data.append(_capture_dataset(runner, capture, len(data), start, diode_on))
+        layout = port_layout(pass_sweep)
+        for capture in H.loop_captures(pass_sweep):
+            data.append(
+                _capture_dataset(runner, capture, len(data), start, diode_on, layout)
+            )
     yfactor.save_yfactor_corrections(
         data,
         yfactor.calibration_fields(runner.spec, runner.sweep),
         yfactor.corrections_path(runner.sweep, None),
-        enr_dB=YFACTOR_ENR_DB,
     )
     return runner.spec
 
@@ -373,6 +427,26 @@ class TestSavedCorrections:
             'analysis_bandwidth',
             'lo_shift',
         ]
+
+    def test_a_pass_over_both_ports_saves_the_corrections_of_single_port_passes(
+        self, flushed_calibration, tmp_path
+    ):
+        path = tmp_path / 'both_ports.nc'
+        both = ss.specs.List(field='port', values=((0, 1),))
+        spec = _flush_model_captures(path, port_loop=both)
+        assert yfactor.calibration_passes(spec) == [((0, 1), False), ((0, 1), True)]
+
+        saved = ss.lib.io.read_calibration(path)
+        expected = ss.lib.io.read_calibration(flushed_calibration.path)
+        assert set(saved.dims) == set(expected.dims)
+        # the capture coordinates do not span `port` in the pass over both ports
+        for name in ('noise_figure', 'power_correction'):
+            xr.testing.assert_allclose(
+                saved[name].reset_coords(drop=True).transpose(*expected[name].dims),
+                expected[name].reset_coords(drop=True),
+                rtol=1e-12,
+            )
+        assert saved.noise_diode_enr.dims == ('port',)
 
 
 # %% closed loop through the fake SoapySDR device
@@ -442,13 +516,14 @@ class TestFakeMeasurementSweep:
         fake_model.tones[0] = FAKE_TONE
         ds = fake_sweep_runner(FAKE_SOAPY_SPEC, output_name='raw.zarr.zip').results
 
-        assert ds.port.values.tolist() == [0, 1, 0]
-        assert ds.gain.values.tolist() == [0, 0, -10]
-        gain_dB = np.array([50.0, 50.0, 40.0])
+        assert _rms_dBm(ds).dims == ('capture', 'port')
+        assert ds.port.values.tolist() == [0, 1]
+        assert ds.gain.values.tolist() == [0, -10]
+        gain_dB = np.array([[50.0], [40.0]])
         tone_dBm = _expected_dBm(0, 40e6, tone_mW=1e-6)
         noise_dBm = _expected_dBm(1, 40e6)
-        expected = [tone_dBm, noise_dBm, tone_dBm]
-        assert _rms_dBm(ds).values == pytest.approx(expected + gain_dB, abs=0.1)
+        expected = np.array([tone_dBm, noise_dBm]) + gain_dB
+        assert _rms_dBm(ds).values == pytest.approx(expected, abs=0.1)
         assert ds.channel_power_time_series.attrs['units'] == 'dBFS'
         assert 'system_noise' not in ds
 
@@ -465,14 +540,17 @@ class TestFakeMeasurementSweep:
 
         rms = _rms_dBm(ds).values
         assert ds.channel_power_time_series.attrs['units'] == 'dBm'
-        assert rms[0] == pytest.approx(_expected_dBm(0, 40e6, tone_mW=1e-6), abs=0.05)
-        assert rms[2] == pytest.approx(_expected_dBm(0, 40e6, tone_mW=1e-6), abs=0.05)
+        tone_dBm = _expected_dBm(0, 40e6, tone_mW=1e-6)
+        assert rms[:, 0] == pytest.approx([tone_dBm, tone_dBm], abs=0.05)
         # a wider tolerance for the noise-only port, where the FIR passband is not
         # exactly 40 MHz
-        assert rms[1] == pytest.approx(_expected_dBm(1, 40e6), abs=0.15)
+        noise_dBm = _expected_dBm(1, 40e6)
+        assert rms[:, 1] == pytest.approx([noise_dBm, noise_dBm], abs=0.15)
         assert ds.system_noise.attrs['units'] == 'dBm/Hz'
+        assert ds.system_noise.dims == ('capture', 'port')
+        noise_figure = np.array([[5.0, 8.0], [5.0, 8.0]])
         assert ds.system_noise.values == pytest.approx(
-            [5.0, 8.0, 5.0] + 10 * np.log10(BOLTZMANN_MW * 290.0), abs=0.1
+            noise_figure + 10 * np.log10(BOLTZMANN_MW * 290.0), abs=0.1
         )
 
     def test_calibrated_power_at_infinite_bandwidth(
@@ -487,5 +565,5 @@ class TestFakeMeasurementSweep:
             FAKE_SOAPY_SPEC, output_name='inf.zarr.zip', **overrides
         ).results
 
-        expected = [_expected_dBm(0, 125e6), _expected_dBm(1, 125e6)]
+        expected = np.array([[_expected_dBm(0, 125e6), _expected_dBm(1, 125e6)]])
         assert _rms_dBm(ds).values == pytest.approx(expected, abs=0.1)

@@ -23,23 +23,22 @@ def run(path: str) -> None:
     """print the report of the sweep in the yaml or json file at `path`.
 
     Raises:
-        click.ClickException: if the suffix of `path` is none of ``.yaml``, ``.yml``,
-            or ``.json``
+        click.ClickException: if `read_spec_or_exit` rejects `path`, or if a
+            `SpecValidationError` is raised while the resources are opened
     """
+    import contextlib
     from pathlib import Path
     from pprint import pformat
 
     import pandas as pd
 
     import striqt.sensor as ss
+    from striqt.cli._spec import binding_name, read_spec_or_exit
     from striqt.sensor.lib.actions.core import output_path
     from striqt.sensor.lib.resources import resident_bytes_bound
 
-    try:
-        spec = ss.read_spec(path)
-    except ValueError as ex:
-        raise click.ClickException(str(ex)) from ex
-    print(f'Opened a bound specification for {type(spec).__name__!r} bindings')
+    spec = read_spec_or_exit(path)
+    print(f'Opened a bound specification for {binding_name(spec)!r} bindings')
 
     print('Opening sensor resources...')
 
@@ -53,11 +52,25 @@ def run(path: str) -> None:
 
     manager = ss.open_resources(run_spec, path, test_only=True)
 
-    with manager as res:
-        assert isinstance(spec.sensor, ss.lib.bindings.SensorBinding)
+    with contextlib.ExitStack() as stack:
+        try:
+            res = stack.enter_context(manager)
+        except ss.specs.ValidationError as ex:
+            raise click.ClickException(str(ex)) from ex
+        assert isinstance(spec.implementation, ss.lib.bindings.BoundImplementation)
         source_id = res['source'].backend.get_id()
+        # the resources are opened with a null sink, but the sink path printed below
+        # is the path set in the spec file
+        spec = ss.specs.action.restore_sink(res['action_spec'], spec)
 
         print(f'source_id: {source_id!r}')
+        for block_name in ('sensor', 'peripherals'):
+            block = getattr(spec, block_name, None)
+            if block is None:
+                continue
+            print(f'{block_name}:')
+            for field in type(block).model_fields:
+                print(f'  {field}: {getattr(block, field)!r}')
 
         print('\nCalibration info')
         print(80 * '▀')
@@ -94,7 +107,11 @@ def run(path: str) -> None:
         print('\n\nFormat fields available for use in paths:')
         print(80 * '▀')
         afields = ss.specs.paths.get_path_fields(
-            spec, source_id=source_id, spec_path=path
+            spec,
+            source_id=source_id,
+            spec_path=path,
+            source_name=res['source'].source_name,
+            start_time=None if format_path is None else format_path.start_time,
         )
         afields = {f'{{{k}}}': v for k, v in afields.items()}
         afields_repr = pformat(afields, indent=2, sort_dicts=False)
@@ -103,7 +120,7 @@ def run(path: str) -> None:
         print('\n\nNumerical tolerance (worst case over captures):')
         print(80 * '▀')
         budget = ss.lib.compute.worst_case_tolerances(
-            ss.lib.compute.sweep_tolerances(res['sweep_spec'], source_id=source_id)
+            ss.lib.compute.sweep_tolerances(res['sweep_spec'])
         )
         rows = {}
         for name, tol in budget.items():
@@ -124,22 +141,10 @@ def run(path: str) -> None:
         print('\n\nAcquisitions and resident IQ memory:')
         print(80 * '▀')
         sweep_spec = res['sweep_spec']
-        count = ss.specs.sequencing.count_acquisitions(sweep_spec, source_id)
-        bound = resident_bytes_bound(sweep_spec, source_id)
+        count = ss.specs.sequencing.count_acquisitions(sweep_spec)
+        bound = resident_bytes_bound(sweep_spec)
         print(f'acquisitions per pass: {count}')
         print(f'resident IQ bound: {bound} bytes ({bound / 1e6:.1f} MB)')
-
-        print('\n\nUnique capture field coordinates in output:')
-        labels = ss.specs.sequencing.list_capture_adjustments(
-            res['sweep_spec'], source_id
-        )
-
-        if len(labels) == 0:
-            return
-
-        labels_repr = pformat(labels, indent=2, sort_dicts=False)
-        print(80 * '▀')
-        print(f' {labels_repr[1:-1]}')
 
 
 if __name__ == '__main__':

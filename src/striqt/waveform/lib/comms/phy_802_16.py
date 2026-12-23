@@ -52,16 +52,6 @@ class Phy802_16(PhyOFDM):
         50e-3,
     }
 
-    # the sampling factor n of IEEE 802.16-2017 §8.4.2.4, by the channel bandwidth
-    # divisor (in Hz); the standard tests the 1.75 MHz multiple first
-    SAMPLING_FACTOR_BY_FREQUENCY_DIV: typing.ClassVar[dict[int, float]] = {
-        1_750_000: 8 / 7,
-        1_250_000: 28 / 25,
-        1_500_000: 28 / 25,
-        2_000_000: 28 / 25,
-        2_750_000: 28 / 25,
-    }
-
     def __init__(
         self,
         channel_bandwidth: float,
@@ -119,14 +109,20 @@ class Phy802_16(PhyOFDM):
                 f'frame_duration must be one of {self.VALID_FRAME_DURATIONS}'
             )
 
-        for freq_divisor, n in self.SAMPLING_FACTOR_BY_FREQUENCY_DIV.items():
-            if round(channel_bandwidth) % freq_divisor == 0:
-                sampling_factor = self.sampling_factor = n
-                break
+        # the sampling factor is 28/25 for a channel bandwidth that is a multiple of
+        # 1.25, 1.5, 2, or 2.75 MHz and not a multiple of 1.75 MHz, and 8/7 otherwise
+        # (IEEE 802.16-2017 §8.4.2.4)
+        bandwidth_hz = round(channel_bandwidth)
+        if bandwidth_hz % 1_750_000 == 0:
+            sampling_factor = 8 / 7
+        elif any(
+            bandwidth_hz % divisor == 0
+            for divisor in (1_250_000, 1_500_000, 2_000_000, 2_750_000)
+        ):
+            sampling_factor = 28 / 25
         else:
-            # 8/7 is the IEEE 802.16-2017 sampling factor for a bandwidth outside the
-            # table
-            sampling_factor = self.sampling_factor = 8 / 7
+            sampling_factor = 8 / 7
+        self.sampling_factor = sampling_factor
 
         std_sample_rate = np.floor(sampling_factor * channel_bandwidth / 8000) * 8000
         cp_size = int(np.rint(cp_ratio * nfft))

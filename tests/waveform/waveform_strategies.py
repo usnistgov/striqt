@@ -9,24 +9,17 @@ from __future__ import annotations
 import numpy as np
 from conftest import iq_waveforms
 from hypothesis import strategies as st
-from numeric_checks import cross_backend
+from numeric_checks import assert_close, cross_backend
 
 from striqt.analysis import testing
 from striqt.waveform.lib.arrays import accum_rtol
-from striqt.waveform.lib.comms import cp, phy_3gpp, sync_5gnr
+from striqt.waveform.lib.comms import phy_3gpp, sync_5gnr
 from striqt.waveform.lib.fourier.fft import fft_tolerance_rms
 from striqt.waveform.lib.fourier.windows import get_window
 
 # the analysis default synchronization block sample rate (15.36e6 / 2)
 FS = 7.68e6
 SCS_5G = (15e3, 30e3, 60e3)
-
-
-def corr_atol_for(x, n_inds, norm, n_impl=1):
-    """return `cp.corr_atol` for `n_inds` index pairs with the dtype and peak power
-    scale of `x`."""
-    scale = float(np.abs(x).max() ** 2)
-    return cp.corr_atol(x.dtype, n_inds, norm, scale=scale, n_impl=n_impl)
 
 
 def khz_id(scs):
@@ -50,51 +43,42 @@ def sync_params(scs=30e3, fs=FS, **kws):
     return sync_5gnr.pss_params(sample_rate=fs, subcarrier_spacing=scs, **kws)
 
 
-def window_cut(params):
-    """return ``(head, offs, nfft)`` of the correlation of `params` against the 30 kHz
-    PSS templates at `FS`: the lags before the roll of the lag window, the roll offset
-    (in samples), and the correlation FFT size."""
-    # mirrors the `nfft`, `offs`, and `head` assignments of `correlate_sync_spans`
-    template_size = sync_5gnr.pss_5g_nr(FS, 30e3).shape[1]
-    full_size = params.corr_size + template_size - 1
-    nfft = sync_5gnr._correlation_fft_size(full_size, np)
-    offs = (
-        round(params.sample_rate / params.subcarrier_spacing) + 2 * params.min_cp_size
-    )
-    head = min(params.corr_size, full_size - offs)
-    return head, offs, nfft
+def standard_cp_sizes(scs, fs):
+    """return the normal cyclic-prefix size (in samples) of each OFDM symbol of one
+    1 ms subframe at the subcarrier spacing `scs` (Hz) and the sample rate `fs` (S/s).
+
+    The size is ``144 * kappa * 2**-mu`` periods of ``T_c``, plus ``16 * kappa`` at
+    OFDM symbols 0 and ``7 * 2**mu`` (3GPP TS 38.211 §5.3.1). ``kappa * T_c`` is
+    1/30.72e6 s (§4.1)."""
+    ratio = round(scs / 15e3)
+    normal = 144 * fs / 30.72e6 / ratio
+    extra = 16 * fs / 30.72e6
+    assert normal == round(normal) and extra == round(extra)
+    sizes = np.full(14 * ratio, round(normal))
+    sizes[[0, 7 * ratio]] += round(extra)
+    return sizes
 
 
-def ofdm_slots(phy, n_slots, seed=0, dtype=np.complex64):
-    """return `n_slots` contiguous slots of unit-power QPSK OFDM symbols with cyclic
-    prefixes."""
-    rng = np.random.default_rng(seed)
-    nfft = int(phy.nfft)
-    qpsk = np.array([1 + 1j, 1 - 1j, -1 + 1j, -1 - 1j]) / np.sqrt(2)
-
-    parts = []
-    for _ in range(n_slots):
-        for ncp in phy.cp_sizes:
-            body = np.fft.ifft(rng.choice(qpsk, size=nfft)) * np.sqrt(nfft)
-            parts += [body[-int(ncp) :], body]
-    return np.concatenate(parts).astype(dtype)
-
-
-def cp_case(n_slots=None):
-    """return (phy, waveform, cyclic prefix indexes) at 30 kHz over `n_slots` slots,
-    or over every slot of a frame when `n_slots` is `None`."""
-    phy = phy_5g(30e3)
-    slots = 'all' if n_slots is None else tuple(range(n_slots))
-    n_slots = n_slots or phy.SCS_TO_SLOTS_PER_FRAME[30e3]
-    return phy, ofdm_slots(phy, n_slots), phy.index_cyclic_prefix(slots=slots)
+def standard_symbol_starts(scs, fs, count):
+    """return the cyclic-prefix start indexes and the cyclic-prefix sizes (in
+    samples) for the first `count` OFDM symbols in a radio frame laid out by
+    `standard_cp_sizes`."""
+    sizes = standard_cp_sizes(scs, fs)
+    sizes = np.tile(sizes, -(-count // sizes.size))[:count]
+    starts = np.cumsum(sizes + round(fs / scs)) - sizes - round(fs / scs)
+    return starts, sizes
 
 
 def embed_symbol(iq, phy, body, symbol_index, delay, port=0, scale=1.0):
-    """write `body` with the cyclic prefix of `symbol_index` into `iq` at the nominal
-    position of that symbol in the frame structure, offset by `delay` samples, and
-    return the start index."""
-    slot, symbol = divmod(symbol_index, phy.FFT_PER_SLOT)
-    start = slot * phy.contiguous_size + phy.cp_start_idx[symbol] + delay
+    """write `body` and its cyclic prefix into `iq` and return the index of the first
+    sample written.
+
+    Args:
+        symbol_index: the index of the OFDM symbol from the start of the radio frame
+        delay: the time offset (in samples) from the nominal start of the OFDM symbol
+    """
+    subframe, symbol = divmod(symbol_index, len(phy.cp_sizes))
+    start = subframe * phy.contiguous_size + phy.cp_start_idx[symbol] + delay
     ncp = int(phy.cp_sizes[symbol])
     wave = scale * np.concatenate([body[-ncp:], body])
     iq[port, start : start + wave.size] = wave
@@ -115,13 +99,13 @@ def silent_block(params, n_blocks=1, ports=1):
     return np.zeros((ports, size), dtype=np.complex64)
 
 
-def embed_pss_ports(embeds, scales=None, n_blocks=1):
+def embed_pss_ports(embeds, scales=None):
     """return (params, pss, iq) for a silent synchronization block with one PSS symbol
     per port. Each entry of `embeds` is an (n_id2, beam, delay) triple."""
     params, phy, pss, bodies = pss_setup()
     scales = scales or [1.0] * len(embeds)
 
-    iq = silent_block(params, n_blocks=n_blocks, ports=len(embeds))
+    iq = silent_block(params, ports=len(embeds))
     for port, ((n_id2, beam, delay), scale) in enumerate(zip(embeds, scales)):
         symbol = params.symbol_indexes[beam]
         embed_symbol(iq, phy, bodies[n_id2], symbol, delay, port=port, scale=scale)
@@ -145,6 +129,16 @@ def cola_ripple_rtol(nfft, hop):
     ``nfft // hop`` samples in a sum rounds once in the cosine series of the design,
     and the sum rounds once per term."""
     return accum_rtol(np.float64, 2 * (nfft // hop))
+
+
+def assert_cola_at_hop(window, nfft, overlap_scale):
+    """assert that `window` of `nfft` samples satisfies COLA at the hop
+    ``nfft - round(nfft * overlap_scale)``, and return the hop."""
+    hop = nfft - round(nfft * overlap_scale)
+    assert nfft % hop == 0
+    total = cola_sum(window, nfft, hop)
+    assert_close(total, total.mean(), rtol=cola_ripple_rtol(nfft, hop))
+    return hop
 
 
 def cross_backend_sigma(dtype, nffts, n_elementwise=0):
@@ -176,16 +170,3 @@ def tiled_tone(fs, f0, count, channels=None):
     returns the 1-D tone."""
     x = testing.tone(None, fs, frequency=f0, count=count)[0]
     return x if channels is None else np.tile(x, (channels, 1))
-
-
-@st.composite
-def stft_parameters(draw):
-    """draw STFT parameters: `nperseg`, `noverlap`, `fs`, and `window`."""
-    nperseg = draw(st.sampled_from([64, 128, 256]))
-    return {
-        'nperseg': nperseg,
-        # stft supports only noverlap == 0 or nperseg // 2
-        'noverlap': draw(st.sampled_from([0, nperseg // 2])),
-        'fs': draw(sample_rates(min_rate=1e3, max_rate=10e6)),
-        'window': draw(st.sampled_from(['hamming', 'hann', 'blackman'])),
-    }

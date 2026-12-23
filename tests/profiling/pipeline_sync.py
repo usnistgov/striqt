@@ -39,9 +39,10 @@ Reading the output:
     runs, so the results of those runs are not compared. ``mismatch`` lists the data
     variables of any capture that differ from the first run, with the capture index
     and the largest difference, or ``-``. The kernels are the same in every run, so a
-    mismatch is nondeterminism in the pipeline. The breakdown table is the `stopwatch`
-    time of each measurement per capture; the time of a measurement ends at the
-    device copy of the result. The exit status is 1 on any mismatch.
+    mismatch is nondeterminism in the pipeline. The breakdown table is the `stage`
+    time of each measurement per capture, summed from the per-capture timing records
+    of `iterate_captures`; the time of a measurement ends at the device copy of the
+    result. The exit status is 1 on any mismatch.
 """
 
 from __future__ import annotations
@@ -56,16 +57,15 @@ import sys
 import tempfile
 import time
 from pathlib import Path
-from typing import Any, Literal, cast
+from typing import Any, Literal, Optional, cast
 
 import numpy as np
 from profiling_tools import (
     ANALYSIS,
     CAPTURE,
-    StopwatchCollector,
-    attach_stopwatch_collector,
+    StageTimesCollector,
+    attach_stage_times_collector,
     device_synchronize,
-    nvtx_range,
     pool_total_bytes,
     rss_bytes,
     select_backend,
@@ -80,11 +80,30 @@ TONE_OFFSET_STEP = 7e6
 
 
 # %% The sweep
+class ToneCellCapture(ss.specs.CellCapture):
+    """a `CellCapture` with the tone fields read by `SingleToneSource`."""
+
+    frequency_offset: ss.specs.types.FrequencyOffset = 0
+    snr: Optional[ss.specs.types.SNR] = None
+
+
+TONE_CELL = ss.bindings.bind_action(
+    'tone_cell',
+    ss.bindings.Implementation(source_cls=ss.sources.SingleToneSource),
+    ss.bindings.Schema(
+        source=ss.specs.FunctionSource,
+        init_like=ss.specs.FunctionSource,
+        capture=ToneCellCapture,
+        arm_like=ToneCellCapture,
+        peripherals=ss.specs.NoPeripherals,
+    ),
+    module=__name__,
+)
+
+
 def capture_fields(duration: float) -> dict[str, Any]:
-    """return the fields of the ADA capture that a `SingleToneCapture` accepts."""
-    fields = {k: v for k, v in CAPTURE.items() if k not in ('center_frequency', 'gain')}
-    fields['duration'] = duration
-    return fields
+    """return the fields of the ADA capture, with `duration` replaced."""
+    return {**CAPTURE, 'duration': duration}
 
 
 def build_sweep(
@@ -95,7 +114,7 @@ def build_sweep(
     buffers: int,
     burst: int,
 ) -> Any:
-    binding = ss.bindings.single_tone
+    binding = TONE_CELL
     source = ss.specs.FunctionSource(
         master_clock_rate=MASTER_CLOCK_RATE,
         num_rx_ports=2,
@@ -115,7 +134,7 @@ def build_sweep(
         for i in range(captures)
     )
     analysis = ss.specs.BundledAnalysis.from_dict(ANALYSIS)
-    sweep_cls = cast(Any, binding.sensor.sweep_spec_cls)
+    sweep_cls = cast(Any, binding.implementation.action_cls)
     return sweep_cls(
         source=source,
         captures=specs,
@@ -136,8 +155,8 @@ class Run:
     """the growth of the cupy memory pool over the run"""
     rss_bytes: int
     """the resident set of the process after the run and a garbage collection"""
-    stopwatch: dict[str, float]
-    """the summed `stopwatch` time of each measurement over the run"""
+    stage_s: dict[str, float]
+    """the summed time (in s) of each stage over the run"""
     mismatches: list[str] = dataclasses.field(default_factory=list)
     """the variables that differ from the reference, with capture index and difference"""
 
@@ -159,7 +178,7 @@ def make_sink(sweep: Any, store_path: Path | None) -> Any:
 
 def run_sweep(
     sweep: Any,
-    collector: StopwatchCollector,
+    collector: StageTimesCollector,
     resources: Any = None,
     store_path: Path | None = None,
 ) -> tuple[Run, list]:
@@ -181,7 +200,7 @@ def run_sweep(
         device_synchronize()
         collector.enabled = True
         t0 = time.perf_counter()
-        with nvtx_range('sweep'), sink:
+        with sa.util.stage('sweep'), sink:
             results = ss.iterate_sweep(res, sink=sink)
             for dd in results:
                 if isinstance(dd, ss.lib.compute.DelayedDataset):
@@ -197,7 +216,7 @@ def run_sweep(
         capture_count=len(datasets),
         pool_growth_bytes=pool_total_bytes() - pool_before,
         rss_bytes=rss_bytes(),
-        stopwatch=dict(collector.times),
+        stage_s=dict(collector.times),
     )
     return run, datasets
 
@@ -242,17 +261,19 @@ def print_run(run: Run, index: int, duration: float) -> None:
 
 
 def print_breakdown(runs: list[Run], names: list[str]) -> None:
-    print('\nstopwatch per capture (ms), mean over the timed runs')
+    print('\nstage time per capture (ms), mean over the timed runs')
     print(f'{"measurement":<36} {"ms":>11}')
     for name in names:
-        per = [r.stopwatch.get(name, 0.0) / max(r.capture_count, 1) for r in runs]
+        per = [r.stage_s.get(name, 0.0) / max(r.capture_count, 1) for r in runs]
         cell = f'{statistics.mean(per) * 1e3:11.2f}' if per else f'{"-":>11}'
         print(f'{name:<36} {cell}')
 
 
 def quiet_sweep_loggers() -> None:
-    for name in ('sweep', 'source', 'sink', 'periph'):
-        sa.util.get_logger(name).logger.setLevel(logging.WARNING)
+    """show only warnings of the sweep loggers on the screen."""
+    sa.util.show_messages(
+        logging.WARNING, logger_names=('sweep', 'source', 'sink', 'periph')
+    )
 
 
 def main() -> int:
@@ -305,7 +326,8 @@ def main() -> int:
         return None if workdir is None else workdir / f'{name}.zarr'
 
     quiet_sweep_loggers()
-    collector = attach_stopwatch_collector()
+    collector = attach_stage_times_collector()
+    sa.util.enable_nvtx(args.backend == 'cupy')
 
     # the warmup run compiles the kernels, designs the windows, and fills the caches
     run_sweep(sweep, collector, store_path=store_path('warmup'))

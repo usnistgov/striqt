@@ -14,6 +14,7 @@ from typing import Any, cast
 
 import striqt.analysis as sa
 import striqt.waveform as sw
+from striqt.analysis.lib import register as sa_register
 from striqt.analysis.lib.util import np
 
 from ... import specs
@@ -198,20 +199,11 @@ def spectrogram_snr(
     return tuple(entries)
 
 
-def describe_spectrogram_snr(
-    entry: SpectrogramSNR,
-    *,
-    source_id: specs.types.SourceID | None,
-    adjust_spec: specs.structs.AdjustCapturesType | None = None,
-) -> str:
-    """return the one-line description of `entry`.
+def describe_spectrogram_snr(entry: SpectrogramSNR) -> str:
+    """return a line of text with the maximum SNR (dB) and the capture fields of `entry`.
 
-    A field set by an adjustment in `adjust_spec` is described by the field that
-    selects the adjustment.
-
-    Args:
-        source_id: the source id that selects the entries of `adjust_spec`
-        adjust_spec: the `adjust_captures` of the sweep
+    The capture fields are `center_frequency`, `port`, and `gain` for a
+    `SoapyCapture`, and `port` otherwise.
     """
     if isinstance(entry.capture, specs.SoapyCapture):
         fields = ('center_frequency', 'port', 'gain')
@@ -219,9 +211,7 @@ def describe_spectrogram_snr(
         fields = ('port',)
 
     snr_desc = f'{round(entry.snr_dB)} dB max SNR'
-    capture_desc = specs.sequencing.describe_capture(
-        entry.capture, fields=fields, source_id=source_id, adjust_spec=adjust_spec
-    )
+    capture_desc = specs.sequencing.describe_capture(entry.capture, fields=fields)
     return f'spectrogram ▮ {snr_desc:<14} ▮ {capture_desc}'
 
 
@@ -261,9 +251,7 @@ def capture_fields(dd: datasets.DelayedDataset) -> tuple[FieldGroup, ...]:
         one group per declaring class in base-to-derived order, or an empty tuple
         when `dd.capture` has no ports
     """
-    coords = datasets.build_capture_coords(
-        dd.capture, dd.extra_coords, dd.config.sweep_spec.loops
-    )
+    coords = datasets.build_capture_coords(dd.capture, dd.extra_coords)
     if coords is None:
         return ()
 
@@ -278,34 +266,26 @@ def capture_fields(dd: datasets.DelayedDataset) -> tuple[FieldGroup, ...]:
     return _as_groups(groups)
 
 
-def varying_fields(
-    sweep: specs.Sweep[Any, Any, Any, Any],
-    source_id: specs.types.SourceID | None,
-) -> frozenset[str]:
+def varying_fields(sweep: specs.Sweep[Any, Any, Any, Any]) -> frozenset[str]:
     """return the names of the capture fields that vary across the plan of `sweep`.
 
-    The plan is `loop_captures` of `sweep` for `source_id`, with each planned
-    capture split into its single-port captures. A field varies when its value
-    differs between any 2 single-port captures of the plan, so a field set to a
-    per-port tuple with unequal entries varies within one capture. Values are
-    compared by the rule of `drop_conflicts`: a tuple by position, a dict field
-    (`adjust_analysis`) by its items, and None is unequal to every set value. `port`
-    is compared between the planned captures as a whole, not between the ports of
-    one capture.
+    The plan is the return value of `loop_captures` for `sweep`, with each planned
+    capture split into single-port captures. A field varies when the value of the
+    field differs between any 2 single-port captures in the plan, so a field set
+    to a per-port tuple with unequal entries varies within one planned capture.
+    The values are compared by `drop_conflicts`. The `port` field is compared
+    between the planned captures, not between the ports of one planned capture.
 
     Args:
-        sweep: the sweep to expand
-        source_id: hex id of the open source, selecting the `adjust_captures` block
-            applied on top of ``'defaults'``; None applies ``'defaults'`` alone
+        sweep: the sweep with the `loops` and `captures` to expand
 
     Returns:
-        the field names, empty when the sweep plans no captures
+        the field names; an empty set when the plan is empty
 
     Raises:
-        msgspec.ValidationError: if `loop_captures` rejects the loops or the
-            adjustments of `sweep`
+        ValidationError: if `loop_captures` rejects `sweep`
     """
-    captures = specs.sequencing.loop_captures(sweep, source_id)
+    captures = specs.sequencing.loop_captures(sweep)
     if not captures:
         return frozenset()
 
@@ -326,8 +306,8 @@ def varying_fields(
 def acquisition_fields(dd: datasets.DelayedDataset) -> tuple[FieldGroup, ...]:
     """return the text of the fields of `dd.extra_coords` that are set.
 
-    `signal_trigger` and fields equal to None are omitted. A finite number with units
-    is formatted with an SI prefix.
+    Fields equal to None are omitted. A finite number with units is formatted with an
+    SI prefix.
 
     Args:
         dd: the analyzed capture
@@ -341,8 +321,6 @@ def acquisition_fields(dd: datasets.DelayedDataset) -> tuple[FieldGroup, ...]:
 
     groups: dict[type, list[FieldValue]] = {}
     for name, owner in sa.specs.helpers.field_owners(type(info)).items():
-        if name == 'signal_trigger':
-            continue
         value = getattr(info, name)
         if value is None:
             continue
@@ -351,37 +329,32 @@ def acquisition_fields(dd: datasets.DelayedDataset) -> tuple[FieldGroup, ...]:
     return _as_groups(groups)
 
 
-def analysis_labels(
-    analysis: sa.specs.AnalysisGroup,
-    registry: sa.register.AnalysisRegistry = sa.registry,
-) -> dict[str, str]:
+def analysis_labels(analysis: sa.specs.AnalysisGroup) -> dict[str, str]:
     """return a title for each enabled field of `analysis`, keyed by field name.
 
     Args:
-        analysis: the analysis group, with a field equal to None omitted
-        registry: the registry that names the measurements
+        analysis: the analysis group; a field equal to None has no title
 
     Returns:
-        the `long_name` of the `registry` entry named by the field, its
-        `standard_name` when the entry has no `long_name`, or the field name in
-        title case with spaces for underscores when no entry has that name
+        for each field, the `long_name` of the measurement registered under the
+        field name, the `standard_name` when that measurement has no `long_name`,
+        or the field name in title case with spaces for underscores when no
+        measurement is registered under the field name
     """
-    titles = {
-        info.name: str(info.attrs.get('long_name', info.attrs['standard_name']))
-        for info in registry.values()
-    }
+    registered = sa_register.measurements_by_name()
     labels: dict[str, str] = {}
-    for name in analysis.__struct_fields__:
-        if getattr(analysis, name) is None:
-            continue
-        fallback = name.replace('_', ' ').title()
-        labels[name] = titles.get(name, fallback)
+    for name in sa.specs.helpers.enabled_specs(analysis):
+        info = registered.get(name)
+        if info is None:
+            labels[name] = name.replace('_', ' ').title()
+        else:
+            labels[name] = str(info.attrs.get('long_name', info.attrs['standard_name']))
     return labels
 
 
 def _as_groups(groups: dict[type, list[FieldValue]]) -> tuple[FieldGroup, ...]:
     return tuple(
-        FieldGroup(f'{cls.__module__}.{cls.__qualname__}', tuple(fields))
+        FieldGroup(sa.specs.helpers.qualname(cls), tuple(fields))
         for cls, fields in groups.items()
     )
 

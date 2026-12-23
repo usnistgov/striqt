@@ -1,16 +1,13 @@
-"""a site-style sensor binding over the synthetic single-tone source.
-
-The module has the shape of an out-of-tree extension module loaded through the
-`extensions:` block of a sweep YAML file: capture and peripheral spec subclasses, a
-source with a fixed hardware id, and a Y-factor calibration binding derived from the
-sensor.
-"""
+"""bind the synthetic single-tone source to capture and peripherals spec subclasses"""
 
 from __future__ import annotations
 
 import dataclasses
 from math import nan
 from typing import Annotated, Optional
+
+from pydantic import model_validator
+from typing_extensions import Self
 
 import striqt.analysis as sa
 from striqt.sensor import bindings, peripherals, sources, specs
@@ -26,7 +23,7 @@ SwitchInput = Annotated[int, specs.Meta('RF input switch index', ge=0, le=1)]
 Label = Optional[specs.types.PerPort[str]]
 
 
-class SiteCapture(specs.SingleToneCapture, frozen=True, kw_only=True):
+class SiteCapture(specs.SingleToneCapture):
     center_frequency: specs.types.CenterFrequency
     gain: specs.types.Gain
 
@@ -38,20 +35,31 @@ class SiteCapture(specs.SingleToneCapture, frozen=True, kw_only=True):
     elevation_offset: float = 0
 
     radio_name: Label = ''
-    site_name: Label = ''
     channel_name: Label = ''
     antenna_name: Label = ''
     antenna_model: Label = ''
     antenna_polarization: Label = ''
     antenna_index: Optional[specs.types.PerPort[int]] = None
 
-    def __post_init__(self):
-        super().__post_init__()
+    @model_validator(mode='after')
+    def _validate_site_capture(self) -> Self:
         if (self.azimuth is None) != (self.elevation is None):
             raise ValueError('azimuth and elevation must be set together')
+        return self
 
 
-class SiteSurveyCapture(SiteCapture, frozen=True, kw_only=True):
+class SiteCellCapture(specs.CellCapture):
+    frequency_offset: specs.types.FrequencyOffset = 0
+    snr: Optional[specs.types.SNR] = None
+
+    channel_name: Label = ''
+    antenna_name: Label = ''
+    antenna_polarization: Label = ''
+    antenna_index: Optional[specs.types.PerPort[int]] = None
+    azimuth_offset: float = 0
+
+
+class SiteSurveyCapture(SiteCapture):
     latitude: float = nan
     longitude: float = nan
     azimuth_repeat: int = 0
@@ -59,7 +67,7 @@ class SiteSurveyCapture(SiteCapture, frozen=True, kw_only=True):
     test_case: int = 0
 
 
-class SitePeripherals(specs.Peripherals, frozen=True, kw_only=True):
+class SitePeripherals(specs.Peripherals):
     control_orientation: bool = False
     connect_x410: bool = True
 
@@ -79,34 +87,36 @@ def _schema(capture_cls):
     )
 
 
-_site_sensor = bindings.Sensor(
+_site_sensor = bindings.Implementation(
     source_cls=SiteToneSource, peripherals_cls=peripherals.NoPeripherals
 )
 
-site_single_tone = bindings.bind_sensor(
+site_single_tone = bindings.bind_action(
     'site_single_tone', _site_sensor, _schema(SiteCapture)
 )
 
-site_survey = bindings.bind_sensor(
+site_survey = bindings.bind_action(
     'site_survey', _site_sensor, _schema(SiteSurveyCapture)
 )
 
-site_single_tone_calibration = bindings.bind_sensor(
+site_single_tone_calibration = bindings.bind_action(
     'site_single_tone_calibration',
     _site_sensor,
     dataclasses.replace(_schema(SiteCapture), action=specs.ManualYFactorCalibration),
 )
 
-site_cellular = bindings.bind_sensor(
+site_cellular = bindings.bind_action(
     'site_cellular',
     _site_sensor,
-    dataclasses.replace(_schema(SiteCapture), action=specs.Cellular5GNRSweep),
+    dataclasses.replace(
+        _schema(SiteCellCapture),
+        action=specs.Cellular5GNRSweep,
+        analysis=specs.Cellular5GNRAnalysis,
+    ),
 )
 
 
-class SiteQuickAnalyses(
-    specs.AnalysisGroup, frozen=True, kw_only=True, omit_defaults=True
-):
+class SiteQuickAnalyses(specs.AnalysisGroup):
     """the analysis group of the measurements in ``fragments/analysis/quick.yaml``, and
     no others."""
 
@@ -115,7 +125,7 @@ class SiteQuickAnalyses(
     channel_power_time_series: Optional[sa.specs.ChannelPowerTimeSeries] = None
 
 
-site_quick = bindings.bind_sensor(
+site_quick = bindings.bind_action(
     'site_quick',
     _site_sensor,
     dataclasses.replace(_schema(SiteCapture), analysis=SiteQuickAnalyses),

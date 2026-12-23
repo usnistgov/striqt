@@ -36,13 +36,19 @@ def _same_base_memory(a: Array, b: Array) -> bool:
 # %% STFT
 @util.lru_cache(16)
 def _get_stft_axes(
-    fs: float, nfft: int, time_size: int, overlap_frac: float = 0, *, xp=None
+    fs: float,
+    nfft: int,
+    time_size: int,
+    overlap_frac: float = 0,
+    *,
+    xp=None,
+    bin_offset: float = 0.0,
 ) -> tuple[Array, Array]:
     """return the ``(freqs, times)`` axes of an STFT in the array namespace `xp`"""
     if xp is None:
         xp = np
 
-    freqs = fftfreq(nfft, fs, xp=xp)
+    freqs = fftfreq(nfft, fs, xp=xp, bin_offset=bin_offset)
     times = xp.arange(time_size) * ((1 - overlap_frac) * nfft / fs)
 
     return freqs, times
@@ -62,15 +68,23 @@ def stft(
     overwrite_x=False,
     return_axis_arrays=True,
     out=None,
+    bin_offset: float = 0.0,
 ) -> tuple[_AT, _AT, _AT]:
     """return the short-time Fourier transform of `x` along `axis`.
 
-    The transform follows `scipy.signal.stft` with a reduced parameter set.
+    The scale of the transform is selected by `norm` in 3 cases:
+
+    - None with a nonzero `noverlap`: the window is divided by the sum of the
+      window magnitude at the hop stride, so `istft` returns `x` for a COLA window.
+    - None with a `noverlap` of 0: the window is applied unscaled, so `istft`
+      returns `x` for a rect window.
+    - ``'power'``: the transform is divided by `nperseg`, with a window given by
+      name scaled to unit time-averaged power.
 
     Args:
         x: the waveform, with time on `axis`
-        fs: the sample rate (in S/s) of `x`, which scales the returned axes
-        window: a window array of ``nperseg - nzero`` samples, or a name or
+        fs: the sample rate (in S/s) of `x`
+        window: a window array of `nperseg` samples, or a name or
             ``(name, parameter)`` pair for `get_window`; None selects ``'rect'``
         nperseg: the segment length and FFT size (in samples)
         noverlap: the overlap (in samples) of consecutive segments
@@ -79,29 +93,39 @@ def stft(
         axis: the time axis of `x`
         truncate: True drops trailing samples of `x` that do not fill a segment;
             False raises `ValueError` for a partial segment
-        norm: None, or ``'power'`` to scale the window to unit time-averaged power
-        overwrite_x: True writes the result into the buffer of `x` when `noverlap` is
-            0, and `out` is then ignored; ignored when `noverlap` is nonzero
+        norm: None or ``'power'``, the scale of the transform
+        overwrite_x: True with a `noverlap` of 0 computes the transform in the
+            buffer of `x` in place of `out`
         return_axis_arrays: True returns the frequency and time axes with the
-            transform; False returns the transform alone
+            transform; False returns only the transform
         out: a buffer with the shape and dtype of the transform
+        bin_offset: the displacement (in bins of ``fs/nperseg``, possibly
+            fractional) of every bin center frequency from the `fftfreq` grid; a
+            nonzero value requires a complex `x`
 
     Returns:
         ``(freqs, times, y)``: `freqs` is the ascending bin center frequencies (in
         Hz), `times` the segment start times (in s), and `y` the transform with
         segments on `axis` and `nperseg` bins on ``axis + 1``, in the array
-        namespace of `x`; `y` alone when `return_axis_arrays` is False
+        namespace of `x`; only `y` when `return_axis_arrays` is False
 
     Raises:
         TypeError: if `norm` is neither None nor ``'power'``
         ValueError: if `truncate` is False and ``x.shape[axis]`` is not a whole
-            number of segments at `nperseg` and `noverlap`
+            number of segments at `nperseg` and `noverlap`, or if `bin_offset` is
+            nonzero and `x` is real
     """
 
     xp = array_namespace(x)
 
     nfft = nperseg
     dtype = typing.cast(str, x.dtype)
+
+    if bin_offset != 0 and not xp.iscomplexobj(x):
+        raise ValueError(
+            f'a nonzero bin_offset requires complex x (bin_offset: {bin_offset}, '
+            f'dtype: {x.dtype})'
+        )
 
     if norm is not None and norm != 'power':
         raise TypeError('norm must be "power" or None')
@@ -119,15 +143,26 @@ def stft(
             dtype=dtype,
             norm=should_norm,
             fftshift=True,
+            bin_offset=bin_offset,
         )
     else:
         w = window * get_window(
-            'rect', nfft - nzero, nzero=nzero, xp=xp, dtype=dtype, fftshift=True
+            'rect',
+            nfft - nzero,
+            nzero=nzero,
+            xp=xp,
+            dtype=dtype,
+            fftshift=True,
+            bin_offset=bin_offset,
         )
 
     if noverlap == 0:
         xstack = axis_to_blocks(x, nfft, axis=axis, truncate=truncate)
-        wstack = _broadcast_onto(w / nfft, xstack, axis=axis + 1)
+        # for a rect window at a hop of the whole segment, `_stack_stft_windows`
+        # divides `w / nfft` by 1/nfft, so `stft` applies `w` when `norm` is None
+        wstack = _broadcast_onto(
+            w / nfft if norm == 'power' else w, xstack, axis=axis + 1
+        )
 
         if overwrite_x:
             out = xstack
@@ -168,6 +203,7 @@ def stft(
         time_size=y.shape[axis],
         overlap_frac=noverlap / nfft,
         xp=xp,
+        bin_offset=bin_offset,
     )
 
     return (freqs, times, y)  # type: ignore
@@ -183,6 +219,7 @@ def istft(
     overwrite_x=False,
     axis=0,
     fftshift: bool = True,
+    norm: typing.Literal['backward', 'forward'] = 'backward',
 ) -> Array:
     """reconstruct the waveform from the STFT `y` by inverse FFT and overlap-add.
 
@@ -196,12 +233,14 @@ def istft(
         nfft: the FFT size of the STFT, which is the window length in samples
         noverlap: the overlap (in samples) of consecutive windows in the STFT
         out: a buffer of at least the untrimmed output size in the dtype of `y`; a
-            non-contiguous buffer is copied, and the result is then not a view of
-            `out`
+            non-contiguous buffer is copied, so the returned waveform is not a view
+            of that buffer
         overwrite_x: True overwrites `y` with the inverse FFT of each window
         axis: the window axis of `y`
         fftshift: True for bins in the ascending-frequency order returned by `stft`;
-            False for bins in `fftfreq` order
+            False for bins in the order of the FFT output, zero frequency first
+        norm: ``'backward'`` scales the inverse FFT of each window by ``1 / nfft``;
+            ``'forward'`` applies no scale
 
     Returns:
         the waveform on `axis`, in the dtype and array namespace of `y`, of
@@ -217,6 +256,7 @@ def istft(
         axis=axis + 1,
         overwrite_x=overwrite_x,
         out=y if overwrite_x else None,
+        norm=norm,
     )
 
     if fftshift:
@@ -326,6 +366,25 @@ def _unstack_stft_windows(
         xr = xp.empty(target_shape, dtype=y.dtype)
     else:
         xr = _truncated_buffer(out, target_shape)
+
+    if nfft == 2 * hop_size:
+        # for an overlap of nfft / 2, the output samples of hop k are the sum of
+        # ``y[k, :hop_size]`` and ``y[k - 1, hop_size:]``, so `xp.add` writes hops 1
+        # through count - 1 in 1 call. The loop below writes the same samples with a
+        # copy and an add
+        count = y.shape[axis]
+        hops_shape = y.shape[:axis] + (count + 1, hop_size) + y.shape[axis + 2 :]
+        hops = xr.reshape(hops_shape)
+        lead = (slice(None),) * axis
+        head, tail = slice(None, hop_size), slice(hop_size, None)
+        hops[lead + (0,)] = y[lead + (0, head)]
+        xp.add(
+            y[lead + (slice(1, None), head)],
+            y[lead + (slice(None, -1), tail)],
+            out=hops[lead + (slice(1, -1),)],
+        )
+        hops[lead + (-1,)] = y[lead + (-1, tail)]
+        return xr
 
     xr_slice = axis_slice(
         xr,

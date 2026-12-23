@@ -23,6 +23,7 @@ def spectrogram(
     axis: int = 0,
     truncate: bool = True,
     return_axis_arrays: typing.Literal[False],
+    bin_offset: float = 0.0,
 ) -> _AT: ...
 
 
@@ -38,6 +39,7 @@ def spectrogram(
     axis: int = 0,
     truncate: bool = True,
     return_axis_arrays: typing.Literal[True] = True,
+    bin_offset: float = 0.0,
 ) -> tuple[_AT, _AT, _AT]: ...
 
 
@@ -53,6 +55,7 @@ def spectrogram(
     axis: int = 0,
     truncate: bool = True,
     return_axis_arrays: bool,
+    bin_offset: float = 0.0,
 ) -> _AT | tuple[_AT, _AT, _AT]: ...
 
 
@@ -67,6 +70,7 @@ def spectrogram(
     axis: int = 0,
     truncate: bool = True,
     return_axis_arrays: bool = True,
+    bin_offset: float = 0.0,
 ) -> _AT | tuple[_AT, _AT, _AT]:
     """return the power spectrogram of `x` along `axis`.
 

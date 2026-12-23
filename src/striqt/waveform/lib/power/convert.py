@@ -1,8 +1,10 @@
 """Elementwise conversions between linear and dB scales for numbers, arrays, and the
 pandas and xarray objects that wrap an array, with the roundoff models that bound the
-results.
+error of the converted values.
 
-The conversions evaluate through numexpr on numpy and through fused kernels on cupy.
+Each conversion is one expression. numexpr evaluates the expression on numpy, a fused
+kernel evaluates the expression on a cupy array of 1 or more dimensions, and the
+functions of the array namespace evaluate the expression otherwise.
 """
 
 from __future__ import annotations as __
@@ -235,6 +237,67 @@ def off_peak_dB_tolerance(depth_dBc: float | Array, err: float) -> float | Array
         return -20 * np.log10(np.clip(1 - r, 0, None))
 
 
+_EVAL_FUNCTIONS = ('abs', 'log', 'sqrt', 'power')
+
+
+def _evaluate(
+    expr: str,
+    operands: dict[str, Any],
+    out: Optional[Array],
+    xp: ModuleType,
+    *,
+    numexpr_expr: Optional[str] = None,
+) -> Array:
+    """evaluate the elementwise expression `expr` of the operands.
+
+    numpy operands are evaluated by numexpr, and cupy operands by a fused kernel
+    when `out` has 1 or more dimensions. Otherwise, the functions of `xp` evaluate
+    the expression into a new array, so `out` is not written.
+
+    Args:
+        expr: an expression of the operand names, arithmetic operators, and the
+            functions ``abs``, ``log``, ``sqrt``, and ``power``; a constant of the
+            calling module
+        operands: the arrays and the numpy scalars of the computation dtype, keyed
+            by the names in `expr`
+        out: the real buffer for the values, or the complex buffer with the real
+            view that receives the values; required on numpy, and None selects
+            the functions of `xp` on any other namespace
+        xp: the array namespace of the operands
+        numexpr_expr: the expression evaluated in place of `expr` on numpy, in
+            the numexpr dialect, with ``re`` and ``im`` for the real and imaginary
+            parts of a complex operand ``x``; None selects `expr`
+
+    Returns:
+        the real values, in `out` or its real view on numpy and for a fused kernel
+    """
+    if xp is np:
+        assert out is not None
+        x = operands.get('x')
+        if numexpr_expr is not None and x is not None and x.dtype.kind == 'c':
+            # numexpr evaluates `abs` of a complex operand in complex128
+            operands = {**operands, 're': x.real, 'im': x.imag}
+        return ne.evaluate(
+            numexpr_expr or expr,
+            local_dict=operands,
+            global_dict={},
+            out=_real_buffer(out),
+            casting='unsafe',
+        )
+
+    if out is not None and _use_cuda_kernels(out):
+        from . import cuda_jit
+
+        kernel = cuda_jit.fused_kernel(expr, tuple(operands))
+        return kernel(*operands.values(), _real_buffer(out))
+
+    functions = {name: getattr(xp, name) for name in _EVAL_FUNCTIONS}
+    # on the first call of a ufunc, cupy 12 calls the `__import__` of the builtins
+    # of the calling frame, so `__import__` is the one builtin kept
+    builtins = {'__import__': __import__}
+    return eval(expr, {'__builtins__': builtins, **functions}, operands)
+
+
 def _lin_to_dB(
     x: _ALN,
     *,
@@ -266,39 +329,34 @@ def _lin_to_dB(
     else:
         eps = None
 
-    if xp is np:
-        # the expression is one of 6 constant strings so the numexpr compile cache
-        # hits. `values`, `scale_ln`, and `eps` are looked up from this frame by name.
-        # numexpr's `real` and `abs` of a complex operand both yield complex128, so
-        # complex input needs `real(...)` and is always converted by magnitude. On a
-        # real operand `real` would upcast through complex128, so it is omitted there
-        eps_str = '' if eps is None else '+eps'
-        if np.iscomplexobj(values):
-            expr = f'real(scale_ln*log(abs(values){eps_str}))'
-        elif abs:
-            expr = f'scale_ln*log(abs(values){eps_str})'
-        else:
-            expr = f'scale_ln*log(values{eps_str})'
-        out = _real_buffer(out)
-        values = ne.evaluate(expr, out=out, casting='unsafe')
-    elif _use_cuda_kernels(values):
-        from . import cuda_jit
+    is_complex = values.dtype.kind == 'c'
 
-        out = _real_buffer(out)
-        use_abs = abs or xp.iscomplexobj(values)
-        kernel = cuda_jit.get_kernel('lin_to_dB', abs=use_abs, bounded=eps is not None)
-        if eps is None:
-            kernel(values, out, scale_ln)
+    # each expression is a literal, because numexpr and `cuda_jit.fused_kernel` cache
+    # a compiled kernel by the expression string. The dB value of complex input is
+    # computed from the magnitude for either value of `abs`.
+    if eps is None:
+        operands = {'x': values, 'scale_ln': scale_ln}
+        if abs or is_complex:
+            expr = 'scale_ln*log(abs(x))'
         else:
-            kernel(values, out, scale_ln, eps)
-        values = out
+            expr = 'scale_ln*log(x)'
     else:
-        if abs:
-            values = xp.abs(values, out=out)
-        if eps is not None:
-            values += eps
-        values = xp.log(values, out=out)
-        values *= scale_ln
+        operands = {'x': values, 'scale_ln': scale_ln, 'eps': eps}
+        if abs or is_complex:
+            expr = 'scale_ln*log(abs(x)+eps)'
+        else:
+            expr = 'scale_ln*log(x+eps)'
+
+    # the `1.0` factors promote the squares to float64 in numexpr, so the square of
+    # a float32 part below 1e-19 or above 1e19 does not underflow or overflow
+    if not is_complex:
+        numexpr_expr = None
+    elif eps is None:
+        numexpr_expr = '0.5*scale_ln*log(1.0*re*re+1.0*im*im)'
+    else:
+        numexpr_expr = 'scale_ln*log(sqrt(1.0*re*re+1.0*im*im)+eps)'
+
+    values = _evaluate(expr, operands, out, xp, numexpr_expr=numexpr_expr)
 
     return _repackage_arraylike(
         values,
@@ -317,30 +375,37 @@ def powtodB(
 ) -> _ALN:
     """compute ``10*log10(abs(x))``, or ``10*log10(x)`` when `abs` is False.
 
-    The computation is elementwise in a floating-point dtype no narrower than
-    `min_dtype`.
+    The computation is elementwise. The return value is a Python number when `x`
+    is a number, and otherwise has the array, pandas, or xarray type of `x`. A
+    ``units`` attr of an `xarray.DataArray` is replaced by the dB form of
+    the attr value.
+
+    The returned values are real for a numpy array and for a cupy array of 1 or
+    more dimensions. With `bounded`, a zero in `x` converts to ``10*log10(tiny)``,
+    about -379 dB in float32 and -3077 dB in float64.
 
     Args:
-        x: values in linear power units, as a number, array, or pandas/xarray object
-        abs: True to convert ``abs(x)``; a complex `x` is converted by magnitude in
-            either case
-        bounded: True to floor the result at ``10*log10(tiny)``, where ``tiny`` is the
-            smallest normal value of the computation dtype (about -379 dB in float32
-            and -3077 dB in float64), so zeros map to the floor instead of ``-inf``
-        overwrite_x: True to write the result into `x` when the dtype of `x` is at
-            least `min_dtype`; a complex `x` is then returned as the real view of the
-            buffer of `x`
+        x: values in linear power units, as a Python int or float, an array, a
+            pandas object, or an `xarray.DataArray`
+        abs: True selects the conversion of ``abs(x)``; a complex numpy array, or a
+            complex cupy array of 1 or more dimensions, is converted by magnitude
+            for either value
+        bounded: True selects the addition of ``tiny`` to the argument of the
+            logarithm, where ``tiny`` is the smallest normal value of the
+            computation dtype
+        overwrite_x: True selects the array of `x` as the output buffer when the
+            dtype of `x` is at least `min_dtype`, except for a 0-d array or a dask
+            array; a complex numpy or cupy `x` is then returned as the real view
+            of that buffer
         min_dtype: the narrowest floating-point dtype of the computation; a narrower
             `x` is widened to `min_dtype`
 
     Returns:
-        the dB values, real-valued, in the container type of `x`: a Python number
-        for a number, otherwise the array, pandas, or xarray type of `x`. An xarray
-        ``units`` attribute is converted from linear power to dB.
+        the values in dB, in the container type of `x`
 
     Raises:
-        TypeError: if `min_dtype` is None or narrower than float32, or if no array
-            can be associated with the type of `x`
+        TypeError: if `min_dtype` is None or float16, or if `x` is not a Python int
+            or float, an array, a pandas object, or an `xarray.DataArray`
     """
     return _lin_to_dB(
         x,
@@ -357,44 +422,35 @@ def dBtopow(
 ) -> _ALN:
     """compute ``10**(x/10)``.
 
-    The computation is elementwise in a floating-point dtype no narrower than
-    `min_dtype`.
+    The computation is elementwise. The return value is a Python number when `x`
+    is a number, and otherwise has the array, pandas, or xarray type of `x`. A
+    ``units`` attr of an `xarray.DataArray` is replaced by the linear power form of
+    the attr value.
 
     Args:
-        x: values in dB, as a number, array, or pandas/xarray object
-        overwrite_x: True to write the result into `x` when the dtype of `x` is at
-            least `min_dtype`
+        x: values in dB, as a Python int or float, an array, a pandas object,
+            or an `xarray.DataArray`
+        overwrite_x: True selects the array of `x` as the output buffer when the
+            dtype of `x` is at least `min_dtype`, except for a 0-d array or a dask
+            array
         min_dtype: the narrowest floating-point dtype of the computation; a narrower
             `x` is widened to `min_dtype`
 
     Returns:
-        the values in linear power units, in the container type of `x`: a Python
-        number for a number, otherwise the array, pandas, or xarray type of `x`. An
-        xarray ``units`` attribute is converted from dB to linear power.
+        the values in linear power units, in the container type of `x`
 
     Raises:
-        TypeError: if `min_dtype` is None or narrower than float32, or if no array
-            can be associated with the type of `x`
+        TypeError: if `min_dtype` is None or float16, or if `x` is not a Python int
+            or float, an array, a pandas object, or an `xarray.DataArray`
     """
 
     values, out, xp = _arraylike_with_buffer(x, overwrite_x, min_dtype=min_dtype)
 
-    if xp is np:
-        expr = '10**(values/10)'
-        values = ne.evaluate(expr, out=out, casting='unsafe')
-    elif _use_cuda_kernels(values):
-        from . import cuda_jit
-
-        out = _real_buffer(out)
-        cuda_jit.get_kernel('dBtopow')(values, out)
-        values = out
-    else:
-        values = xp.divide(
-            values,
-            10,
-            out=out,
-        )
-        values = xp.power(10, values, out=out)
+    # `cupy.fuse` does not trace the `**` operator with an array exponent, so `expr`
+    # calls `power`. numexpr has no `power` function, so `numexpr_expr` uses `**`.
+    values = _evaluate(
+        'power(10.0, x/10)', {'x': values}, out, xp, numexpr_expr='10**(x/10)'
+    )
 
     return _repackage_arraylike(values, x, unit_transform=units.to_linear)
 
@@ -404,46 +460,42 @@ def envtopow(
 ) -> _ALN:
     """compute ``abs(x)**2``.
 
-    The computation is elementwise in a floating-point dtype no narrower than
-    `min_dtype`.
+    The computation is elementwise. The return value is a Python number when `x`
+    is a number, and otherwise has the array, pandas, or xarray type of `x`. A
+    ``units`` attr of an `xarray.DataArray` is replaced by the linear power form of
+    the attr value.
+
+    The returned values are real for a numpy array and for a cupy array of 1 or
+    more dimensions.
 
     Args:
-        x: values in linear amplitude (envelope) units, real or complex, as a
-            number, array, or pandas/xarray object
-        overwrite_x: True to write the result into `x` when the dtype of `x` is at
-            least `min_dtype`; a complex `x` is then returned as the real view of the
-            buffer of `x`
+        x: values in linear amplitude (envelope) units, as a Python int or float,
+            or as a real or complex array, pandas object, or `xarray.DataArray`
+        overwrite_x: True selects the array of `x` as the output buffer when the
+            dtype of `x` is at least `min_dtype`, except for a 0-d array or a dask
+            array; a complex numpy or cupy `x` is then returned as the real view
+            of that buffer
         min_dtype: the narrowest floating-point dtype of the computation; a narrower
             `x` is widened to `min_dtype`
 
     Returns:
-        the power values, real-valued, in the container type of `x`: a Python number
-        for a number, otherwise the array, pandas, or xarray type of `x`. An xarray
-        ``units`` attribute is converted from amplitude to linear power.
+        the values in linear power units, in the container type of `x`
 
     Raises:
-        TypeError: if `min_dtype` is None or narrower than float32, or if no array
-            can be associated with the type of `x`
+        TypeError: if `min_dtype` is None or float16, or if `x` is not a Python int
+            or float, an array, a pandas object, or an `xarray.DataArray`
     """
 
     values, out, xp = _arraylike_with_buffer(x, overwrite_x, min_dtype=min_dtype)
 
-    if xp is np:
-        # numpy, pandas
-        expr = 'real(abs(values)**2)'
-        values = ne.evaluate(expr, out=out, casting='unsafe')
-
-        if xp.iscomplexobj(values):
-            values = values.real
-    elif _use_cuda_kernels(values):
-        from . import cuda_jit
-
-        out = _real_buffer(out)
-        cuda_jit.get_kernel('envtopow')(values, out)
-        values = out
-    else:
-        values = xp.abs(values, out=out)
-        values *= values
+    is_complex = values.dtype.kind == 'c'
+    values = _evaluate(
+        'abs(x)**2',
+        {'x': values},
+        out,
+        xp,
+        numexpr_expr='re*re+im*im' if is_complex else 'real(abs(x)**2)',
+    )
 
     return _repackage_arraylike(values, x, unit_transform=units.to_linear)
 
@@ -458,31 +510,36 @@ def envtodB(
 ) -> _ALN:
     """compute ``20*log10(abs(x))``, or ``20*log10(x)`` when `abs` is False.
 
-    The computation is elementwise in a floating-point dtype no narrower than
-    `min_dtype`.
+    The computation is elementwise. The return value is a Python number when `x`
+    is a number, and otherwise has the array, pandas, or xarray type of `x`. A
+    ``units`` attr of an `xarray.DataArray` is replaced by the dB form of
+    the attr value.
+
+    The returned values are real for a numpy array and for a cupy array of 1 or
+    more dimensions. With `bounded`, a zero in `x` converts to ``10*log10(tiny)``.
 
     Args:
-        x: values in linear amplitude (envelope) units, as a number, array, or
-            pandas/xarray object
-        abs: True to convert ``abs(x)``; a complex `x` is converted by magnitude in
-            either case
-        bounded: True to floor the result at ``10*log10(tiny)`` for the smallest
-            normal value ``tiny`` of the computation dtype, the floor of `powtodB`,
-            so zeros map to the floor instead of ``-inf``
-        overwrite_x: True to write the result into `x` when the dtype of `x` is at
-            least `min_dtype`; a complex `x` is then returned as the real view of the
-            buffer of `x`
+        x: values in linear amplitude (envelope) units, as a Python int or float,
+            an array, a pandas object, or an `xarray.DataArray`
+        abs: True selects the conversion of ``abs(x)``; a complex numpy array, or a
+            complex cupy array of 1 or more dimensions, is converted by magnitude
+            for either value
+        bounded: True selects the addition of ``sqrt(tiny)`` to the argument of the
+            logarithm, where ``tiny`` is the smallest normal value of the
+            computation dtype
+        overwrite_x: True selects the array of `x` as the output buffer when the
+            dtype of `x` is at least `min_dtype`, except for a 0-d array or a dask
+            array; a complex numpy or cupy `x` is then returned as the real view
+            of that buffer
         min_dtype: the narrowest floating-point dtype of the computation; a narrower
             `x` is widened to `min_dtype`
 
     Returns:
-        the dB values, real-valued, in the container type of `x`: a Python number
-        for a number, otherwise the array, pandas, or xarray type of `x`. An xarray
-        ``units`` attribute is converted from amplitude to dB.
+        the values in dB, in the container type of `x`
 
     Raises:
-        TypeError: if `min_dtype` is None or narrower than float32, or if no array
-            can be associated with the type of `x`
+        TypeError: if `min_dtype` is None or float16, or if `x` is not a Python int
+            or float, an array, a pandas object, or an `xarray.DataArray`
     """
     return _lin_to_dB(
         x,
@@ -579,14 +636,16 @@ def _arraylike_with_buffer(
         raise TypeError('min_dtype must be at least float32 or larger')
 
     type_ = type(x)
-    if hasattr(type_, '__array_function__') or hasattr(type_, '__array_namespace__'):
+    if isinstance(x, (int, float, np.generic)):
+        # a numpy scalar has no `__array_namespace__` in numpy 2.0. The widening to
+        # `min_dtype` raises for a numpy scalar in numpy 2.5.
+        values: Array = np.array(x)
+        xp = np
+    elif hasattr(type_, '__array_function__') or hasattr(type_, '__array_namespace__'):
         values: Array = x
         xp = array_namespace(values)
         if xp.ndim(values) == 0:
             overwrite_x = False
-    elif isinstance(x, (int, float)):
-        values: Array = np.array(x)
-        xp = np
     elif hasattr(type_, 'values'):
         values = _infer_contained_array(x)
         xp = array_namespace(values)
@@ -610,8 +669,10 @@ def _arraylike_with_buffer(
     elif promote_dtype is not None or overwrite_x:
         return values, values, xp
     elif xp is np or _use_cuda_kernels(values):
-        # numexpr promotes to float64 if out=None, and the cupy fused kernels
-        # assign into `out` in place. The results are real even for complex input
+        # `out` is allocated because numexpr promotes to float64 if out=None, and
+        # because the cupy fused kernels assign into `out` in place. `out` has the
+        # real dtype of `values` because the kernels compute real values from complex
+        # input.
         out = xp.empty_like(values, dtype=float_dtype_like(values))
         return values, out, xp
     else:

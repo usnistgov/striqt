@@ -10,6 +10,8 @@ to the ``variable`` name, the ``col_dim``, and the ``facets`` values in facet or
 
 from __future__ import annotations
 
+import copy
+import dataclasses
 import functools
 import math
 from typing import TYPE_CHECKING, Any, Literal, Optional, Union, cast
@@ -25,27 +27,14 @@ if TYPE_CHECKING:
     from collections.abc import Iterator
 
     import plotly.graph_objects as go
-    from plotly import subplots
+    from plotly import colors, subplots
     from xarray.core.types import ScaleOptions
 
     from .protocol import StepStyle
 else:
+    colors = sw.util.lazy_import('plotly.colors')
     go = sw.util.lazy_import('plotly.graph_objects')
     subplots = sw.util.lazy_import('plotly.subplots')
-
-_PALETTE = (
-    '#636EFA',
-    '#EF553B',
-    '#00CC96',
-    '#AB63FA',
-    '#FFA15A',
-    '#19D3F3',
-    '#FF6692',
-    '#B6E880',
-    '#FF97FF',
-    '#FECB52',
-)
-"""the plotly default qualitative colors, indexed by hue position"""
 
 _STEP_SHAPES: dict[str, str] = {'post': 'hv', 'pre': 'vh', 'mid': 'hvh'}
 
@@ -61,7 +50,7 @@ def _to_numpy(arr: Any) -> np.ndarray:
 
 def _rgba(hex_color: str, alpha: float) -> str:
     """return `hex_color` (``'#rrggbb'``) as ``'rgba(r,g,b,a)'`` with opacity `alpha`"""
-    r, g, b = (int(hex_color.lstrip('#')[i : i + 2], 16) for i in (0, 2, 4))
+    r, g, b = colors.hex_to_rgb(hex_color)
     return f'rgba({r},{g},{b},{alpha})'
 
 
@@ -97,10 +86,11 @@ def _y_along(data: xr.DataArray, x: str) -> np.ndarray:
 
 
 def _heatmap_z(data: xr.DataArray, x: str, y: str) -> np.ndarray:
-    """return the values of `data` as a 2-D array of shape ``(len(y), len(x))``.
+    """return the values of `data` as a 2-D array, with NaN in place of Inf.
 
-    Values on dimensions other than `x` and `y` are reduced to the first entry, and
-    Inf entries are returned as NaN.
+    Index 0 is taken on each leading axis of `data` until 2 axes remain. A 1-D
+    `data` gives one row. The array is transposed when the shape of the 2 axes is
+    ``(data[x].size, data[y].size)`` and the 2 sizes differ.
     """
     z_data = _to_numpy(data.values)
     while z_data.ndim > 2:
@@ -154,7 +144,7 @@ def _cell(i: int, cols: int) -> tuple[int, int]:
 def _subplot_grid(rows: int, cols: int, titles: tuple[str, ...]) -> go.Figure:
     """return the empty subplot grid of `rows` by `cols` cells, one title per cell.
 
-    Cells beyond the last title have no axes, and an empty title draws no text.
+    Cells beyond the last title have no axes. Text is not drawn for an empty title.
     The returned figure is shared across calls and must be copied with
     ``go.Figure(grid)`` before any change.
     """
@@ -173,6 +163,158 @@ def _subplot_grid(rows: int, cols: int, titles: tuple[str, ...]) -> go.Figure:
     # the default template and 1 ms without
     grid.layout.template = None
     return grid
+
+
+@dataclasses.dataclass(frozen=True)
+class _Template:
+    """a validated figure layout and the trace axis references of its facets."""
+
+    figure: go.Figure
+    """the subplot grid with the shared layout and without traces"""
+    layout: dict[str, Any]
+    """the layout of `figure` as builtins, with an empty template and without the
+    colorscale of the color axis"""
+    colorscale: Any
+    """the colorscale of the color axis of `figure`, or None without a color axis"""
+    axes: tuple[tuple[str, str], ...]
+    """the ``xaxis`` and ``yaxis`` reference of the traces of each facet"""
+
+
+@functools.lru_cache(maxsize=32)
+def _figure_template(
+    rows: int,
+    cols: int,
+    titles: tuple[str, ...],
+    x_title: str,
+    y_title: str,
+    yscale: str | None,
+    colorbar: tuple[str, int | None, str] | None,
+) -> _Template:
+    """return the `_Template` of a figure with the given grid, titles, y axis type,
+    and color axis.
+
+    Args:
+        rows: the number of subplot rows
+        cols: the number of subplot columns
+        titles: the title of each facet
+        x_title: the title of every x axis
+        y_title: the title of the y axes in column 1
+        yscale: the type of every y axis, with a vertical legend to the right of
+            the subplots; None keeps the default type of plotly and omits the legend
+        colorbar: the colormap name, the number of color bands (None for a
+            continuous colorscale), and the colorbar title of the color axis; None
+            omits the color axis
+    """
+    fig = go.Figure(_subplot_grid(rows, cols, titles))
+    # the figure constructor applies the default template. The template adds
+    # 6 kB to every `to_json` message, but the browser page sets its own colors
+    fig.layout.template = None
+    fig.update_layout(uirevision='constant')
+    fig.update_xaxes(title_text=x_title)
+    if yscale is not None:
+        fig.update_yaxes(type=yscale)
+        legend = go.layout.Legend(
+            orientation='v', x=1.01, xanchor='left', y=1, yanchor='top'
+        )
+        fig.update_layout(showlegend=True, legend=legend)
+    fig.update_yaxes(title_text=y_title, col=1)
+    if colorbar is not None:
+        cmap, n_bands, title = colorbar
+        if n_bands is None:
+            colorscale = _mpl_to_plotly_colorscale(cmap)
+        else:
+            colorscale = _make_quantized_colorscale(cmap, n_bands)
+        fig.update_layout(
+            coloraxis={'colorscale': colorscale, 'colorbar': {'title': {'text': title}}}
+        )
+
+    layout = fig.layout.to_plotly_json()
+    # `go.Figure` applies the default template to a layout without a ``template``
+    # key
+    layout['template'] = {}
+    colorscale = None
+    if colorbar is not None:
+        colorscale = layout['coloraxis'].pop('colorscale')
+
+    axes = []
+    for i in range(len(titles)):
+        subplot = fig.get_subplot(*_cell(i, cols))
+        # the `plotly_name` of an axis is ``xaxis`` or ``yaxis`` followed by the
+        # number in the trace reference
+        axes.append((
+            'x' + subplot.xaxis.plotly_name[5:],
+            'y' + subplot.yaxis.plotly_name[5:],
+        ))
+    return _Template(fig, layout, colorscale, tuple(axes))
+
+
+def _figure_from_template(
+    template: _Template,
+    traces: list[list[dict[str, Any]]],
+    meta: dict[str, Any],
+    coloraxis: dict[str, Any] | None = None,
+    yaxis: dict[str, Any] | None = None,
+    *,
+    validate: bool = False,
+) -> go.Figure:
+    """return a figure with the layout of `template` and the traces in `traces`.
+
+    The arrays in `traces` are copied only when plotly validates the figure.
+
+    Args:
+        template: the layout and the axis references of the facets
+        traces: the properties of the traces of each facet, in facet order
+        meta: the ``meta`` of the layout
+        coloraxis: properties of the color axis of the layout, not read for a
+            `template` without a color axis; None keeps the color axis of `template`
+        yaxis: properties of every y axis of the layout; None keeps the y axes of
+            `template`
+        validate: False skips the validation of each property by plotly when the
+            installed plotly accepts ``_validate`` and `template.figure` has a
+            ``_grid_ref``
+    """
+    flat = [
+        {**trace, 'xaxis': x, 'yaxis': y}
+        for (x, y), facet_traces in zip(template.axes, traces)
+        for trace in facet_traces
+    ]
+    if template.colorscale is None:
+        coloraxis = None
+    if not validate:
+        layout = copy.deepcopy(template.layout)
+        layout['meta'] = meta
+        if template.colorscale is not None:
+            layout['coloraxis'].update(coloraxis or {}, colorscale=template.colorscale)
+        if yaxis:
+            for key, value in layout.items():
+                if key.startswith('yaxis'):
+                    value.update(yaxis)
+        try:
+            # with `_validate=False`, `go.Figure` does not validate the layout and
+            # the traces. The validation takes 6 ms for 2 heatmap facets (Python
+            # 3.9).
+            fig = go.Figure(data=flat, layout=layout, _validate=False)
+            # `add_vline(row=, col=)` and `update_xaxes(row=, col=)` read the
+            # subplot grid from `_grid_ref`
+            source: Any = template.figure
+            target: Any = fig
+            target._grid_ref = source._grid_ref
+        except (AttributeError, TypeError, ValueError):
+            # the installed plotly rejects `_validate`, or `template.figure` has no
+            # `_grid_ref`, so the figure is validated below
+            pass
+        else:
+            return fig
+
+    fig = go.Figure(template.figure)
+    fig.layout.template = None
+    fig.add_traces(flat)
+    fig.update_layout(meta=meta)
+    if coloraxis:
+        fig.update_layout(coloraxis=coloraxis)
+    if yaxis:
+        fig.update_yaxes(**yaxis)
+    return fig
 
 
 def _split_hue(data: xr.DataArray, hue: str | None) -> list[tuple[str, xr.DataArray]]:
@@ -278,11 +420,22 @@ class PlotlyBackend(PlotBackend['go.Figure']):
         return col_dim, data[col_dim].values.tolist()
 
     def _new_figure(
-        self, data: xr.DataArray, col_dim: str | None, facets: list[Any]
+        self,
+        data: xr.DataArray,
+        col_dim: str | None,
+        facets: list[Any],
+        traces: list[list[dict[str, Any]]],
+        *,
+        x_title: str,
+        y_title: str,
+        yscale: str | None = None,
+        colorbar: tuple[str, int | None, str] | None = None,
+        coloraxis: dict[str, Any] | None = None,
+        yaxis: dict[str, Any] | None = None,
     ) -> go.Figure:
-        """return the subplot grid of one drawing call on `data`.
+        """return a figure with `traces` in the subplot of each facet of `data`.
 
-        The grid is appended to the pending figures.
+        The figure is appended to the pending figures.
         """
         n_facets = len(facets)
         rows, cols = _grid_shape(n_facets, self.opts.col_wrap)
@@ -291,16 +444,11 @@ class PlotlyBackend(PlotBackend['go.Figure']):
         else:
             titles = tuple(_facet_titles(data, self.opts)[:n_facets])
 
-        # make_subplots costs 4-6 ms per call, and `go.Figure(grid)` copies a cached
-        # grid with its subplot references in 1 ms
-        fig = go.Figure(_subplot_grid(rows, cols, titles))
-        # the figure constructor applies the default template, which adds 6 kB to
-        # every `to_json` message, and the browser page sets its own colors
-        fig.layout.template = None
-        fig.update_layout(
-            uirevision='constant',
-            meta={'variable': str(data.name), 'col_dim': col_dim, 'facets': facets},
+        template = _figure_template(
+            rows, cols, titles, x_title, y_title, yscale, colorbar
         )
+        meta = {'variable': str(data.name), 'col_dim': col_dim, 'facets': facets}
+        fig = _figure_from_template(template, traces, meta, coloraxis, yaxis)
         self._pending.append(fig)
         return fig
 
@@ -369,38 +517,38 @@ class PlotlyBackend(PlotBackend['go.Figure']):
                 self._remembered_vmax = max(self._remembered_vmax, current_vmax)
             vmax = self._remembered_vmax
 
+        n_bands = None
         if vstep is not None:
             levels = util.quantized_value_range(data, vmin, vmax, vstep)
-            colorscale = _make_quantized_colorscale(cmap, len(levels) - 1)
+            n_bands = len(levels) - 1
             # the color range is the rounded edges, so each band spans one `vstep`
             vmin, vmax = levels[0], levels[-1]
-        else:
-            colorscale = _mpl_to_plotly_colorscale(cmap)
 
-        traces: list[list[Any]] = []
-        for i, (facet, sub) in enumerate(_facet_arrays(data, col_dim, facets)):
-            # the colorbar of the last facet is the shared scale
-            last = i == len(facets) - 1
-            trace = go.Heatmap(
-                x=_axis_values(sub[x].values),
-                y=_axis_values(sub[y].values),
-                z=_heatmap_z(sub, x, y),
-                colorscale=colorscale,
-                zmin=vmin,
-                zmax=vmax,
-                showscale=last,
-                colorbar=go.heatmap.ColorBar(title=_colorbar_title(data))
-                if last
-                else None,
-                name=None if col_dim is None else f'{col_dim}={facet}',
-            )
+        traces: list[list[dict[str, Any]]] = []
+        for facet, sub in _facet_arrays(data, col_dim, facets):
+            trace = {
+                'type': 'heatmap',
+                'x': _axis_values(sub[x].values),
+                'y': _axis_values(sub[y].values),
+                'z': _heatmap_z(sub, x, y),
+                # the facets share the color axis of the layout, so plotly
+                # validates the colors of the colorscale once
+                'coloraxis': 'coloraxis',
+            }
+            if col_dim is not None:
+                trace['name'] = f'{col_dim}={facet}'
             traces.append([trace])
 
-        fig = self._new_figure(data, col_dim, facets)
-        self._add_facet_traces(fig, traces, facets)
-        fig.update_xaxes(title_text=_axis_title(data[x]))
-        fig.update_yaxes(title_text=_axis_title(data[y]), col=1)
-        return fig
+        return self._new_figure(
+            data,
+            col_dim,
+            facets,
+            traces,
+            x_title=_axis_title(data[x]),
+            y_title=_axis_title(data[y]),
+            colorbar=(cmap, n_bands, _colorbar_title(data)),
+            coloraxis={'cmin': vmin, 'cmax': vmax},
+        )
 
     def _widen_y(self, ymin: float, ymax: float) -> None:
         """widen the remembered y limits to include [`ymin`, `ymax`]"""
@@ -469,13 +617,16 @@ class PlotlyBackend(PlotBackend['go.Figure']):
             target.update_yaxes(range=self._y_range(target.layout.yaxis.type))
             return target
 
-        fig = self._new_figure(data, col_dim, facets)
-        self._add_facet_traces(fig, traces, facets)
-        fig.update_xaxes(title_text=_axis_title(data[x]))
-        fig.update_yaxes(type=yscale, range=self._y_range(yscale))
-        fig.update_yaxes(title_text=_axis_title(data), col=1)
-        fig.update_layout(legend=go.layout.Legend(orientation='h', y=-0.15))
-        return fig
+        return self._new_figure(
+            data,
+            col_dim,
+            facets,
+            traces,
+            x_title=_axis_title(data[x]),
+            y_title=_axis_title(data),
+            yscale=yscale,
+            yaxis={'range': self._y_range(yscale)},
+        )
 
     def fill_between(
         self,
@@ -515,13 +666,16 @@ class PlotlyBackend(PlotBackend['go.Figure']):
             target.update_yaxes(range=self._y_range(target.layout.yaxis.type))
             return target
 
-        fig = self._new_figure(low, col_dim, facets)
-        self._add_facet_traces(fig, traces, facets)
-        fig.update_xaxes(title_text=_axis_title(low[x]))
-        fig.update_yaxes(type='linear', range=self._y_range('linear'))
-        fig.update_yaxes(title_text=_axis_title(low), col=1)
-        fig.update_layout(legend=go.layout.Legend(orientation='h', y=-0.15))
-        return fig
+        return self._new_figure(
+            low,
+            col_dim,
+            facets,
+            traces,
+            x_title=_axis_title(low[x]),
+            y_title=_axis_title(low),
+            yscale='linear',
+            yaxis={'range': self._y_range('linear')},
+        )
 
     def _band_traces(
         self,
@@ -532,39 +686,42 @@ class PlotlyBackend(PlotBackend['go.Figure']):
         alpha: float,
         step: StepStyle | None,
         legendgroup: str | None = None,
-    ) -> list[go.Scattergl]:
+    ) -> list[dict[str, Any]]:
         """return the lower- and upper-edge trace pair of each band on one facet.
 
-        The 2 traces of each band are consecutive in the returned list.
+        The 2 traces of each band are consecutive in the returned list. Each entry
+        of the list holds the properties of one ``scattergl`` trace.
         """
         x_data = _axis_values(low[x].values)
-        shape = None if step is None else _STEP_SHAPES[step]
+        line: dict[str, Any] = {'width': 0}
+        if step is not None:
+            line['shape'] = _STEP_SHAPES[step]
 
-        traces: list[go.Scattergl] = []
+        palette = colors.qualitative.Plotly
+        traces: list[dict[str, Any]] = []
         bands = zip(_split_hue(low, hue), _split_hue(high, hue))
         for i, ((name, lo), (_, hi)) in enumerate(bands):
-            group = name if legendgroup is None else legendgroup
-            lower = go.Scattergl(
-                x=x_data,
-                y=_y_along(lo, x),
-                mode='lines',
-                name=f'{name} low',
-                legendgroup=group,
-                showlegend=False,
-                hoverinfo='skip',
-                line=go.scattergl.Line(width=0, shape=shape),
-            )
-            upper = go.Scattergl(
-                x=x_data,
-                y=_y_along(hi, x),
-                mode='lines',
-                name=f'{name} high',
-                legendgroup=group,
-                showlegend=False,
-                fill='tonexty',
-                fillcolor=_rgba(_PALETTE[i % len(_PALETTE)], alpha),
-                line=go.scattergl.Line(width=0, shape=shape),
-            )
+            edge = {
+                'type': 'scattergl',
+                'x': x_data,
+                'mode': 'lines',
+                'legendgroup': name if legendgroup is None else legendgroup,
+                'showlegend': False,
+                'line': dict(line),
+            }
+            lower = {
+                **edge,
+                'y': _y_along(lo, x),
+                'name': f'{name} low',
+                'hoverinfo': 'skip',
+            }
+            upper = {
+                **edge,
+                'y': _y_along(hi, x),
+                'name': f'{name} high',
+                'fill': 'tonexty',
+                'fillcolor': _rgba(palette[i % len(palette)], alpha),
+            }
             traces.extend((lower, upper))
         return traces
 
@@ -577,28 +734,31 @@ class PlotlyBackend(PlotBackend['go.Figure']):
         *,
         legendgroup: str | None = None,
         showlegend: bool = True,
-    ) -> list[go.Scattergl]:
-        """return one `go.Scattergl` per `hue` value of `data` on one facet"""
+    ) -> list[dict[str, Any]]:
+        """return the properties of one ``scattergl`` trace per `hue` value of `data`
+        on one facet."""
         x_data = _axis_values(data[x].values)
         # a single point draws nothing in 'lines' mode
         mode = 'markers' if x_data.size == 1 else 'lines'
-        shape = None if step is None else _STEP_SHAPES[step]
 
-        traces: list[go.Scattergl] = []
+        palette = colors.qualitative.Plotly
+        traces: list[dict[str, Any]] = []
         for i, (name, sub) in enumerate(_split_hue(data, hue)):
-            color = _PALETTE[i % len(_PALETTE)]
-            traces.append(
-                go.Scattergl(
-                    x=x_data,
-                    y=_y_along(sub, x),
-                    mode=mode,
-                    name=name,
-                    legendgroup=name if legendgroup is None else legendgroup,
-                    showlegend=showlegend,
-                    line=go.scattergl.Line(color=color, shape=shape),
-                    marker=go.scattergl.Marker(color=color),
-                )
-            )
+            color = palette[i % len(palette)]
+            line = {'color': color}
+            if step is not None:
+                line['shape'] = _STEP_SHAPES[step]
+            traces.append({
+                'type': 'scattergl',
+                'x': x_data,
+                'y': _y_along(sub, x),
+                'mode': mode,
+                'name': name,
+                'legendgroup': name if legendgroup is None else legendgroup,
+                'showlegend': showlegend,
+                'line': line,
+                'marker': {'color': color},
+            })
         return traces
 
     def finish(
@@ -666,13 +826,10 @@ class PlotlyBackend(PlotBackend['go.Figure']):
                     exclude_empty_subplots=False,
                 )
             else:
-                colorbar_traces = [
-                    t for t in grid.data if getattr(t, 'showscale', False)
-                ]
-                if not colorbar_traces:
+                if not any(getattr(t, 'coloraxis', None) for t in grid.data):
                     raise TypeError('no colorbar in the figure')
-                zmin = colorbar_traces[0].zmin
-                zmax = colorbar_traces[0].zmax
+                zmin = grid.layout.coloraxis.cmin
+                zmax = grid.layout.coloraxis.cmax
                 if zmin is None or zmax is None or zmax <= zmin:
                     continue
 
@@ -751,31 +908,58 @@ def _facet_titles(data: xr.DataArray, opts: specs.SharedPlotOptions) -> list[str
     )
 
 
-def _measurand(da: xr.DataArray) -> sa.labels.Measurand:
-    name = None if da.name is None else str(da.name)
-    return sa.labels.measurand_from_attrs(da.attrs, name)
-
-
 def _axis_title(da: xr.DataArray) -> str:
-    """return the `standard_name` of `da` with its units in parentheses."""
-    return sa.labels.quantity_label(_measurand(da), short=True)
+    """return the axis title of `da`, with the units in parentheses.
+
+    The title is the `standard_name` attr when set, otherwise the `long_name` attr
+    when set, otherwise the name of `da` with each ``_`` replaced by a space.
+    """
+    return sa.labels.quantity_label(labels._measurand(da), short=True)
 
 
 def _colorbar_title(da: xr.DataArray) -> str:
     """return the units text of `da` from its attrs, or ``''`` without units."""
-    return sa.labels.units_label(_measurand(da)) or ''
+    return sa.labels.units_label(labels._measurand(da)) or ''
+
+
+@functools.lru_cache(maxsize=32)
+def _colormap_rgb(cmap: str, count: int, resample: bool) -> tuple[str, ...]:
+    """return `count` ``'#rrggbb'`` colors at evenly spaced positions of `cmap`.
+
+    Args:
+        cmap: a matplotlib colormap name
+        count: the number of colors; the positions are ``i / (count - 1)``, and
+            the one position for a `count` of 1 is 0.5
+        resample: whether the colormap is resampled to `count` entries before the
+            colors are read
+
+    Raises:
+        KeyError: if matplotlib does not define `cmap`
+    """
+    import matplotlib
+
+    mpl_cmap = matplotlib.colormaps[cmap]
+    if resample:
+        mpl_cmap = mpl_cmap.resampled(count)
+    positions = np.arange(count) / (count - 1) if count > 1 else np.array([0.5])
+    rgb = mpl_cmap(positions, bytes=True)[:, :3].tolist()
+    # plotly 7.1 validates a hex color in 5 us and an ``rgb()`` color in 10 us
+    return tuple(f'#{r:02x}{g:02x}{b:02x}' for r, g, b in rgb)
 
 
 def _mpl_to_plotly_colorscale(cmap: str) -> Any:
     """return the Plotly colorscale for the matplotlib colormap name `cmap`.
 
-    Returns:
-        the Plotly name of a colormap that Plotly defines, otherwise a list of 256
-        ``[position, 'rgb(r,g,b)']`` pairs sampled from matplotlib; ``'Viridis'``
-        for a name matplotlib does not define
-    """
-    import matplotlib.pyplot as plt
+    The return value is selected by 3 cases:
 
+    - `cmap` is viridis, plasma, inferno, magma, cividis, jet, hot, or blues, in
+      upper or lower case: the Plotly name of that colormap;
+    - matplotlib does not define `cmap`: ``'Viridis'``;
+    - any other name: 256 colors sampled from the matplotlib colormap.
+
+    Returns:
+        a Plotly colorscale name, or a list of 256 ``[position, '#rrggbb']`` pairs
+    """
     plotly_builtins = {
         'viridis': 'Viridis',
         'plasma': 'Plasma',
@@ -791,20 +975,13 @@ def _mpl_to_plotly_colorscale(cmap: str) -> Any:
     if cmap_lower in plotly_builtins:
         return plotly_builtins[cmap_lower]
 
+    n_colors = 256
     try:
-        mpl_cmap = plt.get_cmap(cmap)
-    except ValueError:
+        rgb = _colormap_rgb(cmap, n_colors, False)
+    except KeyError:
         return 'Viridis'
 
-    n_colors = 256
-    colorscale: list[list[Any]] = []
-    for i in range(n_colors):
-        pos = i / (n_colors - 1)
-        rgba = mpl_cmap(pos)
-        r, g, b = int(rgba[0] * 255), int(rgba[1] * 255), int(rgba[2] * 255)
-        colorscale.append([pos, f'rgb({r},{g},{b})'])
-
-    return colorscale
+    return [[i / (n_colors - 1), color] for i, color in enumerate(rgb)]
 
 
 def _make_quantized_colorscale(cmap: str, n_bands: int) -> list[list[Any]]:
@@ -817,29 +994,20 @@ def _make_quantized_colorscale(cmap: str, n_bands: int) -> list[list[Any]]:
     Returns:
         a list of ``[position, color]`` pairs with 2 entries per band
     """
-    import matplotlib.pyplot as plt
-
     n_levels = max(n_bands, 1)
 
     try:
-        mpl_cmap = plt.get_cmap(cmap).resampled(n_levels)
-    except ValueError:
-        mpl_cmap = plt.get_cmap('viridis').resampled(n_levels)
+        rgb = _colormap_rgb(cmap, n_levels, True)
+    except KeyError:
+        rgb = _colormap_rgb('viridis', n_levels, True)
 
     # each band has 2 entries of the same color, so the colorscale is flat
     # within a band
     colorscale: list[list[Any]] = []
-    for i in range(n_levels):
-        pos_start = i / n_levels
-        pos_end = (i + 1) / n_levels
-
-        rgba = mpl_cmap(i / (n_levels - 1) if n_levels > 1 else 0.5)
-        r, g, b = int(rgba[0] * 255), int(rgba[1] * 255), int(rgba[2] * 255)
-        color = f'rgb({r},{g},{b})'
-
-        colorscale.append([pos_start, color])
+    for i, color in enumerate(rgb):
+        colorscale.append([i / n_levels, color])
         if i < n_levels - 1:
-            colorscale.append([pos_end, color])
+            colorscale.append([(i + 1) / n_levels, color])
         else:
             colorscale.append([1.0, color])
 

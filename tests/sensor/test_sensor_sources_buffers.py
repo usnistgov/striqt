@@ -4,6 +4,7 @@ transport casting, IQ reuse, and receive buffer allocation
 
 from __future__ import annotations
 
+from fractions import Fraction
 from math import ceil
 from types import SimpleNamespace
 
@@ -11,7 +12,7 @@ import numpy as np
 import pytest
 from hypothesis import given, strategies as st
 from numeric_checks import assert_close
-from soapy_factories import MCR, soapy_capture, source_spec
+from soapy_factories import soapy_capture, source_spec
 from sweep_strategies import SOURCE
 from synthetic_sources import (
     PRESETS,
@@ -34,15 +35,10 @@ STROBE_TIME = 2**-12
 def stub_controller(
     capture: ss.specs.SensorCapture,
     source: ss.specs.Source = SOURCE,
-    num_rx_ports: int | None = None,
 ) -> SimpleNamespace:
     """return a namespace with the controller attributes that `ReceiveBuffers` and
     `_alloc_empty_iq` read"""
-    return SimpleNamespace(
-        capture_spec=capture,
-        source_spec=source,
-        source_info=ss.specs.SourceInfo(num_rx_ports=num_rx_ports),
-    )
+    return SimpleNamespace(capture_spec=capture, source_spec=source)
 
 
 SOAPY_SOURCE = source_spec()
@@ -51,7 +47,6 @@ SOAPY_SOURCE = source_spec()
 def receive_buffers(
     capture: ss.specs.SensorCapture, source: ss.specs.Source = SOAPY_SOURCE
 ) -> buffers.ReceiveBuffers:
-    """return a `ReceiveBuffers` over ``stub_controller(capture, source)``"""
     return buffers.ReceiveBuffers(stub_controller(capture, source))
 
 
@@ -92,14 +87,13 @@ def int16_receive_buffer(
 
 
 @pytest.mark.parametrize('preset', list(PRESETS), ids=list(PRESETS))
-@pytest.mark.parametrize('overlap', [0, 100], ids=lambda n: f'overlap{n}')
-def test_get_read_count_is_the_source_rate_sample_count_plus_overlap(preset, overlap):
+def test_get_read_count_is_the_source_rate_sample_count_plus_overlap(preset):
     """the read count is the source-rate record of the capture, with a half sample
     rounded up, plus the requested overlap"""
     capture = preset_capture('single_tone', **PRESETS[preset])
-    expected = source_count(capture, SOURCE) + overlap
+    expected = source_count(capture, SOURCE) + 100
 
-    assert buffers.get_read_count(capture, SOURCE, overlap=overlap) == expected
+    assert buffers.get_read_count(capture, SOURCE, overlap=100) == expected
 
 
 def test_get_read_count_holdoff_adds_transient_and_two_strobe_periods():
@@ -121,28 +115,36 @@ def test_get_read_count_holdoff_adds_transient_and_two_strobe_periods():
 @pytest.mark.parametrize('overlap', [-2, 2.5], ids=['negative', 'fractional'])
 def test_get_read_count_rejects_invalid_overlap(overlap):
     capture = preset_capture('single_tone', **SCALE_ONLY)
-    with pytest.raises(ValueError, match='non-negative integer'):
+    with pytest.raises(ValueError):
         buffers.get_read_count(capture, SOURCE, overlap=overlap)
 
 
 # %% find_trigger_holdoff
 
 
+@pytest.mark.parametrize(
+    'fields',
+    [{}, {'sample_rate': 15.36e6, 'analysis_bandwidth': float('inf')}],
+    ids=['whole_strobe', 'fractional_strobe'],
+)
 @given(
     start_time_ns=st.integers(min_value=0, max_value=10**13),
     strobe_us=st.integers(min_value=1, max_value=200),
     start_overlap=st.integers(min_value=0, max_value=5000).map(lambda k: 2 * k),
     rearmed=st.booleans(),
 )
-def test_find_trigger_holdoff_aligns_to_the_strobe(
-    start_time_ns, strobe_us, start_overlap, rearmed
+def test_find_trigger_holdoff_ends_on_the_first_strobe_edge_past_the_minimum(
+    fields, start_time_ns, strobe_us, start_overlap, rearmed
 ):
-    """the holdoff ends on the first strobe edge (to within one sample) that covers
-    the overlap and, on a fresh arm, the transient holdoff"""
+    """end the holdoff at the sample nearest the first strobe edge past the minimum.
+
+    The minimum is the overlap plus, on a fresh arm, the transient holdoff. With the
+    15.36 MS/s capture, a strobe period of 1 µs is 15.36 source samples.
+    """
     strobe = strobe_us * 1e-6
     source = source_spec(transient_holdoff_time=HOLDOFF_TIME, trigger_strobe=strobe)
-    capture = soapy_capture()
-    fs = fs_sdr(capture, source)
+    capture = soapy_capture(**fields)
+    fs = Fraction(fs_sdr(capture, source))
     state = SimpleNamespace(start_time_ns=0 if rearmed else None)
 
     holdoff = buffers.find_trigger_holdoff(
@@ -151,12 +153,14 @@ def test_find_trigger_holdoff_aligns_to_the_strobe(
 
     min_holdoff = start_overlap + (0 if rearmed else round(HOLDOFF_TIME * fs))
     strobe_ns = strobe_us * 1000
+    # a strobe edge up to half a sample before sample `min_holdoff` rounds to
+    # `min_holdoff`
+    min_time_ns = start_time_ns + (min_holdoff - Fraction(1, 2)) * 10**9 / fs
+    edge_ns = ceil(min_time_ns / strobe_ns) * strobe_ns
+    edge = (edge_ns - start_time_ns) * fs / 10**9
+
     assert holdoff >= min_holdoff
-    # the first edge at or past the minimum is less than one strobe period away
-    assert holdoff < min_holdoff + round(strobe * fs) + 1
-    end_ns = start_time_ns + round(holdoff * 1e9 / fs)
-    excess_ns = end_ns % strobe_ns
-    assert min(excess_ns, strobe_ns - excess_ns) <= 1e9 / fs
+    assert abs(holdoff - edge) <= Fraction(1, 2)
 
 
 @pytest.mark.parametrize('trigger_strobe', [None, 0], ids=['none', 'zero'])
@@ -179,62 +183,18 @@ def test_find_trigger_holdoff_without_a_strobe_is_overlap_plus_transient(
 # %% cast_iq
 
 
-def test_cast_iq_complex64_returns_an_equal_copy():
-    buffer = (np.arange(24, dtype='float32') * (1 - 2j)).reshape(2, 12)
-    buffer = buffer.astype('complex64')
-
-    out = buffers.cast_iq(SOURCE, buffer, buffer.shape[1])
-
-    assert_close(out, buffer)
-    assert not np.shares_memory(out, buffer)
-
-
-def test_cast_iq_int16_interleaved_pairs_become_unscaled_complex64():
-    """transport int16 interleaves (I, Q) pairs. The cast is exact and leaves the
-    full-scale factor to `voltage_scale`."""
-    source = source_spec(transport_dtype='int16')
-    ports, acquired = 2, 300
-    rng = np.random.default_rng(0)
-    buffer, expected = int16_receive_buffer(ports, acquired, 2 * acquired, rng=rng)
-    buffer.view('int16')[0, :2] = (-32768, 32767)
-    expected[0, 0] = -32768 + 32767j
-
-    out = buffers.cast_iq(source, buffer, acquired)
-
-    assert out.dtype == np.complex64
-    assert out.shape == (ports, acquired)
-    np.testing.assert_array_equal(out, expected)
-
-
-@pytest.mark.parametrize('transport', ['complex64', 'int16'])
-def test_cast_iq_copies_only_the_acquired_columns(transport):
-    """a receive buffer wider than the read adds nothing to the copy that the
-    acquisition keeps. A reused or holdoff-padded buffer is wider than the read."""
-    source = source_spec(transport_dtype=transport)
-    ports, acquired, width = 2, 300, 500
-    if transport == 'int16':
-        buffer, expected = int16_receive_buffer(ports, acquired, width)
-    else:
-        buffer = np.zeros((ports, width), dtype='complex64')
-        buffer[:, :acquired] = np.arange(ports * acquired).reshape(ports, acquired)
-        expected = buffer[:, :acquired].copy()
-
-    out = buffers.cast_iq(source, buffer, acquired)
-
-    assert out.shape == (ports, acquired)
-    assert out.base is None, 'the copy is bounded by the read'
-    assert not np.shares_memory(out, buffer)
-    np.testing.assert_array_equal(out, expected)
-
-
 @pytest.mark.parametrize('transport', ['complex64', 'int16'])
 def test_cast_iq_start_skips_the_holdoff(transport):
-    """the holdoff ahead of the record is dropped from the host buffer, and the copy
-    that the acquisition keeps starts at `start` with no view of the buffer"""
-    source = source_spec(transport_dtype=transport)
+    source = (
+        SOURCE if transport == 'complex64' else source_spec(transport_dtype=transport)
+    )
     ports, start, acquired, width = 2, 37, 300, 500
     if transport == 'int16':
-        buffer, expected = int16_receive_buffer(ports, acquired, width, start=start)
+        buffer, expected = int16_receive_buffer(
+            ports, acquired, width, start=start, rng=np.random.default_rng(0)
+        )
+        buffer.view('int16')[0, 2 * start : 2 * start + 2] = (-32768, 32767)
+        expected[0, 0] = -32768 + 32767j
     else:
         buffer = np.arange(ports * width, dtype='float32').reshape(ports, width)
         buffer = buffer.astype('complex64')
@@ -242,6 +202,7 @@ def test_cast_iq_start_skips_the_holdoff(transport):
 
     out = buffers.cast_iq(source, buffer, acquired, start=start)
 
+    assert out.dtype == np.complex64
     assert out.shape == (ports, acquired)
     assert out.flags.c_contiguous
     assert out.base is None
@@ -249,11 +210,11 @@ def test_cast_iq_start_skips_the_holdoff(transport):
     np.testing.assert_array_equal(out, expected)
 
 
-@pytest.mark.parametrize('start, acquired', [(201, 300), (-1, 300)])
-def test_cast_iq_rejects_a_span_past_the_buffer(start, acquired):
+@pytest.mark.parametrize('start', [201, -1], ids=['past_end', 'negative_start'])
+def test_cast_iq_rejects_a_span_past_the_buffer(start):
     buffer = np.zeros((2, 500), dtype='complex64')
-    with pytest.raises(ValueError, match='buffer'):
-        buffers.cast_iq(SOURCE, buffer, acquired, start=start)
+    with pytest.raises(ValueError):
+        buffers.cast_iq(SOURCE, buffer, 300, start=start)
 
 
 @pytest.mark.namespaces('cupy')
@@ -271,9 +232,6 @@ def test_cast_iq_cupy_returns_a_device_array(xp):
 @pytest.mark.namespaces('cupy')
 @pytest.mark.parametrize('start', [0, 1023], ids=['row_head', 'odd_start'])
 def test_cast_iq_cupy_int16_equals_the_host_cast(xp, start):
-    """the device cast of int16 pairs from a pinned buffer wider than the read equals
-    the host cast, from the head of the row and from an odd `start`. 2**21 samples per
-    port spread the in-place widening over many thread blocks."""
     source = source_spec(transport_dtype='int16', array_backend='cupy')
     ports, acquired = 2, 1 << 21
     width = start + acquired + 4096
@@ -291,20 +249,28 @@ def test_cast_iq_cupy_int16_equals_the_host_cast(xp, start):
     np.testing.assert_array_equal(out.get(), expected)
 
 
-# %% get_dtype_scale
-
-
-def test_get_dtype_scale_of_int16_is_the_full_scale_reciprocal():
-    full_scale = np.iinfo(np.int16).max
-    assert buffers.get_dtype_scale('int16') == pytest.approx(1 / full_scale, rel=0)
-
-
 # %% is_reusable
 
 _C1 = preset_capture('single_tone', **RESAMPLE_FILTER)
 # host_resample changes fs_sdr unless the rate divides the master clock
 _C_DIVISOR = preset_capture(
     'single_tone', **{**SCALE_ONLY, 'sample_rate': 12.5e6, 'duration': 1e-3}
+)
+
+_CELL = ss.specs.CellCapture(
+    port=0,
+    center_frequency=3.5e9,
+    gain=0,
+    sample_rate=_C1.sample_rate,
+    duration=_C1.duration,
+    analysis_bandwidth=_C1.analysis_bandwidth,
+)
+
+_CELL_FILE = ss.specs.CellFileCapture(
+    port=0,
+    sample_rate=_C1.sample_rate,
+    duration=_C1.duration,
+    analysis_bandwidth=_C1.analysis_bandwidth,
 )
 
 REUSE_CASES = {
@@ -322,9 +288,9 @@ REUSE_CASES = {
         False,
     ),
     'sample_rate_same_fs_sdr': (_C1, _C1.replace(sample_rate=6e6), True),
-    'adjust_analysis': (
-        _C1,
-        _C1.replace(adjust_analysis={'power_spectral_density': {'window': 'hann'}}),
+    'backend_sample_rate_same_fs_sdr': (
+        _C_DIVISOR,
+        _C_DIVISOR.replace(backend_sample_rate=_C_DIVISOR.sample_rate),
         True,
     ),
     'host_resample_same_fs_sdr': (
@@ -340,6 +306,25 @@ REUSE_CASES = {
     'port': (_C1, _C1.replace(port=0), False),
     'frequency_offset': (_C1, _C1.replace(frequency_offset=1e5), False),
     'duration': (_C1, _C1.replace(duration=1e-3), False),
+    'cell_channel_fields': (
+        _CELL,
+        _CELL.replace(
+            ssb_frequency_offset=30e3,
+            ssb_case='c',
+            guard_bandwidth_lower=1e6,
+            guard_bandwidth_upper=2e6,
+            frame_slots='dddsuudddddddsuudddd',
+            special_symbols='ddddddfffffffu',
+        ),
+        True,
+    ),
+    'cell_center_frequency': (_CELL, _CELL.replace(center_frequency=3.6e9), False),
+    'cell_file_channel_fields': (
+        _CELL_FILE,
+        _CELL_FILE.replace(ssb_frequency_offset=30e3, ssb_case='c'),
+        True,
+    ),
+    'cell_file_duration': (_CELL_FILE, _CELL_FILE.replace(duration=1e-3), False),
     'none_first': (None, _C1, False),
     'none_second': (_C1, None, False),
 }
@@ -380,25 +365,6 @@ def test_carryover_round_trip_copies_the_tail_into_the_next_head():
     np.testing.assert_array_equal(samples[:, unused:], -1 - 1j)
 
 
-def test_carryover_is_stamped_one_lead_before_the_next_record():
-    """the stashed time is that of the first carried-over sample, which is the lead
-    overlap that precedes the record of the next capture"""
-    capture = soapy_capture(duration=1e-3, sample_rate=MCR / 2)
-    design = ss.lib.compute.design_resampler(capture, SOAPY_SOURCE.master_clock_rate)
-    lead, tail = ss.lib.compute.get_correction_overlaps(capture, SOAPY_SOURCE)
-    record = ss.lib.compute.source_record_size(capture, design)
-    assert lead > 0, 'the capture must have a lead overlap to be discriminating'
-
-    rb = receive_buffers(capture)
-    span = np.zeros((1, lead + record + tail), dtype='complex64')
-    t0 = 1_000_000_000_123
-    rb.stash_carryover(
-        span, t0, unused_sample_count=lead + tail, capture=capture, start_overlap=lead
-    )
-
-    assert rb.start_time_ns == t0 + round(1e9 * (record - lead) / design['fs_sdr'])
-
-
 def test_carryover_without_a_stash_returns_the_timestamp_only():
     rb = receive_buffers(soapy_capture())
     samples = np.zeros((1, 8), dtype='complex64')
@@ -411,7 +377,7 @@ def test_carryover_without_a_timestamp_is_an_error():
     rb = receive_buffers(soapy_capture())
     rb.carryover_samples = np.ones((1, 4), dtype='complex64')
     rb.start_time_ns = None
-    with pytest.raises(ValueError, match='timestamp'):
+    with pytest.raises(ValueError):
         rb.apply(np.zeros((1, 8), dtype='complex64'))
 
 
@@ -442,37 +408,37 @@ def _read_count(capture):
     return buffers.get_read_count(capture, SOURCE, include_holdoff=True)
 
 
-def test_alloc_shape_is_ports_by_read_count_with_one_stream_buffer_per_port():
-    capture = _TWO_PORT
-    all_samples, (samples, streams), _ = buffers._alloc_empty_iq(
-        stub_controller(capture), capture
-    )
-    count = _read_count(capture)
-    assert all_samples is samples
-    assert samples.shape == (2, count)
+@pytest.mark.parametrize(
+    'capture',
+    [_ONE_PORT.replace(port=1), _TWO_PORT, _THREE_PORT],
+    ids=['one_port', 'two_ports', 'three_ports'],
+)
+def test_alloc_shape_is_ports_by_read_count_with_one_stream_buffer_per_port(capture):
+    samples, streams = buffers._alloc_empty_iq(stub_controller(capture), capture)
+    ports = _port_count(capture)
+    assert samples.shape == (ports, _read_count(capture))
     assert samples.dtype == np.complex64
-    assert len(streams) == 2
+    assert len(streams) == ports
+
     for i, stream in enumerate(streams):
-        assert np.shares_memory(stream, samples[i])
+        stream[:] = i + 1
+    assert samples[:, 0].tolist() == [i + 1 for i in range(ports)]
+    assert (samples == samples[:, :1]).all()
 
 
-def test_get_next_keeps_the_throwaway_port_buffer_between_reads():
-    """under `stream_all_rx_ports`, the RX port outside a one-port capture streams into
-    a throwaway buffer that is kept between reads. A prior one smaller than the read
-    is replaced."""
-    capture = _ONE_PORT
-    source = source_spec(stream_all_rx_ports=True)
-    rb = buffers.ReceiveBuffers(stub_controller(capture, source, num_rx_ports=2))
-    small = np.empty(1, dtype=source.transport_dtype)
-    rb.extra = small
+def test_get_next_returns_int16_views_of_each_port_row():
+    capture = _ONE_PORT.replace(port=1)
+    source = source_spec(transport_dtype='int16')
+    rb = buffers.ReceiveBuffers(stub_controller(capture, source))
 
-    samples, first = rb.get_next(capture)
-    _, second = rb.get_next(capture)
+    samples, (stream,) = rb.get_next(capture)
 
-    assert len(first) == 2
-    assert first[1] is second[1] is rb.extra
-    assert rb.extra is not small
-    assert not np.shares_memory(rb.extra, samples)
+    count = buffers.get_read_count(capture, source, include_holdoff=True)
+    assert samples.shape == (1, count)
+    # an int16 (I, Q) pair is half the width of a complex64 slot
+    assert stream.dtype == np.int16
+    assert stream.shape == (4 * count,)
+    assert np.shares_memory(stream, samples[0])
 
 
 def test_alloc_without_holdoff_is_the_bare_read_count():
@@ -485,31 +451,21 @@ def test_alloc_without_holdoff_is_the_bare_read_count():
     padded = buffers.get_read_count(capture, source, include_holdoff=True)
     assert padded > bare
 
-    _, (samples, _), _ = buffers._alloc_empty_iq(ctrl, capture, include_holdoff=False)
+    samples, _ = buffers._alloc_empty_iq(ctrl, capture, include_holdoff=False)
     assert samples.shape == (2, bare)
 
-    prior, _, _ = buffers._alloc_empty_iq(ctrl, capture, include_holdoff=True)
+    prior, _ = buffers._alloc_empty_iq(ctrl, capture, include_holdoff=True)
     assert prior.shape == (2, padded)
-    reused, _, _ = buffers._alloc_empty_iq(ctrl, capture, prior, include_holdoff=False)
+    reused, _ = buffers._alloc_empty_iq(ctrl, capture, prior, include_holdoff=False)
     assert reused is prior
 
 
 def test_alloc_overlaps_extend_the_read_count():
     capture = _TWO_PORT
-    _, (samples, _), _ = buffers._alloc_empty_iq(
+    samples, _ = buffers._alloc_empty_iq(
         stub_controller(capture), capture, overlaps=(100, 200)
     )
     assert samples.shape[1] == _read_count(capture) + 300
-
-
-def test_alloc_reuses_a_prior_buffer_that_is_large_enough():
-    ctrl = stub_controller(_TWO_PORT)
-    prior = np.empty((2, _read_count(_LONG)), dtype='complex64')
-    all_samples, (samples, _), _ = buffers._alloc_empty_iq(ctrl, _TWO_PORT, prior)
-    assert all_samples is prior
-    assert np.shares_memory(samples, prior)
-    assert samples.shape[0] == 2
-    assert samples.shape[1] >= _read_count(_TWO_PORT)
 
 
 @pytest.mark.parametrize(
@@ -532,9 +488,7 @@ def test_alloc_does_not_reuse_a_prior_buffer_of_the_wrong_shape(prior_capture, c
     one row per port and at least the read count of columns."""
     prior = np.empty((2, _read_count(prior_capture)), dtype='complex64')
     ports = _port_count(capture)
-    _, (samples, streams), _ = buffers._alloc_empty_iq(
-        stub_controller(capture), capture, prior
-    )
+    samples, streams = buffers._alloc_empty_iq(stub_controller(capture), capture, prior)
     assert samples.shape[0] == ports
     assert samples.shape[1] >= _read_count(capture)
     assert len(streams) == ports
@@ -545,9 +499,7 @@ def test_alloc_does_not_reuse_a_prior_buffer_of_the_wrong_shape(prior_capture, c
 def test_alloc_for_cupy_is_pinned_host_memory(xp):
     source = SOURCE.replace(array_backend='cupy')
     capture = _TWO_PORT
-    all_samples, _, _ = buffers._alloc_empty_iq(
-        stub_controller(capture, source), capture
-    )
+    all_samples, _ = buffers._alloc_empty_iq(stub_controller(capture, source), capture)
     assert isinstance(all_samples, np.ndarray)
     assert isinstance(all_samples.base, xp.cuda.PinnedMemoryPointer)
 

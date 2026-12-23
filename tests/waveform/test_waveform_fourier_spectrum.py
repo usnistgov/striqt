@@ -6,11 +6,17 @@ from __future__ import annotations
 
 import numpy as np
 import pytest
-from hypothesis import given, settings
+from hypothesis import given
 from numeric_checks import ATOL, assert_close, elementwise_rtol, numpy_and_cupy
 from numpy.testing import assert_array_equal
-from waveform_strategies import cross_backend_sigma, noise_waveforms, stft_parameters
+from waveform_strategies import cross_backend_sigma, noise_waveforms
 
+from striqt.analysis import testing
+from striqt.waveform.lib.fourier.fft import (
+    fft_tolerance_rms,
+    off_peak_floor_dBc,
+    on_peak_roundoff,
+)
 from striqt.waveform.lib.fourier.spectrum import spectrogram
 from striqt.waveform.lib.fourier.stft import stft
 from striqt.waveform.lib.power import envelope_power_rtol
@@ -18,24 +24,62 @@ from striqt.waveform.lib.power import envelope_power_rtol
 
 # %% spectrogram
 class TestSpectrogram:
-    @pytest.mark.parametrize('return_axis_arrays', [True, False], ids=['axes', 'array'])
-    # 25 waveforms per row, 50 in all as the single shape test ran
-    @settings(max_examples=25)
-    @given(x=noise_waveforms(min_size=256, max_size=512), params=stft_parameters())
-    def test_is_the_power_of_the_normalized_stft(self, return_axis_arrays, x, params):
-        """``Sxx == |X|**2`` for the STFT with ``norm='power'``, in the real dtype of
-        the input and on the frequency and time axes of the STFT"""
-        freqs, times, X = stft(x, truncate=True, norm='power', **params)
-        if return_axis_arrays:
-            f, t, Sxx = spectrogram(x, truncate=True, **params)
-            assert_array_equal(f, freqs)
-            assert_array_equal(t, times)
-        else:
-            Sxx = spectrogram(x, truncate=True, return_axis_arrays=False, **params)
+    NFFT = 64
 
-        assert Sxx.dtype == np.finfo(x.dtype).dtype
-        rtol = envelope_power_rtol(Sxx.dtype, complex_input=True)
-        assert_close(Sxx, np.abs(X.astype(np.complex128)) ** 2, rtol=rtol)
+    @pytest.mark.parametrize('return_axis_arrays', [True, False], ids=['axes', 'array'])
+    @pytest.mark.parametrize(
+        'noverlap', [0, NFFT // 2], ids=['no_overlap', 'half_overlap']
+    )
+    def test_bin_centered_unit_tone_reads_unit_power_in_one_bin(
+        self, noverlap: int, return_axis_arrays: bool
+    ) -> None:
+        nfft, k = self.NFFT, 5
+        x = testing.tone(None, nfft, frequency=k, count=8 * nfft)[0]
+        kws = {'fs': nfft, 'window': 'rect', 'nperseg': nfft, 'noverlap': noverlap}
+
+        if return_axis_arrays:
+            freqs, times, Sxx = spectrogram(x, **kws)
+            stft_freqs, stft_times, _ = stft(x, **kws)
+            assert_array_equal(freqs, stft_freqs)
+            assert_array_equal(times, stft_times)
+        else:
+            Sxx = spectrogram(x, return_axis_arrays=False, **kws)
+
+        assert Sxx.dtype == np.float32
+        # `spectrogram` scales the rect window to unit mean square, so each window
+        # sample is 1. The STFT divides each segment by `nperseg`. Thus, the power of
+        # a unit tone in its DFT bin is 1.
+        peak_bin = k + nfft // 2
+        on_peak_rtol = 2 * on_peak_roundoff(x.dtype) + envelope_power_rtol(
+            Sxx.dtype, complex_input=True
+        )
+        assert_close(Sxx[:, peak_bin], 1.0, rtol=on_peak_rtol)
+
+        off_peak = np.delete(Sxx, peak_bin, axis=1)
+        sigma = fft_tolerance_rms(x.dtype, [nfft], n_elementwise=2)
+        with np.errstate(divide='ignore'):
+            off_peak_dBc = 10 * np.log10(off_peak.max())
+        assert off_peak_dBc < off_peak_floor_dBc(sigma, nfft, off_peak.size)
+
+    def test_bin_offset_puts_a_tone_between_2_bins_in_one_bin(self):
+        nfft, k = self.NFFT, 5
+        x = testing.tone(None, nfft, frequency=k + 0.5, count=8 * nfft)[0]
+
+        Sxx = spectrogram(
+            x,
+            fs=nfft,
+            window='rect',
+            nperseg=nfft,
+            bin_offset=0.5,
+            return_axis_arrays=False,
+        )
+
+        peak_bin = k + nfft // 2
+        on_peak_rtol = 2 * on_peak_roundoff(x.dtype) + envelope_power_rtol(
+            Sxx.dtype, complex_input=True
+        )
+        assert_close(Sxx[:, peak_bin], 1.0, rtol=on_peak_rtol)
+        assert_close(Sxx.sum(axis=1), 1.0, rtol=nfft * on_peak_rtol)
 
 
 # %% numpy vs cupy

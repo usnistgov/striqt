@@ -2,15 +2,18 @@
 
 from __future__ import annotations
 
+import contextlib
+import dataclasses
 import importlib.util
 import os
 import shutil
+import sys
 import tempfile
 import warnings
 from collections import UserDict
 from pathlib import Path
 from threading import Lock
-from typing import NamedTuple
+from typing import Any
 
 import platformdirs
 
@@ -32,7 +35,14 @@ if not os.environ.get('MPLCONFIGDIR'):
     (_user_cache_dir / 'matplotlib').mkdir(parents=True, exist_ok=True)
     os.environ['MPLCONFIGDIR'] = str(_user_cache_dir / 'matplotlib')
 
-import msgspec
+# `retain_freed_heap` in waveform/lib/tuning.py does not call `mallopt` when
+# GLIBC_TUNABLES is in the environment. The `mallopt` parameters are not restored, so
+# the tests set GLIBC_TUNABLES to an empty string. The benchmarks measure a sweep
+# with the `mallopt` parameters set, so GLIBC_TUNABLES is left as found with
+# `--benchmark-only`.
+if '--benchmark-only' not in sys.argv:
+    os.environ.setdefault('GLIBC_TUNABLES', '')
+
 import numpy as np
 import pytest
 from hypothesis import HealthCheck, settings, strategies as st
@@ -370,6 +380,17 @@ def iq_waveforms(
     return _iq()
 
 
+# %% Validation errors
+def error_locs(error: Any) -> list[tuple[Any, ...]]:
+    """return the `loc` of each line error of a `pydantic.ValidationError`.
+
+    Args:
+        error: the error, or the `pytest.ExceptionInfo` of a `pytest.raises` block
+    """
+    error = getattr(error, 'value', error)
+    return [tuple(line['loc']) for line in error.errors(include_url=False)]
+
+
 # %% Sweep test fixtures
 
 SWEEP_DIR = Path(__file__).parent / 'sensor' / 'sweeps'
@@ -380,7 +401,12 @@ def sweeps_copy(tmp_path) -> Path:
     """a copy of the fixture sweep tree under `tmp_path`, for tests that edit or write
     beside a spec file"""
     dest = tmp_path / 'sweeps'
-    shutil.copytree(SWEEP_DIR, dest, ignore=shutil.ignore_patterns('__pycache__'))
+    shutil.copytree(
+        SWEEP_DIR, dest, ignore=shutil.ignore_patterns('__pycache__', 'src')
+    )
+    # `import_path` in a copied spec resolves to the directory of the loaded
+    # extension, so `load_extension` does not import the extension again
+    (dest / 'src').symlink_to(SWEEP_DIR / 'src', target_is_directory=True)
     return dest.resolve()
 
 
@@ -411,6 +437,9 @@ def fake_source_id(monkeypatch):
     monkeypatch.setattr(
         ss.lib.controller.lookup, 'id', lambda spec, timeout=0.5: 'beef'
     )
+    monkeypatch.setattr(
+        ss.lib.controller.lookup, 'name', lambda spec, timeout=0.5: None
+    )
     return 'beef'
 
 
@@ -433,6 +462,7 @@ def isolated_lookup(monkeypatch):
     lookup = ss.lib.controller.lookup
     for name in ('_obj', '_id', '_ready'):
         monkeypatch.setattr(lookup, name, defaultdict(Event))
+    monkeypatch.setattr(lookup, '_name', {})
     return lookup
 
 
@@ -453,50 +483,36 @@ def scripted_input(monkeypatch):
 
 
 @pytest.fixture
-def isolated_bindings(monkeypatch):
-    """restore the module globals `registry` and `tagged_sweeps` of `ss.lib.bindings`
-    after the test and return the module."""
-    import striqt.sensor as ss
+def isolated_registries():
+    """restore the contents of every named `sw.util.Registry` after the test.
 
-    bindings = ss.lib.bindings
-    monkeypatch.setattr(bindings, 'registry', dict(bindings.registry))
-    monkeypatch.setattr(bindings, 'tagged_sweeps', bindings.tagged_sweeps)
-    return bindings
+    `sw.util.clear_caches` is called before the test and at teardown.
+    """
+    import striqt.sensor  # noqa: F401, the import creates the sensor registries
+    import striqt.waveform as sw
+
+    # the cache keys of `_validate_analysis_group` and `_analysis_group_tolerances`
+    # exclude the registry contents
+    sw.util.clear_caches()
+    with sw.util.registry_scope():
+        yield
+    sw.util.clear_caches()
 
 
 @pytest.fixture
-def isolated_analysis_registry():
-    """restore the live `sa.registry` after a test registers a measurement.
+def isolated_bindings(isolated_registries):
+    """return `ss.lib.bindings` for a test under `isolated_registries`."""
+    import striqt.sensor as ss
 
-    Teardown restores the dict items and the `names`, `caches`, `coordinates`,
-    `signal_trigger`, `parameter_defaults`, and `parameter_fields` attributes, and
-    clears every `sw.util.lru_cache`.
-    """
-    import striqt.analysis as sa
-    import striqt.waveform as sw
+    return ss.lib.bindings
 
-    registry = sa.registry
-    attrs = (
-        'names',
-        'caches',
-        'coordinates',
-        'signal_trigger',
-        'parameter_defaults',
-        'parameter_fields',
-    )
-    items = dict(registry)
-    saved = {name: dict(getattr(registry, name)) for name in attrs if name != 'names'}
-    names = set(registry.names)
-    yield registry
-    registry.clear()
-    registry.update(items)
-    registry.names.clear()
-    registry.names.update(names)
-    for name, value in saved.items():
-        attr = getattr(registry, name)
-        attr.clear()
-        attr.update(value)
-    sw.util.clear_caches()
+
+@pytest.fixture
+def isolated_analysis_registry(isolated_registries):
+    """return the analysis registry for a test under `isolated_registries`."""
+    from striqt.analysis.lib import register
+
+    return register.registry
 
 
 @pytest.fixture
@@ -555,49 +571,12 @@ def assert_source_released(lookup, sweep):
     assert not isinstance(lookup._get(sweep.source), ss.lib.controller.Controller)
 
 
-# %% Spec construction paths
-
-
-@pytest.fixture(params=('direct', 'from_dict'))
-def construct(request):
-    """return ``build(cls, **kws)``, a spec constructor on the direct or the
-    `from_dict` path."""
-    if request.param == 'direct':
-        return lambda cls, **kws: cls(**kws)
-    return lambda cls, **kws: cls.from_dict(kws)
-
-
-def raises_on_both_paths(cls, exc, match, **kws):
-    """assert that constructing `cls` from `kws` raises `exc` matching `match`, both
-    directly and through `from_dict`.
-
-    On the `from_dict` path, `msgspec.ValidationError` is accepted in place of `exc`,
-    and nested spec values in `kws` are converted to builtins.
-    """
-    with pytest.raises(exc, match=match):
-        cls(**kws)
-    with pytest.raises((exc, msgspec.ValidationError), match=match):
-        cls.from_dict(_spec_kws_to_builtins(kws))
-
-
-def construct_both(cls, **kws):
-    """return the (direct, from_dict) instances of `cls` built from `kws`."""
-    return cls(**kws), cls.from_dict(_spec_kws_to_builtins(kws))
-
-
-def _spec_kws_to_builtins(kws: dict) -> dict:
-    # nested capture specs have frozendict fields, and msgspec needs the spec enc_hook
-    # to encode a frozendict
-    import striqt.analysis as sa
-
-    return msgspec.to_builtins(kws, enc_hook=sa.specs.helpers._enc_hook)
-
-
-# %% Site-style sweeps: extension module binding + per-source overrides
+# %% Site-style sweeps: extension module binding
 
 SITE_DIR = SWEEP_DIR / 'site'
 SITE_SPEC = SITE_DIR / 'site-cpu.yaml'
 SITE_CELLULAR_SPEC = SITE_DIR / 'site-cellular.yaml'
+SITE_CELLULAR_SSB_SPEC = SITE_DIR / 'site-cellular-ssb.yaml'
 
 
 @pytest.fixture(scope='session')
@@ -623,14 +602,16 @@ def site_calibration_sweep():
 
 @pytest.fixture
 def fake_radio_id(monkeypatch):
-    """replace the hardware id lookup with a stub returning `RADIO_ID`, the id keyed
-    in sites/radio02.yaml."""
+    """stub `lookup.id` to return `RADIO_ID` and `lookup.name` to return None."""
     from site_strategies import RADIO_ID
 
     import striqt.sensor as ss
 
     monkeypatch.setattr(
         ss.lib.controller.lookup, 'id', lambda spec, timeout=0.5: RADIO_ID
+    )
+    monkeypatch.setattr(
+        ss.lib.controller.lookup, 'name', lambda spec, timeout=0.5: None
     )
     return RADIO_ID
 
@@ -651,24 +632,36 @@ def write_yaml(tmp_path):
 
 
 @pytest.fixture
-def isolated_extension_import():
-    """hide the `extensions` module of the test suite for one test.
+def isolated_extension_import(
+    monkeypatch, isolated_bindings, isolated_analysis_registry
+):
+    """hide the `extensions` module of the test suite for one test, and restore the
+    loaded extensions at teardown.
 
-    `sys.path` and ``sys.modules['extensions']`` are restored at teardown.
+    The test starts with no extension loaded. Teardown restores `sys.path`,
+    ``sys.modules``, the loaded extensions, and the registries.
     """
     import sys
 
-    src_dir = (SWEEP_DIR / 'src').resolve()
+    import striqt.sensor as ss
+
+    loader = ss.lib.extensions
     saved_path = list(sys.path)
-    saved_module = sys.modules.pop('extensions', None)
-    sys.path[:] = [p for p in sys.path if Path(p or '.').resolve() != src_dir]
+    saved_modules = dict(sys.modules)
+
+    hidden = {name for ext in loader._loaded.values() for name in ext.modules}
+    entries = {ext.path_entry for ext in loader._loaded.values()}
+    monkeypatch.setattr(loader, '_loaded', {})
+    for name in hidden | {'extensions'}:
+        sys.modules.pop(name, None)
+    sys.path[:] = [p for p in sys.path if p not in entries]
     try:
         yield
     finally:
         sys.path[:] = saved_path
-        sys.modules.pop('extensions', None)
-        if saved_module is not None:
-            sys.modules['extensions'] = saved_module
+        for name in set(sys.modules) - set(saved_modules):
+            del sys.modules[name]
+        sys.modules.update(saved_modules)
 
 
 # %% Fake SoapySDR
@@ -761,7 +754,8 @@ def calibration_nc(tmp_path, clear_function_caches):
     return save_yfactor_calibration(tmp_path / 'cal.nc', nf_dB=nf)
 
 
-class FakeRun(NamedTuple):
+@dataclasses.dataclass(frozen=True, eq=False)
+class FakeRun:
     """the outcome of one sweep against the fake SoapySDR device"""
 
     path: str
@@ -906,6 +900,8 @@ HARDWARE_ENV = 'STRIQT_TEST_HARDWARE'
 
 
 def pytest_configure(config):
+    if benchmarks_enabled(config):
+        configure_benchmarks(config)
     # registered here rather than in pyproject.toml because pytest 8 ignores
     # [tool.pytest]
     config.addinivalue_line(
@@ -946,3 +942,210 @@ def pytest_collection_modifyitems(config, items):
     for item in items:
         if 'hardware' in item.keywords:
             item.add_marker(skip)
+
+
+# %% Profiling benchmarks
+
+PROFILING_DIR = Path(__file__).parent / 'profiling'
+PROFILES_KEY = pytest.StashKey[Path]()
+"""the directory of the profiles of this run, set when benchmarks are enabled"""
+
+
+def pytest_addoption(parser):
+    group = parser.getgroup('profiling', 'the benchmarks under tests/profiling')
+    group.addoption(
+        '--profile',
+        choices=('cprofile', 'trace', 'nsys'),
+        default=None,
+        help='profiler around each benchmark: cProfile through pytest-benchmark, '
+        'viztracer with one event per stage, or NVTX ranges inside '
+        'cudaProfilerStart/Stop for nsys',
+    )
+    group.addoption('--profile-backend', choices=('numpy', 'cupy'), default='numpy')
+    group.addoption(
+        '--profile-duration', type=float, default=0.1, help='capture duration (s)'
+    )
+    group.addoption(
+        '--profile-repeat', type=int, default=5, help='timed rounds per benchmark'
+    )
+    group.addoption(
+        '--profile-warmup', type=int, default=1, help='untimed rounds before timing'
+    )
+    parser.addoption(
+        '--prose-gate',
+        action='store_true',
+        help='collect the tests of the prose gate, the prose lint, and the benchmark '
+        'of the gate (tests/test_prose_*.py)',
+    )
+
+
+def benchmarks_enabled(config) -> bool:
+    return bool(config.getoption('benchmark_only', default=False))
+
+
+PROSE_GATE_TESTS = frozenset(
+    Path(__file__).parent / name
+    for name in (
+        'test_prose_gate.py',
+        'test_prose_gate_bench.py',
+        'test_prose_lint.py',
+        'test_prose_quiz.py',
+    )
+)
+
+
+def prose_gate_tests_enabled(config: pytest.Config) -> bool:
+    """return whether the run has --prose-gate or names one of `PROSE_GATE_TESTS`."""
+    if config.getoption('prose_gate', default=False):
+        return True
+    named = {
+        (config.invocation_params.dir / a.split('::')[0]).resolve() for a in config.args
+    }
+    return not PROSE_GATE_TESTS.isdisjoint(named)
+
+
+def pytest_ignore_collect(collection_path: Path, config: pytest.Config) -> bool | None:
+    """keep `tests/profiling` out of a run without --benchmark-only, and
+    `PROSE_GATE_TESTS` out of a run that neither has --prose-gate nor names one."""
+    if collection_path in PROSE_GATE_TESTS and not prose_gate_tests_enabled(config):
+        return True
+    if benchmarks_enabled(config):
+        return None
+    if PROFILING_DIR in (collection_path, *collection_path.parents):
+        return True
+    return None
+
+
+def configure_benchmarks(config) -> None:
+    """set the pytest-benchmark storage, autosave, and cProfile options for this host."""
+    # the plugin reads these in its own pytest_configure, which is trylast
+    import platform
+
+    results = PROFILING_DIR / 'results' / platform.node()
+    profiles = results / 'profiles'
+    config.stash[PROFILES_KEY] = profiles
+    from pytest_benchmark.utils import get_tag
+
+    opts = config.option
+    args = config.invocation_params.args
+    if not any(a.startswith('--benchmark-storage') for a in args):
+        opts.benchmark_storage = f'file://{results}'
+    if not opts.benchmark_autosave and not opts.benchmark_save:
+        opts.benchmark_autosave = get_tag()
+    if opts.profile == 'cprofile':
+        (profiles / 'cprofile').mkdir(parents=True, exist_ok=True)
+        opts.benchmark_cprofile = opts.benchmark_cprofile or 'cumtime'
+        if not opts.benchmark_cprofile_dump:
+            opts.benchmark_cprofile_dump = [str(profiles / 'cprofile' / 'profile')]
+
+
+if importlib.util.find_spec('pytest_benchmark') is not None:
+
+    def pytest_benchmark_update_machine_info(config, machine_info):
+        """add the array backend versions, the CUDA device, and the pixi environment"""
+        machine_info['numpy_version'] = np.__version__
+        machine_info['pixi_env'] = os.environ.get('PIXI_ENVIRONMENT_NAME')
+        machine_info['striqt_block_each'] = os.environ.get('STRIQT_BLOCK_EACH')
+        machine_info['profile_backend'] = config.getoption('profile_backend')
+        machine_info['cupy_version'] = None
+        machine_info['cuda_device'] = None
+        if importlib.util.find_spec('cupy') is None:
+            return
+        import cupy
+
+        machine_info['cupy_version'] = cupy.__version__
+        try:
+            props = cupy.cuda.runtime.getDeviceProperties(0)
+        except Exception:
+            return
+        machine_info['cuda_device'] = props['name'].decode()
+
+
+def _profile_slug(nodeid: str) -> str:
+    import re
+
+    return re.sub(r'[^\w.-]+', '_', nodeid)
+
+
+@contextlib.contextmanager
+def profile_context(request, mode: str | None):
+    """run the body under the `--profile` mode `mode`.
+
+    ``nsys`` enables NVTX ranges on the stages and brackets the body with
+    cudaProfilerStart/Stop; ``trace`` runs a viztracer in log-sparse mode with the
+    stage events and saves one JSON per test under the profiles directory;
+    ``cprofile`` and None do nothing here.
+    """
+    import striqt.analysis as sa
+
+    if mode == 'nsys':
+        profiler = pytest.importorskip('cupyx.profiler')
+        sa.util.enable_nvtx(True)
+        try:
+            with profiler.profile():
+                yield
+        finally:
+            sa.util.enable_nvtx(False)
+    elif mode == 'trace':
+        viztracer = pytest.importorskip('viztracer')
+        path = request.config.stash[PROFILES_KEY] / 'trace'
+        path.mkdir(parents=True, exist_ok=True)
+        path = path / (_profile_slug(request.node.nodeid) + '.json')
+        tracer = viztracer.VizTracer(log_sparse=True, output_file=str(path), verbose=0)
+        tracer.start()
+        sa.util.set_tracer(tracer)
+        try:
+            yield
+        finally:
+            sa.util.set_tracer(None)
+            tracer.stop()
+            tracer.save()
+    else:
+        yield
+
+
+@pytest.fixture
+def profiled_benchmark(request, benchmark):
+    """return a runner that times a callable with `benchmark.pedantic` under the
+    ``--profile`` mode and records the stage and device metrics.
+
+    The runner takes ``func`` and an optional ``setup`` run before each round. The
+    rounds and warmup come from ``--profile-repeat`` and ``--profile-warmup``. After
+    the timed rounds, one more call records the total time of each `stage` as
+    ``extra_info['stage_s']``, the CUDA-event time as ``extra_info['device_ms']``,
+    the cupy pool high-water mark as ``extra_info['pool_peak_bytes']``, and the
+    resident set as ``extra_info['rss_bytes']``.
+    """
+    import profiling_tools as pt
+
+    import striqt.analysis as sa
+
+    opts = request.config.option
+
+    def run(func, *, setup=None):
+        with profile_context(request, opts.profile):
+            result = benchmark.pedantic(
+                func,
+                setup=setup,
+                rounds=opts.profile_repeat,
+                warmup_rounds=opts.profile_warmup,
+                iterations=1,
+            )
+        if setup is not None:
+            setup()
+        with sa.util.collector.collecting():
+            sa.util.collector.drain()
+            _, device_s, _ = pt.time_call(func)
+            records = sa.util.collector.drain()
+        if setup is not None:
+            setup()
+        pool_peak = pt.peak_pool_bytes(func)
+        benchmark.extra_info.update(
+            stage_s=sa.util.summarize(records),
+            device_ms=device_s * 1e3,
+            pool_peak_bytes=pool_peak,
+            rss_bytes=pt.rss_bytes(),
+        )
+        return result
+
+    return run

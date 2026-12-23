@@ -11,7 +11,6 @@ from __future__ import annotations
 
 import dataclasses
 import time
-from typing import NamedTuple
 
 import numpy as np
 from soapy_factories import MCR
@@ -53,7 +52,8 @@ SAMPLE_RATE_RANGE = (3.9e6, 125e6)
 INT16_FULL_SCALE = 32767
 
 
-class StreamResult(NamedTuple):
+@dataclasses.dataclass(eq=False)
+class StreamResult:
     ret: int
     flags: int = 0
     timeNs: int = 0
@@ -152,7 +152,6 @@ class FakeDevice:
     capabilities of an Airstack."""
 
     def __init__(self, module: FakeSoapySDR, **kwargs):
-        self.module = module
         self.model = module.model
         self.kwargs = kwargs
         self.calls: list[tuple] = []
@@ -172,6 +171,10 @@ class FakeDevice:
         self.clock_offset_ns = -time.time_ns()
         self.pps_count = 0
         self.pps_time_set_ns = None
+        self.pps_time_key = 'pps'
+        self._pps_pending_ns = None
+        self.time_sources = ['internal', 'external', 'gps']
+        self.clock_sources = ['internal', 'external']
 
         self.registers = {}
         self.channel_sensors: dict[str, str] = {}
@@ -179,7 +182,6 @@ class FakeDevice:
 
         # one entry is popped per readStream call; an int is returned as its ret
         self.fault_queue: list = []
-        self.max_read: int | None = None
         # True stamps only the first read after an activation, as AirStack 1.0 does
         self.stamp_first_read_only = False
         # samples lost from the stream at each OVERFLOW fault
@@ -208,10 +210,10 @@ class FakeDevice:
         return True
 
     def listClockSources(self):
-        return ['internal', 'external']
+        return list(self.clock_sources)
 
     def listTimeSources(self):
-        return ['internal', 'external', 'gps']
+        return list(self.time_sources)
 
     def listRegisterInterfaces(self):
         return ['FPGA']
@@ -312,7 +314,7 @@ class FakeDevice:
 
     def setSampleRate(self, direction, channel, value):
         self._record('setSampleRate', direction, channel, value)
-        # one clock drives every RX channel (specs.SoapySource.shared_rx_sample_clock)
+        # the fake stores the same sample rate for every RX channel
         self.sample_rate = value
 
     def setTimeSource(self, source):
@@ -328,17 +330,25 @@ class FakeDevice:
         self.master_clock_rate = rate
 
     # %% hardware time
+    def pps_edge(self):
+        """apply one PPS edge to the clock."""
+        self.pps_count += 1
+        if self._pps_pending_ns is not None:
+            self.clock_offset_ns = self._pps_pending_ns - time.time_ns()
+            self._pps_pending_ns = None
+
     def getHardwareTime(self, what=''):
-        if what == 'pps':
+        if what == self.pps_time_key:
             if self.model.pps_present:
-                self.pps_count += 1
+                self.pps_edge()
             return self.pps_count * 1_000_000_000
         return time.time_ns() + self.clock_offset_ns
 
     def setHardwareTime(self, time_ns, what=''):
         self._record('setHardwareTime', time_ns, what)
-        if what == 'pps':
+        if what == self.pps_time_key:
             self.pps_time_set_ns = time_ns
+            self._pps_pending_ns = time_ns
         else:
             self.clock_offset_ns = time_ns - time.time_ns()
 
@@ -394,8 +404,7 @@ class FakeDevice:
         if not stream.active:
             return StreamResult(CONSTANTS['SOAPY_SDR_TIMEOUT'], 0, 0)
 
-        count = numElems if self.max_read is None else min(numElems, self.max_read)
-        count = min([count] + [len(buf) // 2 for buf in buffs])
+        count = min([numElems] + [len(buf) // 2 for buf in buffs])
         time_ns = self._stream_time(stream)
 
         for buf, channel in zip(buffs, stream.channels):
@@ -433,9 +442,6 @@ class FakeDevice:
     def close(self):
         self._record('close')
         self.closed = True
-
-    def __del__(self):
-        pass
 
 
 class FakeSoapySDR:

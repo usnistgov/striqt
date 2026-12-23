@@ -1,7 +1,11 @@
 """5G NR synchronization against the synchronization signal block (SSB).
 
-The PSS and SSS sequences follow 3GPP TS 38.211 §7.4.2, and the SSB symbol positions
-follow the cell search cases of TS 38.213 §4.1.
+The PSS and SSS sequences follow the 5G NR definitions (3GPP TS 38.211 §7.4.2). The
+SSB symbol positions follow the cell search cases (3GPP TS 38.213 §4.1).
+
+References:
+    3GPP TS 38.211, "NR; Physical channels and modulation".
+    3GPP TS 38.213, "NR; Physical layer procedures for control".
 """
 
 from __future__ import annotations as __
@@ -10,7 +14,7 @@ import dataclasses
 import math
 import typing
 from fractions import Fraction
-from math import ceil, isclose
+from math import ceil
 
 import array_api_compat
 
@@ -18,6 +22,7 @@ from .. import arrays, fourier, power, util
 from ..arrays import array_namespace, is_cupy_array, isroundmod, pad_along_axis
 from ..typing import CellSSBIndexes
 from ..util import np
+from . import ssb_cases
 from .phy_3gpp import get_3gpp_phy, slot_period
 from .sequences import m_sequence
 
@@ -76,6 +81,10 @@ def _pss_m_sequence(N_id2: int) -> list[int]:
     return pss
 
 
+_SSS_X0 = m_sequence([1, 0, 0, 0, 0, 0, 0], (3, 7), 127)
+_SSS_X1 = m_sequence([1, 0, 0, 0, 0, 0, 0], (6, 7), 127)
+
+
 def _sss_m_sequence(N_id: int) -> list[int]:
     """return the bipolar SSS m-sequence for the cell ID `N_id`.
 
@@ -91,8 +100,7 @@ def _sss_m_sequence(N_id: int) -> list[int]:
     References:
         3GPP TS 38.211, "NR; Physical channels and modulation", §7.4.2.3.
     """
-    x_0 = m_sequence([1, 0, 0, 0, 0, 0, 0], (3, 7), 127)
-    x_1 = m_sequence([1, 0, 0, 0, 0, 0, 0], (6, 7), 127)
+    x_0, x_1 = _SSS_X0, _SSS_X1
 
     N_id_1 = N_id // 3
     N_id_2 = N_id % 3
@@ -307,131 +315,43 @@ def index_pss_symbols(
     symbol_indexes: CellSSBIndexes = 'auto',
     center_frequency: tuple[float, ...] | float | None = None,
 ) -> tuple[int, ...]:
-    """return the symbol indexes of the PSS within a 3GPP TS 38.213 §4.1 SSB burst.
-
-    ``'auto'`` in `symbol_indexes` selects the cell search case from
-    `subcarrier_spacing`: 15 kHz is case A, 30 kHz is case C and requires
-    `shared_spectrum`, 120 kHz is case D, 240 kHz is case E, 480 kHz is case F, and
-    960 kHz is case G. For cases A, B, and C, a `center_frequency` at or below 3 GHz
-    (1.88 GHz for case C) selects the reduced candidate count of the standard.
+    """return the OFDM symbol index of the PSS in each candidate SSB of a half-frame.
 
     Args:
-        subcarrier_spacing: in Hz; one of the SSB subcarrier spacings of the standard
-        shared_spectrum: True selects the shared-spectrum candidate count of cases
-            A and C; accepted for those cases only
-        symbol_indexes: ``'auto'``; ``'a'``, ``'b'``, or ``'c'`` to select that case;
-            or a tuple or list of symbol indexes, returned unchanged
-        center_frequency: in Hz, the maximum when given as a tuple; ``None`` selects
-            the full candidate count
+        subcarrier_spacing: the SSB subcarrier spacing (in Hz)
+        shared_spectrum: True selects the candidate SSB positions for operation with
+            shared spectrum channel access in case A or C
+        symbol_indexes: a cell search case letter from ``'a'`` to ``'g'`` in either
+            case, or a tuple or list of OFDM symbol indexes; ``'auto'`` selects the
+            case returned by `select_ssb_case`
+        center_frequency: the carrier frequency (in Hz), or a tuple of frequencies
+            reduced to the maximum; None selects the number of indexes for a
+            frequency above 3 GHz
 
     Returns:
-        tuple of symbol indexes relative to the start of the half-frame, in
-        increasing order
+        the OFDM symbol indexes counted from the start of the half-frame, in
+        ascending order, as a tuple; `symbol_indexes` itself when given as a tuple
+        or list
 
     Raises:
-        TypeError: `symbol_indexes` is not a str, tuple, or list
-        ValueError: 30 kHz spacing with ``'auto'`` and `shared_spectrum` False,
-            a spacing without a standardized case, an unknown case string, or
-            `shared_spectrum` with a case other than A or C
+        TypeError: if `symbol_indexes` is not a str, tuple, or list
+        ValueError: if `select_ssb_case` rejects a str `symbol_indexes`
 
     References:
         3GPP TS 38.213, "NR; Physical layer procedures for control", §4.1.
     """
-    if isinstance(symbol_indexes, str):
-        symbol_indexes = symbol_indexes.lower()  # type: ignore
-    elif isinstance(symbol_indexes, (tuple, list)):
+    if isinstance(symbol_indexes, (tuple, list)):
         return symbol_indexes
-    else:
+    elif not isinstance(symbol_indexes, str):
         raise TypeError('symbol_indexes must be a str, tuple or list')
 
     if isinstance(center_frequency, tuple):
         center_frequency = max(center_frequency)
 
-    if symbol_indexes == 'auto':
-        if isclose(subcarrier_spacing, 15e3):
-            case = 'a'
-        elif isclose(subcarrier_spacing, 30e3):
-            if shared_spectrum:
-                case = 'c'
-            else:
-                raise ValueError('choose case "b" or "c" for 30 kHz subcarrier spacing')
-        elif isclose(subcarrier_spacing, 120e3):
-            case = 'd'
-        elif isclose(subcarrier_spacing, 240e3):
-            case = 'e'
-        elif isclose(subcarrier_spacing, 480e3):
-            case = 'f'
-        elif isclose(subcarrier_spacing, 960e3):
-            case = 'g'
-        else:
-            scs_khz = round(subcarrier_spacing / 1e3)
-            raise ValueError(
-                f'standard cell search parameters do not exist for SCS {scs_khz} kHz'
-            )
-    elif symbol_indexes in ('a', 'b', 'c'):
-        case = symbol_indexes
-    else:
-        raise ValueError('symbol_indexes is an invalid str')
-
-    if shared_spectrum and case not in ('a', 'c'):
-        raise ValueError(f'shared_spectrum unsupported by cell search case {case}')
-
-    # The standardized cell search cases in 3GPP TS 38.213 §4.1
-    if case == 'a':
-        offsets = [2, 8]
-        mult = 14
-        if shared_spectrum:
-            nrange = range(5)
-        else:
-            # TS 38.213 §4.1 uses the upper 2 candidates above 3 GHz only
-            if center_frequency is None or center_frequency > 3e9:
-                nrange = range(4)
-            else:
-                nrange = range(2)
-    elif case == 'b':
-        offsets = [4, 8, 16, 20]
-        mult = 28
-        if center_frequency is None or center_frequency > 3e9:
-            nrange = range(2)
-        else:
-            nrange = range(1)
-    elif case == 'c':
-        offsets = [2, 8]
-        mult = 14
-        if shared_spectrum:
-            nrange = range(10)
-        else:
-            if center_frequency is None or center_frequency > 1.88e9:
-                nrange = range(4)
-            else:
-                # TS 38.213 §4.1 also assigns 2 candidates to paired-spectrum operation
-                # between 1.88 and 3 GHz, which the center frequency alone cannot
-                # identify
-                nrange = range(2)
-    # cases D through G are FR2
-    elif case == 'd':
-        offsets = [4, 8, 16, 20]
-        mult = 28
-        # TS 38.213 §4.1 skips n = 4, 9, 14 so that L_max = 64
-        nrange = [n for n in range(19) if n % 5 != 4]
-    elif case == 'e':
-        offsets = [8, 12, 16, 20, 32, 36, 40, 44]
-        mult = 56
-        # TS 38.213 §4.1 skips n = 4 so that L_max = 64
-        nrange = [n for n in range(9) if n != 4]
-    elif case == 'f' or case == 'g':
-        offsets = [2, 9]
-        mult = 14
-        nrange = range(32)
-    else:
-        raise TypeError
-
-    inds = []
-    for n in nrange:
-        for offset in offsets:
-            inds.append(offset + mult * n)
-
-    return tuple(inds)
+    case = ssb_cases.select_ssb_case(
+        subcarrier_spacing, center_frequency, shared_spectrum, symbol_indexes
+    )
+    return ssb_cases.index_ssb_symbols(case, center_frequency, shared_spectrum)
 
 
 @util.lru_cache()
@@ -476,10 +396,13 @@ def pss_params(
             )
 
     slot_count = ceil((symbol_indexes[-1] + max_lag_symbols + 1) / 14)
+    # a half subframe is 2 slots at 60 kHz, so the slot count is rounded up to whole
+    # half subframes
+    half_subframe_slots = max(1, round(subcarrier_spacing / 15e3) // 2)
+    slot_count = ceil(slot_count / half_subframe_slots) * half_subframe_slots
     slot_duration = slot_period(subcarrier_spacing)
     duration = slot_count * slot_duration
     corr_size = round(duration * sample_rate)
-    short_symbol_size = round(slot_duration * sample_rate) // 14
 
     if isroundmod(discovery_periodicity, 10e-3):
         frames_per_sync = round(discovery_periodicity / 10e-3)
@@ -493,7 +416,13 @@ def pss_params(
         generation='5G',
     )
     min_cp_size = min(phy.cp_sizes)
-    cp_offsets = list(np.cumsum([n - min_cp_size for n in phy.cp_sizes]))
+    short_symbol_size = phy.nfft + int(min_cp_size)
+    # the excess cyclic-prefix size over `min_cp_size` repeats in each half subframe,
+    # because each half subframe begins with one long cyclic prefix (3GPP TS 38.211
+    # §5.3.1)
+    half_subframe = len(phy.cp_sizes) // 2
+    excess = [n - min_cp_size for n in phy.cp_sizes[:half_subframe]]
+    cp_offsets = list(np.cumsum(excess))
     lag_count = short_symbol_size * max_lag_symbols
 
     return SyncParams(
@@ -526,18 +455,13 @@ def sss_params(
     symbol_indexes: CellSSBIndexes = 'auto',
     center_frequency: tuple[float, ...] | float | None = None,
 ) -> SyncParams:
-    # Match PSS except that the symbol indexes are incremented by 2
-
-    if symbol_indexes == 'auto':
-        template = pss_params(
-            sample_rate=sample_rate,
-            subcarrier_spacing=subcarrier_spacing,
-            discovery_periodicity=discovery_periodicity,
-            shared_spectrum=shared_spectrum,
-            max_lag_symbols=max_lag_symbols,
-            center_frequency=center_frequency,
+    if isinstance(symbol_indexes, str):
+        # the SSS is 2 OFDM symbols after the PSS in an SS/PBCH block (3GPP TS 38.211
+        # Table 7.4.3.1-1)
+        block_starts = index_pss_symbols(
+            subcarrier_spacing, shared_spectrum, symbol_indexes, center_frequency
         )
-        symbol_indexes = tuple(i + 2 for i in template.symbol_indexes)
+        symbol_indexes = tuple(i + 2 for i in block_starts)
 
     return pss_params(
         sample_rate=sample_rate,
@@ -550,14 +474,22 @@ def sss_params(
     )
 
 
+def _half_subframe_size(params: SyncParams) -> int:
+    """return the number of samples in one half subframe at the sample rate of `params`."""
+    period = len(params.cp_offsets)
+    return period * params.short_symbol_size + int(max(params.cp_offsets))
+
+
 def sync_frame_count(sample_count: int, params: SyncParams) -> int:
-    """count the 10 ms frames in a synchronization block of `sample_count` samples.
+    """count the 10 ms radio frames in a synchronization block of `sample_count` samples.
 
     Raises:
-        ValueError: if `sample_count` is not a whole, nonzero number of frames of
-            ``params.frame_size`` samples; if the correlation span ``params.corr_size``
-            exceeds a frame; or if trimming the excess cyclic prefix of each slot from
-            that span leaves fewer than ``params.lag_count`` correlation samples
+        ValueError: if `sample_count` is zero or is not a whole number of radio
+            frames of ``params.frame_size`` samples
+        ValueError: if the correlation span ``params.corr_size`` exceeds a radio frame
+        ValueError: if trimming the excess cyclic prefix of each half subframe from
+            the correlation span leaves fewer than ``params.lag_count`` correlation
+            samples
     """
     frame_count, remainder = divmod(sample_count, params.frame_size)
     if remainder != 0 or frame_count == 0:
@@ -577,10 +509,11 @@ def sync_frame_count(sample_count: int, params: SyncParams) -> int:
             f'{span} does not fit in a 10 ms frame ({params.frame_size} samples)'
         )
 
-    # `correlate_sync_spans` splits the span into slots and trims the excess cyclic
-    # prefix of each slot before the lag search
-    per_slot = params.corr_size // params.slot_count - max(params.cp_offsets)
-    available = params.slot_count * per_slot
+    # `correlate_sync_spans` splits the span into half subframes and trims the excess
+    # cyclic prefix of each half subframe before the lag search
+    half_subframe = _half_subframe_size(params)
+    trimmed = half_subframe - int(max(params.cp_offsets))
+    available = params.corr_size // half_subframe * trimmed
     if available < params.lag_count:
         raise ValueError(
             f'{span} leaves {available} correlation samples, fewer than the '
@@ -603,13 +536,12 @@ def get_5g_ssb_spans(
     """return the baseband span of each synchronization block of `iq`.
 
     A synchronization block begins every ``params.frames_per_sync`` frames of
-    ``params.frame_size`` samples at ``params.sample_rate``, and a span is the first
-    ``params.corr_size`` samples of a block. Each span is cut from `iq` with `margin`
-    input samples at each end, shifted by `frequency_offset` and resampled by FFT to
-    ``params.sample_rate``, and trimmed to ``params.corr_size``. The margin absorbs
-    the edge ringing of the FFT resampler. Where the record ends inside a margin, the
-    missing samples are zero. The frequency shift is a whole number of bins of
-    ``fs_in / (span + 2 * margin)``.
+    ``params.frame_size`` samples at ``params.sample_rate``. A span is the first
+    ``params.corr_size`` samples of a block. Each span is cut from `iq` with a margin
+    of input samples at each end, shifted by `frequency_offset` and resampled by FFT
+    to ``params.sample_rate``, and trimmed to ``params.corr_size`` samples. The
+    samples of a margin that lie outside `iq` are zero. The frequency shift is
+    rounded to a whole number of DFT bins of the span with both margins.
 
     Args:
         iq: the waveform of shape ``(port, sample)`` at `fs_in`
@@ -618,10 +550,11 @@ def get_5g_ssb_spans(
         fs_in: the sample rate (in S/s) of `iq`
         frequency_offset: the offset (in Hz) of the SSB center from the center of `iq`
         delay: the time (in s) into `iq` at which the first block begins
-        max_block_count: the number of blocks kept from `delay`; None keeps every
-            block that begins in `iq`
-        margin: the input samples kept at each end of a span before the trim; None
-            selects one slot, rounded up to a whole number of output samples
+        max_block_count: the upper bound on the number of blocks returned, counted
+            from `delay`; None keeps every block that begins in `iq`
+        margin: the input samples kept at each end of a span before the trim, rounded
+            up to an even count that is a whole number of output samples; None
+            selects the duration of one slot
 
     Returns:
         the spans of shape ``(port, sync block, corr_size)`` in the dtype and array
@@ -697,17 +630,22 @@ class _TemplateSpectra:
 
     MAX_BYTES = 16 * 2**20
     MAX_ENTRIES = 4
+    __name__ = 'sync_template_spectra'
 
     def __init__(self) -> None:
         self._entries: dict[tuple, tuple[Array, Array]] = {}
+        self._hits = 0
+        self._misses = 0
 
     def __call__(self, sync_seq: Array, nfft: int) -> Array:
         xp = array_namespace(sync_seq)
         key = (id(sync_seq), sync_seq.shape, nfft, xp.__name__)
         hit = self._entries.get(key)
         if hit is not None and hit[0] is sync_seq:
+            self._hits += 1
             return hit[1]
 
+        self._misses += 1
         buf = xp.zeros((sync_seq.shape[0], nfft), dtype=sync_seq.dtype)
         buf[:, : sync_seq.shape[1]] = sync_seq
         spectra = fourier.fft.fft(buf, axis=-1, out=buf, overwrite_x=True)
@@ -722,22 +660,32 @@ class _TemplateSpectra:
 
     def cache_clear(self) -> None:
         self._entries.clear()
+        self._hits = 0
+        self._misses = 0
+
+    def cache_info(self) -> util.CacheInfo:
+        """return the hit count, the miss count, the entry limit, and the number of entries."""
+        return util.CacheInfo(
+            self._hits, self._misses, self.MAX_ENTRIES, len(self._entries)
+        )
 
 
 _sync_template_spectra = _TemplateSpectra()
-util._caches[_sync_template_spectra] = _sync_template_spectra
+util._caches.add(_sync_template_spectra)
 
 
 def _lag_window_pieces(
     params: SyncParams, head: int, offs: int
 ) -> list[list[tuple[slice, slice]]]:
-    """return the slice pairs that copy each lag window out of the inverse FFT.
+    """return the slice pairs that index each lag window in the inverse FFT.
 
-    The correlation of one span is the full linear convolution rolled by ``-offs`` and
-    cut to ``params.corr_size``, with the excess cyclic-prefix samples of each slot
-    removed. A lag window starts at ``symbol * params.short_symbol_size`` in that
-    trimmed sequence and runs for ``params.lag_count`` lags. A window is split into
-    pieces at each slot boundary and at the roll boundary within the window.
+    The correlation of one synchronization block is the full linear convolution
+    rolled by ``-offs`` and cut to ``params.corr_size``, with the excess
+    cyclic-prefix samples of each half subframe removed. The lag window for an
+    entry ``i`` of ``params.symbol_indexes`` starts at
+    ``i * params.short_symbol_size`` in the correlation and runs for
+    ``params.lag_count`` lags. A lag window is split into pieces at each
+    half-subframe boundary and at the roll boundary within the lag window.
 
     Args:
         params: the synchronization parameters from `pss_params` or `sss_params`
@@ -751,18 +699,20 @@ def _lag_window_pieces(
         axis of the inverse FFT
 
     Raises:
-        ValueError: if ``params.corr_size`` is not a multiple of ``params.slot_count``,
-            or if a lag window ends past the trimmed sequence
+        ValueError: if ``params.corr_size`` is not a whole number of half subframes,
+            or if a lag window ends past the correlation
     """
-    per_slot, rem = divmod(params.corr_size, params.slot_count)
+    half_subframe = _half_subframe_size(params)
+    count, rem = divmod(params.corr_size, half_subframe)
     if rem != 0:
         raise ValueError(
-            f'corr_size {params.corr_size} is not a multiple of the slot_count '
-            f'{params.slot_count}'
+            f'corr_size {params.corr_size} is not a multiple of the half subframe '
+            f'({half_subframe} samples)'
         )
-    excess = int(params.cp_offsets[params.symbol_indexes[0] % 14])
-    trimmed = per_slot - excess
-    span = params.slot_count * trimmed
+    period = len(params.cp_offsets)
+    excess = int(params.cp_offsets[params.symbol_indexes[0] % period])
+    trimmed = half_subframe - excess
+    span = count * trimmed
 
     pieces = []
     for sym in params.symbol_indexes:
@@ -778,7 +728,7 @@ def _lag_window_pieces(
         while t < t1:
             k, i = divmod(t, trimmed)
             n = min(t1, (k + 1) * trimmed) - t
-            r = k * per_slot + excess + i
+            r = k * half_subframe + excess + i
             if r < head:
                 n = min(n, head - r)
                 src0 = offs + r
@@ -800,17 +750,16 @@ def correlate_sync_spans(
     """correlate the span of each synchronization block against synchronization templates.
 
     The correlation is a linear convolution by FFT. The template spectra are memoized
-    on the identity of `sync_seq` in a process-wide cache that `clear_caches`
-    empties.
+    on the identity of `sync_seq` in a process-wide cache emptied by `clear_caches`.
 
     Args:
-        spans: the waveform of shape ``(port, sync block, corr_size)`` at
-            ``params.sample_rate``, as `get_5g_ssb_spans` returns
+        spans: the waveform returned by `get_5g_ssb_spans`, with shape
+            ``(port, sync block, corr_size)`` at ``params.sample_rate``
         sync_seq: the templates of shape ``(cell id, sample)`` from `pss_5g_nr` or
             `sss_5g_nr` at the same sample rate
         params: the synchronization parameters from `pss_params` or `sss_params`
-        max_chunk_bytes: the size (in bytes) of the product buffer, which bounds the
-            number of cell IDs correlated at once
+        max_chunk_bytes: the largest size (in bytes) of the product buffer; a
+            smaller value correlates fewer cell IDs at once
 
     Returns:
         complex64 correlation of shape ``(port, cell id, sync block, beam, lag)``
@@ -819,10 +768,10 @@ def correlate_sync_spans(
 
     Raises:
         ValueError: if the last axis of `spans` is not ``params.corr_size``, if
-            the symbols in ``params.symbol_indexes`` do not share one excess
-            cyclic-prefix length, if ``params.corr_size`` is not a multiple of
-            ``params.slot_count``, or if a lag window ends past the correlation
-            samples that remain after the excess cyclic prefix is removed
+            the OFDM symbols in ``params.symbol_indexes`` do not have the same excess
+            cyclic-prefix length, if ``params.corr_size`` is not a whole number of
+            half subframes, or if a lag window ends past the correlation samples
+            that remain after the excess cyclic prefix is removed
     """
     xp = array_namespace(spans)
 
@@ -832,7 +781,8 @@ def correlate_sync_spans(
             f'spans hold {corr_size} samples, not the corr_size {params.corr_size} '
             'of params'
         )
-    excess_cp = [params.cp_offsets[i % 14] for i in params.symbol_indexes]
+    period = len(params.cp_offsets)
+    excess_cp = [params.cp_offsets[i % period] for i in params.symbol_indexes]
     if len(set(excess_cp)) != 1:
         raise ValueError('expect all 5G sync symbols to have the same excess CP')
 

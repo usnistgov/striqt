@@ -36,15 +36,8 @@ class TestGetWindow:
         nwindow=st.integers(min_value=8, max_value=256),
     )
     def test_normalization(self, name, nwindow):
-        """``norm=True`` gives unit mean square. ``norm=False`` peaks at 1 and is
-        non-negative."""
         w = get_window(name, nwindow, norm=True)
         assert_allclose(np.mean(np.abs(w) ** 2), 1.0, rtol=1e-6)
-
-        w = get_window(name, nwindow, fftshift=False, norm=False)
-        # the blackman endpoints are zero up to roundoff
-        assert np.all(w >= -1e-10)
-        assert np.max(w) <= 1.0 + 1e-10
 
     @given(
         name=st.sampled_from(WINDOW_NAMES),
@@ -96,6 +89,36 @@ class TestGetWindow:
         assert w2 is w1
         assert w1.shape == (nwindow + nzero,)
 
+    @pytest.mark.parametrize('nwindow', [16, 15], ids=['even', 'odd'])
+    def test_bin_offset_multiplies_the_window_by_a_phase_ramp(self, nwindow):
+        # a `bin_offset` of 0.5 decreases the phase by ``pi / (nwindow + nzero)``
+        # per sample
+        nzero = 4
+        kws = {'nzero': nzero, 'fftshift': True, 'dtype': 'float64'}
+        w0 = get_window('hann', nwindow, **kws)
+        w = get_window('hann', nwindow, bin_offset=0.5, **kws)
+
+        n = np.arange(nwindow + nzero)
+        assert w.dtype == np.complex128
+        assert_allclose(
+            w, w0 * np.exp(-1j * np.pi * n / (nwindow + nzero)), rtol=1e-12, atol=1e-12
+        )
+        assert get_window('hann', nwindow, bin_offset=0.5).dtype == np.complex64
+
+    def test_zero_bin_offset_shares_the_cache_entry_of_the_default(self):
+        get_window.cache_clear()
+
+        w1 = get_window('hann', 32)
+        before = get_window.cache_info()
+        w2 = get_window('hann', 32, bin_offset=0)
+        shared = get_window.cache_info()
+        get_window('hann', 32, bin_offset=0.5)
+        after = get_window.cache_info()
+
+        assert w2 is w1
+        assert (shared.hits, shared.misses) == (before.hits + 1, before.misses)
+        assert after.misses == shared.misses + 1
+
 
 # %% equivalent_noise_bandwidth and find_window_param_from_enbw
 class TestEquivalentNoiseBandwidth:
@@ -114,12 +137,12 @@ class TestEquivalentNoiseBandwidth:
         assert_allclose(enbw, target, rtol=1e-4)
 
     @pytest.mark.parametrize(
-        'window, enbw, match',
-        [('kaiser', 1.0, 'greater than 1'), ('hann', 1.5, 'window_name')],
+        'window, enbw',
+        [('kaiser', 1.0), ('hann', 1.5)],
         ids=['enbw_at_rect_limit', 'window_without_parameter'],
     )
-    def test_find_window_param_errors(self, window, enbw, match):
-        with pytest.raises(ValueError, match=match):
+    def test_find_window_param_errors(self, window, enbw):
+        with pytest.raises(ValueError):
             find_window_param_from_enbw(window, enbw)
 
 

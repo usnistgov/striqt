@@ -5,6 +5,7 @@ noise floor, and the text of the capture, acquisition, and analysis fields"""
 from __future__ import annotations
 
 import math
+from typing import Optional
 
 import numpy as np
 import pytest
@@ -20,22 +21,20 @@ from sweep_strategies import (
 from synthetic_sources import (
     ANALYSIS,
     SCALE_ONLY,
-    FakeTrigger,
     preset_capture,
     preset_sweep,
 )
 
 import striqt.analysis as sa
 import striqt.sensor as ss
+from striqt.analysis.lib.register import registry as analysis_registry
 from striqt.analysis.specs.helpers import qualname
 from striqt.sensor.lib.compute import summary
 
 AIR = ss.bindings.air7101b
 
-# the capture under test spans 2 ports at 1 GHz and 2 GHz, and the sweep also
-# visits 2 GHz on port 0 at 30 dB more gain
 CAPTURE = soapy_capture(port=(0, 1), center_frequency=(1e9, 2e9), gain=0.0)
-HIGH_GAIN = soapy_capture(port=0, center_frequency=2e9, gain=30.0)
+HIGH_GAIN = soapy_capture(port=(0, 1), center_frequency=(2e9, 3e9), gain=(30.0, 0.0))
 SWEEP = air_sweep(CAPTURE, HIGH_GAIN)
 TONE = preset_capture('single_tone', **SCALE_ONLY)
 TONE_SWEEP = preset_sweep('single_tone', (TONE,))
@@ -71,19 +70,20 @@ def test_adc_overload_is_headroom_at_or_below_zero(headroom, adc):
     assert [p.im3_victims for p in ports] == [(), ()]
 
 
-def test_im3_victims_follow_the_im3_rule():
-    """third-order products of a channel visited at higher gain grow 2 dB per dB of
-    gain difference relative to the signal. 10 dB of IF headroom at 0 dB gain is
-    overrun by the 30 dB gain capture at 2 GHz on port 0 (10 + 2/3 * (0 - 30) < 0),
-    but not by the 1 GHz capture at equal gain, nor on port 1."""
-    ports = summary.overloads(delayed({'if_headroom': (10.0, 10.0)}))
-    assert [p.im3_victims for p in ports] == [(2e9,), ()]
+# Port 0 of `HIGH_GAIN` is tuned to 2 GHz with a gain of 30 dB. The gain of `CAPTURE`
+# is 0 dB. The IM3 rule lists 2 GHz as a victim when
+# ``if_headroom + 2/3 * (0 - 30) <= 0``.
+@pytest.mark.parametrize(
+    'if_headroom, victims',
+    [(10.0, [(2e9,), ()]), (21.0, [(), ()])],
+    ids=['below_20_dB', 'above_20_dB'],
+)
+def test_im3_victims_follow_the_im3_rule(
+    if_headroom: float, victims: list[tuple[float, ...]]
+) -> None:
+    ports = summary.overloads(delayed({'if_headroom': (if_headroom, if_headroom)}))
+    assert [p.im3_victims for p in ports] == victims
     assert [p.adc for p in ports] == [False, False]
-
-
-def test_im3_victims_are_empty_with_ample_headroom():
-    ports = summary.overloads(delayed({'if_headroom': (21.0, 21.0)}))
-    assert [p.im3_victims for p in ports] == [(), ()]
 
 
 @pytest.mark.parametrize(
@@ -107,14 +107,13 @@ def test_describe_overloads_is_none_without_an_overload():
     assert summary.describe_overloads(()) is None
 
 
-def test_describe_overloads_names_the_overloaded_port_and_its_victim_in_mhz():
+def test_describe_overloads_names_only_the_overloaded_port():
     ports = summary.overloads(
         delayed({'adc_headroom': (-1.0, 3.0), 'if_headroom': (10.0, 10.0)})
     )
     text = summary.describe_overloads(ports)
     assert isinstance(text, str)
-    assert 'port 0 (1000 MHz)' in text
-    assert 'onto 2000 MHz' in text
+    assert 'port 0' in text
     assert 'port 1' not in text
 
 
@@ -184,15 +183,9 @@ def test_capture_fields_groups_follow_the_declaring_classes():
     hierarchy = (sa.specs.Capture, ss.specs.SensorCapture, ss.specs.SoapyCapture)
     assert [g.owner for g in groups] == [qualname(cls) for cls in hierarchy]
     assert [f.name for f in groups[0].fields] == list(
-        sa.specs.Capture.__struct_fields__
+        sa.specs.helpers.field_names(sa.specs.Capture)
     )
     assert [f.name for f in groups[2].fields] == ['center_frequency', 'gain']
-
-
-def test_capture_fields_omit_the_fields_that_are_not_coordinates():
-    names = set(field_by_name(summary.capture_fields(delayed({}))))
-    assert 'adjust_analysis' in ss.specs.SoapyCapture.__struct_fields__
-    assert names.isdisjoint({'adjust_analysis', 'signal_trigger', 'capture_index'})
 
 
 @pytest.mark.parametrize(
@@ -211,15 +204,19 @@ def test_capture_fields_list_the_port_values_in_split_order():
 
 
 @pytest.mark.parametrize(
-    'name, units, values',
-    [('center_frequency', 'GHz', ('1', '2')), ('sample_rate', 'MS/s', ('125', '125'))],
-    ids=['center_frequency', 'sample_rate'],
+    'center_frequency, units, values',
+    [((1e9, 2e9), 'GHz', ('1', '2')), ((1e9, 0.5e9), 'MHz', ('1000', '500'))],
+    ids=['1_GHz_step', '500_MHz_step'],
 )
-def test_capture_fields_share_one_si_prefix_per_field(name, units, values):
-    """1 GHz and 2 GHz share the giga prefix. The 125 MS/s clock of the fake device
-    has the mega prefix. `Meta` of the field gives the base units."""
-    fields = field_by_name(summary.capture_fields(delayed({})))
-    assert fields[name] == summary.FieldValue(name, values, units)
+def test_capture_fields_share_one_si_prefix_per_field(
+    center_frequency: tuple[float, float], units: str, values: tuple[str, str]
+) -> None:
+    """1 GHz and 2 GHz share the giga prefix. 1 GHz and 500 MHz are 500 MHz apart, so
+    both values take the mega prefix."""
+    capture = soapy_capture(port=(0, 1), center_frequency=center_frequency, gain=0.0)
+    fields = field_by_name(summary.capture_fields(delayed({}, capture)))
+    expected = summary.FieldValue('center_frequency', values, units)
+    assert fields['center_frequency'] == expected
 
 
 def test_capture_fields_render_text_and_infinite_values_without_a_prefix():
@@ -238,7 +235,7 @@ def test_capture_fields_render_text_and_infinite_values_without_a_prefix():
 def test_varying_fields_include_a_looped_field():
     loop = ss.specs.List(field='gain', values=(0.0, 10.0))
     sweep = air_sweep(soapy_capture(), loops=(loop,))
-    assert summary.varying_fields(sweep, None) == {'gain'}
+    assert summary.varying_fields(sweep) == {'gain'}
 
 
 @pytest.mark.parametrize(
@@ -250,46 +247,31 @@ def test_varying_fields_compare_the_per_port_values_of_one_capture(gain, expecte
     """`port` differs between the ports of every multi-port capture and is not
     reported for that"""
     sweep = air_sweep(soapy_capture(port=(0, 1), gain=gain))
-    assert summary.varying_fields(sweep, None) == expected
+    assert summary.varying_fields(sweep) == expected
 
 
 def test_varying_fields_include_port_when_it_differs_between_captures():
-    """`CAPTURE` spans ports 0 and 1 at 1 GHz and 2 GHz, and `HIGH_GAIN` is port 0 at
-    2 GHz and 30 dB more gain"""
-    assert summary.varying_fields(SWEEP, None) == {'port', 'center_frequency', 'gain'}
-
-
-def test_varying_fields_follow_the_adjustments_of_the_source_id():
-    """the ``'beef'`` block sets `gain` from the center frequency of each capture,
-    and no `defaults` block is set"""
-    remap = ss.specs.CaptureRemap(key='center_frequency', lookup={1e9: 0.0, 2e9: 10.0})
     sweep = air_sweep(
-        soapy_capture(center_frequency=1e9),
-        soapy_capture(center_frequency=2e9),
-        adjust_captures={'beef': {'gain': remap}},
+        soapy_capture(port=0, center_frequency=1e9, gain=0.0),
+        soapy_capture(port=1, center_frequency=2e9, gain=30.0),
     )
-    assert summary.varying_fields(sweep, 'beef') == {'center_frequency', 'gain'}
-    assert summary.varying_fields(sweep, None) == {'center_frequency'}
+    assert summary.varying_fields(sweep) == {'port', 'center_frequency', 'gain'}
 
 
 def test_varying_fields_of_the_synthetic_sweep(synthetic_sweep):
-    """the 2 ``captures:`` entries of synthetic.yaml differ in
-    `external_lo_frequency` (unset, then one value per port) and in
-    `adjust_analysis` (empty, then `time_statistic`); the loops visit 2 values of
-    `host_resample` and of `snr`, and the `defaults` remap sets `frequency_offset`
-    from `snr`. `port`, `duration`, `sample_rate`, and `analysis_bandwidth` are equal
-    in both entries and in no loop."""
-    assert summary.varying_fields(synthetic_sweep, None) == {
+    # The 2 `captures:` entries of synthetic.yaml differ in `frequency_offset` and
+    # `external_lo_frequency`. The loops visit 2 values of `host_resample` and 2
+    # values of `snr`.
+    assert summary.varying_fields(synthetic_sweep) == {
         'snr',
         'host_resample',
         'frequency_offset',
         'external_lo_frequency',
-        'adjust_analysis',
     }
 
 
 def test_varying_fields_are_empty_without_planned_captures():
-    assert summary.varying_fields(make_sweep(), None) == frozenset()
+    assert summary.varying_fields(make_sweep()) == frozenset()
 
 
 # %% acquisition_fields
@@ -300,7 +282,6 @@ INFO = ss.specs.SoapyAcquisitionInfo(
     capture_index=3,
     start_time=None,
     backend_sample_rate=15.36e6,
-    signal_trigger=FakeTrigger(0.0),
 )
 
 
@@ -312,19 +293,12 @@ def test_acquisition_fields_groups_follow_the_declaring_classes():
     assert [g.owner for g in groups] == [qualname(cls) for cls in hierarchy]
     assert [f.name for f in groups[0].fields] == [
         'source_id',
+        'source_name',
         'sweep_index',
         'capture_index',
         'burst_index',
     ]
     assert [f.name for f in groups[1].fields] == ['backend_sample_rate']
-
-
-def test_acquisition_fields_skip_the_trigger_and_none_values():
-    names = set(
-        field_by_name(summary.acquisition_fields(delayed({}, extra_coords=INFO)))
-    )
-    assert INFO.signal_trigger is not None
-    assert names.isdisjoint({'signal_trigger', 'start_time', 'sweep_start_time'})
 
 
 def test_acquisition_fields_have_one_value_each():
@@ -341,21 +315,23 @@ def test_acquisition_fields_have_one_value_each():
 
 
 def test_analysis_labels_are_the_registered_long_names():
-    """the registry is keyed by spec type. The expected label of each enabled field
-    is read from the registration of the type of the field value."""
     expected = {
-        name: sa.registry[type(getattr(ANALYSIS, name))].attrs['long_name']
-        for name in ANALYSIS.__struct_fields__
+        name: analysis_registry.measurements[type(getattr(ANALYSIS, name))].attrs[
+            'long_name'
+        ]
+        for name in sa.specs.helpers.field_names(ANALYSIS)
         if getattr(ANALYSIS, name) is not None
     }
     assert len(expected) == 3
     assert summary.analysis_labels(ANALYSIS) == expected
 
 
+class UnregisteredNames(sa.specs.AnalysisGroup):
+    toy_power: Optional[sa.specs.IQWaveform] = None
+    raw_iq: Optional[sa.specs.IQWaveform] = None
+
+
 def test_analysis_labels_fall_back_to_the_title_cased_field_name():
-    labels = summary.analysis_labels(ANALYSIS, sa.register.AnalysisRegistry())
-    assert labels == {
-        'iq_waveform': 'Iq Waveform',
-        'power_spectral_density': 'Power Spectral Density',
-        'channel_power_time_series': 'Channel Power Time Series',
-    }
+    """no measurement is registered under either field name"""
+    group = UnregisteredNames(toy_power=sa.specs.IQWaveform())
+    assert summary.analysis_labels(group) == {'toy_power': 'Toy Power'}

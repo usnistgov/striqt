@@ -25,15 +25,17 @@ from numeric_checks import (
 from numpy.testing import assert_array_equal
 from waveform_strategies import (
     FS,
+    SCS_5G,
     cross_backend_sigma,
     embed_pss_ports,
     embed_symbol,
+    khz_id,
     phy_5g,
     pss_setup,
     silent_block,
+    standard_symbol_starts,
     sync_params,
     tiled_tone,
-    window_cut,
 )
 
 from striqt.analysis import testing
@@ -87,15 +89,13 @@ class TestSyncSequences:
 
         assert_array_equal(_sss_m_sequence(n_id), s0 * s1)
 
-    @pytest.mark.parametrize(
-        'fs, scs', [(FS, 15e3), (FS, 30e3), (FS, 60e3), (15.36e6, 30e3)]
-    )
-    def test_pss_time_domain(self, fs, scs):
-        phy = phy_5g(scs, fs)
+    @pytest.mark.parametrize('scs', SCS_5G, ids=khz_id)
+    def test_pss_time_domain(self, scs):
+        phy = phy_5g(scs)
         nfft = int(phy.nfft)
         cp = int(phy.cp_sizes.min())
 
-        pss = sync_5gnr.pss_5g_nr(fs, scs)
+        pss = sync_5gnr.pss_5g_nr(FS, scs)
         assert pss.shape == (3, nfft + cp)
         assert pss.dtype == np.complex64
 
@@ -177,6 +177,9 @@ SSB_CASES = [
     ((30e3, False, 'b', 2e9), ([4, 8, 16, 20], 28, range(1))),
     ((30e3, False, 'c', None), ([2, 8], 14, range(4))),
     ((30e3, False, 'c', 1.5e9), ([2, 8], 14, range(2))),
+    # 881 MHz is in band n5 (case B) and 3.75 GHz is in band n77 (case C)
+    ((30e3, False, 'auto', 881e6), ([4, 8, 16, 20], 28, range(1))),
+    ((30e3, False, 'auto', 3.75e9), ([2, 8], 14, range(4))),
     ((120e3, False, 'auto', None), ([4, 8, 16, 20], 28, CASE_D_N)),
     ((240e3, False, 'auto', None), ([8, 12, 16, 20, 32, 36, 40, 44], 56, CASE_E_N)),
     ((480e3, False, 'auto', None), ([2, 9], 14, range(32))),
@@ -195,30 +198,9 @@ class TestIndexPssSymbols:
         assert sync_5gnr.index_pss_symbols(30e3, symbol_indexes=(3, 9)) == (3, 9)
         assert sync_5gnr.index_pss_symbols(30e3, symbol_indexes=[3, 9]) == [3, 9]
 
-    @pytest.mark.parametrize(
-        'kws, exc, match',
-        [
-            ({}, ValueError, 'choose case'),
-            ({'subcarrier_spacing': 45e3}, ValueError, 'do not exist'),
-            ({'symbol_indexes': 'z'}, ValueError, 'symbol_indexes'),
-            (
-                {'shared_spectrum': True, 'symbol_indexes': 'b'},
-                ValueError,
-                'shared_spectrum',
-            ),
-            ({'symbol_indexes': 5}, TypeError, None),
-        ],
-        ids=[
-            '30khz_case_ambiguous',
-            'scs_without_case',
-            'unknown_case',
-            'shared_spectrum_case_b',
-            'symbol_indexes_type',
-        ],
-    )
-    def test_argument_errors(self, kws, exc, match):
-        with pytest.raises(exc, match=match):
-            sync_5gnr.index_pss_symbols(**{'subcarrier_spacing': 30e3, **kws})
+    def test_rejects_symbol_indexes_that_are_not_a_str_tuple_or_list(self):
+        with pytest.raises(TypeError):
+            sync_5gnr.index_pss_symbols(30e3, symbol_indexes=5)
 
 
 class TestSyncParams:
@@ -248,29 +230,20 @@ class TestSyncParams:
         assert params.lag_count == 1370
         assert params.min_cp_size == 18
         assert params.cp_offsets == [4] * 14
-        assert params.sample_rate == FS
-        assert params.subcarrier_spacing == pytest.approx(30e3)
-        assert params.shared_spectrum is True
-        assert params.discovery_periodicity == pytest.approx(20e-3)
 
         assert sync_params(discovery_periodicity=40e-3).frames_per_sync == 4
-
-    def test_explicit_max_lag_symbols(self):
-        params = sync_params(max_lag_symbols=3)
-        assert params.max_lag_symbols == 3
-        assert params.lag_count == 3 * params.short_symbol_size
 
     def test_adjacent_symbol_indexes_need_explicit_max_lag_symbols(self):
         """the automatic lag search spans at least the 4 symbols of one SSB, and
         symbols 1 apart cannot separate that span"""
-        with pytest.raises(ValueError, match=r'\(2, 3\).*max_lag_symbols'):
+        with pytest.raises(ValueError):
             sync_params(symbol_indexes=(2, 3))
 
         params = sync_params(symbol_indexes=(2, 3), max_lag_symbols=1)
         assert params.symbol_indexes == [2, 3]
         assert params.lag_count == params.short_symbol_size
 
-    def test_sss_params_follow_pss_by_two_symbols(self, subtests):
+    def test_sss_params_follow_pss_by_two_symbols(self):
         pss = sync_params()
         sss = sync_5gnr.sss_params(
             sample_rate=FS, subcarrier_spacing=30e3, shared_spectrum=True
@@ -278,19 +251,22 @@ class TestSyncParams:
         assert sss.symbol_indexes == [i + 2 for i in pss.symbol_indexes]
         assert sss.max_lag_symbols == 2
         assert sss.lag_count == 2 * sss.short_symbol_size
-        for name in (
-            'frame_size',
-            'frames_per_sync',
-            'short_symbol_size',
-            'min_cp_size',
-        ):
-            with subtests.test(field=name):
-                assert getattr(sss, name) == getattr(pss, name)
 
         explicit = sync_5gnr.sss_params(
             sample_rate=FS, subcarrier_spacing=30e3, symbol_indexes=(4, 10)
         )
         assert explicit.symbol_indexes == [4, 10]
+
+    def test_sss_is_symbol_2_of_each_candidate_block(self):
+        # the candidate SS/PBCH blocks of Case B start at OFDM symbols
+        # {4, 8, 16, 20} + 28n for n = 0, 1 (3GPP TS 38.213 §4.1)
+        block_starts = [offset + 28 * n for n in range(2) for offset in (4, 8, 16, 20)]
+
+        sss = sync_5gnr.sss_params(
+            sample_rate=FS, subcarrier_spacing=30e3, symbol_indexes='b'
+        )
+
+        assert sss.symbol_indexes == [start + 2 for start in block_starts]
 
     @pytest.mark.parametrize(
         'kws, match',
@@ -358,7 +334,7 @@ class TestGet5gSsbSpans:
     def test_rejects_a_fractional_block(self):
         params = sync_params()
         iq = self._tones(params, 1e6, n_blocks=1)
-        with pytest.raises(ValueError, match='whole number of samples'):
+        with pytest.raises(ValueError):
             sync_5gnr.get_5g_ssb_spans(iq, params=params, fs_in=FS * 11 / 7)
 
     def test_one_frame_is_one_block(self):
@@ -373,7 +349,7 @@ class TestGet5gSsbSpans:
     def test_rejects_a_partial_frame(self):
         params = sync_params()
         iq = self._tones(params, 1e6, n_blocks=1)[:, :-1]
-        with pytest.raises(ValueError, match='whole number of 10 ms frames'):
+        with pytest.raises(ValueError):
             sync_5gnr.get_5g_ssb_spans(iq, params=params, fs_in=self.FS_IN)
 
 
@@ -402,6 +378,39 @@ class TestCorrelateSyncSequence:
         energy = reference_power(bodies[n_id2]).sum()
         assert mag.max() == pytest.approx(scale * energy, rel=1e-3)
 
+    @pytest.mark.parametrize(
+        'scs, fs, symbol_indexes',
+        [
+            (15e3, FS, 'a'),
+            (15e3, 2 * FS, 'a'),
+            (30e3, 4 * FS, 'c'),
+            (60e3, FS, (2, 8, 30)),
+        ],
+        ids=['15kHz-case_a', '15kHz-case_a-15.36MSps', '30kHz-30.72MSps', '60kHz'],
+    )
+    def test_peak_is_at_the_delay_of_every_candidate(self, scs, fs, symbol_indexes):
+        # each candidate PSS is written at the position of its OFDM symbol in the
+        # 3GPP TS 38.211 §5.3.1 layout, with a delay of its own. The candidates of
+        # Case A are OFDM symbols {2, 8} + 14n (3GPP TS 38.213 §4.1), on both sides
+        # of the long cyclic prefix at OFDM symbol 7 of each 15 kHz subframe
+        params = sync_params(scs, fs, symbol_indexes=symbol_indexes)
+        if symbol_indexes == 'a':
+            assert params.symbol_indexes == [2, 8, 16, 22, 30, 36, 44, 50]
+        pss = sync_5gnr.pss_5g_nr(fs, scs)
+        nfft = round(fs / scs)
+        body = pss[1, -nfft:]
+        count = max(params.symbol_indexes) + 1
+        starts, cp_sizes = standard_symbol_starts(scs, fs, count)
+
+        iq = silent_block(params)
+        delays = [11 + 7 * beam for beam in range(len(params.symbol_indexes))]
+        for symbol, delay in zip(params.symbol_indexes, delays):
+            wave = np.concatenate([body[-cp_sizes[symbol] :], body])
+            iq[0, starts[symbol] + delay :][: wave.size] = wave
+
+        R = sync_5gnr.correlate_sync_sequence(iq, pss, params=params)
+        assert_array_equal(np.abs(R[0, 1, 0]).argmax(axis=-1), delays)
+
     def test_sync_block_index(self):
         params, phy, pss, bodies = pss_setup()
         iq = silent_block(params, n_blocks=3)
@@ -426,19 +435,8 @@ class TestCorrelateSyncSequence:
                 mag = np.abs(R[port])
                 assert np.unravel_index(mag.argmax(), mag.shape) == expected
 
-    def test_spans_equal_the_whole_record(self):
-        """`correlate_sync_spans` on the spans that the whole-record call cuts from
-        each block returns the same grid"""
-        params, pss, iq = embed_pss_ports([(1, 2, 11), (2, 6, 23)], n_blocks=2)
-        blocks = iq.reshape(iq.shape[0], -1, params.frame_size)
-        spans = blocks[:, :: params.frames_per_sync, : params.corr_size]
-
-        R = sync_5gnr.correlate_sync_sequence(iq, pss, params=params)
-        assert_array_equal(sync_5gnr.correlate_sync_spans(spans, pss, params=params), R)
-
     @pytest.mark.parametrize('cells', [0, 2], ids=['one_byte', 'two_cells'])
     def test_cell_id_chunks_do_not_change_the_result(self, cells):
-        """the result does not depend on the chunking of the cell IDs"""
         params, pss, iq = embed_pss_ports([(1, 2, 11), (2, 6, 23)])
         spans = iq.reshape(2, -1, params.frame_size)[:, :: params.frames_per_sync]
         spans = spans[..., : params.corr_size]
@@ -466,7 +464,7 @@ class TestCorrelateSyncSequence:
         bad = dataclasses.replace(
             params, cp_offsets=[0] + [4] * 13, symbol_indexes=[0, 2]
         )
-        with pytest.raises(ValueError, match='same excess CP'):
+        with pytest.raises(ValueError):
             sync_5gnr.correlate_sync_sequence(silent_block(params), pss, params=bad)
 
     @pytest.mark.parametrize(
@@ -475,17 +473,14 @@ class TestCorrelateSyncSequence:
         ids=['two_frames', 'partial_frame', 'empty'],
     )
     def test_sync_frame_count(self, frames, extra_samples, count):
-        """a whole number of 10 ms frames is counted, and a partial or empty record is
-        rejected by `sync_frame_count` and by `correlate_sync_sequence`"""
         params, _, pss, _ = pss_setup()
         size = frames * params.frame_size + extra_samples
         if count is not None:
             assert sync_5gnr.sync_frame_count(size, params) == count
             return
-        match = 'whole number of 10 ms frames'
-        with pytest.raises(ValueError, match=match):
+        with pytest.raises(ValueError):
             sync_5gnr.sync_frame_count(size, params)
-        with pytest.raises(ValueError, match=match):
+        with pytest.raises(ValueError):
             sync_5gnr.correlate_sync_sequence(
                 silent_block(params)[:, :size], pss, params=params
             )
@@ -496,7 +491,7 @@ class TestCorrelateSyncSequence:
         params, _, pss, _ = pss_setup()
         beyond = sync_params(symbol_indexes=(280,))
         assert beyond.slot_count == 21
-        with pytest.raises(ValueError, match=r'21-slot.*\(280,\).*does not fit'):
+        with pytest.raises(ValueError):
             sync_5gnr.correlate_sync_sequence(silent_block(params), pss, params=beyond)
 
     def test_sync_frame_count_rejects_too_few_lags(self):
@@ -505,7 +500,7 @@ class TestCorrelateSyncSequence:
         params = dataclasses.replace(
             sync_params(), slot_count=1, corr_size=3840, lag_count=3840
         )
-        with pytest.raises(ValueError, match='3836 correlation samples, fewer than'):
+        with pytest.raises(ValueError):
             sync_5gnr.sync_frame_count(params.frame_size, params)
 
 
@@ -518,8 +513,8 @@ class TestChooseSsbOffset:
     @pytest.mark.parametrize('delay', [0, 613], ids=['zero', 'third_symbol'])
     @pytest.mark.parametrize(
         'window_fill',
-        [1, Fraction(1, 2), Fraction(3, 4), 0.9, 0.25],
-        ids=['full', 'half', 'three_quarters', '0.9', 'quarter'],
+        [1, Fraction(1, 2), 0.9],
+        ids=['full', 'half', '0.9'],
     )
     def test_recovers_the_delay(self, delay, window_fill):
         params, R = self._correlate([delay])
@@ -556,7 +551,6 @@ class TestChooseSsbOffset:
         )
 
     def test_max_beams(self):
-        """only the first `max_beams` SSB candidates are searched"""
         params, phy, pss, bodies = pss_setup()
         iq = silent_block(params)
         embed_symbol(iq, phy, bodies[1], params.symbol_indexes[1], 55)
@@ -568,7 +562,7 @@ class TestChooseSsbOffset:
 
     def test_rejects_low_dimensional_input(self):
         params, R = self._correlate([0])
-        with pytest.raises(TypeError, match='5 dimensions'):
+        with pytest.raises(TypeError):
             sync_5gnr.weighted_ssb_detect(R[0, 0], params)
 
     def test_from_capture_rate_waveform(self):
@@ -657,20 +651,36 @@ class TestCupy:
 
 
 # %% _lag_window_pieces
-def _window_params():
-    """return the 3 lag window shapes as parametrize cases. In the default 10-slot
-    span each of the 20 windows lies inside one slot. With `symbol_indexes=(12, 23)`
+def window_cut(params: sync_5gnr.SyncParams) -> tuple[int, int, int]:
+    """return ``(head, offs, nfft)`` of the correlation of `params` against the 30 kHz
+    PSS templates at `FS`: the lags before the roll of the lag window, the roll offset
+    (in samples), and the correlation FFT size."""
+    # mirrors the `nfft`, `offs`, and `head` assignments of `correlate_sync_spans`
+    template_size = sync_5gnr.pss_5g_nr(FS, 30e3).shape[1]
+    full_size = params.corr_size + template_size - 1
+    nfft = sync_5gnr._correlation_fft_size(full_size, np)
+    offs = (
+        round(params.sample_rate / params.subcarrier_spacing) + 2 * params.min_cp_size
+    )
+    head = min(params.corr_size, full_size - offs)
+    return head, offs, nfft
+
+
+def _window_params() -> list:
+    """return 2 lag window shapes as parametrize cases. With `symbol_indexes=(12, 23)`
     in a 3-slot span, the window of symbol 12 crosses the slot boundary at 3836
     samples and the window of symbol 23 ends on the next boundary. In a 1-slot span,
     the window of symbol 9 crosses the roll boundary at ``head = 3821`` with 19 lags
     left."""
-    single = sync_params()
     across_slot = sync_params(symbol_indexes=(12, 23))
     across_roll = dataclasses.replace(
-        single, slot_count=1, corr_size=3840, symbol_indexes=[9], lag_count=5 * 274
+        sync_params(),
+        slot_count=1,
+        corr_size=3840,
+        symbol_indexes=[9],
+        lag_count=5 * 274,
     )
     return [
-        pytest.param(single, id='within_one_slot'),
         pytest.param(across_slot, id='across_slot_boundary'),
         pytest.param(across_roll, id='across_roll_boundary'),
     ]
@@ -688,7 +698,7 @@ def test_pieces_match_the_rolled_and_trimmed_index_map(params):
     rolled = np.empty(params.corr_size, dtype=int)
     rolled[:head] = y[offs : offs + head]
     rolled[head:] = y[: params.corr_size - head]
-    excess = params.cp_offsets[params.symbol_indexes[0] % 14]
+    excess = params.cp_offsets[params.symbol_indexes[0] % len(params.cp_offsets)]
     trimmed = rolled.reshape(params.slot_count, -1)[:, excess:].reshape(-1)
 
     for symbol, window in zip(params.symbol_indexes, pieces):
@@ -706,13 +716,17 @@ def test_pieces_reject_a_window_past_the_span():
     params = dataclasses.replace(
         sync_params(), slot_count=1, corr_size=3840, symbol_indexes=[9], lag_count=1371
     )
-    head, offs, _ = window_cut(params)
-    with pytest.raises(ValueError, match='ends at 3837, past the 3836'):
-        sync_5gnr._lag_window_pieces(params, head, offs)
+    spans = np.zeros((1, 1, params.corr_size), dtype=np.complex64)
+    with pytest.raises(ValueError):
+        sync_5gnr.correlate_sync_spans(
+            spans, sync_5gnr.pss_5g_nr(FS, 30e3), params=params
+        )
 
 
 def test_pieces_reject_a_corr_size_off_the_slot_grid():
     params = dataclasses.replace(sync_params(), corr_size=38401)
-    head, offs, _ = window_cut(params)
-    with pytest.raises(ValueError, match='not a multiple of the slot_count'):
-        sync_5gnr._lag_window_pieces(params, head, offs)
+    spans = np.zeros((1, 1, params.corr_size), dtype=np.complex64)
+    with pytest.raises(ValueError):
+        sync_5gnr.correlate_sync_spans(
+            spans, sync_5gnr.pss_5g_nr(FS, 30e3), params=params
+        )

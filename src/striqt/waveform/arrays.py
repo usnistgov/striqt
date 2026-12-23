@@ -6,13 +6,14 @@ from .lib.arrays import (
     axis_slice,
     axis_to_blocks,
     binned_mean,
-    configure_cupy,
     cp,
     histogram_last_axis,
     is_cupy_array,
     isroundmod,
     mean_atol,
+    nonnegative_quantile,
     pinned_array_as_cupy,
+    round_mantissa,
     unit_roundoff,
 )
 
@@ -25,10 +26,10 @@ __all__ = [
     'axis_slice',
     'axis_to_blocks',
     'binned_mean',
-    'configure_cupy',
     'cp',
     'histogram_last_axis',
     'is_cupy_array',
     'isroundmod',
     'pinned_array_as_cupy',
+    'round_mantissa',
 ]

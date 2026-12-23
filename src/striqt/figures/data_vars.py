@@ -5,6 +5,8 @@ import typing as _typing
 
 import striqt.analysis as sa
 import striqt.waveform as _sw
+from striqt.analysis.lib import register as _sa_register
+from striqt.analysis.lib.util import np as _np
 
 from . import util
 
@@ -29,24 +31,39 @@ if _typing.TYPE_CHECKING:
     _TVP = _typing.TypeVar('_TVP', bound=_DataVariablePlotter)
 
 
-_data_plots: dict[str, _DataVariablePlotter] = {}
+_data_plots: _sw.util.Registry[str, _DataVariablePlotter] = _sw.util.Registry(
+    'figures.data_plots'
+)
 
 
-def _coord_names(spec_type: type[sa.specs.Analysis]) -> tuple[str, ...]:
-    """return the coordinate names of the measurement registered for `spec_type`.
+def _measurement_dims(spec_type: type[sa.specs.Analysis]) -> tuple[str, ...]:
+    """return the dimension names, after `port`, of the measurement for `spec_type`."""
+    info = _sa_register.registry.measurements[spec_type]
+    return sa.dataarrays.measurement_dims(info)
 
-    The order is that of `coord_factories` in the registry entry.
+
+def _drop_nan_bins(da: _DA, dim: str) -> _DA:
+    """return `da` without the entries along `dim` that have a NaN value.
+
+    Returns:
+        `da` itself when no entry has a NaN value, otherwise a `DataArray` equal
+        to ``da.dropna(dim)``
     """
-    factories = sa.registry[spec_type].coord_factories
-    return tuple(sa.registry.coordinates[f].name for f in factories)
+    if da.dtype.kind not in 'fc':
+        return da
+    # `DataArray.dropna` takes 0.3 ms for 100,000 values without a NaN, while this
+    # check takes 0.1 ms (Python 3.9)
+    other = tuple(i for i, name in enumerate(da.dims) if name != dim)
+    has_nan = _np.isnan(da.values).any(axis=other)
+    if not has_nan.any():
+        return da
+    return da.isel({dim: ~has_nan})
 
 
 def _register_data_var_plot(func: _TVP) -> _TVP:
     name = func.__name__
-    func = sa.util.stopwatch(name, 'analysis', logger_level=sa.util.PERFORMANCE_INFO)(
-        func
-    )
-    _data_plots[name] = func
+    func = sa.util.stage(name, log_level=sa.util.PERFORMANCE_INFO)(func)
+    _data_plots.register(name, func)
     return func
 
 
@@ -77,29 +94,33 @@ def cellular_cyclic_autocorrelation(
 
     Args:
         data: the dataset with the `cellular_cyclic_autocorrelation` variable and its
-            `link_direction`, `subcarrier_spacing`, and `cyclic_sample_lag` coordinates
+            `link_direction`, `candidate_subcarrier_spacing`, and `cyclic_sample_lag`
+            coordinates
         plotter: the backend that draws the figure
         hue: ``'link_direction'`` draws one line per link direction at the
-            `subcarrier_spacing` with the largest peak; ``'subcarrier_spacing'`` draws
-            one line per spacing of the ``'downlink'`` row
+            `candidate_subcarrier_spacing` with the largest peak;
+            ``'candidate_subcarrier_spacing'`` draws one line per spacing of the
+            ``'downlink'`` row
         dB: True converts the values from linear power to dB before drawing
 
     Returns:
-        the path of the figure file, or `None` when the backend writes no file
+        the path of the figure file, or `None` when the backend does not write a file
 
     Raises:
         TypeError: if `hue` is neither ``'link_direction'`` nor
-            ``'subcarrier_spacing'``
+            ``'candidate_subcarrier_spacing'``
     """
     from . import backend
 
     name = sa.measurements.cellular_cyclic_autocorrelation.__name__
     sub = backend.coerce_column(data[name], plotter)
     if hue == 'link_direction':
-        scs_peaks = sub.max([n for n in sub.dims if n != 'subcarrier_spacing'])
+        scs_peaks = sub.max([
+            n for n in sub.dims if n != 'candidate_subcarrier_spacing'
+        ])
         iscs = int(_typing.cast('_DA', scs_peaks.argmax()))
-        sub = sub.isel(subcarrier_spacing=iscs)
-    elif hue == 'subcarrier_spacing':
+        sub = sub.isel(candidate_subcarrier_spacing=iscs)
+    elif hue == 'candidate_subcarrier_spacing':
         sub = sub.sel(link_direction='downlink')
     else:
         raise TypeError('invalid hue coordinate name')
@@ -380,7 +401,7 @@ def power_spectral_density(
         the path of the figure file, or `None` when the backend writes no file
     """
     name = sa.measurements.power_spectral_density.__name__
-    _, x = _coord_names(sa.specs.PowerSpectralDensity)
+    _, x = _measurement_dims(sa.specs.PowerSpectralDensity)
     # a store may name these 'persistence_spectrum' and 'persistence_statistics'
     if name not in data.data_vars and 'persistence_spectrum' in data.data_vars:
         name = 'persistence_spectrum'
@@ -409,8 +430,8 @@ def spectrogram(data: _DS, plotter: _PlotBackend, noise_line: bool = True) -> No
             variable; nothing is marked without `system_noise`
     """
     name = sa.measurements.spectrogram.__name__
-    x, y = _coord_names(sa.specs.Spectrogram)
-    sub = data[name].dropna(y)
+    x, y = _measurement_dims(sa.specs.Spectrogram)
+    sub = _drop_nan_bins(data[name], y)
     vmin = util.system_noise_floor(data, name, 6)
     grid = plotter.heatmap(sub, x=x, y=y, vmin=vmin, vstep=2)
     if noise_line:

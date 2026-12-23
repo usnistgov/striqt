@@ -14,6 +14,9 @@ from typing import Any, Union
 import zarr
 
 from . import util
+from .io import release_version
+
+_ZARR_MAJOR = release_version(zarr.__version__)[0]
 
 if typing.TYPE_CHECKING:
     from collections.abc import AsyncIterator, Iterable, Iterator
@@ -34,7 +37,7 @@ if typing.TYPE_CHECKING:
         BufferPrototype: TypeAlias = Any
         ByteRequest: TypeAlias = Any
         InnerStoreV3: TypeAlias = Any
-elif int(zarr.__version__.split('.')[0]) < 3:
+elif _ZARR_MAJOR < 3:
     from zarr.storage import Store as _V2Base
 
     _V3Base = object
@@ -47,7 +50,6 @@ else:
     _V2Base = object
 
 
-_ZARR_MAJOR = int(zarr.__version__.split('.')[0])
 _V2_METADATA_NAMES = frozenset({'.zarray', '.zgroup', '.zattrs', '.zmetadata'})
 
 

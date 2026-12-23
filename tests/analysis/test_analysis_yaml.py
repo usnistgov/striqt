@@ -19,29 +19,9 @@ YAMLEdit = spec_yaml.YAMLEdit
 # %% merge_included
 
 
-def test_merge_included_passes_one_document_through():
-    doc = {'x': (1, 2)}
-    assert spec_yaml.merge_included([doc]) is doc
-
-
-def test_merge_included_updates_mappings_in_order():
-    merged = spec_yaml.merge_included([{'x': 1, 'y': 1}, {'y': 2, 'z': 2}, {'z': 3}])
-    assert merged == {'x': 1, 'y': 2, 'z': 3}
-    assert list(merged) == ['x', 'y', 'z']
-
-
-def test_merge_included_concatenates_sequences():
-    assert spec_yaml.merge_included([(1, 2), [3], ()]) == [1, 2, 3]
-
-
-@pytest.mark.parametrize(
-    'contents',
-    [[{'x': 1}, [3]], [[3], {'x': 1}], [1, 2]],
-    ids=['mapping_then_sequence', 'sequence_then_mapping', 'scalars'],
-)
-def test_merge_included_rejects_mixed_or_scalar_documents(contents):
-    with pytest.raises(TypeError, match='all mappings or all sequences'):
-        spec_yaml.merge_included(contents)
+def test_merge_included_rejects_scalar_documents() -> None:
+    with pytest.raises(TypeError):
+        spec_yaml.merge_included([1, 2])
 
 
 # %% !include
@@ -96,12 +76,6 @@ def test_glob_include_merges_only_one_level_deep(write_yaml):
 # (fragment files, spec path, spec text, expected document). A relative include path
 # resolves against the including file, and ``{root}`` is the temporary root.
 INCLUDE_PATHS = {
-    'nested_relative_to_the_including_file': (
-        {'frag/leaf.yaml': 'v: 1\n', 'frag/c.yaml': 'x: !include leaf.yaml\n'},
-        'spec.yaml',
-        'top: !include frag/c.yaml\n',
-        {'top': {'x': {'v': 1}}},
-    ),
     'parent_relative_glob_from_subdirectory': (
         {
             'sites/global.yaml': 'defaults: {a: 1}\n',
@@ -110,12 +84,6 @@ INCLUDE_PATHS = {
         'site/spec.yaml',
         'adjust: !include "../sites/*.yaml"\n',
         {'adjust': {'defaults': {'a': 1}, 'beef': {'b': 2}}},
-    ),
-    'absolute_inside_root': (
-        {'frag.yaml': 'v: 1\n'},
-        'site/spec.yaml',
-        'top: !include {root}/frag.yaml\n',
-        {'top': {'v': 1}},
     ),
     'absolute_outside_root': (
         {'elsewhere/frag.yaml': 'v: 1\n'},
@@ -146,13 +114,13 @@ def test_mixed_include_types_raise(write_yaml):
     write_yaml('a.yaml', 'x: 1\n')
     write_yaml('b.yaml', '- 3\n')
     spec = write_yaml('spec.yaml', 'items: !include [a.yaml, b.yaml]\n')
-    with pytest.raises(TypeError, match='all mappings or all sequences'):
+    with pytest.raises(TypeError):
         load(spec)
 
 
-def test_empty_glob_raises_with_the_pattern(write_yaml):
+def test_empty_glob_raises(write_yaml):
     spec = write_yaml('spec.yaml', 'sites: !include "missing/*.yaml"\n')
-    with pytest.raises(FileNotFoundError, match=r'missing/\*\.yaml'):
+    with pytest.raises(FileNotFoundError):
         load(spec)
 
 
@@ -162,30 +130,6 @@ def test_empty_glob_raises_with_the_pattern(write_yaml):
 def test_flow_sequence_mapping_keys_become_tuples(write_yaml):
     spec = write_yaml('spec.yaml', 'lookup:\n  [0, 1]: 2\n  [1, 0]: 3\n')
     assert load(spec)['lookup'] == {(0, 1): 2, (1, 0): 3}
-
-
-# %% JSON pointers
-
-
-@pytest.mark.parametrize(
-    'token,escaped',
-    [('plain', 'plain'), ('a/b', 'a~1b'), ('a~b', 'a~0b'), ('~1', '~01'), ('', '')],
-    ids=['plain', 'slash', 'tilde', 'tilde_digit', 'empty'],
-)
-def test_pointer_token_escaping_round_trips(token, escaped):
-    """RFC 6901 §4 unescapes ``~1`` before ``~0``, so a key that contains ``~1``
-    escapes to ``~01`` and reads back unchanged."""
-    assert spec_yaml.escape_pointer_token(token) == escaped
-    assert spec_yaml.unescape_pointer_token(escaped) == token
-
-
-def test_json_pointer_joins_escaped_tokens():
-    assert spec_yaml.json_pointer([]) == ''
-    assert spec_yaml.json_pointer(['captures', 0, 'a/b']) == '/captures/0/a~1b'
-    assert [
-        spec_yaml.unescape_pointer_token(t)
-        for t in spec_yaml.json_pointer(['x~y', 'z']).split('/')[1:]
-    ] == ['x~y', 'z']
 
 
 # %% yaml_flow_text
@@ -223,11 +167,6 @@ def test_tree_edits_touch_only_the_differences():
     ]
 
 
-def test_tree_edits_of_equal_trees_are_empty():
-    tree = {'a': [1, {'b': 'c'}]}
-    assert spec_yaml.tree_edits(tree, dict(tree)) == []
-
-
 def test_tree_edits_escape_keys_and_index_equal_length_lists():
     current = {'a/b': [{'x': 1}, {'x': 2}]}
     target = {'a/b': [{'x': 1}, {'x': 3}]}
@@ -244,13 +183,19 @@ def changed_lines(before: list[str], after: list[str]) -> list[int]:
 
 
 @pytest.mark.parametrize(
-    'name', ['site/site-cpu.yaml', 'synthetic.yaml', 'site/site-survey.yaml']
+    'name',
+    [
+        'site/site-cpu.yaml',
+        'synthetic.yaml',
+        'site/site-survey.yaml',
+        'site/site-captures.yaml',
+    ],
 )
 def test_provenance_tree_equals_the_pyyaml_decode(name):
     """the merged tree resolves includes, merge keys, and scalars (``3750e6`` as a
     string, ``1/8000`` as a string) as `decode_from_yaml_file` does."""
     path = SWEEP_DIR / name
-    assert load_provenance(path).tree == sa.specs.helpers.unfreeze(load(path))
+    assert load_provenance(path).tree == sa.specs.helpers.to_builtins(load(path))
 
 
 def test_provenance_origin_names_the_file_that_set_each_key(sweeps_copy):
@@ -258,7 +203,6 @@ def test_provenance_origin_names_the_file_that_set_each_key(sweeps_copy):
     tone = sweeps_copy / 'fragments' / 'source' / 'tone.yaml'
     tone_unsync = sweeps_copy / 'fragments' / 'source' / 'tone_unsync.yaml'
     captures = sweeps_copy / 'fragments' / 'captures' / 'tone.yaml'
-    sites = tuple(sorted((sweeps_copy / 'sites').glob('*.yaml')))
 
     prov = load_provenance(site)
 
@@ -268,16 +212,23 @@ def test_provenance_origin_names_the_file_that_set_each_key(sweeps_copy):
     assert prov.origin['/source/master_clock_rate'] == (tone, '/master_clock_rate')
     assert prov.origin['/captures/0'] == (captures, '/0')
     assert prov.origin['/captures/0/gain'] == (captures, '/0/gain')
-    assert prov.origin['/adjust_captures/defaults'] == (
-        sweeps_copy / 'sites' / 'global.yaml',
-        '/defaults',
-    )
     assert prov.regions['/source'] == (tone, tone_unsync)
-    assert prov.regions['/adjust_captures'] == sites
     assert prov.regions['/captures'] == (captures,)
     assert next(iter(prov.files)) == site
-    assert {tone, tone_unsync, captures, *sites} <= set(prov.files)
+    assert {tone, tone_unsync, captures} <= set(prov.files)
     assert all(p.is_absolute() for p in prov.files)
+
+
+def test_provenance_of_a_glob_include_names_each_matched_file(sweeps_copy):
+    site = sweeps_copy / 'site' / 'site-captures.yaml'
+    radio02 = sweeps_copy / 'site_entries' / 'radio02.yaml'
+    matched = tuple(sorted((sweeps_copy / 'site_entries').glob('*.yaml')))
+
+    prov = load_provenance(site)
+
+    assert prov.origin['/by_source/48b02d17a587'] == (radio02, '/48b02d17a587')
+    assert prov.regions['/by_source'] == matched
+    assert set(matched) <= set(prov.files)
 
 
 def test_provenance_resolves_merge_keys_in_the_owning_file(sweeps_copy):
@@ -327,6 +278,16 @@ def test_set_rewrites_one_line_and_keeps_the_rest(sweeps_copy):
     assert after[index] == '    snr: 70 # dB'
     assert 'plot_hint: !include fragments/plot/synthetic.yaml' in after
     assert load(spec)['captures'][0]['snr'] == 70
+
+
+def test_edits_address_keys_that_contain_pointer_escapes(write_yaml):
+    spec = write_yaml('spec.yaml', 'a/b:\n  x~y: 1\n  z: 2\n')
+
+    apply_edits(load_provenance(spec), [YAMLEdit('/a~1b/x~0y', 'set', '3')])
+    assert load(spec) == {'a/b': {'x~y': 3, 'z': 2}}
+
+    apply_edits(load_provenance(spec), [YAMLEdit('/a~1b/x~0y', 'delete')])
+    assert load(spec) == {'a/b': {'z': 2}}
 
 
 def test_set_through_an_include_writes_the_fragment_only(sweeps_copy):

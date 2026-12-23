@@ -2,14 +2,12 @@
 
 from __future__ import annotations as __
 
-import collections
 import dataclasses
 import typing
 import weakref
 
-import msgspec
-
 import striqt.waveform as sw
+from striqt.waveform.lib import tuning
 
 from .. import specs
 from . import register, util
@@ -19,7 +17,7 @@ from .util import array_api_compat, cached_property, np, xr
 if typing.TYPE_CHECKING:
     from striqt.waveform.lib.typing import DTypeLike
 
-    from .typing import Array, CoordFunc
+    from .typing import AnyCoordFunc, Array
 
 
 CAPTURE_DIM = 'capture'
@@ -81,6 +79,10 @@ class AcquiredIQ:
     power_units: sw.units.PowerUnits
     """the unit of the squared magnitude of `x`: ``'mW'`` when calibrated, ``'FS'``
     for full scale, ``'a.u.'`` for arbitrary units"""
+    dynamic_range_dB: typing.Optional[float]
+    """the ratio (dB) of the largest sample power of `x` to the noise power in the
+    capture bandwidth; None when not known, which disables the mantissa rounding of
+    measurement outputs"""
 
     @cached_property
     def preprocess(self) -> Preprocessor:
@@ -115,77 +117,6 @@ def _results_as_arrays(
     raise TypeError(f'obj type {type(obj)} is unrecognized')
 
 
-def _empty_stub(dims, dtype, attrs: dict[str, typing.Any] | None = None):
-    x = np.empty(len(dims) * (1,), dtype=dtype)
-    return xr.DataArray(x, dims=dims, attrs=attrs)
-
-
-@util.lru_cache()
-def dataarray_stub(
-    dims: tuple[str, ...] | None,
-    coord_factories: tuple[CoordFunc, ...],
-    dtype: str,
-    expand_dims: tuple[str, ...] | None = None,
-) -> xr.DataArray:
-    """return an empty array of type `cls`"""
-
-    coord_stubs = {}
-    for func in coord_factories:
-        info = register.registry.coordinates[func]
-        coord_stubs[info.name] = _empty_stub(info.dims, info.dtype, attrs=info.attrs)
-
-    if dims is None or dims == ():
-        dims = _infer_coord_dims(coord_factories)
-
-    data_stub = _empty_stub(dims, dtype)
-    stub = xr.DataArray(data=data_stub, dims=dims, coords=coord_stubs)
-
-    slices = dict.fromkeys(stub.dims, slice(None, 0))
-    stub = stub.isel(slices)
-
-    if expand_dims is not None:
-        stub = stub.expand_dims(dict.fromkeys(expand_dims, 0), axis=0)
-
-    return stub
-
-
-def _reraise_coord_error(*, exc, coord, factory_info, data, name):
-    template_shape = []
-    for d in factory_info.dims:
-        shape = coord.indexes[d].shape
-        if isinstance(shape, tuple):
-            template_shape.extend(shape)
-        else:
-            template_shape.append(shape)
-    template_shape = tuple(template_shape)
-
-    data_shape = np.array(data).shape
-
-    if template_shape == data_shape:
-        exc.args = (f'in coordinate {name!r}, {exc.args[0]}',) + exc.args[1:]
-        raise exc
-    else:
-        problem = f'unexpected shape in coordinate {name!r}: data dimensions {factory_info.dims!r} have shape {template_shape}, but coordinate factory gave {data_shape}'
-        raise ValueError(problem) from exc
-
-
-def _restore_padded_coord_dtype(da: xr.DataArray, info: register.CoordInfo) -> None:
-    """restore the integer or bool dtype declared for coordinate `info.name` of `da`.
-
-    The coordinate is replaced in place with zeros of `info.dtype` when `info.dtype`
-    is an integer or bool dtype and the coordinate dtype differs.
-    """
-
-    dtype = np.dtype(info.dtype)
-    coord = da[info.name]
-
-    if dtype.kind not in 'iub' or coord.dtype == dtype:
-        return
-
-    # `DataArray.pad` fills with nan and promotes integer and bool coordinates to float
-    da[info.name] = xr.zeros_like(coord, dtype=dtype)
-
-
 def _coord_storage_dtype(dtype: DTypeLike) -> np.dtype:
     """return the dtype of the stored values of a coordinate registered with `dtype`.
 
@@ -198,16 +129,39 @@ def _coord_storage_dtype(dtype: DTypeLike) -> np.dtype:
     return np.dtype(object)
 
 
+def _is_index_coordinate(factory: AnyCoordFunc) -> bool:
+    info = register.registry.coordinates[factory]
+    return info.dims == (info.name,)
+
+
 def measurement_dims(info: register.AnalysisInfo) -> tuple[str, ...]:
     """return the dimension names of the measurement `info` after the port axis.
 
     Returns:
-        `info.dims` when registered and not empty, otherwise the dimensions declared
-        by `info.coord_factories`, each at the first factory that declares it
+        the dimensions declared by the `coord_factories` argument of the
+        registration, each at the first entry that declares it
     """
-    if info.dims is None or info.dims == ():
-        return _infer_coord_dims(info.coord_factories)
     return info.dims
+
+
+def measurement_dim_sizes(
+    info: register.AnalysisInfo, capture: specs.Capture, spec: specs.Analysis
+) -> dict[str, int]:
+    """return the lengths of the dimensions of `info` that have no coordinate.
+
+    Args:
+        info: the registration of the measurement
+        capture: the acquisition parameters that set the lengths
+        spec: the measurement parameters that set the lengths
+
+    Returns:
+        the length of each dimension registered with `register.dimension`, keyed
+        by dimension name
+    """
+    sizes = {}
+    for func in info.dimension_funcs:
+        sizes[register.registry.dimensions[func].name] = int(func(capture, spec))
+    return sizes
 
 
 def measurement_attrs(
@@ -250,34 +204,58 @@ def measurement_coords(
     capture: specs.Capture,
     spec: specs.Analysis,
     power_units: sw.units.PowerUnits | None = None,
+    radio: specs.RadioContext | None = None,
 ) -> dict[str, tuple[np.ndarray, dict[str, typing.Any]]]:
     """return the coordinate values and attrs of the measurement `info` for one capture.
 
+    The values of each coordinate take the registered coordinate dtype when that
+    dtype is a bool, integer, float, or complex dtype, and the `object` dtype
+    otherwise. The attrs of each coordinate are the registered attrs of the
+    coordinate, updated by the attrs returned by the coordinate factory.
+
     Args:
-        info: the registration of the measurement
+        info: the registration of the measurement, with one returned coordinate
+            per entry of `coord_factories`
         capture: the acquisition parameters that set the coordinate values
         spec: the measurement parameters that set the coordinate values
-        power_units: the power unit that resolves a `units` attr in a power form, or
-            None to leave the form fields in place
+        power_units: the power unit into which a power-form `units` attr is
+            resolved; with None, a power-form `units` attr is not resolved
+        radio: the radio context of the capture, an instance of
+            `info.radio_context`; None selects that type with each field at the
+            default
 
     Returns:
-        ``(values, attrs)`` keyed by coordinate name, in the order of
-        `info.coord_factories`. `values` is a numpy array with the registered
-        coordinate dtype when that is a bool, integer, float, or complex dtype, and
-        an `object` array otherwise. `attrs` is the registered attrs of the
-        coordinate updated by the attrs that the factory returns.
+        a dict of ``(values, attrs)`` tuples of a numpy array and a dict, keyed by
+        coordinate name in the order of `info.coord_factories`
 
     Raises:
-        TypeError: when a factory returns a tuple that is not ``(values, attrs)``
+        TypeError: when a factory returns a tuple that is not ``(values, attrs)``,
+            or when `radio` is not None and not an instance of `info.radio_context`
         ValueError: when the values of a factory cannot be cast to the registered
             coordinate dtype
     """
-    coords: dict[str, tuple[np.ndarray, dict[str, typing.Any]]] = {}
+    if info.radio_context is not None:
+        radio = register.as_radio_context(radio, info.radio_context)
+    return _measurement_coords(info, capture, spec, power_units, radio)
 
+
+def _measurement_coords(
+    info: register.AnalysisInfo,
+    capture: specs.Capture,
+    spec: specs.Analysis,
+    power_units: sw.units.PowerUnits | None,
+    radio: specs.RadioContext | None,
+) -> dict[str, tuple[np.ndarray, dict[str, typing.Any]]]:
+    coords: dict[str, tuple[np.ndarray, dict[str, typing.Any]]] = {}
     for factory in info.coord_factories:
         coord_info = register.registry.coordinates[factory]
         qualname = f'{info.name}.{coord_info.name}'
-        ret, attrs = register.normalize_factory_return(factory(capture, spec), qualname)
+        ret, attrs = register.normalize_factory_return(
+            register._call_with_context(
+                factory, coord_info.radio_context, radio, capture, spec
+            ),
+            qualname,
+        )
 
         try:
             values = np.asarray(ret, dtype=_coord_storage_dtype(coord_info.dtype))
@@ -293,7 +271,10 @@ def measurement_coords(
 
 
 def measurement_shape(
-    info: register.AnalysisInfo, capture: specs.Capture, spec: specs.Analysis
+    info: register.AnalysisInfo,
+    capture: specs.Capture,
+    spec: specs.Analysis,
+    radio: specs.RadioContext | None = None,
 ) -> tuple[int, ...]:
     """return the shape of the measurement `info` after the port axis for one capture.
 
@@ -301,123 +282,114 @@ def measurement_shape(
         info: the registration of the measurement
         capture: the acquisition parameters that set the coordinate values
         spec: the measurement parameters that set the coordinate values
+        radio: the radio context of the capture, an instance of
+            `info.radio_context`; None selects that type with each field at the
+            default
 
     Returns:
         one length per dimension of `measurement_dims(info)`, taken from the shape
-        of the coordinate values along that dimension
+        of the coordinate values along that dimension, or from
+        `measurement_dim_sizes` for a dimension without a coordinate
 
     Raises:
-        NotImplementedError: when a dimension of the measurement has no coordinate
-            factory
-        TypeError: when a factory returns a tuple that is not ``(values, attrs)``
+        TypeError: when a factory returns a tuple that is not ``(values, attrs)``,
+            or when `radio` is not None and not an instance of `info.radio_context`
         ValueError: when the values of a factory cannot be cast to the registered
             coordinate dtype
     """
-    coords = measurement_coords(info, capture, spec)
+    coords = measurement_coords(info, capture, spec, radio=radio)
 
-    sizes: dict[str, int] = {}
+    sizes = measurement_dim_sizes(info, capture, spec)
     for factory in info.coord_factories:
         coord_info = register.registry.coordinates[factory]
         values, _ = coords[coord_info.name]
         sizes.update(zip(coord_info.dims, values.shape))
 
-    shape = []
-    for dim in measurement_dims(info):
-        if dim not in sizes:
-            raise NotImplementedError(
-                f'dimension {dim!r} of measurement {info.name!r} has no coordinate factory'
-            )
-        shape.append(sizes[dim])
-
-    return tuple(shape)
+    return tuple(sizes[dim] for dim in measurement_dims(info))
 
 
 def build_dataarray(
     delayed: DelayedDataArray,
     *,
-    expand_dims=None,
+    expand_dims: tuple[str, ...] | None = None,
 ) -> xr.DataArray:
-    """build an `xarray.DataArray` from an ndarray, capture information, and channel analysis keyword arguments"""
+    """return the `xarray.DataArray` built from the measurement result in `delayed`.
 
-    template = dataarray_stub(
-        delayed.info.dims,
-        delayed.info.coord_factories,
-        delayed.info.dtype,
-        expand_dims=expand_dims,
-    )
+    Args:
+        delayed: the measurement result as a numpy array, with the registration,
+            capture, spec, and attrs of the measurement
+        expand_dims: the names of the leading dimensions of `delayed.result`, before
+            the registered dims of the measurement; None selects no leading
+            dimension
 
-    data = np.asarray(delayed.result)
-    delayed.spec.validate()
+    Raises:
+        TypeError: if `delayed.result` is a dict
+        ValueError: if the number of dimensions of `delayed.result` is not 1 more
+            than the number of registered dims, unless both numbers are 0
+        ValueError: if the length of `delayed.result` along a dim registered with
+            `register.dimension` differs from the registered length
+        ValueError: if the values from a coordinate factory cannot be cast to the
+            registered dtype, or differ in shape from the dims of the coordinate
+    """
 
+    info = delayed.info
     _validate_delayed_ndim(delayed)
 
-    # grow from the empty template to bypass initialization overhead
-    pad = {dim: (0, data.shape[i]) for i, dim in enumerate(template.dims)}
-    da = template.pad(pad)
+    # `iq_waveform` returns a view of the input buffer, so `delayed.result` is copied
+    data = np.array(delayed.result, dtype=info.dtype)
+    _validate_delayed_dim_sizes(delayed, data.shape)
 
-    try:
-        if da.values.ndim == 0:
-            da.data = data
-        else:
-            da.data[:] = data
-    except ValueError:
-        exc = ValueError(
-            f'{delayed.info.name} measurement data has unexpected '
-            f'shape {data.shape} -- expected {da.data.shape}'
+    dims = (*(expand_dims or ()), *measurement_dims(info))
+    if len(dims) != data.ndim:
+        raise ValueError(
+            f'{info.name} measurement data has shape {data.shape}, but the '
+            f'dimensions are {dims!r}'
         )
-    else:
-        exc = None
+    sizes = dict(zip(dims, data.shape))
 
-    if exc is not None:
-        raise exc
-
-    coords = measurement_coords(
-        delayed.info, delayed.capture, delayed.spec, delayed.power_units
+    coords = _measurement_coords(
+        info, delayed.capture, delayed.spec, delayed.power_units, delayed.radio
     )
 
-    for coord_factory in delayed.info.coord_factories:
+    coord_vars: dict[str, tuple[tuple[str, ...], np.ndarray, dict[str, typing.Any]]]
+    coord_vars = {}
+    # the coordinates that index a dimension follow the other coordinates
+    for coord_factory in sorted(info.coord_factories, key=_is_index_coordinate):
         factory_info = register.registry.coordinates[coord_factory]
-        _restore_padded_coord_dtype(da, factory_info)
-        coord = da[factory_info.name]
         values, attrs = coords[factory_info.name]
-        qualname = f'{delayed.info.name}.{factory_info.name}'
-
-        try:
-            idx = coord.indexes[factory_info.dims[0]]
-            idx._values[:] = values
-        except ValueError as ex:
-            exc = ex
-        else:
-            exc = None
-
-        if exc is not None:
-            _reraise_coord_error(
-                exc=exc,
-                coord=coord,
-                factory_info=factory_info,
-                data=values,
-                name=qualname,
+        expected = tuple(sizes[dim] for dim in factory_info.dims)
+        if values.shape != expected:
+            raise ValueError(
+                f'unexpected shape in coordinate {info.name}.{factory_info.name}: '
+                f'data dimensions {factory_info.dims!r} have shape {expected}, but '
+                f'the coordinate factory gave {values.shape}'
             )
+        coord_vars[factory_info.name] = (factory_info.dims, values, attrs)
 
-        da[factory_info.name] = coord.assign_attrs(attrs)
-
-    return da.assign_attrs(
-        measurement_attrs(
-            delayed.info, delayed.spec, delayed.attrs, delayed.power_units
-        )
+    return xr.DataArray(
+        data,
+        dims=dims,
+        coords=coord_vars,
+        attrs=measurement_attrs(info, delayed.spec, delayed.attrs, delayed.power_units),
     )
 
 
-@util.lru_cache()
-def _infer_coord_dims(coord_factories: tuple[CoordFunc, ...]) -> tuple[str, ...]:
-    return register.coordinate_dims(register.registry, coord_factories)
+def _validate_delayed_dim_sizes(
+    delayed: DelayedDataArray, shape: tuple[int, ...]
+) -> None:
+    dims = measurement_dims(delayed.info)
+    sizes = measurement_dim_sizes(delayed.info, delayed.capture, delayed.spec)
+    for dim, size in sizes.items():
+        actual = shape[1 + dims.index(dim)]
+        if actual != size:
+            raise ValueError(
+                f'measurement {delayed.info.name!r} returned {actual} values along '
+                f'{dim!r}, but the dimension is registered with length {size}'
+            )
 
 
 def _validate_delayed_ndim(delayed: DelayedDataArray) -> None:
-    if delayed.info.dims is None:
-        expect_dims = _infer_coord_dims(delayed.info.coord_factories)
-    else:
-        expect_dims = delayed.info.dims
+    expect_dims = measurement_dims(delayed.info)
 
     if isinstance(delayed.result, dict):
         raise TypeError('could not evaluate number of dimensions for dict return type')
@@ -429,12 +401,13 @@ def _validate_delayed_ndim(delayed: DelayedDataArray) -> None:
         pass
     elif len(expect_dims) + 1 != ndim:
         raise ValueError(
-            f'coordinates of {delayed.info.name!r} indicate {len(expect_dims) + 1} dimensions, but the data has {ndim}'
+            f'measurement {delayed.info.name!r} is registered with {len(expect_dims) + 1} '
+            f'dimensions, but the data has {ndim}'
         )
 
 
 @dataclasses.dataclass
-class DelayedDataArray(collections.UserDict):
+class DelayedDataArray:
     """the result of one measurement before conversion to `xarray.DataArray`."""
 
     capture: specs.Capture
@@ -444,6 +417,9 @@ class DelayedDataArray(collections.UserDict):
     attrs: dict
     power_units: sw.units.PowerUnits = 'a.u.'
     """the power unit of the acquisition: ``'mW'``, ``'FS'``, or ``'a.u.'``"""
+    radio: specs.RadioContext = dataclasses.field(default_factory=specs.RadioContext)
+    """the radio context passed to the coordinate factories registered with a
+    `radio_context` type"""
 
     def compute(self) -> DelayedDataArray:
         """return a copy with `result` materialized to numpy.
@@ -457,15 +433,7 @@ class DelayedDataArray(collections.UserDict):
         Raises:
             TypeError: when `result` is not a numpy, cupy, or torch array
         """
-        return DelayedDataArray(
-            # datacls=self.datacls,
-            capture=self.capture,
-            spec=self.spec,
-            result=_results_as_arrays(self.result),
-            info=self.info,
-            attrs=self.attrs,
-            power_units=self.power_units,
-        )
+        return dataclasses.replace(self, result=_results_as_arrays(self.result))
 
     def to_xarray(self, expand_dims=None) -> xr.DataArray:
         """return the `xarray.DataArray` of `result` with the coordinates of `info`.
@@ -488,8 +456,9 @@ class DelayedDataArray(collections.UserDict):
         return build_dataarray(self, expand_dims=expand_dims)
 
 
-class EvaluationOptions(msgspec.Struct, typing.Generic[TAR]):
-    """the result type and registry for one evaluation of an analysis group.
+@dataclasses.dataclass
+class EvaluationOptions(typing.Generic[TAR]):
+    """the result type and copy policy for one evaluation of an analysis group.
 
     Raises:
         TypeError: when `as_xarray` is not ``True``, ``False``, or ``'delayed'``
@@ -499,20 +468,19 @@ class EvaluationOptions(msgspec.Struct, typing.Generic[TAR]):
     """the result type of `analyze_by_spec`: ``True`` for an `xarray.Dataset`,
     ``'delayed'`` for `DelayedDataArray` results, or ``False`` for the bare arrays
     in the array namespace of the input"""
-    registry: register.AnalysisRegistry
-    """the registry that supplies the measurement function of each spec type"""
     block_each: bool = True
-    """True copies each result to numpy as the measurement returns, False after
-    the last measurement. The field is read when `as_xarray` is ``True`` or
-    ``'delayed'``."""
+    """when each result is copied to numpy: True as each measurement returns, False
+    after the last measurement; not read when `as_xarray` is ``False``"""
     expand_dims: typing.Sequence[str] = (PORT_DIM,)
-    """the name of the leading dimension of each `xarray.DataArray` when
-    `as_xarray` is ``True``. That dimension indexes the port axis of the input."""
+    """the names of the leading dimensions of each `xarray.DataArray`, which index
+    the leading axes of the input; read only when `as_xarray` is ``True``"""
+    radio: typing.Optional[specs.RadioContext] = None
+    """the radio settings of the acquisition, passed to each measurement; None
+    selects each setting at the default"""
 
     def __post_init__(self):
         if self.as_xarray not in (True, False, 'delayed'):
             raise TypeError('as_xarray must be True, False, or "delayed"')
-        assert self.registry is not None
 
 
 def _raw_array(iq: Array | AcquiredIQ) -> Array:
@@ -530,64 +498,58 @@ def evaluate_by_spec(
 ) -> dict[str, DelayedDataArray] | dict[str, Array]:
     """evaluate each enabled measurement of `spec` on the IQ waveform.
 
-    A measurement with a spec type that has no fields is skipped.
+    A measurement with a spec type that has no fields is skipped. The evaluation
+    runs inside `register.cache_context`, so the `KwArgCache` instances of the
+    registered measurements are enabled during the call. The caches are cleared at
+    return unless the caller holds an enclosing `register.cache_context` open.
+
+    With `options.as_xarray` ``True`` or ``'delayed'``, the value of each
+    measurement is a `DelayedDataArray` with `result` copied to numpy. With
+    `options.as_xarray` ``False``, the value is the bare array of the measurement
+    in the array namespace of `iq`, without attrs.
 
     Args:
         iq: the waveform with shape (port, sample), or an `AcquiredIQ` from which
             each measurement selects the conditioned waveform
         spec: an `AnalysisGroup` such as `specs.BuiltinAnalyses`, with the ``None``
             fields skipped
-        capture: the acquisition parameters of `iq`
-        options: the result type and the registry of the measurement functions
+        capture: the acquisition parameters of `iq`, validated with the spec of
+            each measurement
+        options: the result type and the copy policy
 
     Returns:
-        a dict keyed by measurement name, in the field order of `spec`, by
-        `options.as_xarray`:
-
-        - ``True`` or ``'delayed'``: a `DelayedDataArray` per measurement with
-          `result` copied to numpy, each as the measurement returns when
-          `options.block_each` is True, otherwise after the last measurement
-        - ``False``: the bare array of each measurement in the array namespace of
-          `iq`, without attrs
+        a dict of `DelayedDataArray` objects or of bare arrays, keyed by
+        measurement name in the field order of `spec`
 
     Raises:
         TypeError: when `spec` is not an `AnalysisGroup`
-        KeyError: when the spec type of an enabled field is not in
-            `options.registry`
+        KeyError: when the spec type of an enabled field is not registered
         specs.helpers.SpecValidationError: when a measurement validator rejects
             the ``(capture, spec)`` combination
     """
 
-    spec_dict: dict[str, dict[str, typing.Any]]
     results: dict[str, DelayedDataArray] | dict[str, Array]
 
-    if isinstance(spec, specs.AnalysisGroup):
-        spec = spec.validate()
-    else:
+    if not isinstance(spec, specs.AnalysisGroup):
         raise TypeError('invalid analysis spec argument')
 
-    spec_dict = spec.to_dict()
     results = {}
     as_xarray = 'delayed' if options.as_xarray else False
 
     if sw.is_cupy_array(_raw_array(iq)):
-        sw.arrays.configure_cupy()
+        tuning.configure_cupy()
 
-    for name in spec_dict:
-        meas = options.registry[type(getattr(spec, name))]
+    with register.cache_context(capture):
+        for name, meas_spec, meas in register.enabled_measurements(spec):
+            with util.stage(name):
+                ret = meas.evaluate(iq, capture, meas_spec, as_xarray, options.radio)
 
-        with util.stopwatch(name, 'analysis'):
-            func_kws = spec_dict[name]
-            if not func_kws:
-                continue
-            ret = meas.func(iq=iq, capture=capture, as_xarray=as_xarray, **func_kws)
-
-            if not as_xarray:
-                results[name] = ret[0]
-            elif options.block_each:
-                results[name] = ret.compute()
-            else:
-                results[name] = ret
+                if not as_xarray:
+                    results[name] = ret[0]
+                elif options.block_each:
+                    results[name] = ret.compute()
+                else:
+                    results[name] = ret
 
     if not as_xarray or options.block_each:
         return results
@@ -606,16 +568,13 @@ def package_analysis(
     expand_dims=None,
 ) -> xr.Dataset:
     # materialize as xarrays
-    with util.stopwatch('package dataset'):
+    with util.stage('package dataset'):
         xarrays = {}
         for name, res in results.items():
             assert isinstance(res, DelayedDataArray)
             xarrays[name] = res.compute().to_xarray(expand_dims)
 
-        attrs = capture.to_dict()
-        if isinstance(capture, specs.FilteredCapture):
-            attrs['analysis_filter'] = capture.analysis_filter.to_dict()
-        ret = xr.Dataset(xarrays, attrs=attrs)
+        ret = xr.Dataset(xarrays, attrs=capture.to_dict(frozen=False))
 
     return ret
 
@@ -655,36 +614,41 @@ def analyze_by_spec(
 ) -> Array | dict[str, Array] | xr.Dataset | dict[str, DelayedDataArray]:
     """evaluate the enabled measurements of `spec` on the IQ waveform.
 
-    A measurement with a spec type that has no fields is skipped.
+    A measurement with a spec type that has no fields is skipped. The evaluation
+    runs inside `register.cache_context`, so the `KwArgCache` instances of the
+    registered measurements are enabled during the call. The caches are cleared at
+    return unless the caller holds an enclosing `register.cache_context` open.
+
+    `options.as_xarray` selects one of 3 result types:
+
+    - ``True``: an `xarray.Dataset` of the measurements, with the `capture`
+      fields as attrs and `options.expand_dims` as the leading dimensions
+    - ``'delayed'``: a dict of `DelayedDataArray` keyed by measurement name
+    - ``False``: a dict of bare arrays keyed by measurement name, in the array
+      namespace of `iq`
 
     Args:
-        iq: the waveform with shape (port, sample), or an `AcquiredIQ` from which
-            each measurement selects the conditioned waveform
-        spec: an `AnalysisGroup` such as `specs.BuiltinAnalyses`, with the ``None``
-            fields skipped
-        capture: the acquisition parameters of `iq`
-        options: the result type and the registry, or ``None`` for the default
-            registry with `as_xarray` ``True``
+        iq: an array of IQ samples with shape (port, sample), or an `AcquiredIQ`
+            from which each measurement selects the conditioned waveform
+        spec: the `AnalysisGroup` of measurement specs, e.g.,
+            `specs.BuiltinAnalyses`; a field set to ``None`` is not evaluated
+        capture: the acquisition parameters of the waveform in `iq`
+        options: the result type and the copy policy, or ``None`` for
+            `as_xarray` ``True``
 
     Returns:
-        by `options.as_xarray`:
-
-        - ``True``: an `xarray.Dataset` of the measurements, with the `capture`
-            fields as attrs and `options.expand_dims` as the leading dimension
-        - ``'delayed'``: a dict of `DelayedDataArray` keyed by measurement name
-        - ``False``: a dict of bare arrays keyed by measurement name, in the array
-            namespace of `iq`
+        an `xarray.Dataset` with one data variable per measurement, or a dict
+        keyed by measurement name
 
     Raises:
         TypeError: when `spec` is not an `AnalysisGroup`
-        KeyError: when the spec type of an enabled field is not in
-            `options.registry`
+        KeyError: when the spec type of an enabled field is not registered
         specs.helpers.SpecValidationError: when a measurement validator rejects
             the ``(capture, spec)`` combination
     """
 
     if options is None:
-        options = EvaluationOptions(as_xarray=True, registry=register.registry)
+        options = EvaluationOptions(as_xarray=True)
 
     results = evaluate_by_spec(iq, spec, capture, options)
 

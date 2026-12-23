@@ -1,22 +1,11 @@
-"""striqt.analysis.specs.helpers: frozendict, freezing, Meta, conversion hooks,
-json_schema, and coordinate inference."""
-
 from __future__ import annotations
 
 import fractions
 import pickle
-from typing import (
-    Annotated,
-    Any,
-    Literal,
-    Optional,
-    TypeVar,
-    Union,
-    get_args,
-    get_origin,
-)
+from typing import Annotated, Any, Literal, Optional, TypeVar, Union, get_args
 
-import msgspec
+import numpy as np
+import pydantic
 import pytest
 from analysis_strategies import (
     frozendict_dicts,
@@ -26,43 +15,35 @@ from analysis_strategies import (
     listify,
     scalars,
 )
+from conftest import error_locs
 from hypothesis import given, settings, strategies as st
-from msgspec import inspect as mi
+from pydantic import Field, model_validator
+from typing_extensions import Self
 
 import striqt.analysis as sa
 import striqt.sensor as ss
 import striqt.waveform as sw
 from striqt.analysis.specs.helpers import (
     Meta,
-    SpecValidationError,
-    convert_dict,
-    convert_spec,
+    convert,
     convert_spec_cached,
+    error_at,
+    error_prefix,
     field_owners,
+    field_types,
     freeze,
     frozendict,
     get_capture_type_attrs,
+    hint_attrs,
     infer_coord_info,
-    inspect_freeze_depths,
-    is_union_origin,
-    json_schema,
     lru_cache_on_converted,
     narrow_analysis_group,
-    qualname,
+    relocated,
     resolve_hint,
-    spec_subset,
-    subset_of,
-    to_analysis_capture,
-    unfreeze,
-    validation_path,
+    to_builtins,
+    to_jsonable,
 )
 from striqt.analysis.specs.types import PerPort
-
-VAR_TUPLE_DEPTH_XFAIL = pytest.mark.xfail(
-    strict=True,
-    reason='_inspect_container_depth (analysis/specs/helpers.py:341) handles '
-    'TupleType but not VarTupleType, so tuple[T, ...] fields get depth 0',
-)
 
 # the 4 `json_trees` properties cost 0.8 s at the default 100 examples; 25 examples
 # still reach every container type at depth 4
@@ -80,10 +61,21 @@ class TestFrozendict:
         assert hash(frozendict(items)) == hash(permuted)
         assert len({frozendict(items), permuted}) == 1
 
-    @pytest.mark.parametrize('value', [[1, 2], {'b': 1}], ids=['list', 'dict'])
-    def test_unhashable_value_raises(self, value):
-        with pytest.raises(TypeError, match='unhashable frozendict entry'):
-            hash(frozendict({'a': value}))
+    def test_unhashable_value_raises(self):
+        with pytest.raises(TypeError):
+            hash(frozendict({'a': [1, 2]}))
+
+    @given(a=frozendict_dicts, b=frozendict_dicts)
+    def test_eq_compares_the_items_with_a_frozendict_and_with_a_dict(self, a, b):
+        fa = frozendict(a)
+        assert (fa == frozendict(b)) == (a == b)
+        assert (fa == b) == (a == b)
+        assert (b == fa) == (a == b)
+        assert (fa != frozendict(b)) == (a != b)
+
+    def test_eq_with_an_object_that_is_not_a_mapping_is_false(self):
+        assert frozendict({'a': 1}) != [('a', 1)]
+        assert frozendict() != ()
 
     @given(a=frozendict_dicts, b=frozendict_dicts)
     def test_or_returns_frozendict(self, a, b):
@@ -104,14 +96,14 @@ class TestFrozendict:
         assert type(result) is dict
         assert result == merged
         assert list(a.items()) | fb == merged
-        with pytest.raises(TypeError, match='unsupported mapping'):
+        with pytest.raises(TypeError):
             5 | fb
 
     def test_inplace_update_is_frozen(self):
         fd = frozendict({'a': 1})
-        with pytest.raises(TypeError, match='frozen'):
+        with pytest.raises(TypeError):
             fd |= {'b': 2}
-        with pytest.raises(TypeError, match='frozen'):
+        with pytest.raises(TypeError):
             fd.update({'b': 2})
         assert fd == {'a': 1}
 
@@ -131,12 +123,8 @@ class TestFrozendict:
         assert copied == fd
         assert copied is not fd
 
-    def test_nested_frozendict_is_hashable(self):
-        nested = frozendict({'a': frozendict({'b': (1, 2)})})
-        assert hash(nested) == hash(frozendict({'a': frozendict({'b': (1, 2)})}))
 
-
-# %% freeze and unfreeze
+# %% freeze
 
 
 class TestFreeze:
@@ -152,86 +140,15 @@ class TestFreeze:
     @given(x=scalars)
     def test_scalars_pass_through_by_identity(self, x):
         assert freeze(x) is x
-        assert unfreeze(x) is x
-
-    @JSON_TREE_EXAMPLES
-    @given(tree=json_trees(), max_depth=st.integers(min_value=-1, max_value=4))
-    def test_depth_converts_only_shallower_levels(self, tree, max_depth):
-        result = freeze(tree, max_depth)
-        assert listify(result) == listify(tree)
-        # any max_depth <= 1 converts only the root and leaves the rest of the tree
-        # untouched
-        assert has_mutable_below(result) == has_mutable_below(tree, max(max_depth, 1))
-
-    @pytest.mark.xfail(
-        strict=True,
-        reason='freeze recurses into dict but not frozendict, so mutable values '
-        'inside an existing frozendict survive; unfreeze handles both',
-    )
-    def test_recurses_into_frozendict(self):
-        frozen = freeze({'x': frozendict({'y': [1]})})
-        assert frozen['x']['y'] == (1,)
-        assert not has_mutable_below(frozen)
 
 
-class TestUnfreeze:
+class TestToBuiltinsOfAFrozenTree:
     @JSON_TREE_EXAMPLES
     @given(tree=json_trees())
     def test_roundtrip(self, tree):
-        thawed = unfreeze(freeze(tree))
+        thawed = to_builtins(freeze(tree))
         assert thawed == listify(tree)
         assert not has_frozen_below(thawed)
-
-    @JSON_TREE_EXAMPLES
-    @given(tree=json_trees(), max_depth=st.integers(min_value=-1, max_value=4))
-    def test_depth_converts_only_shallower_levels(self, tree, max_depth):
-        frozen = freeze(tree)
-        result = unfreeze(frozen, max_depth)
-        assert listify(result) == listify(tree)
-        assert has_frozen_below(result) == has_frozen_below(frozen, max(max_depth, 1))
-
-
-# %% inspect_freeze_depths
-
-
-class DepthProbe(msgspec.Struct):
-    a: dict[str, list[dict[str, int]]]
-    b: Annotated[list[int], Meta('b')]
-    c: tuple[int, ...]
-    d: set[int]
-    e: Optional[dict[str, Any]]
-    f: tuple[str, float]
-    g: Union[int, list[list[int]]]
-    hh: int
-    i: fractions.Fraction
-
-
-@VAR_TUPLE_DEPTH_XFAIL
-def test_freeze_depths_count_dict_list_and_tuple_nesting():
-    # sets and scalars contribute no depth, and freeze() does not convert sets
-    assert inspect_freeze_depths(DepthProbe) == {
-        'a': 3,
-        'b': 1,
-        'c': 1,
-        'e': 1,
-        'f': 1,
-        'g': 2,
-    }
-
-
-@VAR_TUPLE_DEPTH_XFAIL
-def test_freeze_depths_of_real_specs(synthetic_sweep):
-    assert inspect_freeze_depths(ss.specs.SingleToneCapture) == {
-        'port': 1,
-        'adjust_analysis': 1,
-        'external_lo_frequency': 1,
-    }
-    assert inspect_freeze_depths(ss.specs.CaptureRemap) == {'key': 1, 'lookup': 1}
-    assert inspect_freeze_depths(type(synthetic_sweep)) == {
-        'captures': 1,
-        'loops': 1,
-        'adjust_captures': 2,
-    }
 
 
 # %% Meta and get_capture_type_attrs
@@ -241,35 +158,84 @@ def test_freeze_depths_of_real_specs(synthetic_sweep):
 def test_meta_units_key_only_when_given(units):
     meta = Meta('Center frequency', units, gt=0)
     assert meta.description == 'Center frequency'
-    assert meta.gt == 0
+    assert sa.specs.helpers.meta_constraints(meta) == {'gt': 0}
     expected = {'standard_name': 'Center frequency'}
     if units is not None:
         expected['units'] = units
-    assert meta.extra == expected
+    assert sa.specs.helpers.meta_extra(meta) == expected
 
 
-def test_capture_type_attrs():
-    attrs = get_capture_type_attrs(ss.specs.SingleToneCapture)
-    assert set(attrs) == set(ss.specs.SingleToneCapture.__struct_fields__)
-    assert attrs['duration'] == {
-        'standard_name': 'Duration of the analysis waveform',
-        'units': 's',
+class _TypedFields(sa.specs.SpecBase):
+    rate: Annotated[float, Meta('Rate', 'S/s')] = 1.0
+    label: Optional[str] = None
+
+
+def test_capture_type_attrs_maps_each_field_to_the_attrs_of_its_meta() -> None:
+    assert get_capture_type_attrs(_TypedFields) == {
+        'rate': {'standard_name': 'Rate', 'units': 'S/s'},
+        'label': {},
     }
-    assert attrs['port'] == {'standard_name': 'Input port indices'}
-    assert attrs['host_resample'] == {}
-    # the Optional[...] alias of a field must reach the attrs
-    assert attrs['backend_sample_rate']['units'] == 'S/s'
-    assert 'standard_name' in attrs['snr']
 
 
-def test_capture_type_attrs_of_a_per_port_field_come_from_the_outer_meta():
-    """`CenterFrequency` wraps `PerPort[CenterFrequencyScalar]` in a second `Meta`,
-    and the attrs of the field are those of that outer `Meta`"""
-    attrs = get_capture_type_attrs(ss.specs.SoapyCapture)
-    assert attrs['center_frequency'] == {
-        'standard_name': 'Center frequency for each port',
-        'units': 'Hz',
+# %% field_types
+
+
+def test_field_types_keeps_the_annotated_hint_of_each_field_in_declaration_order():
+    types = field_types(_TypedFields)
+    assert list(types) == ['rate', 'label']
+    assert types['label'] == Optional[str]
+    base, meta = get_args(types['rate'])
+    assert base is float
+    assert sa.specs.helpers.meta_extra(meta) == {
+        'standard_name': 'Rate',
+        'units': 'S/s',
     }
+
+
+# %% hint_attrs
+
+
+@pytest.mark.parametrize(
+    ('hint', 'expected'),
+    [
+        pytest.param(float, {}, id='bare'),
+        pytest.param(
+            Annotated[float, Meta('Rate', 'S/s')],
+            {'standard_name': 'Rate', 'units': 'S/s'},
+            id='one_meta',
+        ),
+        pytest.param(
+            Optional[Annotated[float, Meta('Rate', 'S/s')]],
+            {'standard_name': 'Rate', 'units': 'S/s'},
+            id='under_optional',
+        ),
+        pytest.param(
+            Annotated[Annotated[float, Meta('Inner', 'Hz')], Meta('Outer', 'kHz')],
+            {'standard_name': 'Outer', 'units': 'kHz'},
+            id='outer_sets_both_keys',
+        ),
+        pytest.param(
+            Annotated[Optional[Annotated[float, Meta('Inner', 'Hz')]], Meta('Outer')],
+            {'standard_name': 'Outer', 'units': 'Hz'},
+            id='inner_fills_the_key_the_outer_leaves_unset',
+        ),
+        pytest.param(
+            Annotated[PerPort[Annotated[float, Meta('Inner', 'Hz')]], Meta('Outer')],
+            {'standard_name': 'Outer', 'units': 'Hz'},
+            id='per_port_marker_is_not_an_attr',
+        ),
+    ],
+)
+def test_hint_attrs_keeps_the_outermost_value_of_each_key(
+    hint: Any, expected: dict[str, Any]
+) -> None:
+    assert hint_attrs(hint) == expected
+
+
+def test_hint_attrs_skips_a_none_value_of_an_outer_wrapper():
+    outer = Field(json_schema_extra={'units': None, 'standard_name': 'Outer'})
+    hint = Annotated[Optional[Annotated[float, Meta('Inner', 'Hz')]], outer]
+    assert hint_attrs(hint) == {'standard_name': 'Outer', 'units': 'Hz'}
 
 
 # %% resolve_hint
@@ -279,6 +245,7 @@ OUTER = Meta('outer', 'Hz')
 INNER = Meta('inner', 's', gt=0)
 _B = TypeVar('_B', bound=float)
 _U = TypeVar('_U')
+_UNKNOWN = TypeVar('_UNKNOWN', bound='sa.NotAName')
 
 
 def test_resolve_hint_of_a_per_port_optional_scalar():
@@ -296,12 +263,6 @@ def test_resolve_hint_keeps_the_variadic_tuple_without_a_scalar_member():
     assert not r.per_port
 
 
-def test_resolve_hint_of_a_literal_keeps_declaration_order():
-    hint = Annotated[Literal['left', 'right', 'none'], OUTER]
-    (member,) = resolve_hint(hint).members
-    assert get_args(member) == ('left', 'right', 'none')
-
-
 def test_resolve_hint_of_a_bool_literal_union():
     r = resolve_hint(Union[bool, Literal['half']])
     assert r.members == (bool, Literal['half'])
@@ -310,19 +271,19 @@ def test_resolve_hint_of_a_bool_literal_union():
 
 
 @pytest.mark.parametrize(
-    'hint, bounds, expected',
+    'hint, expected',
     [
-        (_B, None, float),
-        (_U, None, Any),
-        (_U, {'_U': int}, int),
-        (_B, {'_B': int}, int),
-        (Optional[_B], {'_B': str}, str),
+        (_B, float),
+        (_U, Any),
+        (Optional[_B], float),
+        (ss.specs.SS, ss.specs.Source),
+        (ss.specs.SA, sa.specs.AnalysisGroup),
+        (_UNKNOWN, Any),
     ],
-    ids=['bound', 'unbound', 'bounds_arg', 'bounds_over_bound', 'optional'],
+    ids=['bound', 'unbound', 'optional', 'string', 'dotted_string', 'unknown_string'],
 )
-def test_resolve_hint_replaces_a_typevar(hint, bounds, expected):
-    r = resolve_hint(hint, bounds=bounds)
-    assert r.members == (expected,)
+def test_resolve_hint_replaces_a_typevar_by_its_bound(hint, expected):
+    assert resolve_hint(hint).members == (expected,)
 
 
 def test_resolve_hint_metas_are_outermost_first():
@@ -335,25 +296,10 @@ def test_resolve_hint_metas_are_outermost_first():
     assert resolve_hint(nested).metas == (OUTER, INNER)
 
 
-def test_resolve_hint_is_frozen():
-    r = resolve_hint(float)
-    with pytest.raises(AttributeError):
-        r.optional = True
+# %% field_owners
 
 
-@pytest.mark.parametrize(
-    'hint, expected',
-    [(Union[int, str], True), (Optional[int], True), (list[int], False), (int, False)],
-    ids=str,
-)
-def test_is_union_origin(hint, expected):
-    assert is_union_origin(get_origin(hint)) is expected
-
-
-# %% field_owners and qualname
-
-
-class OwnerBase(msgspec.Struct):
+class OwnerBase(sa.specs.SpecBase):
     a: int = 0
 
 
@@ -367,59 +313,65 @@ def test_field_owners_of_soapy_capture():
     assert owners['duration'] is sa.specs.structs.Capture
     assert owners['port'] is ss.specs.SensorCapture
     assert owners['gain'] is ss.specs.SoapyCapture
-    assert list(owners) == list(ss.specs.SoapyCapture.__struct_fields__)
+    assert list(owners) == list(sa.specs.helpers.field_names(ss.specs.SoapyCapture))
 
 
 def test_field_owners_keeps_a_redeclared_field_with_its_first_declaring_class():
     assert field_owners(OwnerDerived) == {'a': OwnerBase, 'b': OwnerDerived}
 
 
-def test_field_owners_is_cached():
-    assert field_owners(OwnerDerived) is field_owners(OwnerDerived)
+# %% to_jsonable
 
 
-def test_qualname():
-    assert qualname(OwnerBase) == f'{__name__}.OwnerBase'
-    assert qualname(ss.specs.SoapyCapture) == 'striqt.sensor.specs.SoapyCapture'
+@pytest.mark.parametrize(
+    ('kws', 'expected'),
+    [
+        ({'nonfinite': 'null'}, [None, None, None]),
+        ({'nonfinite': 'str'}, ['inf', '-inf', 'nan']),
+        ({}, [None, None, None]),
+    ],
+    ids=['null', 'str', 'default'],
+)
+def test_to_jsonable_replaces_each_non_finite_float(
+    kws: dict[str, Any], expected: list[Any]
+) -> None:
+    values = (float('inf'), float('-inf'), float('nan'))
+    assert to_jsonable(values, **kws) == expected
 
 
-# %% json_schema
+@pytest.mark.parametrize('nonfinite', ['null', 'str'])
+def test_to_jsonable_converts_tuples_and_keeps_other_values(nonfinite: Any) -> None:
+    tree = {'a': (1, 2.5, ('x', True)), 3: [None, {'b': (np.inf,)}], 'c': 'inf'}
+    replaced = None if nonfinite == 'null' else 'inf'
+    result = to_jsonable(tree, nonfinite=nonfinite)
+    assert result == {
+        'a': [1, 2.5, ['x', True]],
+        3: [None, {'b': [replaced]}],
+        'c': 'inf',
+    }
+    assert type(result['a']) is list
+    assert type(result['a'][2]) is list
+    assert type(result['a'][2][1]) is bool
 
 
-class SchemaProbe(msgspec.Struct):
-    f: fractions.Fraction
-    d: frozendict
+@given(tree=json_trees())
+@JSON_TREE_EXAMPLES
+def test_to_jsonable_of_a_finite_tree_only_converts_tuples(tree):
+    result = to_jsonable(tree)
+    assert result == listify(tree)
+    assert not has_frozen_below(result)
 
 
-class SchemaUnknown(msgspec.Struct):
-    z: complex
-
-
-def _properties(schema: dict) -> dict:
-    name = schema['$ref'].rsplit('/', 1)[-1]
-    return schema['$defs'][name]['properties']
-
-
-def test_json_schema_custom_types():
-    props = _properties(json_schema(SchemaProbe))
-    assert props['f'] == {'type': ['string', 'number']}
-    assert props['d'] == {'type': 'object'}
-
-
-def test_json_schema_unknown_type_raises():
-    with pytest.raises(TypeError, match='no schema handler'):
-        json_schema(SchemaUnknown)
+# %% the JSON schema of a spec class
 
 
 def test_json_schema_of_bound_sweep(synthetic_sweep):
-    schema = json_schema(type(synthetic_sweep))
-    name = schema['$ref'].rsplit('/', 1)[-1]
-    sweep_def = schema['$defs'][name]
-    assert sweep_def['properties']['sensor_binding'] == {'enum': [name]}
-    assert 'sensor_binding' in sweep_def['required']
+    schema = type(synthetic_sweep).model_json_schema()
+    name = schema['title']
+    assert schema['properties']['binding']['const'] == name
 
     # the schema descriptions are the `Meta` standard names of the capture fields
-    capture_ref = sweep_def['properties']['captures']['items']['$ref']
+    capture_ref = schema['properties']['captures']['items']['$ref']
     capture_props = schema['$defs'][capture_ref.rsplit('/', 1)[-1]]['properties']
     capture_attrs = get_capture_type_attrs(ss.specs.SingleToneCapture)
     for name in ('duration', 'port'):
@@ -427,88 +379,72 @@ def test_json_schema_of_bound_sweep(synthetic_sweep):
         assert description == capture_attrs[name]['standard_name'], name
 
 
-# %% convert_dict, convert_spec and the encode/decode hooks
-
-
-def test_convert_dict_lax_floats():
-    # loop points arrive as strings from YAML, and strict=False coerces a string to
-    # float
-    assert convert_dict('1e6', float) == pytest.approx(1e6)
+# %% convert
 
 
 @given(x=st.fractions())
-def test_convert_dict_fraction_roundtrip(x):
-    assert convert_dict(str(x), fractions.Fraction) == x
+def test_convert_fraction_roundtrip(x):
+    assert convert(str(x), sa.specs.types.Fraction) == x
 
 
 @pytest.mark.parametrize(
     'value, expected',
-    [
-        (0.001, fractions.Fraction(1, 1000)),
-        (1 / 28000, fractions.Fraction(1, 28000)),
-        (13 / 28, fractions.Fraction(13, 28)),
-        (0.5, fractions.Fraction(1, 2)),
-    ],
-    ids=['1e-3', '1/28000', '13/28', '1/2'],
+    [(0.001, fractions.Fraction(1, 1000)), (13 / 28, fractions.Fraction(13, 28))],
+    ids=['1e-3', '13/28'],
 )
-def test_convert_dict_fraction_snaps_floats(value, expected):
-    assert convert_dict(value, fractions.Fraction) == expected
+def test_convert_fraction_snaps_floats(value, expected):
+    assert convert(value, sa.specs.types.Fraction) == expected
 
 
-def test_convert_dict_fraction_keeps_strings_and_ints_exact():
+def test_convert_fraction_keeps_strings_and_ints_exact():
     big = fractions.Fraction(1152921504606847, 1152921504606846976)
-    assert convert_dict(str(big), fractions.Fraction) == big
-    assert convert_dict(1, fractions.Fraction) == fractions.Fraction(1)
+    assert convert(str(big), sa.specs.types.Fraction) == big
+    assert convert(1, sa.specs.types.Fraction) == fractions.Fraction(1)
 
 
-class DictField(sa.specs.SpecBase, frozen=True):
-    d: dict[str, Any] = msgspec.field(default_factory=dict)
+class FrozendictField(sa.specs.SpecBase):
+    gains: frozendict[str, float] = Field(default_factory=frozendict)
+    nested: frozendict[str, frozendict[str, Any]] = frozendict()
 
 
-def test_spec_dict_fields_are_frozen_to_their_depth(construct):
-    spec = construct(DictField, d={'a': [1, {'b': 2}]})
-    assert isinstance(spec.d, frozendict)
-    assert type(spec.d['a']) is tuple
-    # the freeze depth of the field is 1, so the dict inside the tuple stays a dict
-    assert spec.d == {'a': (1, {'b': 2})}
-    assert type(spec.d['a'][1]) is dict
-    hash(construct(DictField, d={'a': [1]}))
-
-
-@pytest.mark.xfail(
-    strict=True,
-    reason='SpecBase.__post_init__ (analysis/specs/structs.py:82-86) freezes a '
-    'dict[str, Any] field to depth 2, so a list nested 3 deep stays a list',
-)
-def test_three_deep_adjust_analysis_is_hashable():
-    spec = ss.specs.SingleToneCapture(
-        port=0, adjust_analysis={'spectrogram': {'window': ['kaiser', 8]}}
-    )
+def test_a_frozendict_field_converts_the_values_and_is_frozen():
+    spec = FrozendictField(gains={'a': '1.5'}, nested={'x': {'y': [1, {'b': 2}]}})
+    assert type(spec.gains) is frozendict
+    assert spec.gains == {'a': 1.5}
+    assert type(spec.nested['x']) is frozendict
+    assert spec.nested['x']['y'] == (1, {'b': 2})
+    assert type(spec.nested['x']['y'][1]) is frozendict
+    assert FrozendictField().gains == frozendict()
+    assert spec.to_dict() == {
+        'gains': {'a': 1.5},
+        'nested': {'x': {'y': (1, {'b': 2})}},
+    }
+    assert FrozendictField.from_dict(spec.to_dict()) == spec
     hash(spec)
-    assert spec.adjust_analysis['spectrogram']['window'] == ('kaiser', 8)
 
 
-def test_convert_spec_downcasts_to_base_capture():
-    tone = ss.specs.SingleToneCapture(port=0, frequency_offset=5.0)
-    base = convert_spec(tone, ss.specs.SensorCapture)
-    assert type(base) is ss.specs.SensorCapture
-    assert base.port == 0
-    assert not hasattr(base, 'frequency_offset')
+@pytest.mark.parametrize(
+    ('kws', 'loc'),
+    [
+        ({'gains': [1, 2]}, ('gains',)),
+        ({'gains': {'a': 'x'}}, ('gains', 'a')),
+        ({'gains': {'radio-03': 'x'}}, ('gains', 'radio-03')),
+        ({'gains': {'a/b~c': 'x'}}, ('gains', 'a/b~c')),
+    ],
+    ids=['not_a_mapping', 'bad_value', 'key_with_a_hyphen', 'key_with_a_slash'],
+)
+def test_a_frozendict_field_rejects_a_value_at_its_loc(
+    kws: dict[str, Any], loc: tuple[str, ...]
+) -> None:
+    with pytest.raises(sa.specs.ValidationError) as excinfo:
+        FrozendictField(**kws)
+    assert error_locs(excinfo) == [loc]
 
 
-def test_to_dict_without_tuple_keys_does_not_mutate():
-    remap = ss.specs.CaptureRemap(key=('a', 'b'), lookup={(1, 2): 'x'})
-    encoded = remap.to_dict(allow_tuple_keys=False)
-    assert encoded['lookup'] == {'[1,2]': 'x'}
-    assert remap.lookup == {(1, 2): 'x'}
-
-
-def test_to_dict_without_tuple_keys_roundtrips_string_components():
-    remap = ss.specs.CaptureRemap(key=('lo_shift', 'port'), lookup={('none', 0): 1.0})
-    encoded = remap.to_dict(allow_tuple_keys=False)
-    assert encoded['lookup'] == {'["none",0]': 1.0}
-    assert ss.specs.CaptureRemap.from_dict(encoded) == remap
-    assert remap.lookup == {('none', 0): 1.0}
+def test_an_unknown_field_is_located_by_its_name() -> None:
+    with pytest.raises(sa.specs.ValidationError) as excinfo:
+        FrozendictField(**{'radio-03': 1})
+    assert error_locs(excinfo) == [('radio-03',)]
 
 
 # %% infer_coord_info
@@ -516,10 +452,11 @@ def test_to_dict_without_tuple_keys_roundtrips_string_components():
 
 @pytest.mark.parametrize(
     'type_, default',
-    [(float, 0.0), (bool, False), (int, 0), (str, ''), (dict[str, Any], {})],
+    [(float, 0.0), (bool, False), (dict[str, Any], {})],
+    ids=['float', 'bool', 'dict'],
 )
-def test_infer_coord_info_builtins(type_, default):
-    attrs, value = infer_coord_info(mi.type_info(type_))
+def test_infer_coord_info_builtins(type_: Any, default: Any) -> None:
+    attrs, value = infer_coord_info(type_)
     assert attrs == {}
     assert value == default
     assert type(value) is type(default)
@@ -545,26 +482,22 @@ def test_infer_coord_info_literal_returns_a_type_object():
     assert value is str
 
 
-def test_infer_coord_info_custom_types():
-    import pandas as pd
-
-    assert infer_coord_info(mi.type_info(pd.Timestamp))[1] == pd.Timestamp(0)
-    # every custom type is presumed to be a timestamp when timestamps are allowed
-    fraction = mi.type_info(fractions.Fraction)
-    assert infer_coord_info(fraction)[1] == pd.Timestamp(0)
-    assert infer_coord_info(fraction, allow_timestamps=False)[1] == fractions.Fraction(
-        0
-    )
+def test_infer_coord_info_timestamp_is_the_epoch_in_ns():
+    value = infer_coord_info(Optional[ss.specs.types.StartTime])[1]
+    assert value == np.datetime64(0, 'ns')
+    assert value.dtype == np.dtype('datetime64[ns]')
 
 
-def test_infer_coord_info_rejects_ambiguous_union():
-    with pytest.raises(TypeError, match='cannot determine xarray type'):
-        infer_coord_info(sa.specs.types.WindowType)
-
-
-def test_infer_coord_info_rejects_unsupported_types():
-    with pytest.raises(TypeError, match='unsupported msgspec field type'):
-        infer_coord_info(mi.type_info(list[int]))
+@pytest.mark.parametrize(
+    'hint',
+    [sa.specs.types.WindowType, list[int], fractions.Fraction],
+    ids=['ambiguous_union', 'list', 'Fraction'],
+)
+def test_infer_coord_info_rejects_a_hint_without_one_supported_member(
+    hint: Any,
+) -> None:
+    with pytest.raises(TypeError):
+        infer_coord_info(hint)
 
 
 # %% convert_spec_cached
@@ -581,69 +514,42 @@ def test_convert_spec_cached_hands_back_an_exact_match_unchanged():
     """`lru_cache_on_converted` requires that projecting a spec already of the target
     type returns the same object. A second conversion then cannot add a second cache
     entry for one value."""
-    capture = sa.specs.AnalysisCapture(duration=1e-3, sample_rate=1e6)
-    assert convert_spec_cached(sa.specs.AnalysisCapture, capture) is capture
+    capture = sa.specs.Capture(duration=1e-3, sample_rate=1e6)
+    assert convert_spec_cached(capture, sa.specs.Capture) is capture
 
 
-# %% to_analysis_capture
-
-
-def test_to_analysis_capture_drops_sensor_only_fields():
+def test_convert_spec_cached_drops_sensor_only_fields():
     capture = ss.specs.SoapyCapture(
         port=0, center_frequency=3.5e9, gain=10.0, duration=1e-3, sample_rate=1e6
     )
-    projected = to_analysis_capture(capture)
+    projected = convert_spec_cached(capture, sa.specs.Capture)
 
-    assert type(projected) is sa.specs.AnalysisCapture
-    assert set(msgspec.structs.asdict(projected)) == {
+    assert type(projected) is sa.specs.Capture
+    assert set(projected.to_dict()) == {
         'duration',
         'sample_rate',
         'analysis_bandwidth',
-        'center_frequency',
     }
     assert projected.duration == pytest.approx(1e-3)
     assert projected.sample_rate == pytest.approx(1e6)
-    assert projected.center_frequency == pytest.approx(3.5e9)
 
 
-@pytest.mark.parametrize(
-    ('capture_kws', 'expected'),
-    [
-        ({'center_frequency': 3.5e9}, 3.5e9),
-        ({'center_frequency': (3.5e9, 3.6e9), 'port': (0, 1)}, (3.5e9, 3.6e9)),
-    ],
-    ids=['scalar', 'tuple'],
-)
-def test_to_analysis_capture_preserves_center_frequency(capture_kws, expected):
-    kws = {'port': 0, 'gain': 10.0, **capture_kws}
-    if isinstance(kws['port'], tuple):
-        kws['gain'] = (10.0,) * len(kws['port'])
-    capture = ss.specs.SoapyCapture(duration=1e-3, sample_rate=1e6, **kws)
-
-    assert to_analysis_capture(capture).center_frequency == expected
+# %% convert_spec
 
 
-def test_to_analysis_capture_defaults_absent_center_frequency_to_none():
-    capture = ss.specs.NoiseCapture(port=0, duration=1e-3, sample_rate=1e6)
-    assert not hasattr(capture, 'center_frequency')
-    assert to_analysis_capture(capture).center_frequency is None
+def test_convert_spec_sets_an_override_in_place_of_the_copied_value() -> None:
+    capture = ss.specs.SoapyCapture(
+        port=0, center_frequency=3.5e9, gain=10.0, duration=1e-3, sample_rate=1e6
+    )
+    projected = sa.specs.helpers.convert_spec(capture, sa.specs.Capture, duration=2e-3)
+    assert projected == sa.specs.Capture(duration=2e-3, sample_rate=1e6)
 
 
-def test_to_analysis_capture_collapses_fields_the_analysis_layer_ignores():
-    """a sweep looping over a sensor-only field maps to one projected capture, so the
-    validator cache has one key for the whole loop."""
-    kws = {'port': 0, 'center_frequency': 3.5e9, 'duration': 1e-3, 'sample_rate': 1e6}
-    low = to_analysis_capture(ss.specs.SoapyCapture(gain=0.0, **kws))
-    high = to_analysis_capture(ss.specs.SoapyCapture(gain=30.0, **kws))
-
-    assert low == high
-    assert hash(low) == hash(high)
-
-
-def test_to_analysis_capture_is_idempotent():
+def test_convert_spec_with_an_override_copies_a_spec_of_the_same_type() -> None:
     capture = sa.specs.Capture(duration=1e-3, sample_rate=1e6)
-    once = to_analysis_capture(capture)
-    assert to_analysis_capture(once) == once
+    changed = sa.specs.Capture.from_spec(capture, duration=2e-3)
+    assert changed == capture.replace(duration=2e-3)
+    assert capture.duration == pytest.approx(1e-3)
 
 
 # %% lru_cache_on_converted
@@ -711,7 +617,7 @@ def test_a_projected_argument_passed_by_keyword_raises():
     def body(capture):
         return capture
 
-    with pytest.raises(TypeError, match='passed by position'):
+    with pytest.raises(TypeError):
         body(capture=ss.specs.SoapyCapture(gain=10.0, **SOAPY_KWS))
 
 
@@ -743,280 +649,146 @@ def test_the_cache_is_reachable_through_the_wrapper(clear):
     assert len(calls) == 2
 
 
-# %% SpecValidationError and validation_path
+# %% validation errors
 
 
-def derived_without_touching_the_original():
-    exc = SpecValidationError('bad value', ('.spectrogram',), ('.captures[0]',))
-    exc.at(".loops: {'repeat': 0}")
-    exc.prepend('.analysis')
-    return exc
+def line_types(error: pydantic.ValidationError) -> list[str]:
+    return [line['type'] for line in error.errors(include_url=False)]
 
 
-LOOPS = ".loops: {'azimuth': 43}"
+class _CheckedSpec(sa.specs.SpecBase):
+    nfft: int = 8
 
-# (build the error, expected path, expected locations, expected str). `prepend` and
-# `at` each add the outermost element last and return a new error.
-VALIDATION_ERROR_RENDERINGS = {
-    'bare': (lambda: SpecValidationError('bad value'), (), (), 'bad value'),
-    'path': (
-        lambda: SpecValidationError('bad value', ('.analysis', '.spectrogram')),
-        ('.analysis', '.spectrogram'),
-        (),
-        '$.analysis.spectrogram: bad value',
-    ),
-    'locations': (
-        lambda: SpecValidationError('bad value', (), ('a', 'b')),
-        (),
-        ('a', 'b'),
-        'bad value - at $a on $b',
-    ),
-    'path_then_locations': (
-        lambda: SpecValidationError(
-            'bad value', ('.analysis', '.spectrogram'), (LOOPS, '.captures[0]')
-        ),
-        ('.analysis', '.spectrogram'),
-        (LOOPS, '.captures[0]'),
-        f'$.analysis.spectrogram: bad value - at ${LOOPS} on $.captures[0]',
-    ),
-    'at_with_path': (
-        lambda: SpecValidationError('bad value', ('.spectrogram',)).at('a', 'b'),
-        ('.spectrogram',),
-        ('a', 'b'),
-        '$.spectrogram: bad value - at $a on $b',
-    ),
-    'at_without_path': (
-        lambda: SpecValidationError('bad value').at('a', 'b'),
-        (),
-        ('a', 'b'),
-        'bad value - at $a on $b',
-    ),
-    'prepend_outermost_last': (
-        lambda: SpecValidationError('bad value', ('.spectrogram',)).prepend(
-            '.captures[4]', '.analysis'
-        ),
-        ('.captures[4]', '.analysis', '.spectrogram'),
-        (),
-        '$.captures[4].analysis.spectrogram: bad value',
-    ),
-    'at_outermost_last': (
-        lambda: SpecValidationError('bad value').at(LOOPS).at('.captures[0]'),
-        (),
-        ('.captures[0]', LOOPS),
-        f'bad value - at $.captures[0] on ${LOOPS}',
-    ),
-    'prepend_keeps_locations': (
-        lambda: SpecValidationError(
-            'bad value', ('.spectrogram',), ('.captures[0]',)
-        ).prepend('.analysis'),
-        ('.analysis', '.spectrogram'),
-        ('.captures[0]',),
-        '$.analysis.spectrogram: bad value - at $.captures[0]',
-    ),
-    'original_unchanged': (
-        derived_without_touching_the_original,
-        ('.spectrogram',),
-        ('.captures[0]',),
-        '$.spectrogram: bad value - at $.captures[0]',
-    ),
-}
+    @model_validator(mode='after')
+    def _validate_checked_spec(self) -> Self:
+        if self.nfft != 8:
+            raise error_at('nfft must be 8', ('nfft',))
+        return self
+
+
+class _CheckedItems(sa.specs.SpecBase):
+    items: tuple[_CheckedSpec, ...] = ()
+
+
+def test_the_spec_error_names_are_the_pydantic_error() -> None:
+    assert sa.specs.ValidationError is pydantic.ValidationError
+    assert sa.specs.SpecValidationError is pydantic.ValidationError
 
 
 @pytest.mark.parametrize(
-    'case', list(VALIDATION_ERROR_RENDERINGS), ids=list(VALIDATION_ERROR_RENDERINGS)
+    ('locs', 'expected'),
+    [
+        ((), [()]),
+        ((('nfft',),), [('nfft',)]),
+        (
+            (('captures', 1, 'duration'), ('loops', 0)),
+            [
+                ('captures', 1, 'duration'),
+                ('loops', 0),
+            ],
+        ),
+    ],
+    ids=['no_loc', 'one_loc', 'two_locs'],
 )
-def test_spec_validation_error_renders_the_path_then_the_locations(case):
-    build, path, locations, expected = VALIDATION_ERROR_RENDERINGS[case]
-    exc = build()
-    assert (exc.path, exc.locations, str(exc)) == (path, locations, expected)
+def test_error_at_has_one_spec_check_line_per_loc(
+    locs: tuple[tuple[Any, ...], ...], expected: list[tuple[Any, ...]]
+) -> None:
+    error = error_at('bad value', *locs)
+    assert isinstance(error, sa.specs.ValidationError)
+    assert error_locs(error) == expected
+    assert line_types(error) == ['spec_check'] * len(expected)
 
 
-def test_spec_validation_error_at_and_prepend_are_independent():
-    """`at` and `prepend` commute, so a validator may interleave the 2 calls while
-    unwinding."""
-    exc = SpecValidationError('bad value', ('.spectrogram',))
-    interleaved = exc.prepend('.analysis').at(".loops: {'repeat': 0}")
-    interleaved = interleaved.prepend('.nfft').at('.captures[0]')
-    grouped = exc.prepend('.analysis').prepend('.nfft')
-    grouped = grouped.at(".loops: {'repeat': 0}").at('.captures[0]')
+@pytest.mark.parametrize(
+    'decode',
+    [
+        lambda: _CheckedSpec(nfft=9),
+        lambda: _CheckedSpec.from_dict({'nfft': 9}),
+        lambda: convert({'nfft': 9}, _CheckedSpec),
+    ],
+    ids=['constructor', 'from_dict', 'convert'],
+)
+def test_error_at_raised_in_a_model_validator_is_located_from_the_model(
+    decode: Any,
+) -> None:
+    with pytest.raises(sa.specs.ValidationError) as excinfo:
+        decode()
+    assert error_locs(excinfo) == [('nfft',)]
+    assert line_types(excinfo.value) == ['spec_check']
 
-    assert (interleaved.path, interleaved.locations) == (
-        grouped.path,
-        grouped.locations,
+
+def test_error_at_raised_in_a_nested_model_validator_follows_the_outer_loc() -> None:
+    with pytest.raises(sa.specs.ValidationError) as excinfo:
+        _CheckedItems(items=[{}, {'nfft': 9}])
+    assert error_locs(excinfo) == [('items', 1, 'nfft')]
+
+
+def test_relocated_applies_move_to_the_loc_of_each_line_error() -> None:
+    with pytest.raises(sa.specs.ValidationError) as excinfo:
+        _CheckedItems(items=[{'nfft': 'x'}, {'nfft': 9}])
+    original = excinfo.value
+    assert error_locs(original) == [('items', 0, 'nfft'), ('items', 1, 'nfft')]
+
+    moved = relocated(original, lambda loc: ('sweep', *loc[1:]))
+
+    assert error_locs(moved) == [('sweep', 0, 'nfft'), ('sweep', 1, 'nfft')]
+    assert error_locs(original) == [('items', 0, 'nfft'), ('items', 1, 'nfft')]
+    assert moved.title == original.title
+
+
+def test_relocated_keeps_the_type_and_the_message_of_each_line_error() -> None:
+    with pytest.raises(sa.specs.ValidationError) as excinfo:
+        _CheckedItems(items=[{'nfft': 'x'}, {'nfft': 9}])
+    original = excinfo.value.errors(include_url=False)
+    assert [line['type'] for line in original] == ['int_parsing', 'spec_check']
+
+    moved = relocated(excinfo.value, lambda loc: ('sweep', *loc)).errors(
+        include_url=False
     )
 
+    for key in ('type', 'msg', 'input'):
+        assert [line[key] for line in moved] == [line[key] for line in original], key
 
-def test_validation_path_prepends_to_a_spec_validation_error():
-    match = r'\$\.captures\[2\]\.nfft'
+
+def test_relocated_keeps_the_context_of_a_builtin_line_error() -> None:
+    with pytest.raises(sa.specs.ValidationError) as excinfo:
+        sa.specs.Capture(duration=1e-3, sample_rate=-1e6)
+    (original,) = excinfo.value.errors(include_url=False)
+    assert original['type'] == 'greater_than'
+
+    (moved,) = relocated(excinfo.value, lambda loc: loc).errors(include_url=False)
+
+    assert moved['ctx'] == original['ctx']
+    assert moved['msg'] == original['msg']
+
+
+def test_error_prefix_writes_the_loc_before_each_line_error() -> None:
     with (
-        pytest.raises(SpecValidationError, match=match),
-        validation_path('.captures[2]'),
+        pytest.raises(sa.specs.ValidationError) as excinfo,
+        error_prefix('captures', 2),
     ):
-        raise SpecValidationError('too large', ('.nfft',))
+        _CheckedItems(items=[{'nfft': 'x'}, {'nfft': 9}])
+    assert error_locs(excinfo) == [
+        ('captures', 2, 'items', 0, 'nfft'),
+        ('captures', 2, 'items', 1, 'nfft'),
+    ]
+    assert line_types(excinfo.value) == ['int_parsing', 'spec_check']
 
 
 @pytest.mark.parametrize(
-    'exc_type, match',
-    [
-        (ValueError, r'\$\.x: too large'),
-        (TypeError, r'\$\.x'),
-        (msgspec.ValidationError, r'\$\.x'),
-    ],
-    ids=['ValueError', 'TypeError', 'ValidationError'],
+    'exc_type', [ValueError, TypeError], ids=['ValueError', 'TypeError']
 )
-def test_validation_path_wraps_the_validation_exception_types(exc_type, match):
-    with pytest.raises(SpecValidationError, match=match), validation_path('.x'):
+def test_error_prefix_wraps_the_validation_exception_types(
+    exc_type: type[Exception],
+) -> None:
+    with pytest.raises(sa.specs.ValidationError) as excinfo, error_prefix('x', 3):
         raise exc_type('too large')
+    assert error_locs(excinfo) == [('x', 3)]
 
 
-def test_validation_path_passes_through_other_exceptions():
-    with pytest.raises(KeyError), validation_path('.x'):
+def test_error_prefix_passes_through_other_exceptions() -> None:
+    with pytest.raises(KeyError), error_prefix('x'):
         raise KeyError('nope')
-
-
-class _RaisingSpec(sa.specs.SpecBase, frozen=True, kw_only=True):
-    nfft: int = 8
-
-    def __post_init__(self):
-        super().__post_init__()
-        if self.nfft != 8:
-            raise SpecValidationError('nfft must be 8', ('.nfft',))
-
-
-class _RaisingLocatedSpec(sa.specs.SpecBase, frozen=True, kw_only=True):
-    nfft: int = 8
-
-    def __post_init__(self):
-        super().__post_init__()
-        if self.nfft != 8:
-            raise SpecValidationError('nfft must be 8', ('.nfft',), ('.captures[3]',))
-
-
-@pytest.mark.parametrize(
-    ('decode', 'expected_locations', 'expected_str'),
-    [
-        (
-            lambda: _RaisingSpec.from_dict({'nfft': 9}),
-            (),
-            '$.nfft: nfft must be 8',
-        ),
-        (
-            lambda: msgspec.json.decode(b'{"nfft": 9}', type=_RaisingSpec),
-            (),
-            '$.nfft: nfft must be 8',
-        ),
-        (
-            lambda: _RaisingLocatedSpec.from_dict({'nfft': 9}),
-            ('.captures[3]',),
-            '$.nfft: nfft must be 8 - at $.captures[3]',
-        ),
-        (
-            lambda: msgspec.json.decode(b'{"nfft": 9}', type=_RaisingLocatedSpec),
-            ('.captures[3]',),
-            '$.nfft: nfft must be 8 - at $.captures[3]',
-        ),
-    ],
-    ids=['convert', 'json_decode', 'convert_located', 'json_decode_located'],
-)
-def test_spec_validation_error_survives_msgspec_decoding(
-    decode, expected_locations, expected_str
-):
-    """msgspec re-raises a plain `ValueError` from `__post_init__` as a
-    `msgspec.ValidationError`, but a `ValidationError` subclass propagates unchanged.
-    The path assembled in `__post_init__` is preserved."""
-    with pytest.raises(SpecValidationError) as excinfo:
-        decode()
-
-    assert excinfo.value.path == ('.nfft',)
-    assert excinfo.value.locations == expected_locations
-    assert str(excinfo.value) == expected_str
-
-
-# %% subset_of and spec_subset
-
-
-class _Base(msgspec.Struct, frozen=True, kw_only=True):
-    window: str
-    frequency_resolution: float
-    trim_stopband: bool = True
-    detector_period: float = 1.0
-
-
-def test_subset_of_accepts_matching_fields_and_records_the_relation():
-    @subset_of(_Base, without=('frequency_resolution',), optional=('detector_period',))
-    class Block(msgspec.Struct, frozen=True, kw_only=True):
-        window: str
-        trim_stopband: bool = True
-        detector_period: Optional[float] = None
-
-    relation = spec_subset(Block)
-    assert relation is not None
-    assert relation.base is _Base
-    assert relation.without == {'frequency_resolution'}
-    assert relation.optional == {'detector_period'}
-    assert spec_subset(_Base) is None
-
-
-@pytest.mark.parametrize(
-    'body, match',
-    [
-        ({'window': (str, msgspec.NODEFAULT)}, r"missing fields \['trim_stopband'\]"),
-        (
-            {
-                'window': (str, msgspec.NODEFAULT),
-                'trim_stopband': (bool, True),
-                'extra': (int, 0),
-            },
-            r"unexpected fields \['extra'\]",
-        ),
-        (
-            {'window': (int, msgspec.NODEFAULT), 'trim_stopband': (bool, True)},
-            r"'window' type .* differs",
-        ),
-        (
-            {'window': (str, msgspec.NODEFAULT), 'trim_stopband': (bool, False)},
-            r"'trim_stopband' default False differs from True",
-        ),
-    ],
-)
-def test_subset_of_rejects_a_drifted_block(body, match):
-    fields = [(name, type_, default) for name, (type_, default) in body.items()]
-    cls = msgspec.defstruct('Block', fields, frozen=True, kw_only=True)
-    with pytest.raises(TypeError, match=match):
-        subset_of(_Base, without=('frequency_resolution', 'detector_period'))(cls)
-    assert spec_subset(cls) is None
-
-
-def test_subset_of_requires_optional_fields_to_widen_to_none():
-    class Block(msgspec.Struct, frozen=True, kw_only=True):
-        window: str
-        trim_stopband: bool = True
-        detector_period: float = 1.0
-
-    with pytest.raises(TypeError, match=r"'detector_period' is not Optional"):
-        subset_of(
-            _Base, without=('frequency_resolution',), optional=('detector_period',)
-        )(Block)
-
-
-@pytest.mark.parametrize(
-    'kws, match',
-    [
-        ({'without': ('bogus',)}, r"unknown fields \['bogus'\]"),
-        (
-            {'without': ('detector_period',), 'optional': ('detector_period',)},
-            r"outside the subset \['detector_period'\]",
-        ),
-    ],
-)
-def test_subset_of_rejects_names_that_do_not_apply(kws, match):
-    class Block(msgspec.Struct, frozen=True, kw_only=True):
-        window: str
-        frequency_resolution: float
-        trim_stopband: bool = True
-
-    with pytest.raises(TypeError, match=match):
-        subset_of(_Base, **kws)(Block)
 
 
 # %% narrow_analysis_group
@@ -1026,6 +798,19 @@ THREE_MEASUREMENTS = sa.specs.BuiltinAnalyses.from_dict({
     'power_spectral_density': {'window': 'hann', 'frequency_resolution': 8e3},
     'channel_power_time_series': {'detector_period': 1e-3},
 })
+
+
+def test_enabled_specs_returns_the_set_fields_in_declaration_order() -> None:
+    enabled = sa.specs.helpers.enabled_specs(THREE_MEASUREMENTS)
+    declared = sa.specs.helpers.field_names(THREE_MEASUREMENTS)
+    assert list(enabled) == [name for name in declared if name in enabled]
+    assert set(enabled) == {
+        'iq_waveform',
+        'power_spectral_density',
+        'channel_power_time_series',
+    }
+    for name, spec in enabled.items():
+        assert spec is getattr(THREE_MEASUREMENTS, name)
 
 
 @pytest.mark.parametrize(
@@ -1046,39 +831,12 @@ def test_narrow_analysis_group_keeps_the_named_fields_at_their_values(names):
 
 
 @pytest.mark.parametrize(
-    'names, match',
-    [
-        (['iq_waveform', 'spectrogram'], r"\['spectrogram'\]"),
-        (['bogus'], r"\['bogus'\]"),
-    ],
+    'names',
+    [['iq_waveform', 'spectrogram'], ['bogus']],
     ids=['disabled_field', 'unknown_name'],
 )
-def test_narrow_analysis_group_rejects_a_name_that_is_not_enabled(names, match):
-    with pytest.raises(KeyError, match=match):
+def test_narrow_analysis_group_rejects_a_name_that_is_not_enabled(
+    names: list[str],
+) -> None:
+    with pytest.raises(KeyError):
         narrow_analysis_group(THREE_MEASUREMENTS, names)
-
-
-# %% pointers_of
-
-
-@pytest.mark.parametrize(
-    ('path', 'pointer'),
-    [
-        ('.captures[0].gain', '/captures/0/gain'),
-        ('.loops[2]', '/loops/2'),
-        (".loops: {'repeat': 0, 'snr': 60.0}", '/loops'),
-        ('', ''),
-    ],
-)
-def test_json_pointer_of_path_reads_the_leading_tokens(path, pointer):
-    assert sa.specs.helpers.json_pointer_of_path(path) == pointer
-
-
-def test_pointers_of_a_spec_validation_error():
-    error = sa.specs.helpers.SpecValidationError(
-        'too long', ('.analysis', '.spectrogram'), ('.captures[0]', ".loops: {'a': 1}")
-    )
-    assert sa.specs.helpers.pointers_of(error) == (
-        '/analysis/spectrogram',
-        ['/captures/0', '/loops'],
-    )

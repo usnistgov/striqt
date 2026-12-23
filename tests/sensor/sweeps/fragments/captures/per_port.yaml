@@ -8,10 +8,8 @@
   channel_name: [7350 MHz, 7350 MHz]
   antenna_polarization: [V, H]
   azimuth_offset: .nan
-  adjust_analysis:
-    delay: 50e-6
-    frequency_offset: -40.08e6
-    guard_bandwidths: [875e3, 575e3]
-    frame_slots: dddsuudddddddsuudddd
-    special_symbols: ddddddfffffffu
-    max_beams: 2
+  ssb_frequency_offset: -40.08e6
+  guard_bandwidth_lower: 875e3
+  guard_bandwidth_upper: 575e3
+  frame_slots: dddsuudddddddsuudddd
+  special_symbols: ddddddfffffffu

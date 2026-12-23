@@ -9,6 +9,4 @@
   host_resample: true
   backend_sample_rate: null
   antenna_polarization: [V, H]
-  adjust_analysis:
-    time_statistic: [mean, max]
-    frame_slots: null
+  antenna_index: [0, 1]
