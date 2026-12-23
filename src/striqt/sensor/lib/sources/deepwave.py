@@ -13,14 +13,8 @@ else:
     psutil = util.lazy_import('psutil')
 
 
-# The `time_sources` and the `clock_sources` of each class are the values of the
-# ``time_src`` and ``clk_src`` device arguments in the Deepwave product guide of the
-# model (https://docs.deepwave.ai/AIR-T/Products/). `pps_time_key` is the ``what``
-# argument of `getHardwareTime` and `setHardwareTime` in the AirStack time API
-# tutorial (https://docs.deepwave.ai/AirStack/Core/Tutorials/time_api/).
-
-
-# `dynamic_range` (dB) is estimated from lab tests of the receiver
+# dynamic_range, rx_enabled_delay, and transient_holdoff are estimated from lab tests.
+# remaining items are from vendor docs
 @specs.tweak_soapy(
     rx_enable_delay=0.35,
     transient_holdoff_time=2e-3,
