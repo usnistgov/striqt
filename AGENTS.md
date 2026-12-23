@@ -7,11 +7,16 @@ This file is the guidance for coding agents and new contributors working in this
 Access the environment through `pixi`. The `test39` and `test315` environments carry the
 test and dev tooling (pytest, ruff, ty) on Python 3.9 and 3.15; `doc` carries zensical with
 the mkdocstrings and mkdocs-click handlers on Python 3.15;
-`cupy` is defined for `linux-aarch64` (the Jetson), `linux-64`, and `win-64`, not macOS:
+`cupy` is defined for `linux-aarch64` (the Jetson), `linux-64`, and `win-64`, not macOS.
+`py315t` and `test315t` run free-threaded CPython 3.15 on macOS and Linux with SoapySDR
+built from `recipes/soapysdr/` and numexpr built from the PyPI sdist; they are
+experimental and not a gate. `cupy315t` adds cupy to `test315t` on Linux and has not been
+run on a GPU. The GIL control for profiling `py315t` is `py315`:
 
 ```sh
 pixi run -e test39 pytest                                        # full suite, py39
 pixi run -e test315 pytest                                       # full suite, py315
+pixi run -e test315t pytest                                      # full suite, free-threaded py315t (experimental)
 pixi run -e test39 pytest tests/waveform/test_waveform_fourier_stft.py -q   # one file
 pixi run -e test39 pytest -k test_stft_linearity                 # one test by name
 pixi run -e test39 ruff format src tests docs                    # format (single quotes, 88 cols)

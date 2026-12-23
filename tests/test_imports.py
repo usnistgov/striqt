@@ -1,9 +1,12 @@
 """import-time side effects of the striqt packages"""
 
 import json
+import os
 import subprocess
 import sys
 import textwrap
+
+import pytest
 
 LAZY_IMPORT_CHECK = textwrap.dedent(
     """
@@ -47,7 +50,9 @@ LAZY_IMPORT_CHECK = textwrap.dedent(
     # zarr is not checked because some pytest plugins reify it
     names = ('scipy', 'xarray', 'pandas', 'yaml', 'ruamel.yaml', 'dask', 'dask.array')
     types = {n: repr(type(sys.modules.get(n))) if n in sys.modules else None for n in names}
-    print(json.dumps({**types, 'built spec classes': built}))
+    # an extension module built without Py_mod_gil re-enables the GIL at import
+    gil_enabled = getattr(sys, '_is_gil_enabled', lambda: True)()
+    print(json.dumps({**types, 'built spec classes': built, 'gil_enabled': gil_enabled}))
     """
 )
 
@@ -68,13 +73,17 @@ FIGURES_IMPORT_CHECK = textwrap.dedent(
 
 def module_types_in_fresh_interpreter(code: str) -> dict:
     # a fresh interpreter isolates the check from conftest imports, pytest
-    # plugins, and (on python 3.9) linecache scanning sys.modules for __file__
+    # plugins, and (on python 3.9) linecache scanning sys.modules for __file__.
+    # `PYTHON_GIL=0` in the environment would keep the GIL off after the import of a
+    # module that does not declare Py_mod_gil
+    env = {k: v for k, v in os.environ.items() if k != 'PYTHON_GIL'}
     result = subprocess.run(
         [sys.executable, '-c', code],
         capture_output=True,
         text=True,
         timeout=120,
         check=False,
+        env=env,
     )
     assert result.returncode == 0, result.stderr
     return json.loads(result.stdout.splitlines()[-1])
@@ -106,6 +115,14 @@ def test_spec_schemas_are_not_built_at_import():
     # `unbuilt_classes`
     types = module_types_in_fresh_interpreter(LAZY_IMPORT_CHECK)
     assert types['built spec classes'] == []
+
+
+@pytest.mark.free_threaded
+def test_gil_stays_disabled_after_import():
+    """on a free-threaded build, importing the four packages leaves the GIL off: every
+    extension module they load declares Py_mod_gil"""
+    types = module_types_in_fresh_interpreter(LAZY_IMPORT_CHECK)
+    assert types['gil_enabled'] is False
 
 
 def test_striqt_figures(subtests):

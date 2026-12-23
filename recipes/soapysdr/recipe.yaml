@@ -1,0 +1,91 @@
+schema_version: 1
+
+context:
+  version: "0.9.0.post1"
+
+package:
+  name: soapysdr
+  version: ${{ version }}
+
+source:
+  # head of the free-threading pull request (#483) after the soapy-sdr-0.9.0 tag:
+  # SWIG -nogil, acquire/release ordering on the log-handler pointer, and the macOS
+  # CI interpreter fix; the patches are the conda-forge feedstock's
+  url: https://github.com/pothosware/SoapySDR/archive/dd55e9127d0920a291cbff485fde793e5285d6e3.tar.gz
+  sha256: 1e693514a522d5a5687b9225108ba7f242e428d6305b38b56cd41290f17a1ccf
+  patches:
+    - 0001-Use-full-Python-extension-suffix-for-the-module.patch
+    - 0002-cmake-Add-option-to-specify-Python-module-installati.patch
+    # libc++ 23 (conda-forge clang 23) no longer includes <cstdlib> from <cstring>
+    - 0003-Include-cstdlib-for-strtod-in-Types.hpp.patch
+
+build:
+  number: 0
+
+requirements:
+  build:
+    - ${{ compiler("cxx") }}
+    - ${{ stdlib("c") }}
+    # CMake 3.30 finds the free-threaded ABI; SWIG 4.4 accepts -nogil
+    - cmake >=3.30
+    - ninja
+    - swig >=4.4
+    # cross-compilation dependencies
+    - if: build_platform != target_platform
+      then:
+        - python
+        - cross-python_${{ target_platform }}
+  host:
+    # Since Python 3.15 libpython is a separate package, and apparently this
+    # SWIG binding links to it unlike a typical Python extension module
+    - libpython
+    - python
+    # selects the free-threaded interpreter, so the python_abi run export is *_cp315t
+    - python-freethreading
+  run:
+    - libpython
+    - python
+    - python-freethreading
+  run_exports:
+    - ${{ pin_subpackage("soapysdr", upper_bound="x.x") }}
+
+tests:
+  - package_contents:
+      strict: true
+      bin:
+        - SoapySDRUtil
+      include:
+        - SoapySDR/**
+        - SoapySDR/Version.h
+        - SoapySDR/Version.hpp
+      lib:
+        - SoapySDR
+      files:
+        - ${{ "Lib/" if (win and match(python, "<3.15")) else "lib/python*" }}site-packages/*SoapySDR*
+        - ${{ "Library/" if win }}lib/pkgconfig/SoapySDR.pc
+        - ${{ "Library/" if win }}share/man/man1/SoapySDRUtil.1
+        - if: unix
+          then: share/cmake/SoapySDR/*.cmake
+          else: Library/cmake/SoapySDR*.cmake
+  - script:
+      - SoapySDRUtil --info
+  - python:
+      imports:
+        - SoapySDR
+      pip_check: false
+
+about:
+  license: BSL-1.0
+  license_file: LICENSE_1_0.txt
+  summary: Vendor and platform neutral SDR support library
+  description: >
+    SoapySDR is an open-source generalized API and runtime library for interfacing with
+    SDR devices. With SoapySDR, you can instantiate, configure, and stream with an SDR
+    device in a variety of environments. Most off the shelf SDR hardware platforms are
+    supported by SoapySDR, and many open source applications rely on SoapySDR for
+    hardware integration support. In additon, SoapySDR has bindings for development
+    frameworks like GNU Radio and Pothos.
+  homepage: https://github.com/pothosware/SoapySDR/wiki
+  repository: https://github.com/pothosware/SoapySDR
+  documentation: https://github.com/pothosware/SoapySDR/wiki
+

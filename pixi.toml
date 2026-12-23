@@ -4,6 +4,8 @@ channels = ["conda-forge"]
 name = "striqt"
 platforms = ["osx-arm64","linux-aarch64", "linux-64", "win-64"]
 version = "0.1.0"
+# source dependencies (recipes/soapysdr in the py315t feature) need pixi-build
+preview = ["pixi-build"]
 
 [tasks]
 # benchmarks under tests/profiling; results land in tests/profiling/results/<host>/
@@ -24,12 +26,15 @@ pip = "*"
 
 # numerical
 array-api-compat = "*"
-dask = "*"
+# the dask metapackage requires pyarrow, which has no cp315t build on conda-forge;
+# dask-core is the same package as the dask requirement in pyproject.toml
+dask-core = "*"
 numcodecs = "*"
-numexpr = ">=2.8"
 numpy = ">=1.23.5"
 netcdf4 = "*"
 pandas = ">=1.5"
+# the PyPI psutil has no cp315t wheel
+psutil = ">=7.0"
 scipy = ">=1.9"
 xarray = ">=2024.3"
 zarr = ">=2.18.2"
@@ -38,18 +43,43 @@ zarr = ">=2.18.2"
 mscorefonts = "*"
 matplotlib-base = ">=3.7"
 
-# hardware 
-soapysdr = ">=0.8.1"
 tokei = "*"
 
 [pypi-dependencies]
 striqt = {path = ".", editable = true, extras = ["dev"]}
+
+# the conda-forge packages without a free-threaded CPython 3.15 (cp315t) build as of
+# 2026-12-23, for the GIL environments. The py315t environments build numexpr from the
+# PyPI sdist and SoapySDR from recipes/soapysdr
+[feature.conda-gil.dependencies]
+numexpr = ">=2.8"
+soapysdr = ">=0.8.1"
 
 [feature.py39.dependencies]
 python = "~=3.9.0"
 
 [feature.py315.dependencies]
 python = "~=3.15.0"
+
+# free-threaded CPython 3.15 (cp315t). win-64 is excluded until numexpr publishes
+# cp315t wheels, because the sdist build is least reliable there
+[feature.py315t]
+platforms = ["osx-arm64", "linux-64", "linux-aarch64"]
+
+[feature.py315t.dependencies]
+python = "~=3.15.0"
+python-freethreading = "*"
+# uv builds the sdists that lack cp315t wheels (numexpr, viztracer) with these
+# compilers
+c-compiler = "*"
+cxx-compiler = "*"
+soapysdr = { path = "recipes/soapysdr" }
+
+[feature.py315t.activation.env]
+# the conda-forge cp315t builds of numcodecs 0.17.1, netcdf4 1.7.5, cftime 1.6.6, and
+# google-crc32c 1.9.1 do not declare Py_mod_gil as of 2026-12-23, so the import of each
+# one turns the GIL on unless this variable keeps it off
+PYTHON_GIL = "0"
 
 [feature.test.dependencies]
 nptdms = "*"
@@ -69,6 +99,16 @@ platforms = ["linux-aarch64", "linux-64", "win-64"]
 [feature.cupy.dependencies]
 cupy = ">=12.2"
 
+# cupy on free-threaded 3.15: conda-forge has a cp315t build of cupy 14.3.0. The
+# environment solves, and has not been run on a GPU as of 2026-12-23. The cuda-version
+# pin matches the JetPack 6 driver (CUDA 12.6).
+[feature.cupy315t]
+platforms = ["linux-64", "linux-aarch64"]
+
+[feature.cupy315t.dependencies]
+cupy = ">=14.3"
+cuda-version = "12.*"
+
 # zensical requires python >= 3.11; the `doc` environment pairs the feature with py315
 [feature.doc.dependencies]
 zensical = "*"
@@ -82,12 +122,15 @@ docs-deploy = "python docs/deploy.py"
 docs-serve = { cmd = "python docs/gen_api.py && zensical serve", env = { MPLCONFIGDIR = ".cache/matplotlib", MPLBACKEND = "agg", STRIQT_CACHE_DIR = ".cache/striqt" } }
 
 [environments]
-default = ["py39"]
-cupy = ["cupy"]
-test = ["test"]
-py39 = ["py39"]
-py315 = ["py315"]
-test39 = ["test","py39"]
-test315 = ["test","py315"]
-doc = ["doc", "py315"]
-browser = ["test", "py315", "browser"]
+default = ["py39", "conda-gil"]
+cupy = ["cupy", "conda-gil"]
+test = ["test", "conda-gil"]
+py39 = ["py39", "conda-gil"]
+py315 = ["py315", "conda-gil"]
+test39 = ["test", "py39", "conda-gil"]
+test315 = ["test", "py315", "conda-gil"]
+doc = ["doc", "py315", "conda-gil"]
+browser = ["test", "py315", "browser", "conda-gil"]
+py315t = ["py315t"]
+test315t = ["test", "py315t"]
+cupy315t = ["test", "cupy315t", "py315t"]
