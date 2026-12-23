@@ -13,6 +13,13 @@ else:
     psutil = util.lazy_import('psutil')
 
 
+# The `time_sources` and the `clock_sources` of each class are the values of the
+# ``time_src`` and ``clk_src`` device arguments in the Deepwave product guide of the
+# model (https://docs.deepwave.ai/AIR-T/Products/). `pps_time_key` is the ``what``
+# argument of `getHardwareTime` and `setHardwareTime` in the AirStack time API
+# tutorial (https://docs.deepwave.ai/AirStack/Core/Tutorials/time_api/).
+
+
 # `dynamic_range` (dB) is estimated from lab tests of the receiver
 @specs.tweak_soapy(
     rx_enable_delay=0.35,
@@ -21,6 +28,9 @@ else:
     share_stream_across_ports=True,
     dynamic_range=74,
     dynamic_range_bandwidth=100e6,
+    time_sources=('internal', 'external'),
+    clock_sources=('internal', 'external'),
+    pps_time_key='pps',
 )
 class Air7101BSourceSpec(specs.SoapySource):
     master_clock_rate: specs.types.MasterClockRate = 125e6
@@ -36,6 +46,9 @@ class Air7101BSourceSpec(specs.SoapySource):
     share_stream_across_ports=True,
     dynamic_range=74,
     dynamic_range_bandwidth=100e6,
+    time_sources=('internal', 'external'),
+    clock_sources=('internal', 'external'),
+    pps_time_key='pps',
 )
 class Air7201BSourceSpec(specs.SoapySource):
     master_clock_rate: specs.types.MasterClockRate = 125e6
@@ -51,6 +64,9 @@ class Air7201BSourceSpec(specs.SoapySource):
     share_stream_across_ports=True,
     dynamic_range=74,
     dynamic_range_bandwidth=100e6,
+    time_sources=('internal', 'external', 'gps'),
+    clock_sources=('internal', 'external', 'gps'),
+    pps_time_key='pps',
 )
 class Air8201BSourceSpec(specs.SoapySource):
     master_clock_rate: specs.types.MasterClockRate = 125e6
