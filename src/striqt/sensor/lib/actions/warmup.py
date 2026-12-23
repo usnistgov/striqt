@@ -88,9 +88,13 @@ def derive_warmup_sweep(
 ) -> specs.Sweep[specs.NoSource, specs.NoPeripherals, SC, SA]:
     """return the warmup `Sweep` for `sweep_spec`.
 
-    The source is a `NoSource`. Each field of `specs.Source` other than
-    `trigger_strobe` is copied from `sweep_spec.source`, and the `transport_dtype`
-    is copied. The `trigger_strobe` is None. The `num_rx_ports` is ``max(port) + 1`` over the ports returned by
+    The source is a `NoSource`. Each field of `specs.Source` and the
+    `transport_dtype` are copied from `sweep_spec.source`, other than 2 fields:
+
+    - `trigger_strobe`: None
+    - `timebase`: the timebase of `sweep_spec.source`
+
+    The `num_rx_ports` is ``max(port) + 1`` over the ports returned by
     `specs.sequencing.sweep_ports`.
 
     The captures are selected from the captures expanded from `sweep_spec`. A
@@ -128,6 +132,7 @@ def derive_warmup_sweep(
         transport_dtype=origin.transport_dtype,
         # a strobe would only add a wait for the next strobe edge
         trigger_strobe=None,
+        timebase=specs.structs.source_timebase(origin),
     )
     source = binding.schema.source(**fields)
 

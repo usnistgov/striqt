@@ -17,6 +17,7 @@ import math
 import re
 from fractions import Fraction
 
+import click
 import numpy as np
 import pytest
 from conftest import (
@@ -25,6 +26,7 @@ from conftest import (
     SITE_CELLULAR_SSB_SPEC,
     SITE_DIR,
     SWEEP_DIR,
+    error_locs,
 )
 from numeric_checks import COLA_LEVEL_DB, COLA_RIPPLE_DB, assert_close, cross_backend
 from site_strategies import RADIO_ID
@@ -401,6 +403,23 @@ def test_check_sweep_of_a_spec_with_source_entries_writes_no_store(
         'channel_power_time_series',
     }
     assert not (sweeps_copy / 'outputs').exists()
+
+
+def test_check_sweep_reports_a_clock_source_that_the_device_does_not_list(
+    fake_soapy, sweeps_copy
+) -> None:
+    path = sweeps_copy / 'fake_soapy-cpu.yaml'
+    text = path.read_text()
+    assert 'clock_source: internal' in text
+    # the fake device lists the clock sources 'internal' and 'external'
+    path.write_text(text.replace('clock_source: internal', 'clock_source: gps'))
+
+    with pytest.raises(click.ClickException) as excinfo:
+        check_sweep.run(str(path))
+
+    cause = excinfo.value.__cause__
+    assert isinstance(cause, ss.specs.SpecValidationError)
+    assert error_locs(cause) == [('source', 'clock_source')]
 
 
 # %% cellular sweeps: the Sweep that the runner derives from a Cellular5GNRSweep

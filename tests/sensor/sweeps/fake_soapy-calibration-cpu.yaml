@@ -8,7 +8,7 @@ extensions:
 
 source:
   array_backend: numpy
-  time_source: host
+  time_source: internal
   time_sync_at: acquire
   clock_source: internal
   receive_retries: 3

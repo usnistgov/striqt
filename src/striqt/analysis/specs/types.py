@@ -138,6 +138,14 @@ WindowType = Annotated[
     Union[str, tuple[str, float]],
     Meta('window function specification following `scipy.signal.get_window`'),
 ]
+Timebase = Annotated[
+    Literal['elapsed', 'pps_elapsed', 'host_utc', 'pps_utc'],
+    Meta(
+        'Reference of the sample timestamps: time elapsed from a clock reset '
+        '(elapsed), time elapsed from a reset on a PPS edge (pps_elapsed), UTC from '
+        'the host clock (host_utc), or UTC with each second on a PPS edge (pps_utc)'
+    ),
+]
 TriggerStrobe = Annotated[
     float,
     Meta('Period of the time grid on which each capture starts', 's', gt=0),

@@ -200,6 +200,7 @@ class RadioContext(SpecBase):
 
     center_frequency: Union[types.CenterFrequency, None] = None
     trigger_strobe: Union[types.TriggerStrobe, None] = None
+    timebase: Union[types.Timebase, None] = None
 
 
 def check_cell_channel(channel: CellChannelFields) -> None:

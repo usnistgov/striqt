@@ -381,8 +381,9 @@ field set. The spec in that field then wins over the sweep analysis.
   with `as_xarray=False`. The sensor uses the returned lags to align captures when a
   source spec sets `signal_trigger:` (`cellular_5g_pss_sync`).
 - **Radio context (`specs.RadioContext`, `radio_context=`).** `RadioContext` is a
-  struct with 2 optional fields, `center_frequency` and `trigger_strobe`, where None
-  states that the setting is not known. `specs.CellularContext` subclasses
+  struct with 3 optional fields, `center_frequency`, `trigger_strobe`, and
+  `timebase` (the reference of the sample timestamps, a `types.Timebase`), where
+  None states that the setting is not known. `specs.CellularContext` subclasses
   `RadioContext` and adds the 7 parameters of a 5G NR channel, which are not fields
   of the measurement specs: `subcarrier_spacing`, `ssb_frequency_offset`, `ssb_case` (a
   `Literal['auto', 'a', 'b', 'c']`), `guard_bandwidth_lower`,

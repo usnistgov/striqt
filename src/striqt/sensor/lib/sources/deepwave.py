@@ -85,8 +85,8 @@ class Airstack1Source(soapy.SoapySource):
         air_kwargs = dict(
             kwargs,
             driver='SoapyAIRT',
-            time_src=soapy.device_time_source(spec),
-            clk_src=spec.clock_source,
+            time_src=soapy.time_source_name(spec),
+            clk_src=soapy.clock_source_name(spec),
         )
 
         super().__init__(spec, **air_kwargs)

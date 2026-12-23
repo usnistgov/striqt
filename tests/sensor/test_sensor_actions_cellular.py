@@ -434,6 +434,35 @@ def test_resource_histogram_splits_the_fraction_by_the_frame_slots():
     assert tdd.sum(bins).values.ravel() == pytest.approx(expected, rel=1e-6)
 
 
+SOAPY_TIMING = {
+    'pps_utc': {'time_source': 'external'},
+    'elapsed': {'time_epoch': 'elapsed', 'time_sync_at': 'open'},
+}
+
+
+@pytest.mark.parametrize('timebase', list(SOAPY_TIMING))
+def test_cellular_context_has_the_timebase_of_a_soapy_source(timebase):
+    binding = ss.bindings.air7101b_cellular
+    source = binding.schema.source(**SOAPY_TIMING[timebase])
+    captures = tuple(
+        make_cellular_capture(binding.schema.capture, port=(0, 1), ssb_case=case)
+        for case in ('b', 'c')
+    )
+    loop = ss.specs.List(field='gain', values=(-10, 0))
+    spec = binding.implementation.action_cls(
+        source=source, captures=captures, loops=(loop,)
+    )
+    sweep = cellular.build_cellular_sweep(spec)
+    expanded = ss.specs.sequencing.loop_captures(sweep)
+
+    assert len(expanded) == 4
+    assert ss.specs.structs.soapy_timebase(spec.source) == timebase
+    contexts = [spec.source.radio_context(c) for c in expanded]
+    assert [type(c) for c in contexts] == [sa.specs.CellularContext] * 4
+    assert [c.timebase for c in contexts] == [timebase] * 4
+    assert [sweep.source.radio_context(c) for c in expanded] == contexts
+
+
 @pytest.fixture
 def trigger_calls(monkeypatch):
     calls = []
