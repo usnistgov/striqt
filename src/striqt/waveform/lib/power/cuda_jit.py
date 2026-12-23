@@ -17,32 +17,33 @@ if typing.TYPE_CHECKING:
 
 
 @functools.cache
-def fused_kernel(expr: str, names: tuple[str, ...]) -> Callable[..., cupy.ndarray]:
+def fused_kernel(expr: str, names: tuple[str, ...]) -> Callable[..., None]:
     """return the fused kernel that assigns the elementwise expression `expr` to ``out``.
 
     The kernel is built once per argument set and held for the life of the process.
 
     Args:
         expr: an expression of `names`, arithmetic operators, and the functions
-            ``abs``, ``log``, ``sqrt``, and ``power``
+            ``abs``, ``real``, ``imag``, ``log``, ``sqrt``, and ``power``
         names: the operand names in `expr`, in the order of the kernel arguments
 
     Returns:
-        a kernel called as ``(*operands, out)`` that returns ``out``, an array of 1
-        or more dimensions
+        a kernel called as ``(*operands, out)`` that writes the values into ``out``,
+        an array of 1 or more dimensions, and returns None
     """
     # cupy keys the kernel cache on disk on the CUDA source. The CUDA source contains
     # the function name `name`, so `name` depends only on `expr`.
     digest = hashlib.sha1(expr.encode()).hexdigest()[:8]
     name = f'_striqt_fused_{digest}'
-    source = (
-        f'def {name}({", ".join(names)}, out):\n    out[:] = {expr}\n    return out'
-    )
+    # a fused function that returns `out` allocates and returns a copy on cupy 12
+    source = f'def {name}({", ".join(names)}, out):\n    out[:] = {expr}'
     namespace = {
         # on the first call of a ufunc, cupy 12 calls the `__import__` of the
         # builtins of the calling frame
         '__builtins__': {'__import__': __import__},
         'abs': cupy.abs,
+        'real': cupy.real,
+        'imag': cupy.imag,
         'log': cupy.log,
         'sqrt': cupy.sqrt,
         'power': cupy.power,
