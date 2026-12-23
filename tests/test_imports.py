@@ -1,6 +1,7 @@
 """import-time side effects of the striqt packages"""
 
 import json
+import os
 import subprocess
 import sys
 import textwrap
@@ -72,13 +73,17 @@ FIGURES_IMPORT_CHECK = textwrap.dedent(
 
 def module_types_in_fresh_interpreter(code: str) -> dict:
     # a fresh interpreter isolates the check from conftest imports, pytest
-    # plugins, and (on python 3.9) linecache scanning sys.modules for __file__
+    # plugins, and (on python 3.9) linecache scanning sys.modules for __file__.
+    # `PYTHON_GIL=0` in the environment would keep the GIL off after the import of a
+    # module that does not declare Py_mod_gil
+    env = {k: v for k, v in os.environ.items() if k != 'PYTHON_GIL'}
     result = subprocess.run(
         [sys.executable, '-c', code],
         capture_output=True,
         text=True,
         timeout=120,
         check=False,
+        env=env,
     )
     assert result.returncode == 0, result.stderr
     return json.loads(result.stdout.splitlines()[-1])

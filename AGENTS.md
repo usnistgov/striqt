@@ -9,10 +9,9 @@ test and dev tooling (pytest, ruff, ty) on Python 3.9 and 3.15; `doc` carries ze
 the mkdocstrings and mkdocs-click handlers on Python 3.15;
 `cupy` is defined for `linux-aarch64` (the Jetson), `linux-64`, and `win-64`, not macOS.
 `py315t` and `test315t` run free-threaded CPython 3.15 on macOS and Linux with SoapySDR
-built from `recipes/soapysdr/`; they are experimental and not a gate (`cupy315t` does not
-solve until conda-forge publishes a `cp315t` cupy). `py315-pypi` is GIL 3.15 on the same
-PyPI stack as `py315t`, without SoapySDR, for profiling the two interpreter builds against
-each other:
+built from `recipes/soapysdr/` and numexpr built from the PyPI sdist; they are
+experimental and not a gate. `cupy315t` adds cupy to `test315t` on Linux and has not been
+run on a GPU. The GIL control for profiling `py315t` is `py315`:
 
 ```sh
 pixi run -e test39 pytest                                        # full suite, py39
