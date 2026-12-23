@@ -102,7 +102,9 @@ The properties of a radio that are fixed for a source class are in `Source.tweak
 class-level `specs.SourceTweaks` struct: `transient_holdoff_time`, `dynamic_range`,
 and `dynamic_range_bandwidth`.
 `SoapySource.tweaks` is a `specs.SoapyTweaks`, which adds `rx_enable_delay`,
-`shared_internal_rx_lo`, and `share_stream_across_ports`. The tweaks are not spec fields, so a sweep file does not set
+`shared_internal_rx_lo`, `share_stream_across_ports`, and the 5 timing tweaks
+(`time_sources`, `clock_sources`, `time_source_names`, `clock_source_names`, and
+`pps_time_key`). The tweaks are not spec fields, so a sweep file does not set
 them, and the source code reads `source_spec.tweaks.<name>`. `transport_dtype` is not a
 tweak: it is a field of `SoapySource` that a sweep file may set to `'int16'` or
 `'float32'`, and a class value on the other source specs. A
@@ -1049,6 +1051,10 @@ Validation uses the timebase in 3 places:
 
 - Spec construction rejects a `time_source` or a `clock_source` outside
   `tweaks.time_sources` or `tweaks.clock_sources`, when the tweak is not None.
+  The AIR-T source specs in `lib/sources/deepwave.py` set both tweaks to `internal`
+  and `external` for the AIR7101 and the AIR7201, and add `gps` for the AIR8201,
+  from the device argument tables of the Deepwave product guides. Those classes
+  set no device name, so the driver receives each value as written.
 - Spec construction rejects a `trigger_strobe` with a `time_epoch` of `elapsed` and a
   `time_sync_at` of `acquire`, because a clock reset before each capture restarts
   the strobe grid.

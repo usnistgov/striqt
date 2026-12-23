@@ -13,7 +13,8 @@ else:
     psutil = util.lazy_import('psutil')
 
 
-# `dynamic_range` (dB) is estimated from lab tests of the receiver
+# dynamic_range, rx_enabled_delay, and transient_holdoff are estimated from lab tests.
+# remaining items are from vendor docs
 @specs.tweak_soapy(
     rx_enable_delay=0.35,
     transient_holdoff_time=2e-3,
@@ -21,6 +22,9 @@ else:
     share_stream_across_ports=True,
     dynamic_range=74,
     dynamic_range_bandwidth=100e6,
+    time_sources=('internal', 'external'),
+    clock_sources=('internal', 'external'),
+    pps_time_key='pps',
 )
 class Air7101BSourceSpec(specs.SoapySource):
     master_clock_rate: specs.types.MasterClockRate = 125e6
@@ -36,6 +40,9 @@ class Air7101BSourceSpec(specs.SoapySource):
     share_stream_across_ports=True,
     dynamic_range=74,
     dynamic_range_bandwidth=100e6,
+    time_sources=('internal', 'external'),
+    clock_sources=('internal', 'external'),
+    pps_time_key='pps',
 )
 class Air7201BSourceSpec(specs.SoapySource):
     master_clock_rate: specs.types.MasterClockRate = 125e6
@@ -51,6 +58,9 @@ class Air7201BSourceSpec(specs.SoapySource):
     share_stream_across_ports=True,
     dynamic_range=74,
     dynamic_range_bandwidth=100e6,
+    time_sources=('internal', 'external', 'gps'),
+    clock_sources=('internal', 'external', 'gps'),
+    pps_time_key='pps',
 )
 class Air8201BSourceSpec(specs.SoapySource):
     master_clock_rate: specs.types.MasterClockRate = 125e6

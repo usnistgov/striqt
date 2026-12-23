@@ -10,6 +10,7 @@ import types
 import numpy as np
 import psutil
 import pytest
+from conftest import error_locs
 from soapy_factories import soapy_capture
 from synthetic_sources import build_acquired_iq
 
@@ -97,12 +98,25 @@ def test_get_id_without_an_eth0_mac_is_an_error(
         deepwave.Airstack1Source.get_id(None)
 
 
+# %% Air7101BSourceSpec, Air7201BSourceSpec, Air8201BSourceSpec
+
+
+@pytest.mark.parametrize('field', ['time_source', 'clock_source'])
+@pytest.mark.parametrize(
+    'cls', [deepwave.Air7101BSourceSpec, deepwave.Air7201BSourceSpec]
+)
+def test_a_source_spec_of_a_model_without_gnss_rejects_gps(cls, field):
+    with pytest.raises(ss.specs.ValidationError) as info:
+        cls(**{field: 'gps'})
+    assert error_locs(info) == [(field,)]
+
+
 # %% Airstack1Source (fake SoapySDR device)
 
 
 class TestAirstack1Source:
     def test_opens_with_the_airt_driver_and_clock_settings(self, fake_soapy):
-        spec = deepwave.Air7101BSourceSpec(
+        spec = deepwave.Air8201BSourceSpec(
             array_backend='numpy', time_source='gps', clock_source='external'
         )
         source = deepwave.Airstack1Source(spec)
@@ -117,7 +131,7 @@ class TestAirstack1Source:
         @ss.specs.tweak_soapy(
             time_source_names={'gps': 'GPS'}, clock_source_names={'external': 'EXT'}
         )
-        class NamedSourceSpec(deepwave.Air7101BSourceSpec):
+        class NamedSourceSpec(deepwave.Air8201BSourceSpec):
             pass
 
         spec = NamedSourceSpec(
