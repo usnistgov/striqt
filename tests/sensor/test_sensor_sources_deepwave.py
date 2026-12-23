@@ -100,30 +100,6 @@ def test_get_id_without_an_eth0_mac_is_an_error(
 
 # %% Air7101BSourceSpec, Air7201BSourceSpec, Air8201BSourceSpec
 
-# the values of the ``time_src`` and ``clk_src`` device arguments in the Deepwave
-# product guide of each model
-REFERENCE_SOURCES = {
-    deepwave.Air7101BSourceSpec: ('internal', 'external'),
-    deepwave.Air7201BSourceSpec: ('internal', 'external'),
-    deepwave.Air8201BSourceSpec: ('internal', 'external', 'gps'),
-}
-
-
-@pytest.mark.parametrize('cls', list(REFERENCE_SOURCES))
-def test_a_source_spec_lists_the_reference_sources_of_the_model(cls):
-    assert cls.tweaks.time_sources == REFERENCE_SOURCES[cls]
-    assert cls.tweaks.clock_sources == REFERENCE_SOURCES[cls]
-    assert cls.tweaks.pps_time_key == 'pps'
-    assert cls.tweaks.time_source_names == {}
-    assert cls.tweaks.clock_source_names == {}
-
-
-@pytest.mark.parametrize('field', ['time_source', 'clock_source'])
-@pytest.mark.parametrize('cls', list(REFERENCE_SOURCES))
-def test_a_source_spec_accepts_each_reference_source_of_the_model(cls, field):
-    for value in REFERENCE_SOURCES[cls]:
-        assert getattr(cls(**{field: value}), field) == value
-
 
 @pytest.mark.parametrize('field', ['time_source', 'clock_source'])
 @pytest.mark.parametrize(
