@@ -173,8 +173,9 @@ class FakeDevice:
         self.pps_time_set_ns = None
         self.pps_time_key = 'pps'
         self._pps_pending_ns = None
-        self.time_sources = ['internal', 'external', 'gps']
-        self.clock_sources = ['internal', 'external']
+        # SoapyAIRT lists each source name with a leading capital
+        self.time_sources = ['Internal', 'External', 'GPS']
+        self.clock_sources = ['Internal', 'External']
 
         self.registers = {}
         self.channel_sensors: dict[str, str] = {}

@@ -572,7 +572,7 @@ class TestSoapySourceSetup:
     ):
         source = _source(**{field: 'external'})
         device = fake_soapy.devices[0]
-        setattr(device, listed, ['internal'])
+        setattr(device, listed, ['Internal'])
 
         with pytest.raises(ss.specs.SpecValidationError) as excinfo:
             source.setup()
@@ -584,6 +584,16 @@ class TestSoapySourceSetup:
         source = _source(time_source='gps', clock_source='external')
         device = fake_soapy.devices[0]
         device.time_sources = device.clock_sources = []
+
+        source.setup()
+
+        assert (device.time_source, device.clock_source) == ('gps', 'external')
+
+    def test_accepts_a_source_name_in_the_letter_case_of_the_spec(self, fake_soapy):
+        source = _source(time_source='gps', clock_source='external')
+        device = fake_soapy.devices[0]
+        assert device.time_sources == ['Internal', 'External', 'GPS']
+        assert device.clock_sources == ['Internal', 'External']
 
         source.setup()
 
