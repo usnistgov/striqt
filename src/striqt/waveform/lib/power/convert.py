@@ -237,7 +237,7 @@ def off_peak_dB_tolerance(depth_dBc: float | Array, err: float) -> float | Array
         return -20 * np.log10(np.clip(1 - r, 0, None))
 
 
-_EVAL_FUNCTIONS = ('abs', 'log', 'sqrt', 'power')
+_EVAL_FUNCTIONS = ('abs', 'real', 'imag', 'log', 'sqrt', 'power')
 
 
 def _evaluate(
@@ -256,8 +256,8 @@ def _evaluate(
 
     Args:
         expr: an expression of the operand names, arithmetic operators, and the
-            functions ``abs``, ``log``, ``sqrt``, and ``power``; a constant of the
-            calling module
+            functions ``abs``, ``real``, ``imag``, ``log``, ``sqrt``, and ``power``; a
+            constant of the calling module
         operands: the arrays and the numpy scalars of the computation dtype, keyed
             by the names in `expr`
         out: the real buffer for the values, or the complex buffer with the real
@@ -288,8 +288,9 @@ def _evaluate(
     if out is not None and _use_cuda_kernels(out):
         from . import cuda_jit
 
-        kernel = cuda_jit.fused_kernel(expr, tuple(operands))
-        return kernel(*operands.values(), _real_buffer(out))
+        buffer = _real_buffer(out)
+        cuda_jit.fused_kernel(expr, tuple(operands))(*operands.values(), buffer)
+        return buffer
 
     functions = {name: getattr(xp, name) for name in _EVAL_FUNCTIONS}
     # on the first call of a ufunc, cupy 12 calls the `__import__` of the builtins
@@ -489,8 +490,11 @@ def envtopow(
     values, out, xp = _arraylike_with_buffer(x, overwrite_x, min_dtype=min_dtype)
 
     is_complex = values.dtype.kind == 'c'
+    # `abs` of a complex sample takes a square root. On a Jetson TX2 with cupy 12.3,
+    # the kernel for the sum of the squared parts takes 0.7x the time of the kernel
+    # for `abs(x)**2`
     values = _evaluate(
-        'abs(x)**2',
+        'real(x)*real(x)+imag(x)*imag(x)' if is_complex else 'abs(x)**2',
         {'x': values},
         out,
         xp,

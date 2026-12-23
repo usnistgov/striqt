@@ -818,13 +818,15 @@ def clock_source_name(spec: specs.SoapySource) -> str:
 
 
 def _require_listed(name: str, listed: tuple[str, ...], field: str) -> None:
-    """raise if `listed` is not empty and does not contain `name`.
+    """raise if `listed` is not empty and does not contain `name` in any letter case.
 
     Raises:
         ValidationError: with the `loc` ``('source', field)``, if `listed` is not
-            empty and does not contain `name`
+            empty and has no entry equal to `name` after case folding
     """
-    if listed and name not in listed:
+    # SoapyAIRT lists 'Internal', 'External', and 'GPS', and accepts each name in
+    # any letter case
+    if listed and name.casefold() not in {entry.casefold() for entry in listed}:
         raise sa.specs.helpers.error_at(
             f'Expected one of {listed!r} for this device, got {name!r}',
             ('source', field),
