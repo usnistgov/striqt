@@ -31,6 +31,8 @@ from synthetic_sources import (
     SPECTROGRAM,
     TONE_OFFSETS,
     FakeTrigger,
+    PacedSource,
+    backpressure_hook,
     blocked_hook,
     expected_corrected,
     preset_sweep,
@@ -216,10 +218,6 @@ class ReleasingSource(BINDINGS['single_tone'].implementation.source_cls):
 def test_a_peripheral_read_may_last_the_whole_burst(
     caplog, monkeypatch, isolated_lookup
 ):
-    """the acquisition thread never waits for the peripheral inside a burst. Under a
-    1-slot queue, no segment is dropped while a peripheral read blocks until the last
-    segment is requested, and the peripheral data joins every segment once the read
-    resolves."""
     burst = 4
     release = threading.Event()
     monkeypatch.setattr(
@@ -591,7 +589,8 @@ def source_warnings(caplog) -> list:
 def test_a_blocked_hook_drops_the_segments_beyond_the_free_slots(
     buffers, delivered, caplog, monkeypatch, isolated_lookup
 ):
-    """check the segments dropped while a hook holds segment 0 of a 4-segment burst.
+    """check the segments dropped while a hook holds segment 0 of a 4-segment burst
+    from a source with a live stream.
 
     Under ``'skip'``, the queue keeps the next `buffers` segments, so each later
     segment is dropped. `Controller.acquire_burst` logs one WARNING record on
@@ -599,7 +598,7 @@ def test_a_blocked_hook_drops_the_segments_beyond_the_free_slots(
     segments in the `dropped_segments` field.
     """
     burst = 4
-    hook = blocked_hook(monkeypatch, returns=1)
+    hook = blocked_hook(monkeypatch, returns=1, live_stream=True)
     sweep = burst_sweep(TONE_OFFSETS[:1], burst=burst, buffers=buffers, on_gap='skip')
     with (
         caplog.at_level(logging.WARNING, logger='striqt.source'),
@@ -617,14 +616,14 @@ def test_a_blocked_hook_drops_the_segments_beyond_the_free_slots(
 
 def test_a_blocked_hook_raises_under_on_gap_except(monkeypatch, isolated_lookup):
     """check that the calling thread raises `AcquisitionOverrunError` when the hook
-    blocks under ``on_gap='except'``.
+    blocks during a burst from a source with a live stream under ``on_gap='except'``.
 
     The hook blocks on segment 0 until the burst has ended. Segment 1 fills the
     1-slot acquisition queue, so the put of segment 2 on that queue raises. The
     calling thread analyzes segment 1, then raises the exception from the
     acquisition thread.
     """
-    hook = blocked_hook(monkeypatch, returns=1)
+    hook = blocked_hook(monkeypatch, returns=1, live_stream=True)
     sweep = burst_sweep(TONE_OFFSETS[:1], burst=4, buffers=1, on_gap='except')
     with (
         pytest.raises(ss.lib.sources.base.AcquisitionOverrunError),
@@ -637,7 +636,7 @@ def test_a_blocked_hook_raises_under_on_gap_except(monkeypatch, isolated_lookup)
 
 
 def test_the_burst_policy_follows_a_replaced_sweep_spec(monkeypatch, isolated_lookup):
-    hook = blocked_hook(monkeypatch, returns=1)
+    hook = blocked_hook(monkeypatch, returns=1, live_stream=True)
     sweep = burst_sweep(TONE_OFFSETS[:1], burst=4, buffers=1, on_gap='except')
     bursts = sweep.source.bursts.replace(on_gap='skip')
     skipping = sweep.replace(source=sweep.source.replace(bursts=bursts))
@@ -681,8 +680,8 @@ def test_a_blocked_hook_delays_captures_with_burst_1(
     """check that every capture with `burst` 1 is delivered while the hook blocks.
 
     The hook blocks on capture 0 until `Controller.acquire_burst` has returned for
-    capture 1, which is then in the 1-slot acquisition queue. The put of a capture with `burst` 1 waits for a free slot in that queue,
-    so all 3 captures are delivered without a WARNING record.
+    capture 1, which is then in the 1-slot acquisition queue. The put of a capture
+    with `burst` 1 waits for a free slot in that queue, so all 3 captures are delivered without a WARNING record.
     """
     hook = blocked_hook(monkeypatch, returns=2)
     sweep = burst_sweep(TONE_OFFSETS, burst=1, buffers=1, on_gap='skip')
@@ -694,6 +693,54 @@ def test_a_blocked_hook_delays_captures_with_burst_1(
 
     assert hook.seen == [(k, 0) for k in range(len(TONE_OFFSETS))]
     assert source_warnings(caplog) == []
+
+
+@pytest.mark.parametrize('on_gap', ['skip', 'except'])
+def test_a_source_without_a_live_stream_waits_for_a_queue_slot(
+    on_gap, caplog, monkeypatch, isolated_lookup
+):
+    burst = 4
+    hook = backpressure_hook(monkeypatch)
+    sweep = burst_sweep(TONE_OFFSETS[:1], burst=burst, buffers=1, on_gap=on_gap)
+    with (
+        caplog.at_level(logging.WARNING, logger='striqt.source'),
+        ss.open_resources(sweep, None).set_callbacks(on_analyzed=hook) as res,
+    ):
+        list(core.iterate_captures(res, sink=ss.sinks.NoSink(sweep)))
+
+    assert hook.seen == [(0, k) for k in range(burst)]
+    assert source_warnings(caplog) == []
+    assert acquisition_threads() == []
+
+
+def test_a_cancel_ends_the_wait_for_a_queue_slot(monkeypatch, isolated_lookup):
+    # the hook holds segment 0 until `acquire_burst` has raised, so the run ends only
+    # when the cancel interrupts the put of segment 2 on the full queue
+    hook = blocked_hook(monkeypatch, returns=1)
+    put = ss.lib.controller.AcquisitionQueue.put
+
+    def cancelling(self, item, block=True, timeout=None):
+        if self.full():
+            util.cancel_threads()
+        return put(self, item, block, timeout)
+
+    monkeypatch.setattr(ss.lib.controller.AcquisitionQueue, 'put', cancelling)
+    sweep = burst_sweep(TONE_OFFSETS[:1], burst=4, buffers=1, on_gap='skip')
+
+    def consume(res):
+        list(core.iterate_captures(res, sink=ss.sinks.NoSink(sweep)))
+
+    with (
+        util.share_thread_interrupts(),
+        ss.open_resources(sweep, None).set_callbacks(on_analyzed=hook) as res,
+    ):
+        future = util.threadpool.submit(consume, res)
+        with pytest.raises(util.ThreadInterruptRequest):
+            future.result(timeout=30)
+
+    assert hook.seen == [(0, 0)]
+    assert PacedSource.reads == 3
+    assert acquisition_threads() == []
 
 
 # %% iterate_captures: stage timing

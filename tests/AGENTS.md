@@ -145,7 +145,9 @@ same thing is invisible until the two drift. Look here before writing setup:
   `expected_raw`, `build_acquired_iq`, `acquire_corrected`, `expected_corrected`,
   `run_in_memory`, and the derived sweeps several modules share (`mixed_rate_sweep`,
   `cupy_sweep`, `scale_only`, `TONE_OFFSETS`), and `blocked_hook` with `PacedSource`, the
-  hook that holds a burst segment until the burst ends.
+  hook that holds a burst segment until the burst ends (`LivePacedSource` and
+  `LiveStreamSource` set `live_stream = True` for the tests of the drop policy), and
+  `backpressure_hook`, the hook that holds analysis until the acquisition queue is full.
 - `tests/sensor/soapy_factories.py`: `MCR` and the soapy spec factories; `fake_soapy.py`: the
   fake `SoapySDR` module (`stub_controller`/`receive_buffers` for buffer tests live in
   `test_sensor_sources_buffers.py`).

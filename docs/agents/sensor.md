@@ -669,7 +669,8 @@ preview is not an action: it has no spec type, no runner, and no sink. Like the 
 it is a sweep derived from the open sweep (`derive_preview_sweep`) and run by
 `iterate_captures` over the open resources with `sweep_spec` replaced. The derived
 sweep has `bursts.on_gap='skip'` and `bursts.buffers=1`, so a slow consumer drops
-segments and a source with `on_gap='except'` does not end the session, a None sink
+segments of a source with a live stream and a source with `on_gap='except'` does not
+end the session, a None sink
 path, and `skip_warmup` True. `iterate_captures` passes the `bursts` of the sweep
 under iteration and the stop event of the run to `Controller.acquire_burst`, so the
 queue size, the response to a full queue, and `trigger_on` come from the same sweep,
@@ -787,7 +788,14 @@ the `sweep` logger and `check-sweep` prints it.
 
 `source.bursts.on_gap` decides what happens when a burst cannot stay contiguous. A capture
 with `burst` 1 is not a burst: the acquisition thread waits for a free queue slot, so a
-sweep without bursts keeps the one-ahead pacing of acquisition and analysis. Under
+sweep without bursts keeps the one-ahead pacing of acquisition and analysis. The
+acquisition thread also waits for a free queue slot when the backend has no live stream,
+because the samples of a read then do not depend on the time of the read.
+`sources/base.py:has_live_stream(backend)` returns the `live_stream` class attribute of
+the backend class, True when the class has no such attribute; `NoSource` and
+`VirtualSource` (every function source and file source) set `live_stream` to False. The
+rules for a full queue in the rest of this paragraph apply to a backend with a live
+stream, such as a SoapySDR source. Under
 `'skip'`, a segment that finds the queue full is dropped: the time grid of the burst is
 kept, `burst_index` skips that segment, and the burst logs one WARNING record on the
 `source` logger with the number of dropped segments in the `dropped_segments` field. A
@@ -1194,10 +1202,9 @@ the same dtypes and array sizes:
 
 - **Source fields.** The warmup `NoSource` has each field of `specs.Source` and the
   `transport_dtype` of the source of the sweep, copied by field name, so a field added
-  to `specs.Source` is copied. 2 fields differ: `trigger_strobe` is None, and
-  `bursts.buffers` is at least the count of warmup segments, because a `NoSource` read
-  returns at once and `Controller.acquire_burst` drops or rejects a segment when the
-  acquisition queue is full. `test_warmup_source_copies_the_fields_of_the_source`
+  to `specs.Source` is copied. 1 field differs: `trigger_strobe` is None. `bursts` is
+  copied, because `Controller.acquire_burst` waits for a free queue slot for a
+  `NoSource`. `test_warmup_source_copies_the_fields_of_the_source`
   fails for a field that is neither copied nor listed as an override.
 - **Capture shapes.** The warmup keeps the first expanded capture of each shape, up
   to 4. 2 captures have the same shape when they differ only in `center_frequency`,

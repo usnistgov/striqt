@@ -8,6 +8,7 @@ was written to the file, read back independently of the source under test.
 
 from __future__ import annotations
 
+import logging
 import math
 import os
 import shutil
@@ -23,6 +24,7 @@ from synthetic_sources import (
     NO_SINK,
     SCALE_ONLY,
     acquire_corrected,
+    backpressure_hook,
     filtered,
     flat_rows,
     preset_capture,
@@ -33,6 +35,7 @@ from synthetic_sources import (
 import striqt.analysis as sa
 import striqt.sensor as ss
 from striqt.analysis import testing
+from striqt.sensor.lib.actions.core import iterate_captures
 from striqt.sensor.lib.sources.file import _split_preroll
 from striqt.waveform.arrays import accum_rtol
 
@@ -798,11 +801,8 @@ def test_burst_segments_keep_the_source_id_and_burst_index(
 ):
     # the 4 segments are read back to back from the 2 ms file
     captures = 2 * (file_capture(port=port, burst=2, duration=READ_DURATION / 2),)
-    # the queue sized by `buffers=4` holds the 4 segments, so the acquisition thread
-    # does not drop a segment at a full queue
-    source = make_spec(file).replace(bursts=ss.specs.BurstOptions(buffers=4))
     sweep = binding.implementation.action_cls(
-        source=source, captures=captures, analysis=IQ_ONLY, sink=NO_SINK
+        source=make_spec(file), captures=captures, analysis=IQ_ONLY, sink=NO_SINK
     )
 
     datasets = run_in_memory(sweep)
@@ -810,3 +810,26 @@ def test_burst_segments_keep_the_source_id_and_burst_index(
     assert [ds.burst_index.values[0] for ds in datasets] == [0, 1, 0, 1]
     assert [ds.capture_index.values[0] for ds in datasets] == [0, 0, 1, 1]
     assert {str(ds.source_id.values[0]) for ds in datasets} == {str(file.path)}
+
+
+@pytest.mark.parametrize('on_gap', ['skip', 'except'])
+def test_zarr_replay_of_a_burst_waits_for_the_1_queue_slot(
+    on_gap, zarr_iq_file, caplog, monkeypatch
+):
+    burst = 4
+    hook = backpressure_hook(monkeypatch)
+    bursts = ss.specs.BurstOptions(buffers=1, on_gap=on_gap)
+    sweep = ss.bindings.zarr_iq.implementation.action_cls(
+        source=zarr_spec(zarr_iq_file, capture_index=0).replace(bursts=bursts),
+        captures=(file_capture(port=(0, 1), burst=burst, duration=READ_DURATION / 2),),
+        analysis=IQ_ONLY,
+        sink=NO_SINK,
+    )
+    with (
+        caplog.at_level(logging.WARNING, logger='striqt.source'),
+        ss.open_resources(sweep, None).set_callbacks(on_analyzed=hook) as res,
+    ):
+        list(iterate_captures(res, sink=ss.sinks.NoSink(sweep)))
+
+    assert hook.seen == [(0, k) for k in range(burst)]
+    assert [r for r in caplog.records if r.levelno == logging.WARNING] == []

@@ -82,6 +82,10 @@ class SourceBackend(Protocol[_SS, SC]):
     of ``(spec, iq, samples)`` that sets values on the acquisition `iq` from the
     source spec and the acquired samples, without the device. The implementation
     calls the function in `package_iq`.
+
+    An implementation may declare the class attribute `live_stream` as False when
+    the samples of a read do not depend on the time of the read, as for a generated
+    waveform or a file. An implementation without the attribute has a live stream.
     """
 
     @abstractmethod

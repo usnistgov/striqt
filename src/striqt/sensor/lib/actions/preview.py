@@ -26,8 +26,8 @@ def derive_preview_sweep(
     - ``sink.path``: None
     - ``options.skip_warmup``: True
     """
-    # a preview displays the latest acquisition, so a segment acquired while each
-    # queue slot is full is dropped
+    # a preview displays the latest acquisition, so a segment acquired from a live
+    # stream while each queue slot is full is dropped
     bursts = sweep.source.bursts.replace(on_gap='skip', buffers=1)
     return sweep.replace(
         source=sweep.source.replace(bursts=bursts),
